@@ -819,6 +819,13 @@ class OnboardingViewModelTest {
         assertNull(vm.state.value.recoverAccountId)
     }
 
+    @Test fun theRemovalNoticeNamesTheAccountOnlyWhileNoCoverIsUp() {
+        assertEquals("Phone", removalNoticeName("Phone", coverUp = false))
+        assertNull(removalNoticeName("Phone", coverUp = true))
+        assertNull(removalNoticeName(null, coverUp = false))
+        assertNull(removalNoticeName(" ", coverUp = false))
+    }
+
     @Test fun aLockedAccountTheSdkRefusesShowsTheReasonAndCanBeRemoved() = runTest(timeout = 5.seconds) {
         val accounts = FakeAccountAccess().apply {
             listing = {

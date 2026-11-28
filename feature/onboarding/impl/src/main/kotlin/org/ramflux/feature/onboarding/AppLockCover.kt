@@ -302,8 +302,9 @@ class AppLockViewModel @Inject constructor(
                 when (accounts.removeLocal(account)) {
                     is ClientResult.Ready -> {
                         resetCover()
-                        accounts.announceRemoved(removedName)
+                        // The lock is read again first, so the notice is drawn for the destination (another cover or none).
                         session.recheckAppLock()
+                        accounts.announceRemoved(removedName)
                     }
                     else -> local.update { it.copy(removeFailed = true) }
                 }
@@ -399,7 +400,8 @@ class AppLockViewModel @Inject constructor(
         clientDebugEvent("app_lock.unlock.failed:$refusal")
         when (refusal) {
             AccountCodeRefusal.WRONG_CODE -> {
-                local.update { it.copy(notice = codeText(AccountCodeRefusal.WRONG_CODE, null)) }
+                // One text for an ordinary wrong code and for the granted try (D-4).
+                local.update { it.copy(notice = uiText(R.string.app_lock_code_wrong)) }
                 readThrottle(account)
                 // The wrong code that spent the last of the ten tries shows the plain exhausted page (no stale line from the
                 // code form). The granted try after the accepted phrase is the recovery's code check: its wrong code shows the
@@ -473,6 +475,12 @@ fun CoverBackGuard(covered: Boolean, onBack: () -> Unit) {
 
 private const val REMOVED_NOTICE_MILLIS = 5_000L
 
+/**
+ * The removed account's name for the removal notice, or null for the notice without a name. No name is shown while an
+ * app-lock cover is up ([coverUp]): above a locked account's cover only that account's own identity may appear.
+ */
+fun removalNoticeName(name: String?, coverUp: Boolean): String? = name?.takeIf { it.isNotBlank() && !coverUp }
+
 /** The cover for the app lock. Callers draw it above the shell, so the shell keeps its navigation state underneath. */
 @Composable
 fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
@@ -496,17 +504,24 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
     // onboarding): it outlives the cover going down and the Settings page leaving, and unlike a system toast it belongs to
     // the screen the app lands on. The name is held in this composition only.
     val resources = LocalResources.current
-    var removedText by remember { mutableStateOf<String?>(null) }
+    // While any cover is up the notice does not name the removed account (the cover shows only its own account), so the
+    // text is decided at draw time from the cover's current phase.
+    var removedShown by remember { mutableStateOf(false) }
+    var removedName by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(vm) {
         vm.removed.collectLatest { name ->
-            removedText = if (name.isNullOrBlank()) {
-                resources.getString(R.string.ui_account_removed_unnamed)
-            } else {
-                resources.getString(R.string.ui_account_removed, name)
-            }
+            removedName = name
+            removedShown = true
             delay(REMOVED_NOTICE_MILLIS)
-            removedText = null
+            removedShown = false
+            removedName = null
         }
+    }
+    val removedText = if (!removedShown) {
+        null
+    } else {
+        removalNoticeName(removedName, ui.phase != AppLockPhase.OPEN)?.let { resources.getString(R.string.ui_account_removed, it) }
+            ?: resources.getString(R.string.ui_account_removed_unnamed)
     }
     if (ui.removeOpen && ui.phase == AppLockPhase.LOCKED) {
         // The cover's own window: it is shown while the cover is up.
