@@ -237,6 +237,9 @@ class Ui(private val control: PeerControl) {
 
     fun hasText(fragment: String): Boolean = device.hasObject(By.pkg(packageName).textContains(fragment))
 
+    /** A node whose whole text is [text]: an account row or button, never a notice that merely contains the name. */
+    fun hasExactText(text: String): Boolean = device.hasObject(By.pkg(packageName).text(text))
+
     fun desc(fragment: String, timeout: Long = SHORT): UiObject2? =
         device.wait(Until.findObject(By.pkg(packageName).descContains(fragment)), timeout)
 

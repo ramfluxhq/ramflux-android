@@ -990,7 +990,7 @@ class RealRunFlowTest {
         if (toast) ui.shot("15-removed-toast")
         val after = ui.first("startup-gateway", "startup-welcome", "onboarding-header", "startup-unlock-header", timeout = Ui.LONG)
             ?: fail("no start state after the removal: ${ui.screen()}")
-        val stillListed = ui.eventually(5_000) { ui.hasText(name) }
+        val stillListed = ui.eventually(5_000) { ui.hasExactText(name) }
         ui.shot("15-removed")
         if (stillListed) fail("the removed account '$name' is still offered: ${ui.screen()}")
         if (!toast) fail("the removed notice '$removedText' was not shown (the app went to '$after')")
@@ -1363,7 +1363,7 @@ class RealRunFlowTest {
             wrong.fill('\u0000')
         }
         ui.tap("app-lock-unlock")
-        if (!ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text == ui.str("ui_code_wrong") }) {
+        if (!ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text == ui.str("app_lock_code_wrong") }) {
             fail("a wrong code was not refused with the wrong-code text: ${ui.screen()}")
         }
         notes += "lock form names only its own account; a wrong code is refused"
@@ -1981,7 +1981,7 @@ class RealRunFlowTest {
                         ui.keys("app-lock-code", wrong)
                         submitCoverCode()
                         // The granted try is the recovery's code check: its wrong code reads as the recovery's (D-4).
-                        val wrongTexts = setOf(ui.str("app_lock_code_wrong"), ui.str("ui_code_wrong"))
+                        val wrongTexts = setOf(ui.str("app_lock_code_wrong"))
                         val refused = ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text in wrongTexts }
                         if (!refused) {
                             fail(
@@ -1996,7 +1996,7 @@ class RealRunFlowTest {
                 wrong.fill('\u0000')
             }
             val notice = ui.find("app-lock-notice", Ui.SHORT)?.text.orEmpty()
-            if (notice != ui.str("app_lock_code_wrong") && notice != ui.str("ui_code_wrong")) {
+            if (notice != ui.str("app_lock_code_wrong")) {
                 fail("the wrong code was not refused with a wrong-code notice: ${ui.screen()}")
             }
             assertExhaustedPage(name)
@@ -2384,7 +2384,7 @@ class RealRunFlowTest {
             when {
                 attempt < WAIT_FROM_ATTEMPT -> {
                     val refused = ui.eventually(Ui.LONG, 300) {
-                        ui.find("app-lock-notice", 300)?.text == ui.str("ui_code_wrong") &&
+                        ui.find("app-lock-notice", 300)?.text == ui.str("app_lock_code_wrong") &&
                             ui.find("app-lock-unlock", 300)?.isEnabled == true
                     }
                     if (!refused) fail("attempt $attempt was not refused with the wrong-code text and an enabled form: ${ui.screen()}")
@@ -2453,10 +2453,9 @@ class RealRunFlowTest {
     /** Decision 13: the cover shows the bound account's short id line under the name, at most eight characters, never the full id. */
     private fun assertCoverShortId(where: String) {
         val line = ui.find("app-lock-name-short-id", 1_000)?.text ?: fail("$where shows no short id line: ${ui.screen()}")
-        val compact = line.filterNot { it.isWhitespace() }
-        if (compact.isEmpty() || compact.length > SHORT_ID_CHARS || compact.contains('-')) {
-            fail("$where shows '$line' as the short id line, not the picker-row format")
-        }
+        // The formatter's definition (shortAccountId): the first eight characters after the type prefix of the id, grouped
+        // `xxxx xxxx`. The id alphabet includes '-' and '_' (base64url), so they are valid characters of the line.
+        if (!SHORT_ID_LINE.matches(line)) fail("$where shows '$line' as the short id line, not the picker-row format")
     }
 
     /** Recovery from the exhausted page with [phrase] and [code]; the screens with the secret fields are never captured. */
@@ -2555,7 +2554,7 @@ class RealRunFlowTest {
                 "the cover is still up after the removal"
             )
         }
-        if (ui.eventually(5_000) { ui.hasText(name) }) fail("the removed throwaway account is still offered: ${ui.screen()}")
+        if (ui.eventually(5_000) { ui.hasExactText(name) }) fail("the removed throwaway account is still offered: ${ui.screen()}")
         ui.shot("22-removed")
         if (!toast) fail("the removed notice '$removedText' was not shown (the app went to '$after')")
         return "remove dialog named the account with its short id, confirm needed 'I understand', Cancel kept the account, " +
@@ -2852,8 +2851,8 @@ class RealRunFlowTest {
         /** Taps on the cover's Unlock while the form stays unanswered (a lost tap), and how long one answer may take. */
         private const val UNLOCK_TAPS = 3
 
-        /** Decision 13: the short id line has at most eight characters (grouped `xxxx xxxx`). */
-        private const val SHORT_ID_CHARS = 8
+        /** Decision 13: the short id line as `shortAccountId` defines it (up to eight characters, grouped `xxxx xxxx`). */
+        private val SHORT_ID_LINE = Regex("""^(\S{1,4}|\S{4} \S{1,4})$""")
         private const val UNLOCK_ANSWER_MILLIS = 8_000L
         private const val PHRASE_WORDS = 24
         private const val CODE_DIGITS = 6

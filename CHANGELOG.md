@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Fix (UX-FIX-01, D-4): the lock form's wrong-code notice reads "That account code is not right." (one text for an ordinary wrong code and for the granted try). While an app-lock cover is up, the removal notice no longer names the removed account ("Account removed from this device."); with no cover it names the account as before.
+- Test (realrun): the "still offered" checks of f15 and f22 look at account rows only (exact text, not the removal notice); the cover's short id line is compared against the `shortAccountId` definition (base64url characters allowed); wrong-code assertions use the D-4 text.
+
 - Fix (lint): the removal notice reads its strings through `LocalResources` (Compose's `LocalContextGetResourceValueCall` check), and the predictive-back opt-in in the manifest is marked `tools:targetApi="33"` (the attribute is ignored below API 33; lint's `UnusedAttribute` refused it).
 
 - Test (realrun): f15 looks for the removal notice in the app window (`ui_account_removed`); f20's lock form may name its own account (D-2) and must not show the peer's name; f22 checks the short id line on the lock form and the exhausted page (decision 13) and accepts the recovery's wrong-code text for the granted try. The cover's Unlock is submitted through one helper that taps again only while the form shows no answer at all (a lost tap: f22 "no countdown after failure 7" on the cover branch), so a code is never sent twice.
