@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,7 +151,17 @@ fun KitRow(
     val shownLabel = if (peer) untrustedDisplay(label, UntrustedKind.Name) else label
     val direction = if (peer) TextDirection.Content else TextDirection.Unspecified
     val labelLines = if (!singleLineLabel) Int.MAX_VALUE else if (LocalDensity.current.fontScale >= LABEL_TWO_LINE_SCALE) 2 else 1
+    // A monospaced value is an identifier compared character by character: beside an action it keeps one line, and the
+    // action drops under the text when the value would not fit beside it.
+    val measurer = rememberTextMeasurer()
+    val keepValue = if (action != null && valueMono && !value.isNullOrEmpty()) {
+        val style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary, family = RfFonts.mono)
+        measurer.measure(value, style, softWrap = false).size.width
+    } else {
+        0
+    }
     KitRowLayout(
+        keepValue,
         modifier
             .fillMaxWidth()
             .heightIn(min = dp(RfMetrics.row))
@@ -290,11 +301,13 @@ private fun KitRowActionButton(action: KitRowAction) {
 /**
  * Places the row's slots: the leading slot at its own width, the end items and the action at their own width (each capped
  * at half of the width after the leading slot), and the text column in all the width left. Gaps sit only between slots that
- * draw something. When the text column would end up narrower than the action or than 40 % of that width, the action goes
- * under the content, at its own width and aligned with the start of the text column.
+ * draw something. When the text column would end up narrower than the action, than 40 % of that width or than
+ * [keepTextWidth] (a value that keeps one line), the action goes under the content, at its own width and aligned with the
+ * start of the text column.
  */
 @Composable
 private fun KitRowLayout(
+    keepTextWidth: Int,
     modifier: Modifier,
     leading: @Composable () -> Unit,
     text: @Composable () -> Unit,
@@ -327,7 +340,7 @@ private fun KitRowLayout(
         // The action is measured once, so its place is decided from its natural width first.
         val actionWidth = actionSlot.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }.coerceAtMost(free / 2)
         val besideWidth = free - endSpace - if (actionWidth > 0) actionWidth + gap else 0
-        val stacked = actionWidth > 0 && besideWidth < maxOf(actionWidth, (free * TEXT_SHARE_BESIDE_ACTION).toInt())
+        val stacked = actionWidth > 0 && besideWidth < maxOf(actionWidth, (free * TEXT_SHARE_BESIDE_ACTION).toInt(), keepTextWidth)
         val textWidth = (if (stacked) free - endSpace else besideWidth).coerceAtLeast(0)
         val texts = textSlot.map {
             it.measure(Constraints(minWidth = textWidth, maxWidth = textWidth, maxHeight = constraints.maxHeight))

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -27,6 +28,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -127,6 +129,7 @@ fun KitAccountDialog(
 ) {
     val theme = LocalRFTheme.current
     val cancelFocus = remember { FocusRequester() }
+    val scroll = rememberScrollState()
     CoverAwareDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(
@@ -155,15 +158,18 @@ fun KitAccountDialog(
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                         modifier = Modifier.padding(horizontal = DIALOG_PADDING.dp).semantics { heading() }.kitTag("$tag-title")
                     )
+                    // While the body scrolls, a hairline marks the edge it scrolls under (the title above, the actions below).
+                    ScrollEdge(scroll.canScrollBackward)
                     Column(
                         Modifier
                             .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(scroll)
                             .padding(horizontal = DIALOG_PADDING.dp, vertical = theme.gap.dp)
                             .kitTag("$tag-body"),
                         verticalArrangement = Arrangement.spacedBy(theme.gap.dp),
                         content = body
                     )
+                    ScrollEdge(scroll.canScrollForward)
                     DialogActions(Modifier.padding(horizontal = (DIALOG_PADDING - ACTION_SLACK).dp)) {
                         KitButton(
                             cancelLabel,
@@ -189,6 +195,12 @@ fun KitAccountDialog(
             }
         }
     }
+}
+
+/** A hairline across the dialog where the scrolling body has more content beyond its edge; nothing otherwise. */
+@Composable
+private fun ScrollEdge(shown: Boolean) {
+    Box(Modifier.fillMaxWidth().height(dp(RfMetrics.stroke)).background(if (shown) LocalRFTheme.current.line else Color.Transparent))
 }
 
 /**
