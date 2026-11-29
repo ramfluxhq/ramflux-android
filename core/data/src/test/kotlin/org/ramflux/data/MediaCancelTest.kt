@@ -358,6 +358,24 @@ class MediaCancelTest {
         assertEquals(0, mock.count("conversation.send"))
     }
 
+    @Test fun aStopAfterTheSendsOwnCheckIsRefusedAtTheCommitPoint() = engine { scope ->
+        // The send passes its own stop check after `quiet`, then waits for the lock another sequence holds; the stop lands
+        // meanwhile and that sequence stores nothing (its mark write failed). The commit point alone refuses it.
+        val holding = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = scope.backgroundScope.async { queue.locked("a", "op") { holding.complete(Unit); release.await() } }
+        holding.await()
+        var stored = 0
+        val send = scope.backgroundScope.async { queue.upload("a", dest, "", listOf(staged("f0", 10)), "op") { stored++; ClientResult.Ready(Unit) } }
+        until("waiting at the commit point") { queue.locks.users("a", "op") == 2 }
+        assertTrue(repo.requestStop("a", "op") != null)
+        release.complete(Unit)
+        holder.await()
+        assertTrue(send.await() is ClientResult.Failed)
+        assertEquals(0, stored)
+        assertEquals(0, mock.count("conversation.send"))
+    }
+
     @Test fun refusedDeleteJournalMakesNoCoreCall() {
         // The journal refuses the record written before any SDK call.
         val refusing = object : MediaDeleteJournal by MemoryDeleteJournal() {

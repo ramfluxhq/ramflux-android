@@ -393,9 +393,11 @@ class MediaTransfers(
     /**
      * Records [job] sealed, then deletes it for everyone in this queue's scope, so it goes on when the chat closes and
      * continues at the next open after a lock or restart. False when the record could not be written; then nothing was
-     * asked of the SDK.
+     * asked of the SDK. Once it holds the key's lock, [current] re-reads the stored entry (K0-3): when the new-key decision
+     * gave it another key meanwhile, it answers the job under that key, and the delete runs holding that key's lock too,
+     * so the new key's commit point refuses it.
      */
-    suspend fun startDelete(job: DeleteJob): Boolean {
+    suspend fun startDelete(job: DeleteJob, current: suspend (DeleteJob) -> DeleteJob? = { null }): Boolean {
         val account = job.account
         val operation = job.operation
         val key = uploadKey(account, operation)
@@ -405,16 +407,13 @@ class MediaTransfers(
         val run = scope.launch(start = CoroutineStart.LAZY) {
             // One hold from the journal record to the end of the run: no other sequence of the key runs in between.
             locks.withLock(account, operation) {
-                val start = job.copy(outcome = DeleteOutcome.WORKING, messageId = job.messageId ?: learnedFor(job))
-                val stored = journalLock.withLock {
-                    journal.updateDeletes(account) { list -> list.filter { it.operation != operation } + start }
+                val moved = current(job)?.takeIf { it.operation != operation }
+                if (moved == null) {
+                    recordAndRunDelete(job, written)
+                } else {
+                    // Lock order is always the old key, then the minted one; nothing takes them the other way round.
+                    locks.withLock(account, moved.operation) { recordAndRunDelete(moved, written) }
                 }
-                written.complete(stored is ClientResult.Ready)
-                if (stored !is ClientResult.Ready) return@withLock
-                rows.update { it + (key to start) }
-                // A closed account continues it at its next opening.
-                val epoch = gate.epoch(account) ?: return@withLock
-                runDelete(account, operation, epoch)
             }
         }
         run.invokeOnCompletion { written.complete(false) }
@@ -422,6 +421,23 @@ class MediaTransfers(
         run.invokeOnCompletion { synchronized(jobs) { if (deletes[key] === run) deletes.remove(key) } }
         run.start()
         return written.await()
+    }
+
+    /** The body of [startDelete], holding the lock of [job]'s key: the journal record, then the run. */
+    private suspend fun recordAndRunDelete(job: DeleteJob, written: CompletableDeferred<Boolean>) {
+        val account = job.account
+        val operation = job.operation
+        val key = uploadKey(account, operation)
+        val start = job.copy(outcome = DeleteOutcome.WORKING, messageId = job.messageId ?: learnedFor(job))
+        val stored = journalLock.withLock {
+            journal.updateDeletes(account) { list -> list.filter { it.operation != operation } + start }
+        }
+        written.complete(stored is ClientResult.Ready)
+        if (stored !is ClientResult.Ready) return
+        rows.update { it + (key to start) }
+        // A closed account continues it at its next opening.
+        val epoch = gate.epoch(account) ?: return
+        runDelete(account, operation, epoch)
     }
 
     /**

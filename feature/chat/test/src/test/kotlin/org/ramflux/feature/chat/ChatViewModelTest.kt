@@ -1163,6 +1163,76 @@ class ChatViewModelTest {
         assertTrue(media.operations[0] != media.operations[1])
     }
 
+    /**
+     * K0-3 (audit R4-1): the new-key decision holds the send's lock while Delete for everyone is confirmed, and the
+     * delete's journal write is held until the decision landed. Answers the view model, the media fake, the outbox, the
+     * key stored while the journal write was held, and the row shown then.
+     */
+    private fun TestScope.newKeyRacingADelete(decision: NewKey): NewKeyRace {
+        val retireGate = CompletableDeferred<Unit>()
+        val media = FakeChatMedia().apply {
+            retire = decision
+            sendResult = expired
+            this.retireGate = retireGate
+        }
+        val outbox = FakeChatOutbox()
+        val vm = mediaChat(media, outbox = outbox)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        assertEquals(1, media.retired.size)
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        val journal = CompletableDeferred<Unit>()
+        outbox.beforeSaveDeletes = { journal.await() }
+        retireGate.complete(Unit)
+        runCurrent()
+        val stored = outbox.stored["a/c"]?.single()?.operation
+        val shown = vm.row().local
+        journal.complete(Unit)
+        runCurrent()
+        return NewKeyRace(vm, media, outbox, stored, shown)
+    }
+
+    private data class NewKeyRace(
+        val vm: ChatViewModel,
+        val media: FakeChatMedia,
+        val outbox: FakeChatOutbox,
+        val stored: String?,
+        val shown: LocalRow?
+    )
+
+    @Test fun aKeyMintedWhileADeleteWaitsIsNeverSentAndIsTheKeyDeleted() = runTest(timeout = 5.seconds) {
+        val race = newKeyRacingADelete(NewKey.ALLOWED)
+        val first = race.media.operations.first()
+        // The decision minted a new key, but nothing was uploaded or sent under any key after the confirm.
+        assertTrue(race.stored != null && race.stored != first)
+        assertEquals(listOf(first), race.media.operations)
+        assertEquals(listOf(first), race.media.requests)
+        // The delete re-read the entry holding the lock and ran on the minted key; it ended by the table.
+        assertEquals(listOf(race.stored), race.media.ran.map { it.operation })
+        assertTrue(race.vm.state.value.rows.isEmpty())
+        assertTrue(race.outbox.stored.isEmpty())
+        assertTrue(race.outbox.deletes.isEmpty())
+    }
+
+    @Test fun aStayDecisionWhileADeleteWaitsNeverShowsSendingStopped() = runTest(timeout = 5.seconds) {
+        val race = newKeyRacingADelete(NewKey.STAY)
+        val first = race.media.operations.first()
+        assertEquals(first, race.stored)
+        // The delete owns the row: it is not turned into "Sending stopped." meanwhile.
+        assertTrue(race.shown != LocalRow.STOPPED)
+        assertEquals(listOf(first), race.media.operations)
+        assertEquals(listOf(first), race.media.requests)
+        assertEquals(listOf(first), race.media.ran.map { it.operation })
+        assertTrue(race.vm.state.value.rows.isEmpty())
+        assertTrue(race.outbox.deletes.isEmpty())
+    }
+
     @Test fun unknownCancelResultNeverMintsAKey() = runTest(timeout = 5.seconds) {
         val (vm, media) = expiredSend(NewKey.UNKNOWN)
         assertEquals(1, media.operations.size)

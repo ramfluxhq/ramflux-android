@@ -171,7 +171,11 @@ class FakeChatOutbox : ChatOutboxRepository {
         return super.edit(account, conversation, change)
     }
     override suspend fun loadDeletes(account: String): List<DeleteJob> = deletes[account].orEmpty()
+
+    /** Runs before each write of the delete journal; a test can hold one there. */
+    var beforeSaveDeletes: suspend () -> Unit = {}
     override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> {
+        beforeSaveDeletes()
         if (jobs.isEmpty()) deletes.remove(account) else deletes[account] = jobs
         return ClientResult.Ready(Unit)
     }
@@ -267,8 +271,12 @@ class FakeChatMedia : MediaRepository {
         }
     }
     override fun stopRequested(account: String, operationId: String) = operationId in stopping
+
+    /** When set, the new-key decision waits here after it read the prepares, holding the send's lock. */
+    var retireGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     override suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey {
         retired += prepares
+        retireGate?.await()
         return retire
     }
     override suspend fun runDelete(job: DeleteJob, epoch: Long, known: () -> String?, learn: suspend (String) -> Unit): DeleteEnd {

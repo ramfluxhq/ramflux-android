@@ -44,6 +44,9 @@ class SendLocks {
         synchronized(entries) { entries.keys.removeAll { it.startsWith("$account|") } }
     }
 
+    /** How many hold or wait for the lock of [operation] now (tests). */
+    fun users(account: String, operation: String): Int = synchronized(entries) { entries[key(account, operation)]?.users ?: 0 }
+
     /** Keys held in the map now (tests). */
     fun size(): Int = synchronized(entries) { entries.size }
 

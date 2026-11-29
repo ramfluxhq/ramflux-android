@@ -620,10 +620,20 @@ class ChatViewModel @Inject constructor(
             } else {
                 // The entry is stored before the upload starts, so its commit point finds exactly one entry to store the
                 // prepares and the request in, whether or not this chat is still open then.
+                // Never written back once removed: only while the row is still here under this key and neither deleting
+                // nor cancelled. A removal that lands meanwhile takes the row first, so the check after the write sees it.
                 val entry = queuedOf(id, outgoing)
-                val stored = outboxStore.edit(currentTarget.account, currentTarget.conversation) { list ->
+                if (!live(id, outgoing.operation)) return@launch
+                val added = outboxStore.edit(currentTarget.account, currentTarget.conversation) { list ->
                     if (list.any { it.id == id }) null else list + entry
                 }
+                if (added is ClientResult.Ready && added.value && !live(id, outgoing.operation)) {
+                    outboxStore.update(currentTarget.account, currentTarget.conversation) { list ->
+                        list.filterNot { it.id == id && it.operation == outgoing.operation }
+                    }
+                    return@launch
+                }
+                val stored = added
                 if (stored !is ClientResult.Ready) {
                     (stored as? ClientResult.Failed) ?: ClientResult.Failed(NOT_STORED)
                 } else {
@@ -701,7 +711,9 @@ class ChatViewModel @Inject constructor(
                         } finally {
                             outgoing.deciding = false
                         }
-                        if (target != currentTarget || outbox[id] !== outgoing) return@launch
+                        // A delete for everyone confirmed meanwhile owns the row: the minted key never sends, and the row is
+                        // not turned into "Sending stopped." (the delete re-reads the entry and runs on its new key).
+                        if (target != currentTarget || outbox[id] !== outgoing || outgoing.deleting) return@launch
                         when {
                             decision == null -> return@launch
                             decision == NewKey.ALLOWED && stored -> Unit
@@ -1052,6 +1064,11 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /** True while the row [id] is in the outbox under [operation], neither deleting nor cancelled. */
+    private suspend fun live(id: String, operation: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        outbox[id]?.let { it.operation == operation && !it.deleting && !it.cancelled } == true
+    }
+
     /** The sealed form of one outbox entry. */
     private fun queuedOf(id: String, outgoing: Outgoing) = QueuedSend(
         id,
@@ -1067,7 +1084,8 @@ class ChatViewModel @Inject constructor(
         false,
         outgoing.stopped,
         outgoing.body,
-        outgoing.cancelled && !outgoing.markFailed,
+        // A cancel whose own write failed is still stored as cancelled by a later whole-list save (never sent again).
+        outgoing.cancelled,
         outgoing.generations
     )
 
@@ -1790,7 +1808,13 @@ class ChatViewModel @Inject constructor(
         )
             .copy(messageId = outgoing.messageId)
         viewModelScope.launch {
-            val recorded = queue.startDelete(job)
+            // Holding the send's lock, the delete re-reads the stored entry: a key the new-key decision minted meanwhile
+            // is the one it deletes (K0-3).
+            val recorded = queue.startDelete(job) { asked ->
+                outboxStore.load(currentTarget.account, currentTarget.conversation)
+                    .singleOrNull { it.id == id && it.operation != asked.operation }
+                    ?.let { asked.copy(operation = it.operation, prepares = it.prepares, body = it.body) }
+            }
             if (target != currentTarget) return@launch
             if (!recorded) {
                 outgoing.deleting = false
