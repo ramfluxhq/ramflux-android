@@ -647,7 +647,10 @@ class ChatScreenshotTest(
             LayoutDirection.Ltr
         }
         // The dialog is its own window, sized by the device: the device takes the capture's size for it.
-        if (kind == "cancel-dialog") org.robolectric.RuntimeEnvironment.setQualifiers("w${width}dp-h${HEIGHT}dp-mdpi")
+        if (kind == "cancel-dialog") {
+            org.robolectric.RuntimeEnvironment.setQualifiers("w${width}dp-h${HEIGHT}dp-mdpi")
+            org.robolectric.RuntimeEnvironment.setFontScale(fontScale)
+        }
         val frame = framed(kind)
         // The boards use the 24-hour clock; the screen follows the device setting.
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()

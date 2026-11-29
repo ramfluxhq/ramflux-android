@@ -473,8 +473,10 @@ private fun AlbumTile(
                         verticalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp)
                     ) {
                         KitMediaGlyph(glyph)
-                        // Words under the glyph when the tile is large enough for them.
-                        if (state != null && edge >= (theme.gap * COMPACT_LABEL_GAPS).dp) {
+                        // Words under the glyph when the tile is large enough for them at the current text size, so they
+                        // never run into the album's time chip; TalkBack always hears them.
+                        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                        if (state != null && edge >= (theme.gap * COMPACT_LABEL_GAPS * scale).dp) {
                             KitMeta(state, Modifier.padding(horizontal = (theme.gap * .5f).dp), centered = true)
                         }
                     }
