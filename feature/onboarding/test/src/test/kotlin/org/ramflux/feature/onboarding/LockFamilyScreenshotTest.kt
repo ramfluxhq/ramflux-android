@@ -120,7 +120,11 @@ class LockFamilyScreenshotTest(
         }
         if (case == "cover-wrong") {
             unlockResult = ClientResult.Failed(
-                ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "AuthFailed", check = "wrong_passphrase")
+                // Core reports the attempts left before exhaustion on the refusal: the line carries the count.
+                ClientProblem(
+                    ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "AuthFailed", check = "wrong_passphrase",
+                    codeAttemptsLeft = 3
+                )
             )
         }
     }

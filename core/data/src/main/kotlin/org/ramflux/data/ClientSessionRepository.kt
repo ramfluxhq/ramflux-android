@@ -20,6 +20,8 @@ data class ClientProblem(
     val check: String? = null,
     /** A wait the SDK reported before the same request may be tried again (seconds). */
     val retryAfterSecs: Long? = null,
+    /** Account-code attempts left before exhaustion, as a wrong-code refusal reports them; null when not reported. */
+    val codeAttemptsLeft: Long? = null,
 )
 /**
  * [suspended] is true while the app is in the background: the open client has released its files and network but

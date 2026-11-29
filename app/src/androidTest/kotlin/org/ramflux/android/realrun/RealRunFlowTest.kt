@@ -1385,7 +1385,7 @@ class RealRunFlowTest {
             wrong.fill('\u0000')
         }
         ui.tap("app-lock-unlock")
-        if (!ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text == ui.str("app_lock_code_wrong") }) {
+        if (!ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text in wrongCodeTexts() }) {
             fail("a wrong code was not refused with the wrong-code text: ${ui.screen()}")
         }
         notes += "lock form names only its own account; a wrong code is refused"
@@ -2012,7 +2012,7 @@ class RealRunFlowTest {
                         ui.keys("app-lock-code", wrong)
                         submitCoverCode()
                         // The granted try is the recovery's code check: its wrong code reads as the recovery's (D-4).
-                        val wrongTexts = setOf(ui.str("app_lock_code_wrong"))
+                        val wrongTexts = wrongCodeTexts()
                         val refused = ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text in wrongTexts }
                         if (!refused) {
                             fail(
@@ -2513,6 +2513,14 @@ class RealRunFlowTest {
     }
 
     /** The countdown the cover shows, in seconds, or null when none is shown. */
+    /** The wrong-code line, plain or with the attempts left core reports (one to ten). */
+    private fun wrongCodeTexts(): Set<String> {
+        val res = ui.targetContext.resources
+        val id = res.getIdentifier("app_lock_code_wrong_attempts", "plurals", ui.packageName)
+        if (id == 0) throw FlowStop("FAIL", "the app has no plurals resource app_lock_code_wrong_attempts")
+        return setOf(ui.str("app_lock_code_wrong")) + (1..EXHAUST_ATTEMPTS).map { res.getQuantityString(id, it, it.toString()) }
+    }
+
     private fun shownWaitSecs(): Long? {
         val text = ui.find("app-lock-wait", 1_000)?.text ?: return null
         val match = Regex("(\\d{2}):(\\d{2})").find(text) ?: return null
@@ -2576,7 +2584,7 @@ class RealRunFlowTest {
             when {
                 attempt < WAIT_FROM_ATTEMPT -> {
                     val refused = ui.eventually(Ui.LONG, 300) {
-                        ui.find("app-lock-notice", 300)?.text == ui.str("app_lock_code_wrong") &&
+                        ui.find("app-lock-notice", 300)?.text in wrongCodeTexts() &&
                             ui.find("app-lock-unlock", 300)?.isEnabled == true
                     }
                     if (!refused) fail("attempt $attempt was not refused with the wrong-code text and an enabled form: ${ui.screen()}")
