@@ -593,7 +593,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                             // No code field after too many wrong codes: recover with the phrase, or remove the account here.
                             // A notice (the recovery's wrong code) sits above the title and can be dismissed.
                             ui.notice?.let {
-                                StatusLine(it.render(), Modifier.clickable { vm.dismissNotice() }, tag = "app-lock-notice")
+                                StatusLine(it.render(), tag = "app-lock-notice", onClick = vm::dismissNotice)
                             }
                             Text(
                                 stringResource(R.string.app_lock_exhausted_title),
@@ -774,23 +774,28 @@ fun LockRecoveryScreen(
 
 /**
  * A refusal or failure as one status line (the lock family's error line, as on iOS and desktop): an inline leading alert icon
- * and body text in the error colour, no heading. It is read once by screen readers when it appears.
+ * and body text in the error colour, no heading. The text is the line's one accessibility node: it carries the [tag], is read
+ * once by screen readers when it appears, and takes [onClick] when the line can be dismissed. The icon is decoration.
  */
 @Composable
-internal fun StatusLine(text: String, modifier: Modifier = Modifier, tag: String? = null) {
+internal fun StatusLine(text: String, tag: String? = null, onClick: (() -> Unit)? = null) {
     val theme = LocalRFTheme.current
-    Row(
-        modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
-        horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)
-    ) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)) {
         // The icon sits on the first line of the text at any font scale; the text alone carries the meaning.
         val style = MaterialTheme.typography.bodyMedium
         val line = style.lineHeight.takeIf { it.isSp } ?: (style.fontSize * STATUS_LINE)
         Box(Modifier.heightIn(min = with(LocalDensity.current) { line.toDp() })) {
             KitIcon("circle-alert", STATUS_ICON, theme.danger, Modifier.align(Alignment.Center))
         }
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = theme.danger, modifier = Modifier.weight(1f))
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = theme.danger,
+            modifier = Modifier.weight(1f)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+        )
     }
 }
 
