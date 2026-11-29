@@ -41,6 +41,11 @@ class SettingsScreenshotTest(
                 }
             // The pairing invitation as a QR code (a fixture token, not a real invitation).
             for (dark in listOf(false, true)) add(arrayOf(SettingsPage.PAIRING, dark, "en", 400, "invited"))
+            // Decision 19: the removal confirmation, portrait and landscape (an account without a known name too).
+            for (locale in listOf("en", "zh-CN")) for (width in listOf(400, 900)) {
+                add(arrayOf(SettingsPage.ACCOUNT, false, locale, width, "remove"))
+            }
+            add(arrayOf(SettingsPage.ACCOUNT, false, "en", 400, "remove-unnamed"))
         }
     }
 
@@ -64,6 +69,11 @@ class SettingsScreenshotTest(
             "loading" -> SettingsState(loading = true)
             "error" -> SettingsState(problem = uiText(org.ramflux.core.designsystem.R.string.failure_generic))
             "account" -> SettingsState(page = page, accountRequired = true)
+            "remove", "remove-unnamed" -> populated.copy(
+                confirmExit = SettingsAccountExit.REMOVE,
+                exitAccountId = "account-AbCdEfGhIjKlMnOp",
+                exitAccountName = if (kind == "remove") "Work" else null
+            )
             "invited" -> populated.copy(
                 pairing = SettingsPairing(
                     step = PairingStep.INVITED,
@@ -80,6 +90,7 @@ class SettingsScreenshotTest(
                 }
             }
         }
+        if (kind.startsWith("remove")) compose.onNode(hasScrollToKeyAction()).performScrollToKey("confirm-exit")
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings-${page.name}-$dark-$locale-$width-$kind.png")
     }
 }

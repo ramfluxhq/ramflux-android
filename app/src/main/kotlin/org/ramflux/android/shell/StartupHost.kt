@@ -20,13 +20,22 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.feature.onboarding.OnboardingNavigation
+import org.ramflux.feature.onboarding.api.BackupRoute
 import org.ramflux.feature.onboarding.api.OnboardingRoute
+import org.ramflux.feature.permissions.api.PermissionEntry
+import org.ramflux.feature.permissions.api.PermissionsRoute
 
-/** Startup places before the shell. The host owns the window insets of the startup screens. */
+/**
+ * Startup places before the shell. The host owns the window insets of the startup screens. With no account open it follows
+ * lead decision 17: the only account's lock page ([lockPage], given "Add another account") or, with two or more accounts,
+ * the account list.
+ */
 @Composable
 fun StartupHost(
     navigate: (NavKey) -> Unit,
     shell: @Composable () -> Unit,
+    lockPage: @Composable (onAddAccount: () -> Unit) -> Unit = {},
     model: StartupModel = hiltViewModel(),
     insets: WindowInsets = WindowInsets.safeDrawing
 ) {
@@ -38,6 +47,24 @@ fun StartupHost(
     }
     if (ui.place == StartupPlace.SHELL) {
         shell()
+        return
+    }
+    if (ui.lockPage) {
+        // Row 7: the only account's own lock page; its quiet "Add another account" opens the setup choices.
+        StartupSurface(insets) { lockPage { navigate(OnboardingRoute(openAdd = true)) } }
+        return
+    }
+    if (ui.place == StartupPlace.UNLOCK && ui.accountCount >= 2) {
+        // Row 6: no account open and two or more listed: the account list, where each row opens that account's lock page.
+        StartupSurface(insets) {
+            OnboardingNavigation(
+                onBack = {},
+                onAccountSelected = {},
+                onAccountCreated = { navigate(PermissionsRoute(PermissionEntry.AFTER_ACCOUNT_CREATION, it)) },
+                onRestoreBackup = { navigate(BackupRoute(freshInstall = true)) },
+                handleRootBack = false
+            )
+        }
         return
     }
     val grouped = ui.place == StartupPlace.UNLOCK

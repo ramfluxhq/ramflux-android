@@ -31,7 +31,9 @@ fun OnboardingScreen(
     state: OnboardingState,
     onAction: (OnboardingAction) -> Unit,
     modifier: Modifier = Modifier,
-    drawPhrase: (Int, (CharArray) -> Unit) -> Unit = { _, _ -> }
+    drawPhrase: (Int, (CharArray) -> Unit) -> Unit = { _, _ -> },
+    /** The welcome page opens with the setup choices shown (from a lock page's "Add another account"). */
+    openAdd: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val challenge = remember { ChallengeEntry() }
@@ -83,7 +85,7 @@ fun OnboardingScreen(
                         if (state.sessionReady) {
                             when (state.page) {
                                 OnboardingPage.START, OnboardingPage.CONTINUE, OnboardingPage.WELCOME, OnboardingPage.RESUME ->
-                                    WelcomePage(state, onAction)
+                                    WelcomePage(state, onAction, openAdd)
                                 OnboardingPage.CONNECTION, OnboardingPage.REPAIR -> {
                                     Text(stringResource(R.string.ui_saved_nodes))
                                     if (state.nodesLoaded && state.nodes.isEmpty()) Text(stringResource(R.string.ui_no_saved_nodes))
@@ -195,6 +197,7 @@ fun OnboardingScreen(
                                     AccountIdentity(
                                         state.accounts.firstOrNull { it.id == state.unlockAccountId }?.label,
                                         status = stringResource(R.string.ui_locked),
+                                        accountId = state.unlockAccountId,
                                         nameTag = "unlock-account-name"
                                     )
                                     Text(stringResource(R.string.app_lock_body), style = MaterialTheme.typography.bodyLarge)
@@ -236,6 +239,17 @@ fun OnboardingScreen(
                                             kind = KitButtonKind.Secondary,
                                             enabled = !state.busy,
                                             tag = "forget-account"
+                                        )
+                                    }
+                                    if (state.unlockFromList) {
+                                        // A row's lock page returns to the account list (lead decision 17, row 6).
+                                        KitButton(
+                                            stringResource(R.string.ui_back_to_accounts),
+                                            { onAction(OnboardingAction.Back) },
+                                            Modifier.fillMaxWidth(),
+                                            kind = KitButtonKind.Text,
+                                            enabled = !state.busy,
+                                            tag = "back-to-accounts"
                                         )
                                     }
                                 }
@@ -376,9 +390,9 @@ private val OnboardingPage.isRoot: Boolean
  * secondary "Add another account" that reveals the setup choices; the connection button is primary only without an account.
  */
 @Composable
-private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> Unit) {
+private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> Unit, openAdd: Boolean) {
     val hasAccounts = state.accounts.isNotEmpty()
-    var adding by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(openAdd) }
     if (hasAccounts) {
         Text(
             stringResource(R.string.ui_your_accounts),
@@ -388,7 +402,7 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
         for (account in state.accounts) {
             // The whole row opens the account, or its lock page when it is locked.
             KitRow(
-                account.label,
+                account.label.ifBlank { stringResource(R.string.ui_account_name_fallback) },
                 { if (!state.busy) onAction(OnboardingAction.SelectAccount(account.id)) },
                 value = shortAccountId(account.id),
                 leading = { KitAvatar(account.label.take(1), 36f, KitAvatarKind.Person) },

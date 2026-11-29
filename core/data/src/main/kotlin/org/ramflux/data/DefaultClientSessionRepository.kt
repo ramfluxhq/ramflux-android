@@ -19,6 +19,8 @@ internal class DefaultClientSessionRepository(
     private val mutable = MutableStateFlow(ClientSnapshot())
     /** The lock covered the screens since the last release: their reads failed behind the cover and must be redone. */
     @Volatile private var lockEngaged = false
+    /** A read of the app lock is running; a refusal it meets is its own answer, not a reason to read again. */
+    @Volatile private var readingLock = false
     /** The cards were suspended and not yet resumed; guarded by [transitions]. */
     private var cardsSuspended = false
     private val refusals = CoroutineScope(SupervisorJob() + io)
@@ -29,10 +31,18 @@ internal class DefaultClientSessionRepository(
         // lifecycle step can delay the cover. The cards suspend afterwards; they cannot resume while the lock is not open.
         driver.onAppLockRefused {
             lockEngaged = true
-            mutable.update { if (it.phase == ClientPhase.OPEN) it.copy(appLock = AppLockPhase.LOCKED) else it }
+            mutable.update { if (it.phase == ClientPhase.OPEN) it.copy(appLock = AppLockPhase.LOCKED, appLockPage = false) else it }
+            // A refusal during a read is that read's own answer. Any other refusal is followed by a read, so lead decision 17
+            // decides which account the lock names: the cover stays only when the presented account is held.
+            val recheck = !readingLock
             refusals.launch {
                 transitions.withLock {
-                    withContext(io + NonCancellable) { if (mutable.value.phase == ClientPhase.OPEN) dropCards() }
+                    withContext(io + NonCancellable) {
+                        if (mutable.value.phase == ClientPhase.OPEN) {
+                            dropCards()
+                            if (recheck && !mutable.value.suspended) readAppLock()
+                        }
+                    }
                 }
             }
         }
@@ -117,11 +127,16 @@ internal class DefaultClientSessionRepository(
      * the state that reply carries decides the phase; a failed call, or any state that is not readable, leaves the cover up.
      */
     private suspend fun readAppLock() {
-        val reading = driver.appLockRead()
-        val phase = when (reading.phase) {
-            AppLockPhase.OPEN ->
-                if (reading.foreground) driver.appLockLifecycle(APP_LOCK_FOREGROUND).phase(reading.enabled) else AppLockPhase.OPEN
-            else -> reading.phase
+        readingLock = true
+        val (reading, phase) = try {
+            val read = driver.appLockRead()
+            read to when (read.phase) {
+                AppLockPhase.OPEN ->
+                    if (read.foreground) driver.appLockLifecycle(APP_LOCK_FOREGROUND).phase(read.enabled) else AppLockPhase.OPEN
+                else -> read.phase
+            }
+        } finally {
+            readingLock = false
         }
         if (phase == AppLockPhase.LOCKED) {
             lockEngaged = true
@@ -137,6 +152,7 @@ internal class DefaultClientSessionRepository(
                     appLock = phase,
                     appLockEnabled = reading.enabled,
                     appLockAccount = reading.account.takeIf { phase == AppLockPhase.LOCKED },
+                    appLockPage = reading.page && phase == AppLockPhase.LOCKED,
                     generation = if (released) it.generation + 1 else it.generation,
                 )
             } else {

@@ -63,8 +63,8 @@ data class AppLockStatus(
 
 /**
  * What the session needs after a read: the cover phase, whether the lock is on (notifications stay generic), and the
- * account the cover unlocks. [account] is set only while LOCKED: a locked account is not the active one, so the id
- * comes from the account list row or from the last read, never from the active account.
+ * account the lock page unlocks. [account] is set while LOCKED (the account the page is bound to: a locked account is not
+ * the active one, so the id comes from the account list row) and, while OPEN, names the account the window shows.
  */
 data class AppLockReading(
     val phase: AppLockPhase,
@@ -72,6 +72,11 @@ data class AppLockReading(
     val account: String? = null,
     /** True only when an unlocked account was read: only then does the foreground lifecycle call have a target. */
     val foreground: Boolean = false,
+    /**
+     * LOCKED for the only account on the phone, which no account presented in this process holds (lead decision 17, row 7):
+     * the account's own lock page at the root of the app, with "Add another account", not a cover over the window.
+     */
+    val page: Boolean = false,
 )
 
 /** A read that failed or a state nobody can interpret: the cover stays up and the lock counts as on. */
@@ -97,9 +102,8 @@ internal const val APP_LOCK_BACKGROUND = "background"
 
 internal fun ClientProblem.isAppLocked(): Boolean = check == APP_LOCKED_REASON || statusName == APP_LOCKED_REASON
 
-/** `account.list` state words this client knows; anything else makes the lock state unknown. */
+/** The `account.list` state of an open session; every other state is a closed account for the lock rule. */
 private const val LISTED_UNLOCKED = "unlocked"
-private const val LISTED_LOCKED = "locked"
 
 /** The `account.list` state of an account the SDK is still reopening through its device key. */
 private const val RESTORE_PENDING_STATE = "restore_pending"
@@ -109,16 +113,117 @@ private const val RESTORE_WAIT_MS = 30_000L
 private fun AccountCatalog.restoring(): Boolean = accounts.any { it.state == RESTORE_PENDING_STATE }
 
 /**
- * Reads the app lock for the session. A failed account list is an unknown state, not "no account". An empty catalog is
- * the only "nothing to lock" answer. Every row is read for its own app lock: a closed or restoring row covers only when
- * its lock is on (or the call fails); a disabled lock leaves the device as before G05.
+ * The presented account ("P" of lead decision 17): the one person account the window shows. It is set when the user opens
+ * an account (switch, unlock of a picked account, a new account) and by the lock rule ([lockRoute]); it never moves because
+ * P became held by its app lock. Memory only: a new process chooses P afresh.
  */
-internal class AppLockReader(private val transport: RepositoryTransport) {
+internal class PresentedAccount {
+    @Volatile var id: String? = null
+}
+
+/** One listed account as the lock rule reads it (lead decision 17, "facts per listed account"). */
+internal data class LockFacts(
+    val id: String,
+    /** The session is open (`account.list` state `unlocked`). */
+    val sessionOpen: Boolean,
+    /** Whether the app lock is on; null when its state could not be read. */
+    val lockOn: Boolean?,
+    /** The phase its `account.app_lock.state` gives; null when it could not be read. */
+    val phase: AppLockPhase?,
+    /** An agent account never covers, binds or hides a person account. */
+    val person: Boolean = true,
+)
+
+/** Where the window stands for the accounts (lead decision 17, the table rows). */
+internal sealed interface LockRoute {
+    /** Row 1: the presented account is held by its app lock: the cover, bound to it only. */
+    data class Cover(val account: String) : LockRoute
+
+    /** Row 2: an open person account's app lock is not read: the blank cover. */
+    data object Unread : LockRoute
+
+    /** Rows 3-5: this person account is open and shown. */
+    data class Open(val account: String) : LockRoute
+
+    /** Rows 6-7: no person account is open; these person accounts are closed (the picker, or the one account's lock page). */
+    data class Closed(val accounts: List<String>) : LockRoute
+
+    /** Row 8: no person account is listed. */
+    data object NoPerson : LockRoute
+}
+
+/**
+ * Lead decision 17 applied to the facts of every listed account, the presented account [presented] and the SDK's active
+ * account [active]. This client does not read the app lock's `reason`, so it uses the rule's fallback clause: a closed
+ * account with the app lock on is held only when it is the presented one; any other closed account never covers.
+ */
+internal fun lockRoute(rows: List<LockFacts>, presented: String?, active: String?): LockRoute {
+    val people = rows.filter { it.person }
+    val p = people.firstOrNull { it.id == presented }
+    if (p != null) {
+        // P's session is open but its app lock reads locked, or P was closed while its app lock is on: P is held.
+        if (p.sessionOpen && p.phase == AppLockPhase.LOCKED) return LockRoute.Cover(p.id)
+        if (!p.sessionOpen && p.lockOn == true) return LockRoute.Cover(p.id)
+        // A closed P whose app lock cannot be read may be held: fail closed.
+        if (!p.sessionOpen && p.lockOn == null) return LockRoute.Unread
+    }
+    if (people.any { it.sessionOpen && (it.phase == null || it.phase == AppLockPhase.UNKNOWN) }) return LockRoute.Unread
+    val open = people.filter { it.sessionOpen && it.phase == AppLockPhase.OPEN }
+    val shown = open.firstOrNull { it.id == presented } ?: open.firstOrNull { it.id == active } ?: open.firstOrNull()
+    if (shown != null) return LockRoute.Open(shown.id)
+    // No open account, but a session that its app lock holds: the shell would open on it, so it is presented and covered.
+    people.firstOrNull { it.sessionOpen && it.phase == AppLockPhase.LOCKED }?.let { return LockRoute.Cover(it.id) }
+    return if (people.isEmpty()) LockRoute.NoPerson else LockRoute.Closed(people.map { it.id })
+}
+
+/**
+ * The session's reading for the lock rule's route ([lockRoute]), and the presented account after it: P stays while it is
+ * held or unread, becomes the shown account while one is open, and is gone when no account is open (P was merely closed
+ * or removed).
+ */
+internal fun lockReading(facts: List<LockFacts>, presented: PresentedAccount, active: String?): AppLockReading {
+    // A lock that could not be read counts as on: notifications stay generic.
+    val enabled = facts.any { it.lockOn != false }
+    return when (val route = lockRoute(facts, presented.id, active)) {
+        is LockRoute.Cover -> {
+            presented.id = route.account
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = route.account)
+        }
+        LockRoute.Unread -> UNKNOWN_APP_LOCK
+        is LockRoute.Open -> {
+            presented.id = route.account
+            AppLockReading(AppLockPhase.OPEN, enabled, account = route.account, foreground = true)
+        }
+        is LockRoute.Closed -> {
+            presented.id = null
+            // Row 7 for an account whose app lock is on (or unreadable): its own lock page. Otherwise (the picker, or
+            // one account without an app lock) the session stays open and the start screens offer the accounts.
+            val only = route.accounts.singleOrNull()?.let { id -> facts.firstOrNull { it.id == id } }
+            if (only != null && only.lockOn != false) {
+                AppLockReading(AppLockPhase.LOCKED, enabled = true, account = only.id, page = true)
+            } else {
+                AppLockReading(AppLockPhase.OPEN, enabled)
+            }
+        }
+        LockRoute.NoPerson -> {
+            presented.id = null
+            AppLockReading(AppLockPhase.OPEN, enabled)
+        }
+    }
+}
+
+/**
+ * Reads the app lock for the session. A failed account list is an unknown state, not "no account". An empty catalog is
+ * the only "nothing to lock" answer. Every row's app lock is read, and lead decision 17 ([lockRoute]) decides: only the
+ * presented account covers the window; a closed account never covers an open one; with no open account the session stays
+ * open for the account picker, or the only account's lock page shows.
+ */
+internal class AppLockReader(
+    private val transport: RepositoryTransport,
+    private val presented: PresentedAccount = PresentedAccount(),
+) {
     private val accounts = DefaultAccountAccessRepository(transport)
     private val security = DefaultAccountSecurityRepository(transport)
-
-    /** The locked account the last read named, used only when the catalog names several locked accounts. Not persisted. */
-    @Volatile private var remembered: String? = null
 
     suspend fun read(): AppLockReading {
         // After a cold start the SDK reopens accounts by itself and publishes no event when it ends: wait for it, bounded.
@@ -129,73 +234,34 @@ internal class AppLockReader(private val transport: RepositoryTransport) {
             waited += RESTORE_POLL_MS
             catalog = listed() ?: return UNKNOWN_APP_LOCK
         }
-        // Rows still restoring after the wait are read below like any other row: covered only when their lock is on.
-        if (catalog.accounts.isEmpty()) return AppLockReading(AppLockPhase.OPEN, enabled = false)
+        // Rows still restoring after the wait are closed accounts for the rule.
+        if (catalog.accounts.isEmpty()) {
+            presented.id = null
+            return AppLockReading(AppLockPhase.OPEN, enabled = false)
+        }
         // Core refuses app-lock reads for another account on an attended connection: with several rows the whole
         // survey runs with the event subscription detached, so it reopens once instead of between rows.
-        return if (catalog.accounts.size > 1) transport.unattended(null) { survey(catalog) } else survey(catalog)
+        val facts = if (catalog.accounts.size > 1) transport.unattended(null) { survey(catalog) } else survey(catalog)
+        return lockReading(facts, presented, catalog.activeId)
     }
 
-    private suspend fun survey(catalog: AccountCatalog): AppLockReading {
-        val locked = mutableListOf<String>()
-        var enabled = false
-        var unlockedRead = false
-        for (row in catalog.accounts) {
-            when (row.state) {
-                // A closed account is covered only when its lock is on; a disabled lock keeps the normal account-locked route.
-                LISTED_LOCKED -> when (val status = security.appLockState(row.id)) {
-                    is ClientResult.Ready -> {
-                        val reading = status.value.reading()
-                        enabled = enabled || reading.enabled
-                        if (reading.enabled) {
-                            when (reading.phase) {
-                                AppLockPhase.LOCKED -> locked += row.id
-                                AppLockPhase.UNKNOWN -> return UNKNOWN_APP_LOCK
-                                AppLockPhase.OPEN -> Unit
-                            }
-                        }
-                    }
-                    else -> return UNKNOWN_APP_LOCK
-                }
-                LISTED_UNLOCKED -> when (val status = security.appLockState(row.id)) {
-                    is ClientResult.Ready -> {
-                        unlockedRead = true
-                        val reading = status.value.reading()
-                        enabled = enabled || reading.enabled
-                        when (reading.phase) {
-                            AppLockPhase.LOCKED -> locked += row.id
-                            AppLockPhase.UNKNOWN -> return UNKNOWN_APP_LOCK
-                            AppLockPhase.OPEN -> Unit
-                        }
-                    }
-                    else -> return UNKNOWN_APP_LOCK
-                }
-                // An account in another state covers only when its lock may be on: a disabled lock on it is as before G05.
-                else -> when (val status = security.appLockState(row.id)) {
-                    is ClientResult.Ready -> if (status.value.enabled) return UNKNOWN_APP_LOCK
-                    else -> return UNKNOWN_APP_LOCK
-                }
-            }
-        }
-        if (locked.isEmpty()) return AppLockReading(AppLockPhase.OPEN, enabled, foreground = unlockedRead)
-        // The cover needs one account to unlock. Several locked rows and no remembered one: fail closed.
-        val target = locked.singleOrNull() ?: locked.firstOrNull { it == remembered } ?: return UNKNOWN_APP_LOCK
-        remembered = target
-        return AppLockReading(AppLockPhase.LOCKED, enabled = true, account = target)
+    private suspend fun survey(catalog: AccountCatalog): List<LockFacts> = catalog.accounts.map { row ->
+        val status = (security.appLockState(row.id) as? ClientResult.Ready)?.value
+        LockFacts(row.id, row.state == LISTED_UNLOCKED, status?.enabled, status?.let { it.state.phase(it.enabled) })
     }
-
-    private fun AppLockStatus.reading(): AppLockReading = AppLockReading(state.phase(enabled), enabled)
 
     private suspend fun listed(): AccountCatalog? = (accounts.list() as? ClientResult.Ready)?.value
 
     /**
-     * Sends the lifecycle state to the unlocked account and returns the state its reply carries. With no account on
-     * the phone there is nothing to lock, so the answer is unlocked; with accounts but none unlocked, it is unknown.
+     * Sends the lifecycle state to the unlocked account the window shows (the presented one when it is open) and returns
+     * the state its reply carries. With no account on the phone there is nothing to lock, so the answer is unlocked; with
+     * accounts but none unlocked, it is unknown.
      */
     suspend fun lifecycle(state: String): AppLockState? {
         val catalog = listed() ?: return null
         if (catalog.accounts.isEmpty()) return AppLockState.UNLOCKED
-        val account = catalog.accounts.firstOrNull { it.unlocked && it.id == catalog.activeId }?.id
+        val account = catalog.accounts.firstOrNull { it.unlocked && it.id == presented.id }?.id
+            ?: catalog.accounts.firstOrNull { it.unlocked && it.id == catalog.activeId }?.id
             ?: catalog.accounts.firstOrNull { it.unlocked }?.id
             ?: return null
         return (security.appLockLifecycle(account, state) as? ClientResult.Ready)?.value

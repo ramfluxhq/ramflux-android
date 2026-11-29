@@ -202,7 +202,8 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
             Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
                 // D-2: the confirmation names the account it acts on.
                 // The name is the one fixed when the confirmation opened, never the label of a later read.
-                val name = state.exitAccountName.orEmpty().ifEmpty { stringResource(R.string.settings_account_unknown) }
+                val name = state.exitAccountName.orEmpty()
+                    .ifEmpty { stringResource(if (signOut) R.string.settings_account_unknown else R.string.settings_account_name_fallback) }
                 if (signOut) {
                     KitSecurityWarning(
                         stringResource(R.string.settings_sign_out_confirm_title, name),
@@ -212,8 +213,11 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                 } else {
                     RemoveConfirmation(name, state.exitAccountId, state.exitUnderstood, onAction)
                 }
+                // Decision 19: the same confirmation as the lock page's, with the button "Remove" and the focus on Cancel.
+                val cancelFocus = remember(exit) { FocusRequester() }
+                if (!signOut) LaunchedEffect(exit) { runCatching { cancelFocus.requestFocus() } }
                 KitButton(
-                    stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_account),
+                    stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_confirm),
                     { onAction(SettingsAction.ConfirmAccountExit) },
                     kind = KitButtonKind.Destructive,
                     enabled = signOut || state.exitUnderstood,
@@ -222,6 +226,7 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                 KitButton(
                     stringResource(R.string.settings_cancel),
                     { onAction(SettingsAction.CancelAccountExit) },
+                    Modifier.focusRequester(cancelFocus),
                     kind = KitButtonKind.Secondary,
                     tag = "cancel-exit"
                 )

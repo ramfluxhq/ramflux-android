@@ -37,21 +37,126 @@ class AppLockReaderTest {
         assertFalse(reading.foreground)
     }
 
-    @Test fun lockedRowWithTheLockOnIsCoveredAndNamed() = runTest(timeout = 5.seconds) {
+    @Test fun theOnlyLockedRowWithTheLockOnShowsItsOwnLockPage() = runTest(timeout = 5.seconds) {
         val reading = read(rows("locked"), lock(true, "locked", "cold_start"))
         assertEquals(AppLockPhase.LOCKED, reading.phase)
         assertEquals("acc0", reading.account)
+        assertTrue(reading.page)
     }
 
     @Test fun unreadableStateOfALockedRowFailsClosed() = runTest(timeout = 5.seconds) {
-        assertEquals(AppLockPhase.UNKNOWN, read(rows("locked"), buildJsonObject { put("state", "bogus") }).phase)
+        // The only account's lock cannot be read: its lock page asks for its code rather than opening anything.
+        val reading = read(rows("locked"), buildJsonObject { put("state", "bogus") })
+        assertEquals(AppLockPhase.LOCKED, reading.phase)
+        assertTrue(reading.page)
     }
 
     @Test fun restorePendingRowCoversOnlyWhenItsLockIsOn() = runTest(timeout = 5.seconds) {
         // The pending row never settles in this fake, so the bounded wait ends and the per-row rule applies.
         assertEquals(AppLockPhase.OPEN, read(rows("restore_pending"), lock(false, "unlocked")).phase)
-        assertEquals(AppLockPhase.UNKNOWN, read(rows("restore_pending"), lock(true, "locked", "cold_start")).phase)
+        assertEquals(AppLockPhase.LOCKED, read(rows("restore_pending"), lock(true, "locked", "cold_start")).phase)
     }
+
+    /**
+     * Every cell of the state table of lead decision 17 that this client can tell apart (it reads no `reason`, so a closed
+     * account with the lock on is held only when it is the presented one): two accounts, person or agent, presented account
+     * A, B or none, with the route, the session's reading and the presented account after the read.
+     */
+    @Test fun theLockRuleHoldsInEveryCellOfItsTable() {
+        val open = Cls(true, false, AppLockPhase.OPEN)
+        val openLockOn = Cls(true, true, AppLockPhase.OPEN)
+        val engaged = Cls(true, true, AppLockPhase.LOCKED)
+        val closedLockOn = Cls(false, true, AppLockPhase.LOCKED)
+        val closed = Cls(false, false, AppLockPhase.OPEN)
+        val closedUnread = Cls(false, null, null)
+        val openUnread = Cls(true, null, null)
+        val a = "a"
+        val b = "b"
+        val cover = { id: String -> Want(LockRoute.Cover(id), AppLockPhase.LOCKED, id, page = false, after = id) }
+        val shown = { id: String -> Want(LockRoute.Open(id), AppLockPhase.OPEN, id, page = false, after = id) }
+        val unread = { before: String? -> Want(LockRoute.Unread, AppLockPhase.UNKNOWN, null, page = false, after = before) }
+        val list = { ids: List<String> -> Want(LockRoute.Closed(ids), AppLockPhase.OPEN, null, page = false, after = null) }
+        val page = { id: String -> Want(LockRoute.Closed(listOf(id)), AppLockPhase.LOCKED, id, page = true, after = null) }
+        val cells = listOf(
+            // Rows 3 and 5: open accounts; nothing closed covers.
+            Cell(open, open, presented = a, want = shown(a)),
+            Cell(open, open, presented = b, want = shown(b)),
+            Cell(open, open, active = b, want = shown(b)),
+            Cell(open, open, want = shown(a)),
+            Cell(openLockOn, open, presented = a, want = shown(a)),
+            // Row 17b: a closed account with its lock on (a cold start, or held and not presented) never covers an open one.
+            Cell(closedLockOn, openLockOn, presented = b, want = shown(b)),
+            Cell(closedLockOn, openLockOn, want = shown(b)),
+            Cell(open, closedLockOn, presented = a, want = shown(a)),
+            Cell(open, engaged, presented = a, want = shown(a)),
+            Cell(open, closedUnread, presented = a, want = shown(a)),
+            // The presented account merely closed (lock off) gives way to the open one.
+            Cell(open, closed, presented = b, want = shown(a)),
+            // Row 1: the presented account is held: the cover, bound to it, whatever the other account is.
+            Cell(open, closedLockOn, presented = b, want = cover(b)),
+            Cell(open, engaged, presented = b, want = cover(b)),
+            Cell(engaged, closed, presented = a, want = cover(a)),
+            Cell(engaged, engaged, presented = b, want = cover(b)),
+            Cell(closedLockOn, closedLockOn, presented = a, want = cover(a)),
+            Cell(closedLockOn, closedUnread, presented = a, want = cover(a)),
+            // Row 6: nothing open and two accounts: the list, never a retry-only cover (two held after a cold start).
+            Cell(closedLockOn, closedLockOn, want = list(listOf(a, b))),
+            Cell(closedLockOn, closedUnread, want = list(listOf(a, b))),
+            Cell(closed, closedLockOn, want = list(listOf(a, b))),
+            Cell(closed, closed, presented = a, want = list(listOf(a, b))),
+            // Row 7: one account: its own lock page when its lock is on or unreadable; else the start screens.
+            Cell(closedLockOn, null, want = page(a)),
+            Cell(closedUnread, null, want = page(a)),
+            Cell(closed, null, want = list(listOf(a))),
+            Cell(closed, null, presented = a, want = list(listOf(a))),
+            // No open account but a session its lock holds: the shell would open on it, so it is presented and covered.
+            Cell(engaged, null, want = cover(a)),
+            Cell(engaged, closedLockOn, want = cover(a)),
+            // Row 2: an open account's lock is unread, or the presented closed account's lock is unreadable: fail closed.
+            Cell(openUnread, closed, want = unread(null)),
+            Cell(open, openUnread, presented = a, want = unread(a)),
+            Cell(closedUnread, open, presented = a, want = unread(a)),
+            // Agents never cover, bind or hide a person account.
+            Cell(closedLockOn, engaged, bAgent = true, want = page(a)),
+            Cell(closedLockOn, engaged, bAgent = true, presented = b, want = page(a)),
+            Cell(open, engaged, bAgent = true, presented = b, want = shown(a)),
+            Cell(closed, openUnread, bAgent = true, want = list(listOf(a))),
+            Cell(closedLockOn, closedLockOn, bAgent = true, want = page(a)),
+        )
+        for (cell in cells) {
+            val facts = buildList {
+                add(cell.a.facts(a))
+                cell.b?.let { add(it.facts(b, person = !cell.bAgent)) }
+            }
+            val label = "A ${cell.a}, B ${cell.b} (agent ${cell.bAgent}), presented ${cell.presented}, active ${cell.active}"
+            assertEquals(label, cell.want.route, lockRoute(facts, cell.presented, cell.active))
+            val presented = PresentedAccount().apply { id = cell.presented }
+            val reading = lockReading(facts, presented, cell.active)
+            assertEquals("phase: $label", cell.want.phase, reading.phase)
+            assertEquals("account: $label", cell.want.account, reading.account)
+            assertEquals("page: $label", cell.want.page, reading.page)
+            assertEquals("presented after: $label", cell.want.after, presented.id)
+        }
+        // Row 8: no person account (agents only, or none).
+        assertEquals(LockRoute.NoPerson, lockRoute(listOf(open.facts(a, person = false)), null, null))
+        assertEquals(LockRoute.NoPerson, lockRoute(emptyList(), "a", null))
+    }
+
+    /** A class of account for the table: session open, app lock on (null: unreadable) and the phase its state gives. */
+    private data class Cls(val sessionOpen: Boolean, val lockOn: Boolean?, val phase: AppLockPhase?) {
+        fun facts(id: String, person: Boolean = true) = LockFacts(id, sessionOpen, lockOn, phase, person)
+    }
+
+    private data class Want(val route: LockRoute, val phase: AppLockPhase, val account: String?, val page: Boolean, val after: String?)
+
+    private data class Cell(
+        val a: Cls,
+        val b: Cls?,
+        val bAgent: Boolean = false,
+        val presented: String? = null,
+        val active: String? = null,
+        val want: Want,
+    )
 
     @Test fun foregroundIsNeededOnlyAfterAnUnlockedAccountWasRead() = runTest(timeout = 5.seconds) {
         assertTrue(read(rows("unlocked"), lock(false, "unlocked")).foreground)

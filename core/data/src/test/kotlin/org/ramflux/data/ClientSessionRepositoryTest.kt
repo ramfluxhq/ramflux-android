@@ -131,7 +131,11 @@ class ClientSessionRepositoryTest {
     }
     @Test fun aLockRefusalCoversTheScreensAtOnceAndSuspendsTheCardsAfterwards() = runTest(timeout = 5.seconds) {
         var refused: (() -> Unit)? = null
-        val readings = ArrayDeque(listOf(AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false)))
+        // The refusal is followed by a read (lead decision 17): it finds the presented account held.
+        val readings = ArrayDeque(listOf(
+            AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
+        ))
         val driver = object : ClientLifecycleDriver {
             override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
             override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
@@ -146,13 +150,19 @@ class ClientSessionRepositoryTest {
         repository.foreground()
         refused?.invoke()
         advanceUntilIdle()
-        assertEquals(listOf("locked"), cards.calls)
+        // Dropped at the refusal, and again by the read that names the held account.
+        assertEquals(listOf("locked", "locked"), cards.calls)
         assertEquals(AppLockPhase.LOCKED, cards.appLockAtBackground)
+        assertEquals("acct", repository.status.value.appLockAccount)
         assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
     }
     @Test fun theCoverRisesImmediatelyWhileACardCallHoldsItsLock() = runTest(timeout = 5.seconds) {
         var refused: (() -> Unit)? = null
-        val readings = ArrayDeque(listOf(AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false)))
+        // The refusal is followed by a read (lead decision 17): it finds the presented account held.
+        val readings = ArrayDeque(listOf(
+            AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
+        ))
         val driver = object : ClientLifecycleDriver {
             override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
             override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)

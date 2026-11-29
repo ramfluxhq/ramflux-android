@@ -22,6 +22,7 @@ import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.NodeSetupRepository
 import org.ramflux.data.SavedNode
+import org.ramflux.data.appLockPageShown
 import org.ramflux.data.clientDebugEvent
 
 data class StartupUi(
@@ -30,7 +31,11 @@ data class StartupUi(
     val accountId: String,
     val nodeUrl: String,
     /** The unlocked active account, when there is one. */
-    val activeAccount: String? = null
+    val activeAccount: String? = null,
+    /** How many accounts the phone lists: with two or more and none open, the start is the account list (decision 17, row 6). */
+    val accountCount: Int = 0,
+    /** The only account's own lock page shows at the root (lead decision 17, row 7). */
+    val lockPage: Boolean = false
 )
 
 @HiltViewModel
@@ -44,7 +49,15 @@ class StartupModel @Inject constructor(
     val ui: StateFlow<StartupUi> = combine(session.status, facts, override) { status, current, chosen ->
         val decided = decideStartup(status.phase, current)
         val place = if (decided == StartupPlace.SHELL || decided == StartupPlace.SPLASH) decided else chosen ?: decided
-        StartupUi(place, lockedLabel(current), lockedId(current), nodeUrl(current.nodes), activeId(current))
+        StartupUi(
+            place,
+            lockedLabel(current),
+            lockedId(current),
+            nodeUrl(current.nodes),
+            activeId(current),
+            current.accounts?.accounts?.size ?: 0,
+            status.appLockPageShown()
+        )
     }.distinctUntilChanged().onEach {
         clientDebugEvent("startup.place:" + it.place)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StartupUi(StartupPlace.SPLASH, "", "", ""))

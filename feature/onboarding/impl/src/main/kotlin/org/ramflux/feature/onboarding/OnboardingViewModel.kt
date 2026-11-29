@@ -78,7 +78,7 @@ class OnboardingViewModel @Inject constructor(
         requestedUnlock = unlockId
         if (unlockId.isNotEmpty()) pendingUnlock = unlockId
         if (session.status.value.phase == ClientPhase.OPEN) {
-            local.update { it.copy(page = entryPage(), unlockAccountId = pendingUnlock, forgetAccountId = null) }
+            local.update { it.copy(page = entryPage(), unlockAccountId = pendingUnlock, unlockFromList = false, forgetAccountId = null) }
         }
     }
 
@@ -175,6 +175,7 @@ class OnboardingViewModel @Inject constructor(
                             page = OnboardingPage.LOCAL_UNLOCK,
                             notice = null,
                             unlockAccountId = action.id,
+                            unlockFromList = true,
                             forgetAccountId = null,
                             recoverAccountId = null
                         )
@@ -229,7 +230,9 @@ class OnboardingViewModel @Inject constructor(
             it.copy(
                 accounts = accountRows?.accounts?.map { row ->
                     AccountItem(
-                        row.id, row.label ?: row.id,
+                        // Core leaves the name out of an app-locked account's row: the name this process last
+                        // read stands in, else the screen shows "Account" (never the id).
+                        row.id, row.label ?: accounts.knownLabel(row.id).orEmpty(),
                         when (row.state) {
                             "unlocked" -> uiText(R.string.ui_unlocked)
                             "locked" -> uiText(R.string.ui_locked)

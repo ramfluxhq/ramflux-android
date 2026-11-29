@@ -231,8 +231,6 @@
     <string name="settings_remove_account_help">Deletes the account\'s keys and data on this phone. Your other devices and the node keep it.</string>
     <!-- Title of the confirmation before removal. -->
     <string name="settings_remove_account_confirm_title">Remove this account from this device?</string>
-    <!-- Consequence of removal; recovery needs a backup, the recovery phrase or another device. -->
-    <string name="settings_remove_account_confirm_body">The account\'s keys, messages and media on this phone are deleted. This cannot be undone here: to use it on this phone again you need a backup, the recovery phrase or another of your devices.</string>
     <!-- The claimed username; %1$s is the name without the at sign. -->
     <string name="settings_username_value">@%1$s</string>
     <string name="settings_username_none">No username claimed</string>
@@ -296,4 +294,8 @@
     <string name="settings_requests_auto_switch">Accept contact requests automatically</string>
     <string name="settings_remove_understand">I understand</string>
     <string name="settings_remove_dialog_body">Local history that is not in a backup is lost. This cannot be undone. You can restore the account later from a backup and its recovery phrase.</string>
+    <!-- Button of the removal confirmation; the same word as the lock page's confirmation (decision 19). -->
+    <string name="settings_remove_confirm">Remove</string>
+    <!-- Shown in the removal confirmation when the account's name is not known (never the id). -->
+    <string name="settings_account_name_fallback">Account</string>
 </resources>

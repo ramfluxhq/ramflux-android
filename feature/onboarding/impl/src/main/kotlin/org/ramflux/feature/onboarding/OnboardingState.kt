@@ -37,6 +37,7 @@ enum class OnboardingPage(val board: String, val title: UiText) {
 
 @Immutable data class AccountItem(
     val id: String,
+    /** The display name, or empty when it is not known; screens show "Account" then, never the id. */
     val label: String,
     val subtitle: UiText,
     val unlocked: Boolean
@@ -56,7 +57,7 @@ enum class OnboardingNoticeKind { ERROR, UNAVAILABLE, UNKNOWN_OUTCOME }
 
 @Immutable data class OnboardingNotice(val message: UiText, val kind: OnboardingNoticeKind = OnboardingNoticeKind.ERROR)
 
-/** A started phrase recovery: the anchor the user compares before entering the phrase. */
+/** A started phrase recovery: the account and its anchor (shown only inside the collapsed Details; decision 18). */
 @Immutable data class RecoveryFacts(val accountId: String, val anchor: String)
 
 /** Networking of a newly created account: pending right after creation, live once its node session works. */
@@ -88,6 +89,8 @@ enum class CreatedNetworking { CONNECTING, LIVE, NOT_CONFIRMED }
     val recoverAccountId: String? = null,
     /** The account the code page unlocks, shown there by name. */
     val unlockAccountId: String? = null,
+    /** The code page was opened from a row of "Your accounts": it offers "Back to accounts" (lead decision 17, row 6). */
+    val unlockFromList: Boolean = false,
     /** Set when the SDK refused to open a locked account for a reason other than the code; it can then be removed. */
     val forgetAccountId: String? = null
 )

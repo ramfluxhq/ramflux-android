@@ -113,8 +113,8 @@
     <string name="ui_recover">Recover</string>
     <!-- Label above the account anchor shown during recovery. -->
     <string name="ui_account_fingerprint">Account fingerprint</string>
-    <!-- Warning shown before the recovery phrase is entered. -->
-    <string name="ui_recover_warning">Compare this fingerprint with the one you saved. Recovery gives this phone new keys for the account and signs out its earlier devices.</string>
+    <!-- Neutral instruction that opens the recovery page (decision 18: no fingerprint to compare). -->
+    <string name="ui_recover_instruction">Enter this account\'s recovery phrase and choose a new six-digit account code. Recovery gives this phone new keys for the account and signs out its earlier devices.</string>
     <!-- Label of the recovery phrase field. -->
     <string name="ui_recovery_phrase">Recovery phrase</string>
     <!-- Button that submits the recovery phrase. -->
@@ -253,6 +253,8 @@
     <string name="ui_account_name_fallback">Account</string>
     <string name="ui_your_accounts">Your accounts</string>
     <string name="ui_add_another_account">Add another account</string>
+    <!-- Action on a locked account's page, opened from the account list, that returns to that list. -->
+    <string name="ui_back_to_accounts">Back to accounts</string>
     <string name="ui_details">Details</string>
     <string name="ui_trust_this_node">Trust this node</string>
     <string name="ui_cancel">Cancel</string>

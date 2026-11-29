@@ -70,6 +70,7 @@ import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ClientSnapshot
 import org.ramflux.data.accountCodeRefusal
 import org.ramflux.data.appLockCovers
+import org.ramflux.data.appLockPageShown
 import org.ramflux.data.clientDebugEvent
 import org.ramflux.designsystem.AppLockCoverFocus
 import org.ramflux.designsystem.LocalAppLockCoverFocus
@@ -90,6 +91,8 @@ import org.ramflux.feature.onboarding.impl.R
  */
 data class AppLockCoverState(
     val phase: AppLockPhase = AppLockPhase.OPEN,
+    /** While LOCKED: the only account's own lock page at the root of the app (lead decision 17, row 7), not the cover. */
+    val page: Boolean = false,
     val busy: Boolean = false,
     val notice: UiText? = null,
     val waitSecs: Long = 0L,
@@ -173,6 +176,7 @@ class AppLockViewModel @Inject constructor(
         val account = status.appLockAccount
         screen.copy(
             phase = status.coverPhase(),
+            page = status.appLockPageShown(),
             accountId = account,
             name = screen.name.takeIf { account != null && screen.nameFor == account }
         )
@@ -481,19 +485,29 @@ private const val REMOVED_NOTICE_MILLIS = 5_000L
  */
 fun removalNoticeName(name: String?, coverUp: Boolean): String? = name?.takeIf { it.isNotBlank() && !coverUp }
 
-/** The cover for the app lock. Callers draw it above the shell, so the shell keeps its navigation state underneath. */
+/**
+ * The cover for the app lock. Callers draw it above the shell, so the shell keeps its navigation state underneath. With
+ * [asPage] it is instead the only account's own lock page (lead decision 17, row 7), drawn by the start screens at the root
+ * of the app: the same lock anatomy plus the quiet [onAddAccount], and the window cover draws nothing meanwhile.
+ */
 @Composable
-fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
+fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false, onAddAccount: () -> Unit = {}) {
     val theme = LocalRFTheme.current
     val ui by vm.state.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val pageUp = ui.page && ui.phase == AppLockPhase.LOCKED
+    val phase = when {
+        asPage -> if (pageUp) AppLockPhase.LOCKED else AppLockPhase.OPEN
+        pageUp -> AppLockPhase.OPEN
+        else -> ui.phase
+    }
     // While the cover is up, back does not pop the shell's stack underneath it. It only hides the keyboard: the typed
-    // code stays in the entry.
-    CoverBackGuard(covered = ui.phase != AppLockPhase.OPEN) { keyboard?.hide() }
+    // code stays in the entry. The root lock page has no stack underneath: back leaves the app as on any root page.
+    if (!asPage) CoverBackGuard(covered = phase != AppLockPhase.OPEN) { keyboard?.hide() }
     val code = remember { ErasableBuffer() }
-    LaunchedEffect(ui.phase) {
-        if (ui.phase != AppLockPhase.OPEN) {
+    LaunchedEffect(phase) {
+        if (phase != AppLockPhase.OPEN) {
             // The cover rises with the keyboard and focus released: nothing typed elsewhere reaches the shell.
             focus.clearFocus(force = true)
             keyboard?.hide()
@@ -508,22 +522,25 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
     // text is decided at draw time from the cover's current phase.
     var removedShown by remember { mutableStateOf(false) }
     var removedName by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(vm) {
-        vm.removed.collectLatest { name ->
-            removedName = name
-            removedShown = true
-            delay(REMOVED_NOTICE_MILLIS)
-            removedShown = false
-            removedName = null
+    // Only the window's cover collects the notices: the root lock page goes away with the removal it confirms.
+    if (!asPage) {
+        LaunchedEffect(vm) {
+            vm.removed.collectLatest { name ->
+                removedName = name
+                removedShown = true
+                delay(REMOVED_NOTICE_MILLIS)
+                removedShown = false
+                removedName = null
+            }
         }
     }
     val removedText = if (!removedShown) {
         null
     } else {
-        removalNoticeName(removedName, ui.phase != AppLockPhase.OPEN)?.let { resources.getString(R.string.ui_account_removed, it) }
+        removalNoticeName(removedName, phase != AppLockPhase.OPEN)?.let { resources.getString(R.string.ui_account_removed, it) }
             ?: resources.getString(R.string.ui_account_removed_unnamed)
     }
-    if (ui.removeOpen && ui.phase == AppLockPhase.LOCKED) {
+    if (ui.removeOpen && phase == AppLockPhase.LOCKED) {
         // The cover's own window: it is shown while the cover is up.
         CompositionLocalProvider(LocalInAppLockCover provides true) {
             RemoveAccountDialog(
@@ -536,7 +553,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
             )
         }
     }
-    when (ui.phase) {
+    when (phase) {
         AppLockPhase.OPEN -> Unit
         AppLockPhase.UNKNOWN -> CoverSurface {
             KitButton(
@@ -550,7 +567,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
             if (recovering != null) {
                 LockRecovery(
                     recovering,
-                    name = ui.name,
+                    name = ui.name.takeIf { ui.accountId == recovering },
                     notice = ui.recoveryNotice,
                     onBack = vm::endRecovery,
                     onRecovered = vm::recovered,
@@ -596,6 +613,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
                                 kind = KitButtonKind.Destructive,
                                 tag = "app-lock-remove"
                             )
+                            if (asPage) AddAnotherAccount(onAddAccount)
                         } else {
                             val waiting = ui.waitSecs > 0L
                             Text(stringResource(R.string.app_lock_body), style = MaterialTheme.typography.bodyLarge)
@@ -638,6 +656,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
                                 enabled = !ui.busy && !waiting,
                                 tag = "app-lock-unlock"
                             )
+                            if (asPage) AddAnotherAccount(onAddAccount)
                         }
                     }
                 }
@@ -657,6 +676,18 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
             }
         }
     }
+}
+
+/** The lock page's quiet way to the create, link and restore paths (lead decision 17, row 7: no dead end). */
+@Composable
+private fun AddAnotherAccount(onAddAccount: () -> Unit) {
+    KitButton(
+        stringResource(R.string.ui_add_another_account),
+        onAddAccount,
+        Modifier.fillMaxWidth(),
+        kind = KitButtonKind.Text,
+        tag = "app-lock-add-account"
+    )
 }
 
 /**
@@ -703,13 +734,19 @@ private fun LockRecovery(
     BackHandler(onBack = leave)
     CoverSurface {
         Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp), modifier = Modifier.testTag("app-lock-recovery")) {
-            AccountIdentity(name, status = stringResource(R.string.app_lock_recover_title), nameTag = "app-lock-recovery-name")
+            // Decision 18: every recovery step names the account it recovers, with its short id line.
+            AccountIdentity(
+                name,
+                status = stringResource(R.string.app_lock_recover_title),
+                accountId = account,
+                nameTag = "app-lock-recovery-name"
+            )
             if (state.busy) Text(stringResource(R.string.ui_please_wait), style = MaterialTheme.typography.bodyMedium)
             (notice ?: state.notice?.message)?.let {
                 Text(it.render(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("app-lock-notice"))
             }
             if (state.recovery != null) {
-                RecoverPage(state, entry, ceremony::onAction)
+                RecoverPage(state, entry, ceremony::onAction, showAccount = false)
                 KitButton(
                     stringResource(R.string.ui_recover_account_action),
                     { ceremony.onAction(OnboardingAction.ConfirmRecover(entry.phrase, entry.code)) },

@@ -2055,7 +2055,29 @@ class RealRunFlowTest {
     // on and never leaves A. Run it alone on a fresh install (scripts/realrun.sh ... --tests f23 without --no-install, after
     // uninstall).
 
+    // Flow 23 runs in three invocations: two accounts in one process (P1 to R8), then two cold starts (lead decision 17:
+    // after a force-stop no account is presented, so a closed account never covers and two accounts give the list). The
+    // script stops the app before each invocation; the phase, the names and the sealed codes are kept between them.
+
     @Test fun f23_twoAccountsAppLock() = flow("23-two-accounts-app-lock", needsAccount = false) {
+        val phase = RunState[F23_PHASE]
+        if (phase != null && !coldProcess) {
+            throw FlowStop(
+                "NOT RUN",
+                "the cold-start steps of f23 resume in a new app process (phase '$phase'): run f23 alone in its own invocation " +
+                    "(scripts/realrun.sh --skip-build --no-install --tests \"f23\"); ${RunState[F23_NOTES].orEmpty()}"
+            )
+        }
+        when (phase) {
+            null -> twoAccountsInOneProcess()
+            F23_COLD_ONE_HELD -> coldStartWithOneHeld()
+            F23_COLD_BOTH_HELD -> coldStartWithBothHeld()
+            else -> fail("unknown f23 phase '$phase'")
+        }
+    }
+
+    /** P1 to R8 of flow 23 in one app process; hands the cold-start steps to the next invocation. */
+    private fun twoAccountsInOneProcess(): Nothing {
         val token = token()
         val nameA = "Phone Two A $token"
         val nameB = "Phone Two B $token"
@@ -2130,6 +2152,13 @@ class RealRunFlowTest {
             notes += "app_lock_unauthorized absence is NOT asserted by the flow (the app trace is not readable here): the runner " +
                 "must grep app-trace.txt for app_lock_unauthorized and expect none"
             notes += "NOT exercised: B, or a switch, while A's lock is engaged (no route to the chooser until G05e-B)"
+            // The cold-start steps need both codes in the next app processes: sealed on the phone until the flow ends.
+            ThrowawayCodes.save(F23_CODE_A, a.code)
+            b?.let { ThrowawayCodes.save(F23_CODE_B, it.code) }
+            RunState[F23_NAME_A] = nameA
+            RunState[F23_NAME_B] = nameB
+            RunState[F23_NOTES] = notes.joinToString("; ")
+            RunState[F23_PHASE] = F23_COLD_ONE_HELD
         } finally {
             secretScreen = false
             a.phrase.fill('\u0000')
@@ -2137,7 +2166,122 @@ class RealRunFlowTest {
             b?.phrase?.fill('\u0000')
             b?.code?.fill('\u0000')
         }
-        notes.joinToString("; ")
+        throw FlowStop(
+            "NOT RUN",
+            "P1 to R8 PASS (${RunState[F23_NOTES]}); the cold-start steps need a new app process: run f23 alone in its own " +
+                "invocation (scripts/realrun.sh --skip-build --no-install --tests \"f23\")"
+        )
+    }
+
+    /**
+     * Cold start 1 (setup for the next one): A's app lock is on, B was signed out. No account is presented after a force-stop,
+     * so neither covers: the account list shows both (A's name may read "Account": core leaves it out of an app-locked row).
+     * B is opened from its row (its lock page offers "Back to accounts"; its short id is kept to tell the rows apart later)
+     * and B's app lock is switched on, so the next cold start has both accounts held.
+     */
+    private fun coldStartWithOneHeld(): Nothing {
+        val nameB = RunState[F23_NAME_B] ?: f23Lost("B's name")
+        val codeB = ThrowawayCodes.load(F23_CODE_B) ?: f23Lost("B's code")
+        try {
+            ui.launch()
+            assertAccountList(listOf(nameB), "cold start 1")
+            ui.shot("23-cold-one-held-list")
+            ui.tapText(nameB, Ui.LONG, "cold start 1: B's row")
+            ui.need("unlock-account-name", Ui.LONG, "cold start 1: B's lock page")
+            ui.need("back-to-accounts", Ui.SHORT, "cold start 1: Back to accounts on B's lock page")
+            RunState[F23_SHORT_B] = ui.need("unlock-account-name-short-id", Ui.SHORT, "cold start 1: B's short id").text
+            enterCode("unlock-code", codeB)
+            ui.tap("unlock-account")
+            assertTwoAccountShell("cold start 1: B opened")
+            appLockOnForThrowaway()
+        } catch (error: Throwable) {
+            f23Erase()
+            throw error
+        } finally {
+            codeB.fill('\u0000')
+        }
+        RunState[F23_NOTES] = RunState[F23_NOTES].orEmpty() + "; cold start 1: the list showed A (app lock on) and B with no " +
+            "cover; B opened from its row; B's app lock on"
+        RunState[F23_PHASE] = F23_COLD_BOTH_HELD
+        throw FlowStop(
+            "NOT RUN",
+            "cold start 1 PASS (${RunState[F23_NOTES]}); the cold start with both accounts held needs a new app process: run " +
+                "f23 alone in its own invocation (scripts/realrun.sh --skip-build --no-install --tests \"f23\")"
+        )
+    }
+
+    /**
+     * Cold start 2: both accounts held by their app locks. The window shows the account list (never a retry-only cover);
+     * each row opens that account's own lock page with "Back to accounts", and A's code opens A. The rows are told apart
+     * by the short id line (both names may read "Account").
+     */
+    private fun coldStartWithBothHeld(): String {
+        val shortB = RunState[F23_SHORT_B] ?: f23Lost("B's short id")
+        val codeA = ThrowawayCodes.load(F23_CODE_A) ?: f23Lost("A's code")
+        try {
+            ui.launch()
+            assertAccountList(emptyList(), "cold start 2")
+            ui.shot("23-cold-both-held-list")
+            var opened = false
+            for (index in 0 until 2) {
+                val rows = accountRows()
+                if (rows.size < 2) fail("cold start 2: the list shows ${rows.size} account rows, not two: ${ui.screen()}")
+                rows[index].click()
+                ui.need("unlock-account-name", Ui.LONG, "cold start 2: row ${index + 1}'s lock page")
+                val short = ui.need("unlock-account-name-short-id", Ui.SHORT, "cold start 2: short id").text
+                if (short == shortB) {
+                    ui.tap("back-to-accounts")
+                    assertAccountList(emptyList(), "cold start 2, back from B's lock page")
+                    continue
+                }
+                enterCode("unlock-code", codeA)
+                ui.tap("unlock-account")
+                val reached = ui.eventually(Ui.LONG) { ui.find("shell-tabs", 500) != null || ui.find("app-lock-code", 500) != null }
+                if (!reached) fail("cold start 2: neither the shell nor the code form showed after A's code: ${ui.screen()}")
+                if (ui.find("app-lock-code", 500) != null) {
+                    enterCode("app-lock-code", codeA)
+                    ui.tap("app-lock-unlock")
+                    appLockOpened()
+                }
+                assertTwoAccountShell("cold start 2: A opened")
+                opened = true
+                break
+            }
+            if (!opened) fail("cold start 2: no row of the list was A: ${ui.screen()}")
+        } finally {
+            codeA.fill('\u0000')
+            f23Erase()
+        }
+        return RunState[F23_NOTES].orEmpty() + "; cold start 2 with both accounts held: the account list showed two locked " +
+            "rows (no cover, no retry); B's row opened B's lock page and Back to accounts returned to the list; A's code opened A"
+    }
+
+    /** The rows of the account list: each is tagged with its account id. */
+    private fun accountRows(): List<UiObject2> =
+        ui.device.findObjects(By.pkg(ui.packageName).res(java.util.regex.Pattern.compile("account-.+")))
+
+    /** The account list of lead decision 17 (row 6): two account rows (with [names] among them), no cover and no retry. */
+    private fun assertAccountList(names: List<String>, step: String) {
+        val listed = ui.eventually(Ui.LONG) {
+            ui.find("accounts-section", 500) != null && names.all { ui.hasText(it) } &&
+                accountRows().size >= 2
+        }
+        if (!listed) fail("$step: the account list with two rows did not show: ${ui.screen()}")
+        if (ui.find("app-lock-retry", 300) != null || ui.find("app-lock-code", 300) != null) {
+            fail("$step: a cover is up over the account list: ${ui.screen()}")
+        }
+    }
+
+    private fun f23Lost(what: String): Nothing {
+        f23Erase()
+        blocked("f23 lost $what between its invocations; run f23 again from a fresh install")
+    }
+
+    /** Ends the flow's state between invocations: the phase, the names, the notes and the sealed codes. */
+    private fun f23Erase() {
+        listOf(F23_PHASE, F23_NAME_A, F23_NAME_B, F23_SHORT_B, F23_NOTES).forEach { RunState[it] = "" }
+        ThrowawayCodes.erase(F23_CODE_A)
+        ThrowawayCodes.erase(F23_CODE_B)
     }
 
     /** Back to the open account's shell from a settings page. */
@@ -2462,7 +2606,10 @@ class RealRunFlowTest {
     private fun recoverOnExhaustedPage(phrase: CharArray, code: CharArray): RecoveryOutcome {
         ui.tap("app-lock-restore", Ui.LONG)
         ui.need("recovery-phrase-entry", Ui.LONG, "recovery form")
-        ui.need("recovery-anchor")
+        // Decision 18: a neutral instruction and the account's name; the fingerprint only inside the collapsed Details.
+        ui.need("recovery-instruction")
+        ui.need("app-lock-recovery-name-short-id")
+        if (ui.find("recovery-anchor", 500) != null) fail("the recovery page shows the fingerprint outside Details: ${ui.screen()}")
         secretScreen = true
         try {
             ui.keys("recovery-phrase-entry", phrase)
@@ -2862,6 +3009,19 @@ class RealRunFlowTest {
         private const val APP_LOCK_NOTES = "app-lock-notes"
         private const val APP_LOCK_LOCKED = "locked"
         private const val APP_LOCK_OFF = "off"
+
+        /** Flow 23's phase in [RunState] (the cold starts wait for a new app process), its notes and account names. */
+        private const val F23_PHASE = "f23-phase"
+        private const val F23_NOTES = "f23-notes"
+        private const val F23_NAME_A = "f23-name-a"
+        private const val F23_NAME_B = "f23-name-b"
+        private const val F23_SHORT_B = "f23-short-b"
+        private const val F23_COLD_ONE_HELD = "cold-one-held"
+        private const val F23_COLD_BOTH_HELD = "cold-both-held"
+
+        /** [ThrowawayCodes] names of flow 23's two accounts. */
+        private const val F23_CODE_A = "f23-a"
+        private const val F23_CODE_B = "f23-b"
 
         /** An account exists on this install when flow 01 saved its code (flows run in separate processes). */
         private val accountReady get() = RunCode.exists()

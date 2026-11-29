@@ -227,8 +227,6 @@
     <string name="settings_remove_account_help">删除本机上此账户的密钥和数据。你的其他设备和节点仍保留该账户。</string>
     <!-- Title of the confirmation before removal. -->
     <string name="settings_remove_account_confirm_title">要从本设备移除此账户吗？</string>
-    <!-- Consequence of removal; recovery needs a backup, the recovery phrase or another device. -->
-    <string name="settings_remove_account_confirm_body">本机上此账户的密钥、消息和媒体将被删除，且无法在此撤销：如需在本机再次使用，需要备份、恢复短语或你的另一台设备。</string>
     <!-- The claimed username; %1$s is the name without the at sign. -->
     <string name="settings_username_value">@%1$s</string>
     <string name="settings_username_none">尚未认领用户名</string>
@@ -292,4 +290,8 @@
     <string name="settings_requests_auto_switch">自动接受联系人请求</string>
     <string name="settings_remove_understand">我已了解</string>
     <string name="settings_remove_dialog_body">未备份的本地记录将丢失，且无法撤销。之后可以用备份和恢复短语恢复此账户。</string>
+    <!-- Button of the removal confirmation; the same word as the lock page's confirmation (decision 19). -->
+    <string name="settings_remove_confirm">移除</string>
+    <!-- Shown in the removal confirmation when the account's name is not known (never the id). -->
+    <string name="settings_account_name_fallback">账户</string>
 </resources>
