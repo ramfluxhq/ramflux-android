@@ -109,24 +109,41 @@ internal object ReplyCodec {
         return try { identifier(chars) } finally { chars.fill('\u0000') }
     }
 
+    /**
+     * One frame from `event_poll`. Subscription events count only for the current subscription generation (and the
+     * filter's account). Connection frames ([CONNECTION_METHODS]) are not filtered: core hands them out ahead of
+     * subscription events with the subscription's generation, 0 (another account or no subscription) or none at all.
+     */
     fun decodeEvent(reply: NativeReply, accountId: String?, generation: ULong): CoreResult<SecretReply?> = try {
         if (reply.code != 0) CoreResult.Failure(error(reply.code, Effect.UNKNOWN))
         else {
             val parser = ByteJson(reply.body)
             val frame = parser.parse()
-            val token = parser.field(frame, "subscription_generation") ?: throw IllegalArgumentException("missing generation")
-            val current = parser.unsignedDecimal(token)
-            val account = parser.field(frame, "account_id")
-            val matches = if (current == 0uL || current != generation) false else if (accountId == null) true else if (account?.kind != 34) false else {
-                val chars = parser.chars(account)
-                try { chars.size == accountId.length && chars.indices.all { chars[it] == accountId[it] } }
-                finally { chars.fill('\u0000') }
+            val matches = connectionFrame(parser, frame) || run {
+                val token = parser.field(frame, "subscription_generation") ?: throw IllegalArgumentException("missing generation")
+                val current = parser.unsignedDecimal(token)
+                val account = parser.field(frame, "account_id")
+                if (current == 0uL || current != generation) false else if (accountId == null) true else if (account?.kind != 34) false else {
+                    val chars = parser.chars(account)
+                    try { chars.size == accountId.length && chars.indices.all { chars[it] == accountId[it] } }
+                    finally { chars.fill('\u0000') }
+                }
             }
             if (matches) CoreResult.Success(SecretReply(SecretBytes.take(reply.body.copyOf())))
             else CoreResult.Success(null)
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.body.fill(0) }
+
+    /** Frames core delivers to the whole connection, never filtered by subscription generation or account. */
+    val CONNECTION_METHODS = setOf("account.app_lock.changed", "account.session.changed")
+
+    private fun connectionFrame(parser: ByteJson, frame: ByteJson.Node): Boolean {
+        val method = parser.field(frame, "method")?.takeIf { it.kind == 34 } ?: return false
+        val chars = parser.chars(method)
+        return try { CONNECTION_METHODS.any { name -> chars.size == name.length && chars.indices.all { chars[it] == name[it] } } }
+        finally { chars.fill('\u0000') }
+    }
 
     fun eventGeneration(bytes: ByteArray): ULong? = try {
         val parser = ByteJson(bytes)
