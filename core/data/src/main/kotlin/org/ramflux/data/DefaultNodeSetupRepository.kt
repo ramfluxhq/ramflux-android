@@ -21,7 +21,8 @@ internal class DefaultNodeSetupRepository(transport: RepositoryTransport) : Node
         val enabled = (row["enabled"] as? JsonPrimitive)?.booleanOrNull ?: throw IllegalArgumentException("missing enabled")
         return SavedNode(id, text("discovery_url"), text("node_public_key"), id == default,
             warnings.any { it.jsonPrimitive.content == "key_changed" }, enabled,
-            (row["pin_source"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.length <= 64 })
+            (row["pin_source"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.length <= 64 },
+            (row["builtin"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true)
     }
     private fun <T> decode(result: CoreResult<JsonObject>, mutation: Boolean = false, project: (JsonObject) -> T): ClientResult<T> = when (result) {
         is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
@@ -33,7 +34,21 @@ internal class DefaultNodeSetupRepository(transport: RepositoryTransport) : Node
                 if (mutation) ClientOutcome.UNKNOWN else ClientOutcome.NONE))
         }
     }
-    override suspend fun list(): ClientResult<List<SavedNode>> = decode(nodes.list(context(), empty)) { body ->
+    /**
+     * The saved nodes. A built-in node that reads `key_changed` is probed once first: core then adopts the key it ships for
+     * that node, or a rotation signed by the node's pinned operator key, and clears the warning. Any other changed key
+     * stays warned and is only ever accepted through the matching operator key.
+     */
+    override suspend fun list(): ClientResult<List<SavedNode>> {
+        val first = read()
+        val changed = (first as? ClientResult.Ready)?.value?.filter { it.builtin && it.keyChanged }.orEmpty()
+        if (changed.isEmpty()) return first
+        // The probe's own answer is not used: the list read after it is the state core keeps.
+        changed.forEach { nodes.probe(context(), buildJsonObject { put("node_id", it.id) }) }
+        return read()
+    }
+
+    private suspend fun read(): ClientResult<List<SavedNode>> = decode(nodes.list(context(), empty)) { body ->
         val rows = body["nodes"] as? JsonArray ?: throw IllegalArgumentException("missing nodes")
         require(rows.size <= 256)
         val default = (body["default_node_id"] as? JsonPrimitive)?.contentOrNull
