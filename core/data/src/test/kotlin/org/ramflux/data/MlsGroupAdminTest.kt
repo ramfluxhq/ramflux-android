@@ -385,4 +385,13 @@ class MlsGroupAdminTest {
         s.removeMember(account, group, "a-ana")
         assertEquals(1, fake.count("remove"))
     }
+
+    @Test
+    fun ownerTransferTextFollowsTheMlsMethodTable() {
+        val old = setOf("group.owner.transfer", "group.list", "group.leave")
+        assertFalse(ownerTransferIn(old))
+        assertTrue(ownerTransferIn(old + "group.catch_up"))
+        assertFalse(ownerTransferIn(setOf("group.catch_up", "group.list")))
+        assertFalse(ownerTransferInCore())
+    }
 }

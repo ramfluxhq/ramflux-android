@@ -125,8 +125,21 @@ internal class DefaultMlsGroupRepository(private val transport: RepositoryTransp
     }
 }
 
-/** The core method that transfers group ownership. */
+/** The core method that transfers group ownership. The old (non-MLS) group API has a method of this name too. */
 internal const val OWNER_TRANSFER_METHOD = "group.owner.transfer"
 
-/** Whether the pinned core's method table offers ownership transfer (see [MlsGroupRepository.ownerTransfer]). */
-fun ownerTransferInCore(): Boolean = OWNER_TRANSFER_METHOD in SdkMethodPolicy.methods
+/**
+ * A method that exists only in the MLS group API (the old API has no catch-up). The MLS calls share the `group.` prefix with the
+ * old ones, so the transfer method alone cannot tell them apart.
+ */
+internal const val MLS_API_MARKER_METHOD = "group.catch_up"
+
+/**
+ * Whether the pinned core's method table offers MLS ownership transfer (see [MlsGroupRepository.ownerTransfer]). The text follows
+ * the method table: the old `group.owner.transfer` alone does not count, so the table must also hold the MLS-only marker method.
+ * Until core ships MLS ownership transfer, the leave screens show the fallback text.
+ */
+internal fun ownerTransferIn(methods: Set<String>): Boolean = MLS_API_MARKER_METHOD in methods && OWNER_TRANSFER_METHOD in methods
+
+/** The switch read from the method table this build links. */
+fun ownerTransferInCore(): Boolean = ownerTransferIn(SdkMethodPolicy.methods.keys)
