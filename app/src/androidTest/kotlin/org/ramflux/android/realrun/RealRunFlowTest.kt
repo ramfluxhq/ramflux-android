@@ -605,23 +605,32 @@ class RealRunFlowTest {
         notes.joinToString("; ")
     }
 
-    // Flow 8b: media M2 against alice. Photo metadata and thumbnail on finish (R1, R2), determinate upload progress with
-    // pause and resume of a large file (R4), a download from alice with determinate progress and pause (R6). Every step
-    // checks that the page it reaches shows no failure text and captures it.
+    // Flow 8b: media M2 against alice. Photo metadata and thumbnail on finish, determinate upload progress with pause and
+    // resume of a large file, a cancel while sending that deletes the message for everyone, a lock during an upload that
+    // continues after unlock, and a download from alice with determinate progress. Every step checks that the page it
+    // reaches shows no failure text and captures it.
     @Test fun f08b_mediaM2() = flow("08b-media-m2") {
         val conversation = aliceConversation()
         ensureShell()
         RunState["commitment"] ?: blocked("needs flow 04 (contact with alice)")
         val notes = mutableListOf<String>()
-        val failures = listOf("chat_media_unsent", "chat_media_failed", "chat_media_not_enabled", "chat_media_integrity_failed")
-            .map { ui.str(it) }
+        val failures = listOf(
+            "chat_media_unsent",
+            "chat_media_failed",
+            "chat_media_not_enabled",
+            "chat_media_integrity_failed",
+            "chat_send_needs_card",
+            "chat_media_disk_full",
+            "chat_delete_everyone_failed",
+            "chat_media_metadata_not_removed"
+        ).map { ui.str(it) }
         fun clean(step: String) {
             failures.firstOrNull { ui.hasText(it) }?.let { fail("$step shows '$it'; ${ui.screen()}") }
             ui.shot("08b-$step")
         }
         openConversation(conversation)
 
-        // R1, R2: the first media action enables attachments; the photo carries its size and a thumbnail.
+        // The first media action enables attachments; the photo carries its size and a thumbnail.
         val photo = File(ui.targetContext.cacheDir, "media-capture").apply { mkdirs() }.resolve("rr-m2-photo.png")
         photo.writeBytes(testPng())
         sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-photo.png"), ui.str("chat_attach_photo"), preview = true)
@@ -630,10 +639,10 @@ class RealRunFlowTest {
             ?: fail("alice's row of the photo has no media item: ${photoRow.toString().take(300)}")
         if (!media.has("width") || !media.has("height")) fail("the photo arrived without width and height")
         if (!media.has("inlineThumbnail") && !media.has("inline_thumbnail")) fail("the photo arrived without a thumbnail")
-        notes += "R2 photo arrived with ${media.opt("width")}x${media.opt("height")} and a thumbnail"
-        clean("r2-photo-sent")
+        notes += "photo arrived with ${media.opt("width")}x${media.opt("height")} and a thumbnail"
+        clean("photo-sent")
 
-        // R4: a large file shows its upload percent, holds it while paused and completes after resume.
+        // A large file shows its upload percent, holds it while paused and completes after resume.
         val big = File(ui.targetContext.cacheDir, "media-capture").resolve("rr-m2-large.bin")
         big.outputStream().use { out ->
             val block = ByteArray(1 shl 20) { (it % 251).toByte() }
@@ -663,7 +672,7 @@ class RealRunFlowTest {
         Thread.sleep(PAUSE_HOLD_MS)
         val later = rowText(ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: fail("no upload row"))
         if (held != later) fail("the paused upload moved: '$held' then '$later'")
-        clean("r4-paused")
+        clean("large-paused")
         (ui.device.findObject(By.res(java.util.regex.Pattern.compile("transfer-local:.+"))) ?: fail("no resume control")).click()
         val large = waitForAliceMedia(conversation, setOf(seen), 600_000) ?: fail("alice never received the large file; ${ui.screen()}")
         val out = control.freshPath("alice-m2-large.bin")
@@ -676,10 +685,62 @@ class RealRunFlowTest {
         )
         if (imported.optInt("exit") != 0) fail("alice could not import the large file: ${imported.optString("stderr").takeLast(300)}")
         if (control.fileInfo(out).optString("sha256") != expected) fail("alice imported different bytes of the large file")
-        notes += "R4 paused at $percent %, held for ${PAUSE_HOLD_MS / 1000} s, resumed; alice imported identical bytes"
-        clean("r4-sent")
+        notes += "paused at $percent %, held for ${PAUSE_HOLD_MS / 1000} s, resumed; alice imported identical bytes"
+        clean("large-sent")
 
-        // R6: alice sends a file; the phone shows its size, downloads with a percent and reaches the file.
+        // Cancel while sending: the real confirmation, then the message never reaches alice.
+        val beforeCancel = aliceMessages(conversation).map { it.optString("id") }.toSet()
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
+        if (!ui.eventually(120_000, 500) { outgoingPercent(sending) >= 5 }) fail("the second upload never showed a percent; ${ui.screen()}")
+        val cancelTag = java.util.regex.Pattern.compile("transfer-cancel-local:.+")
+        (ui.device.findObject(By.res(cancelTag)) ?: fail("no cancel control on the upload")).click()
+        ui.need("cancel-send-confirm", Ui.SHORT, "delete for everyone confirmation")
+        if (!ui.hasText(ui.str("chat_cancel_send_title"))) fail("the confirmation does not ask to delete for everyone; ${ui.screen()}")
+        ui.shot("08b-cancel-confirm")
+        ui.tap("cancel-send-confirm")
+        val deleted = ui.eventually(60_000, 500) {
+            ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) == null
+        }
+        if (!deleted) fail("the cancelled send is still shown after 60 s; ${ui.screen()}")
+        clean("cancel-deleted")
+        val leaked = waitForAliceMedia(conversation, beforeCancel, CANCEL_WATCH_MS)
+        if (leaked != null) fail("alice received the message the phone deleted while sending: ${leaked.optString("state")}")
+        notes += "cancel while sending: confirmed delete for everyone, the row left, alice received nothing in ${CANCEL_WATCH_MS / 1000} s"
+
+        // Lock during an upload: the SDK stops it; after unlock it continues and alice imports identical bytes.
+        val beforeLock = aliceMessages(conversation).map { it.optString("id") }.toSet()
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
+        if (!ui.eventually(120_000, 500) { outgoingPercent(sending) >= 10 }) fail("the third upload never showed a percent; ${ui.screen()}")
+        val lockedAt = outgoingPercent(sending)
+        lockNowFromSettings()
+        ui.shot("08b-locked-during-upload")
+        unlock()
+        returnToChat(conversation)
+        clean("unlocked-upload")
+        val afterLock = waitForAliceMedia(conversation, beforeLock, 600_000)
+            ?: fail("the upload did not finish after unlock; ${ui.screen()}")
+        val lockedOut = control.freshPath("alice-m2-locked.bin")
+        val lockedImport = control.rf(
+            "alice", "attachment", "import", "--message",
+            afterLock.optString(
+                "id"
+            ),
+            "--index", "0", "--output", lockedOut, timeoutSecs = 600
+        )
+        if (lockedImport.optInt("exit") != 0) {
+            fail(
+                "alice could not import the file sent across the lock: ${lockedImport.optString("stderr").takeLast(300)}"
+            )
+        }
+        if (control.fileInfo(lockedOut).optString("sha256") != expected) {
+            fail(
+                "alice imported different bytes of the file sent across the lock"
+            )
+        }
+        notes += "locked at $lockedAt %, unlocked, the upload continued; alice imported identical bytes"
+        clean("unlocked-sent")
+
+        // alice sends a file; the phone shows its size, downloads with a percent and reaches the file.
         val made = control.makeFile("rr-m2-incoming.txt", "text", PEER_FILE_BYTES)
         val alice = control.config().getJSONObject("peers").getJSONObject("alice")
         val id = "rr-msg-" + token()
@@ -703,7 +764,7 @@ class RealRunFlowTest {
         ui.text(caption, 90_000) ?: fail("alice's file message did not appear")
         val incoming = By.res(java.util.regex.Pattern.compile("attachment-(?!local:).+")).hasDescendant(By.textContains("rr-m2-incoming"))
         val card = ui.device.wait(Until.findObject(incoming), 30_000) ?: fail("alice's file card is not shown; ${ui.screen()}")
-        clean("r6-available")
+        clean("download-available")
         card.click()
         val loading = ui.str("chat_media_loading")
         val downloading = ui.str("chat_media_downloading_percent").substringBefore("%1")
@@ -712,8 +773,8 @@ class RealRunFlowTest {
             !row.contains(loading) && !row.contains(downloading) && !row.contains(ui.str("chat_media_download"))
         }
         if (!done) fail("the download did not finish within 120 s; ${ui.screen()}")
-        notes += "R6 alice's file downloaded"
-        clean("r6-ready")
+        notes += "alice's file downloaded"
+        clean("download-ready")
         notes.joinToString("; ")
     }
 
@@ -3221,6 +3282,9 @@ class RealRunFlowTest {
 /** Size of the phone's large upload in the media M2 flow (megabytes) and how long a paused upload must hold. */
 private const val LARGE_MB = 120
 private const val PAUSE_HOLD_MS = 5_000L
+
+/** How long alice is watched for a message the phone deleted while sending. */
+private const val CANCEL_WATCH_MS = 30_000L
 
 /** The peer harness makes files of at most 4 MiB. */
 private const val PEER_FILE_BYTES = 4 * 1024 * 1024
