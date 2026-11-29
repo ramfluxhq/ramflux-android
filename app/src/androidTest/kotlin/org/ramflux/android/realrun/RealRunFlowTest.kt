@@ -672,7 +672,10 @@ class RealRunFlowTest {
         notes += "alice lists the group"
         // Phone sends; alice and bob read it. The members page's own back control returns to the group's detail.
         ui.find("groups-header-back", 5_000)?.press() ?: ui.device.pressBack()
-        ui.tap("groups-open-chat", Ui.LONG)
+        // The detail re-reads the group after the members page: a tap while that read runs is dropped, so tap again
+        // while the detail is still shown without the chat.
+        ui.open("groups-open-chat", "composer", Ui.LONG)
+        ui.need("composer", Ui.LONG, "group chat composer")
         val fromPhone = "rr-gphone-" + token()
         send(fromPhone)
         for (peer in listOf("alice", "bob")) {
@@ -758,8 +761,7 @@ class RealRunFlowTest {
         }
         ui.shot("10-language")
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("change-code")
         ui.need("code-form", Ui.LONG, "change code form")
         val old = RunCode.load() ?: blocked("no saved run code")
@@ -832,8 +834,7 @@ class RealRunFlowTest {
         ui.shot("12-calls")
         notes += "Calls: ${ui.texts().take(120)}"
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("privacy")
         Thread.sleep(3_000)
         ui.shot("12-privacy")
@@ -944,8 +945,7 @@ class RealRunFlowTest {
 
     @Test fun f14_signOutAndBack() = flow("14-sign-out") {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         if (!reach("sign-out")) fail("Account and security has no Sign out row: ${ui.screen()}")
         ui.tap("sign-out")
         if (!reach("confirm-exit")) fail("Sign out asked for no confirmation: ${ui.screen()}")
@@ -969,8 +969,7 @@ class RealRunFlowTest {
     @Test fun f15_removeFromPhone() = flow("15-remove-local") {
         ensureShell()
         val name = RunState["name"] ?: blocked("needs the display name flow f01 stores: $NO_ACCOUNT")
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         if (!reach("remove-account")) fail("Account and security has no Remove from this phone row: ${ui.screen()}")
         ui.tap("remove-account")
         if (!reach("confirm-exit")) fail("Remove from this phone asked for no confirmation: ${ui.screen()}")
@@ -1096,8 +1095,7 @@ class RealRunFlowTest {
 
     @Test fun f18_usernames() = flow("18-usernames") {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("privacy")
         if (!reach("username")) fail("Privacy has no username row: ${ui.screen()}")
         val row = ui.need("username", Ui.LONG, "username row")
@@ -1213,8 +1211,7 @@ class RealRunFlowTest {
     /** Settings > Privacy > App lock, from the settings root. */
     private fun openAppLockPage() {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("privacy")
         ui.tap("app-lock")
     }
@@ -1335,8 +1332,7 @@ class RealRunFlowTest {
         notes += "lock off by default: relaunch opened the chat with no lock form"
         // 2. Settings > Privacy > App lock: on, timeout Immediately; the biometric row is disabled.
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("privacy")
         ui.tap("app-lock")
         ui.tap("app-lock-switch", Ui.LONG)
@@ -1518,8 +1514,7 @@ class RealRunFlowTest {
     /** The phone's own contact card text, read through Share on My contact card (the sheet never opens). */
     private fun ownCard(): String {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("my-card")
         ui.need("my-card-text", Ui.LONG, "contact card text")
         if (!ui.scrollTo("my-card-share")) fail("My contact card has no Share action: ${ui.screen()}")
@@ -1656,6 +1651,17 @@ class RealRunFlowTest {
     }
 
     /**
+     * Settings > Account and security. Settings may reopen on this page; from the root the row is tapped again while the
+     * root is still shown (a tap that lands while the root's first read is still running is lost: see [Ui.open]).
+     */
+    private fun openAccountSecurity() {
+        openSettings()
+        if (ui.find("change-code", 1_500) != null) return
+        ui.open("account-security", "change-code")
+        ui.need("change-code", Ui.SHORT, "Account and security")
+    }
+
+    /**
      * The phone pins [peer]'s home node from the peer's card: the SDK refuses media to a contact known only by a lookup
      * (typed authority_unavailable) until the sender has imported that contact's card (contact.add with the card).
      */
@@ -1678,8 +1684,7 @@ class RealRunFlowTest {
      */
     private fun exchangeCards(peer: String, shot: String? = null): String {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("my-card")
         ui.need("my-card-text", Ui.LONG, "contact card text")
         shot?.let(ui::shot)
@@ -2325,8 +2330,7 @@ class RealRunFlowTest {
 
     /** Settings > Account and security > Sign out leaves the open account and shows the account chooser. */
     private fun openAccountChooser() {
-        openSettings()
-        if (ui.find("sign-out", 1_500) == null) ui.tap("account-security") // Settings may reopen on this page
+        openAccountSecurity()
         ui.tap("sign-out", Ui.SHORT)
         ui.need("confirm-exit", Ui.LONG, "sign-out confirmation")
         ui.tap("confirm-exit")
@@ -2453,8 +2457,7 @@ class RealRunFlowTest {
             if (ui.find("shell-tabs", 1_500) != null) return@repeat
             ui.device.pressBack()
         }
-        openSettings()
-        if (ui.find("privacy", 1_500) == null) ui.tap("account-security") // Settings may reopen on this page
+        openAccountSecurity()
         ui.tap("privacy")
         ui.tap("app-lock")
     }
@@ -2880,8 +2883,7 @@ class RealRunFlowTest {
     /** The contact-card share sheet starts in its own task (FLAG_ACTIVITY_NEW_TASK); the sheet itself is intercepted. */
     private fun coverCheckShareTask(): String {
         ensureShell()
-        openSettings()
-        if (ui.find("my-card", 1_500) == null) ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("my-card")
         ui.need("my-card-text", Ui.LONG, "contact card text")
         if (!ui.scrollTo("my-card-share")) fail("My contact card has no Share action: ${ui.screen()}")
