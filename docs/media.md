@@ -47,20 +47,44 @@ while at least half visible, at most two at once, and not with animations remove
 
 Transfers show a whole percent from `attachment.transfer.changed` (uploaded or verified bytes over the total of the
 current generation, never decreasing), indeterminate until the first event. Uploads and downloads pause and resume
-(`attachment.transfer.pause/resume`). Only the person's pause holds: a send the core starts paused on its own (a lock
-drained it) is resumed at once while the account is open, and Resume always reaches the core. Nothing is resumed,
-listed or sent for an account that is locked, signing out or being removed.
+(`attachment.transfer.pause/resume`). Only the person's pause holds: it is a fact of the sealed outbox entry, never of the
+core. A send the core paused on its own (a lock drained it) is resumed while the account is open, and a refused automatic
+resume is ignored; the person's Resume always reaches the core.
 
-Cancel while preparing marks a send cancelled. Cancel while uploading is a delete for everyone after confirmation: the
-choice is sealed in the outbox entry with the send's prepare ids and its staged files are erased at once. A send still
-running here is stopped and its own result decides (delivered: deleted for everyone with that message id; refused: never
-sent). Otherwise the prepare states decide: any prepare before `granted` means nothing was delivered (the prepares are
-cancelled); only when every prepare is `admitted` is the send replayed with its key to learn the message id, which is then
-deleted for everyone and its grants revoked; `granted`, or cancelled prepares without a known result, cannot be decided
-by the client: the prepares are cancelled (which retires the grants) and the row says "Not deleted for everyone." with
-Retry. A delete interrupted by a lock or restart finishes when the account and conversation are open again. Refusal codes
-map to their own words; `authority_unavailable` on a send waits and goes again, and the contact-card hint appears only
-after a second refusal while connected.
+Media work acts for an account only while it is open (`MediaGate`): a new queue holds no account; an account opens when
+the session reads its app lock as open for the account the window shows, or when it is admitted on purpose (unlock,
+switch, sign-in) while the lock reads open. It closes on Lock now, on any app-lock state that is not open (locked, a
+refusal the SDK raised, or not read yet, which includes every return from the background and a cold start), when the
+session leaves OPEN, and on sign-out and removal. Every opening starts a new epoch; each step captures it and asks the gate
+before every SDK call and after every wait, so the answer of a call made before a lock is never acted on. Each opening runs
+one pass: learned message ids reach the delete journal, revokes still pending are asked again, uploads the core lists as
+paused on its own are resumed (never one the person paused), every delete for everyone continues, and interrupted
+downloads restart. Queued sends go again when their chat is open.
+
+Cancel while a send prepares (its request has not left) marks it cancelled, shown neutral with "Send again" and
+"Delete". Any send whose request may have left (its prepares were recorded) ends only through "Delete for everyone",
+after confirmation. The prepares and the exact `conversation.send` request are written to the sealed outbox before the
+request goes, whether or not its chat is open. The delete is recorded first in the account's sealed delete journal and
+runs in the application queue:
+
+1. a message id the client already holds (the send's own success, or an earlier run) goes to step 5;
+2. each prepare is read; one that is `cleaning` or `fenced` is never cancelled again (a second cancel would turn
+   `cleaning` into `fenced`). Every other one is cancelled, and the cancel's answer is the state used. Every cancel the
+   client issues reads first in the same way, except the purge at sign-out and removal;
+3. a state that cannot be obtained stops the run (it continues at the next open); a prepare the core no longer knows
+   leaves it undecided; a `fenced` prepare proves the message was never delivered, and the row goes with no further call;
+4. only when every prepare reads `cleaning` and the exact request is held, the request is sent again under its key. A
+   completed send is answered from the core's record with its message id; anything else is refused before any upload;
+5. with the id: delete for everyone under `delete:<operation>`, then `attachment.revoke` (asked again at the next open
+   while the core reports the retirement pending).
+
+The send's own refusal is never taken as proof. Every other outcome is undecided: "Not deleted for everyone." and "It may
+have reached the chat." with Retry (the procedure again, never a send) and "Remove from this phone" (after a confirmation,
+local only). A message id the procedure learned is kept, so Retry deletes it. Another run of the same key still admitted
+in the core (`reason_code` `OperationReconciliationRequired`) is waited for a bounded time; a send suspended in the
+background (status 30) or drained by a lock waits under its key instead of showing "Not sent". Refusal codes map to their
+own words; `authority_unavailable` on a send waits and goes again, and the contact-card hint appears only after a second
+refusal while connected.
 
 ## Storage and eviction
 
@@ -88,6 +112,6 @@ under the same operation id, keeping its verified segments (an expired one-hour 
 new one); a send waits in the sealed outbox with its operation id, its pause and its percent. WorkManager cannot
 continue them after the session closes, because nothing can open the account without the person.
 Downloads and uploads therefore run in the application queue (`MediaTransfers`): they continue when the
-chat closes and end when the session locks or closes. `MediaTransferService` (a `dataSync` foreground
+chat closes and end when their account closes. `MediaTransferService` (a `dataSync` foreground
 service, declared in `:feature:chat:impl` and allowlisted in `scripts/os-service-allowlist.json`) keeps
 the process in the foreground with a notification naming no file or person while the queue is busy.

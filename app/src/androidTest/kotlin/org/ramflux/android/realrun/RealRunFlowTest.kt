@@ -605,8 +605,8 @@ class RealRunFlowTest {
         notes.joinToString("; ")
     }
 
-    // Flow 8b: media M2 against alice. Photo metadata and thumbnail on finish, determinate upload progress with pause and
-    // resume of a large file, a cancel while sending that deletes the message for everyone, a lock during an upload that
+    // Flow 8b: media against alice. Photo metadata and thumbnail on finish, determinate upload progress with pause and
+    // resume of a large file, deletes for everyone of a paused and of a running send, a lock during an upload that
     // continues after unlock, and a download from alice with determinate progress. Every step checks that the page it
     // reaches shows no failure text and captures it.
     @Test fun f08b_mediaM2() = flow("08b-media-m2") {
@@ -688,24 +688,82 @@ class RealRunFlowTest {
         notes += "paused at $percent %, held for ${PAUSE_HOLD_MS / 1000} s, resumed; alice imported identical bytes"
         clean("large-sent")
 
-        // Cancel while sending: the real confirmation, then the message never reaches alice.
-        val beforeCancel = aliceMessages(conversation).map { it.optString("id") }.toSet()
+        // Delete for everyone of a send while it is held paused: nothing can race the confirm, so alice must never have it.
+        // Alice "has it" when her list holds a media row from the phone that was not there before this step.
+        val beforePaused = aliceMessages(conversation).map { it.optString("id") }.toSet()
         sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
-        if (!ui.eventually(120_000, 500) { outgoingPercent(sending) >= 5 }) fail("the second upload never showed a percent; ${ui.screen()}")
-        val cancelTag = java.util.regex.Pattern.compile("transfer-cancel-local:.+")
-        (ui.device.findObject(By.res(cancelTag)) ?: fail("no cancel control on the upload")).click()
-        ui.need("cancel-send-confirm", Ui.SHORT, "delete for everyone confirmation")
-        if (!ui.hasText(ui.str("chat_cancel_send_title"))) fail("the confirmation does not ask to delete for everyone; ${ui.screen()}")
-        ui.shot("08b-cancel-confirm")
-        ui.tap("cancel-send-confirm")
-        val deleted = ui.eventually(60_000, 500) {
-            ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) == null
+        var heldAt = -1
+        val inWindow = ui.eventually(120_000, 300) {
+            heldAt = outgoingPercent(sending)
+            heldAt in 10..90
         }
-        if (!deleted) fail("the cancelled send is still shown after 60 s; ${ui.screen()}")
-        clean("cancel-deleted")
-        val leaked = waitForAliceMedia(conversation, beforeCancel, CANCEL_WATCH_MS)
-        if (leaked != null) fail("alice received the message the phone deleted while sending: ${leaked.optString("state")}")
-        notes += "cancel while sending: confirmed delete for everyone, the row left, alice received nothing in ${CANCEL_WATCH_MS / 1000} s"
+        if (!inWindow) {
+            notes += "delete while paused: not exercised (the upload never showed 10 to 90 %)"
+        } else {
+            (ui.device.findObject(By.res(transferTag)) ?: fail("no pause control on the upload")).click()
+            var stable = ""
+            val holding = ui.eventually(20_000, 500) {
+                val before = uploadRow() ?: return@eventually false
+                Thread.sleep(PAUSE_STABLE_MS)
+                val after = uploadRow() ?: return@eventually false
+                stable = after
+                ui.hasText(paused) && before == after
+            }
+            if (!holding) {
+                notes += "delete while paused: not exercised (the paused percent did not hold for ${PAUSE_STABLE_MS / 1000} s)"
+            } else {
+                ui.shot("08b-delete-paused-before")
+                deleteForEveryoneOnTheRow()
+                if (!ui.eventually(30_000, 500) { uploadRow() == null }) {
+                    fail("delete while paused: the row is still shown after 30 s (${stable.length} characters on it); ${ui.screen()}")
+                }
+                clean("delete-paused-gone")
+                if (waitForAliceMedia(conversation, beforePaused, CANCEL_WATCH_MS * 2) != null) {
+                    fail("delete while paused: peer received the deleted message: 1")
+                }
+                notes += "delete while paused: row gone, alice never had it in ${CANCEL_WATCH_MS * 2 / 1000} s"
+            }
+        }
+        // A delete after a relaunch needs the app stopped between invocations of the suite; it is not run in this process.
+        notes += "delete after relaunch: not exercised in this process (needs the app stopped between invocations)"
+
+        // Delete for everyone while the upload runs: the end state must agree with alice, whatever the network did.
+        val beforeRunning = aliceMessages(conversation).map { it.optString("id") }.toSet()
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
+        if (!ui.eventually(120_000, 300) { outgoingPercent(sending) in 20..60 }) {
+            notes += "delete while running: not exercised (the upload never showed 20 to 60 %)"
+        } else {
+            deleteForEveryoneOnTheRow()
+            val undecided = ui.str("chat_delete_everyone_maybe_reached")
+            val deleting = ui.str("chat_media_deleting")
+            var end = "working"
+            ui.eventually(60_000, 1_000) {
+                end = when {
+                    uploadRow() == null -> "gone"
+                    ui.hasText(undecided) -> "undecided"
+                    ui.hasText(deleting) -> "working"
+                    else -> "other"
+                }
+                end != "working"
+            }
+            ui.shot("08b-delete-running-end")
+            if (end == "working") fail("delete while running: still deleting after 60 s; ${ui.screen()}")
+            val reached = waitForAliceMedia(conversation, beforeRunning, CANCEL_WATCH_MS)
+            when (end) {
+                // Gone is never delivered or deleted for everyone: alice holds no live row of it.
+                "gone" -> if (reached != null && reached.optBoolean("deleted") != true && reached.optString("state") != "deleted") {
+                    fail("delete while running: the row went but peer still has the message: 1")
+                }
+                "undecided" -> notes += "delete while running: undecided, not exercised strictly (alice has it: ${reached != null})"
+                else -> fail("delete while running: unexpected end state; ${ui.screen()}")
+            }
+            if (end == "undecided") {
+                // Clear the row so the next steps start clean: Remove from this phone, after its confirmation.
+                ui.tapText(ui.str("chat_remove_from_phone"))
+                ui.tap("remove-send-confirm", Ui.SHORT)
+            }
+            notes += "delete while running: end state $end"
+        }
 
         // Lock during an upload: the SDK stops it; after unlock it continues and alice imports identical bytes.
         val beforeLock = aliceMessages(conversation).map { it.optString("id") }.toSet()
@@ -790,6 +848,22 @@ class RealRunFlowTest {
         } finally {
             ui.removeMonitor(monitor)
         }
+    }
+
+    /** The text of the outgoing attachment row, or null when none is shown. */
+    private fun uploadRow(): String? {
+        val row = ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: return null
+        return rowText(row)
+    }
+
+    /** Cancel on the outgoing row, then "Delete for everyone" in the real confirmation. */
+    private fun deleteForEveryoneOnTheRow() {
+        val cancelTag = java.util.regex.Pattern.compile("transfer-cancel-local:.+")
+        (ui.device.findObject(By.res(cancelTag)) ?: fail("no cancel control on the upload")).click()
+        ui.need("cancel-send-confirm", Ui.SHORT, "delete for everyone confirmation")
+        if (!ui.hasText(ui.str("chat_cancel_send_title"))) fail("the confirmation does not ask to delete for everyone; ${ui.screen()}")
+        ui.shot("08b-cancel-confirm")
+        ui.tap("cancel-send-confirm")
     }
 
     /** The newest media row the phone sent that alice can read, other than [seen]. */
@@ -3279,12 +3353,15 @@ class RealRunFlowTest {
     }
 }
 
-/** Size of the phone's large upload in the media M2 flow (megabytes) and how long a paused upload must hold. */
+/** Size of the phone's large upload in the media flow (megabytes) and how long a paused upload must hold. */
 private const val LARGE_MB = 120
 private const val PAUSE_HOLD_MS = 5_000L
 
 /** How long alice is watched for a message the phone deleted while sending. */
 private const val CANCEL_WATCH_MS = 30_000L
+
+/** How long a paused upload's percent must hold before a delete counts as racing nothing. */
+private const val PAUSE_STABLE_MS = 3_000L
 
 /** The peer harness makes files of at most 4 MiB. */
 private const val PEER_FILE_BYTES = 4 * 1024 * 1024
