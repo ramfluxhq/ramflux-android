@@ -974,7 +974,9 @@ class RealRunFlowTest {
         if (!reach("remove-account")) fail("Account and security has no Remove from this phone row: ${ui.screen()}")
         ui.tap("remove-account")
         if (!reach("confirm-exit")) fail("Remove from this phone asked for no confirmation: ${ui.screen()}")
-        if (ui.find("remove-dialog-name", 1_000)?.text != name || ui.find("remove-dialog-name-short-id", 500) == null) {
+        // The short id identifies the account after the removal even where a row reads "Account" (no known name).
+        val short = ui.find("remove-dialog-name-short-id", 500)?.text.orEmpty()
+        if (ui.find("remove-dialog-name", 1_000)?.text != name || short.isBlank()) {
             fail("the remove confirmation does not name the account with its short id: ${ui.screen()}")
         }
         if (ui.find("confirm-exit", Ui.SHORT)?.isEnabled != false) fail("confirm-exit is enabled before 'I understand' is ticked")
@@ -990,9 +992,9 @@ class RealRunFlowTest {
         if (toast) ui.shot("15-removed-toast")
         val after = ui.first("startup-gateway", "startup-welcome", "onboarding-header", "startup-unlock-header", timeout = Ui.LONG)
             ?: fail("no start state after the removal: ${ui.screen()}")
-        val stillListed = ui.eventually(5_000) { ui.hasExactText(name) }
+        val stillListed = ui.eventually(5_000) { ui.hasExactText(name) || ui.hasExactText(short) }
         ui.shot("15-removed")
-        if (stillListed) fail("the removed account '$name' is still offered: ${ui.screen()}")
+        if (stillListed) fail("the removed account '$name' ($short) is still offered: ${ui.screen()}")
         if (!toast) fail("the removed notice '$removedText' was not shown (the app went to '$after')")
         "account.remove_local accepted after 'I understand'; the removal notice named the account; " +
             "the app returned to '$after' and no longer offers '$name'"
@@ -2674,10 +2676,16 @@ class RealRunFlowTest {
         ui.tap("app-lock-remove", Ui.LONG)
         ui.need("remove-dialog", Ui.LONG, "remove dialog")
         val held = if (args.coverChecks) "; ${coverCheckRemoveDialog()}" else ""
-        if (ui.find("remove-dialog-name", 500)?.text != name || ui.find("remove-dialog-name-short-id", 500) == null) {
+        // The short id identifies the account after the removal even where a row reads "Account" (no known name).
+        val short = ui.find("remove-dialog-name-short-id", 500)?.text.orEmpty()
+        if (ui.find("remove-dialog-name", 500)?.text != name || short.isBlank()) {
             fail("the remove dialog does not name the account with its short id: ${ui.screen()}")
         }
         if (ui.find("remove-confirm", Ui.SHORT)?.isEnabled != false) fail("remove-confirm is enabled before 'I understand' is ticked")
+        // Decision 19, row 19c: the dialog opens with focus on Cancel (touch mode on the phone).
+        if (!ui.eventually(Ui.SHORT, 300) { ui.find("remove-cancel", 300)?.isFocused == true }) {
+            fail("the remove dialog did not open with focus on Cancel: ${ui.screen()}")
+        }
         ui.shot("22-remove-dialog")
         ui.tap("remove-cancel")
         if (!ui.eventually(Ui.SHORT, 300) { ui.find("remove-dialog", 300) == null }) fail("Cancel did not close the remove dialog")
@@ -2702,10 +2710,13 @@ class RealRunFlowTest {
                 "the cover is still up after the removal"
             )
         }
-        if (ui.eventually(5_000) { ui.hasExactText(name) }) fail("the removed throwaway account is still offered: ${ui.screen()}")
+        if (ui.eventually(5_000) { ui.hasExactText(name) || ui.hasExactText(short) }) {
+            fail("the removed throwaway account ($short) is still offered: ${ui.screen()}")
+        }
         ui.shot("22-removed")
         if (!toast) fail("the removed notice '$removedText' was not shown (the app went to '$after')")
-        return "remove dialog named the account with its short id, confirm needed 'I understand', Cancel kept the account, " +
+        return "remove dialog named the account with its short id and opened with focus on Cancel, confirm needed 'I understand', " +
+            "Cancel kept the account, " +
             "confirm removed it: the removal notice named the account, the app went to '$after' and no longer offers the account$held"
     }
 
