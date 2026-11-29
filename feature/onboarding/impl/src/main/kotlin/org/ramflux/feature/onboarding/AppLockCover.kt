@@ -5,7 +5,6 @@ package org.ramflux.feature.onboarding
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +31,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,8 +45,10 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -123,7 +127,14 @@ data class AppLockCoverState(
     val removeId: String? = null,
     val removeName: String? = null,
     val removing: Boolean = false,
-    val removeFailed: Boolean = false
+    val removeFailed: Boolean = false,
+    /**
+     * Counts refusal events of the code form and of the in-cover recovery: each one is announced to screen readers and
+     * brought into view, also when its text repeats the previous one.
+     */
+    val refusals: Int = 0,
+    /** Counts the waits that started: a wait is announced once when it starts, never on each tick of its countdown. */
+    val waitStarts: Int = 0
 )
 
 /**
@@ -231,7 +242,12 @@ class AppLockViewModel @Inject constructor(
             }
             AccountCodeRefusal.WRONG_CODE -> {
                 local.update {
-                    it.copy(recoveryAccount = null, recoveryNotice = null, notice = uiText(R.string.app_lock_code_wrong))
+                    it.copy(
+                        recoveryAccount = null,
+                        recoveryNotice = null,
+                        notice = wrongCodeText(),
+                        refusals = it.refusals + 1
+                    )
                 }
                 viewModelScope.launch { readThrottle(account) }
             }
@@ -245,7 +261,7 @@ class AppLockViewModel @Inject constructor(
                     AccountCodeRefusal.RECOVERY_EXPIRED -> uiText(R.string.app_lock_recovery_expired)
                     else -> uiText(R.string.app_lock_unlock_failed)
                 }
-                local.update { it.copy(recoveryNotice = line) }
+                local.update { it.copy(recoveryNotice = line, refusals = it.refusals + 1) }
                 return true
             }
         }
@@ -267,11 +283,6 @@ class AppLockViewModel @Inject constructor(
     /** The code form's notice ends when the person starts typing again. */
     fun edited() {
         if (local.value.notice != null) local.update { it.copy(notice = null) }
-    }
-
-    /** Dismisses the notice shown above the exhausted page. */
-    fun dismissNotice() {
-        local.update { it.copy(notice = null) }
     }
 
     /**
@@ -360,7 +371,7 @@ class AppLockViewModel @Inject constructor(
         }
         if (!AccountCode.complete(digits)) {
             digits.fill('\u0000')
-            local.update { it.copy(notice = uiText(R.string.ui_enter_the_account_code)) }
+            local.update { it.copy(notice = uiText(R.string.ui_enter_the_account_code), refusals = it.refusals + 1) }
             return
         }
         // The granted try is spent by this code whatever core answers; a wrong one shows the recovery's notice (see [failed]).
@@ -376,7 +387,7 @@ class AppLockViewModel @Inject constructor(
                     session.recheckAppLock()
                     account = session.status.value.appLockAccount
                     if (account == null) {
-                        local.update { it.copy(notice = uiText(R.string.ui_enter_the_account_code)) }
+                        local.update { it.copy(notice = uiText(R.string.ui_enter_the_account_code), refusals = it.refusals + 1) }
                         return@launch
                     }
                 }
@@ -388,7 +399,8 @@ class AppLockViewModel @Inject constructor(
                     is ClientResult.Failed -> failed(account, result.problem, granted)
                     is ClientResult.Unavailable -> local.update {
                         it.copy(
-                            notice = uiText(R.string.ui_this_action_is_not_available_in_this_version)
+                            notice = uiText(R.string.ui_this_action_is_not_available_in_this_version),
+                            refusals = it.refusals + 1
                         )
                     }
                 }
@@ -411,13 +423,13 @@ class AppLockViewModel @Inject constructor(
             AccountCodeRefusal.WRONG_CODE -> {
                 // One text for an ordinary wrong code and for the granted try, with the attempts left when core
                 // reports them on the refusal.
-                local.update { it.copy(notice = wrongCodeText(problem.codeAttemptsLeft)) }
+                local.update { it.copy(notice = wrongCodeText(problem.codeAttemptsLeft), refusals = it.refusals + 1) }
                 readThrottle(account)
                 // The wrong code that spent the last of the ten tries shows the plain exhausted page (no stale line from the
                 // code form). The granted try after the accepted phrase is the recovery's code check: its wrong code shows the
-                // recovery's wrong-code notice above the exhausted title, so the person sees the code was refused.
+                // recovery's wrong-code notice above Recover on the exhausted page, so the person sees the code was refused.
                 if (local.value.exhausted) {
-                    local.update { it.copy(notice = if (granted) uiText(R.string.app_lock_code_wrong) else null) }
+                    local.update { it.copy(notice = if (granted) wrongCodeText() else null) }
                 }
             }
             AccountCodeRefusal.RETRY_LATER -> readThrottle(account)
@@ -425,7 +437,8 @@ class AppLockViewModel @Inject constructor(
             else -> local.update {
                 it.copy(
                     notice = refusal?.let { kind -> codeText(kind, problem.retryAfterSecs) }
-                        ?: uiText(R.string.app_lock_unlock_failed)
+                        ?: uiText(R.string.app_lock_unlock_failed),
+                    refusals = it.refusals + 1
                 )
             }
         }
@@ -447,8 +460,9 @@ class AppLockViewModel @Inject constructor(
         // The field returns only when core's state says the account is not exhausted.
         local.update { it.copy(exhausted = false) }
         val waitSecs = status.codeRetryAfterSecs?.takeIf { it > 0L } ?: return
-        // One status line: the countdown replaces any notice, and the notice does not return when the wait ends.
-        local.update { it.copy(notice = null) }
+        // One status line: the countdown replaces any notice, and the notice does not return when the wait ends. The wait is
+        // announced once, here, where it starts.
+        local.update { it.copy(notice = null, waitStarts = it.waitStarts + 1) }
         val deadline = System.nanoTime() + waitSecs * 1_000_000_000L
         waitJob?.cancel()
         waitJob = viewModelScope.launch {
@@ -582,7 +596,8 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                     notice = ui.recoveryNotice,
                     onBack = vm::endRecovery,
                     onRecovered = vm::recovered,
-                    onRefused = vm::recoveryRefused
+                    onRefused = vm::recoveryRefused,
+                    refusals = ui.refusals
                 )
             } else {
                 CoverSurface {
@@ -597,16 +612,21 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                         )
                         if (ui.exhausted) {
                             // No code field after too many wrong codes: recover with the phrase, or remove the account here.
-                            // A notice (the recovery's wrong code) sits above the title and can be dismissed.
-                            ui.notice?.let {
-                                StatusLine(it.render(), tag = "app-lock-notice", onClick = vm::dismissNotice)
-                            }
+                            // The page is the terminal state itself: its title, the body in the secondary tone, then the
+                            // actions. Recover is the only filled action; Remove is the quiet destructive text.
                             Text(
                                 stringResource(R.string.app_lock_exhausted_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.testTag("app-lock-exhausted")
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                modifier = Modifier.semantics { heading() }.testTag("app-lock-exhausted")
                             )
-                            Text(stringResource(R.string.app_lock_exhausted_body), style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                stringResource(R.string.app_lock_exhausted_body),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = theme.secondary
+                            )
+                            // The recovery's wrong code (the one further try after an accepted phrase) is one status line
+                            // directly above Recover; it clears when the recovery starts again.
+                            ui.notice?.let { StatusLine(it.render(), tag = "app-lock-notice", announce = ui.refusals) }
                             KitButton(
                                 stringResource(R.string.app_lock_restore),
                                 { vm.startRecovery() },
@@ -617,7 +637,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                                 stringResource(R.string.app_lock_remove),
                                 { vm.requestRemove() },
                                 Modifier.fillMaxWidth(),
-                                kind = KitButtonKind.Destructive,
+                                kind = KitButtonKind.QuietDestructive,
                                 tag = "app-lock-remove"
                             )
                             if (asPage) AddAnotherAccount(onAddAccount)
@@ -628,31 +648,39 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                                 "app-lock-code",
                                 enabled = !ui.busy && !waiting,
                                 onEdited = vm::edited,
+                                statusKey = when {
+                                    waiting -> StatusEvent.Wait(ui.waitStarts)
+                                    ui.notice != null -> StatusEvent.Refusal(ui.refusals)
+                                    else -> null
+                                },
                                 status = {
                                     // One status line, replaced on every state change: the countdown while a wait applies, else
-                                    // the notice.
+                                    // the notice. Both are the lock family's error status line; the wait is announced once when
+                                    // it starts, never on each tick.
                                     if (waiting) {
                                         val wait = stringResource(
                                             R.string.app_lock_countdown,
                                             (ui.waitSecs / 60).toString().padStart(2, '0'),
                                             (ui.waitSecs % 60).toString().padStart(2, '0')
                                         )
-                                        Text(
+                                        StatusLine(
                                             stringResource(
                                                 if (ui.phraseAccepted) R.string.app_lock_phrase_accepted else R.string.app_lock_wait,
                                                 wait
                                             ),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.testTag("app-lock-wait")
+                                            tag = "app-lock-wait",
+                                            announce = ui.waitStarts
                                         )
                                     } else {
-                                        // A wrong code is the lock family's error status line, like the recovery refusal.
-                                        ui.notice?.let { StatusLine(it.render(), tag = "app-lock-notice") }
+                                        ui.notice?.let { StatusLine(it.render(), tag = "app-lock-notice", announce = ui.refusals) }
                                     }
                                 },
                                 unlockTag = "app-lock-unlock",
                                 onUnlock = { vm.unlock(code) }
                             )
+                            // Early recovery (before the attempts are used up) opens the same recovery as the exhausted
+                            // page; its first step says recovery needs the current account code.
+                            RecoverEarly(enabled = !ui.busy) { vm.startRecovery() }
                             if (asPage) AddAnotherAccount(onAddAccount)
                         }
                     }
@@ -673,6 +701,22 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
             }
         }
     }
+}
+
+/**
+ * The lock form's secondary way into the recovery of the locked account, under Unlock on the cover, the only account's page
+ * and a row's page: the same recovery the exhausted page opens.
+ */
+@Composable
+internal fun RecoverEarly(enabled: Boolean, onRecover: () -> Unit) {
+    KitButton(
+        stringResource(R.string.app_lock_restore),
+        onRecover,
+        Modifier.fillMaxWidth(),
+        kind = KitButtonKind.Text,
+        enabled = enabled,
+        tag = "app-lock-recover-early"
+    )
 }
 
 /** The lock page's quiet way to the create, link and restore paths (no dead end). */
@@ -699,7 +743,8 @@ private fun LockRecovery(
     notice: UiText?,
     onBack: () -> Unit,
     onRecovered: () -> Unit,
-    onRefused: (AccountCodeRefusal?) -> Boolean
+    onRefused: (AccountCodeRefusal?) -> Boolean,
+    refusals: Int
 ) {
     val ceremony = hiltViewModel<OnboardingViewModel>(key = "app-lock-recovery")
     val state by ceremony.state.collectAsStateWithLifecycle()
@@ -728,12 +773,13 @@ private fun LockRecovery(
         onBack()
     }
     BackHandler(onBack = leave)
-    LockRecoveryScreen(account, name, notice ?: state.notice?.message, state, entry, ceremony::onAction, leave)
+    LockRecoveryScreen(account, name, notice ?: state.notice?.message, state, entry, ceremony::onAction, leave, refusals)
 }
 
 /**
- * What the cover's recovery draws: the account row, the neutral instruction with the phrase and code fields, a refusal as one
- * status line under the form ([notice]), then Recover and Back.
+ * What the cover's recovery draws: its title, the account row, the neutral instruction and caution with the phrase and code
+ * fields, a refusal as one status line directly above Recover ([notice], announced on every refusal event counted by
+ * [refusals]), then Recover and Back.
  */
 @Composable
 fun LockRecoveryScreen(
@@ -743,21 +789,28 @@ fun LockRecoveryScreen(
     state: OnboardingState,
     entry: RecoveryEntry,
     onAction: (OnboardingAction) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    refusals: Int = 0
 ) {
     val theme = LocalRFTheme.current
     CoverSurface {
         Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp), modifier = Modifier.testTag("app-lock-recovery")) {
-            // every recovery step names the account it recovers, with its short id line.
+            // A page about one known account is titled "Recover this account".
+            Text(
+                stringResource(R.string.app_lock_recover_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.semantics { heading() }.testTag("app-lock-recovery-title")
+            )
+            // Every recovery step names the account it recovers, with its short id line and its state.
             AccountIdentity(
                 name,
-                status = stringResource(R.string.app_lock_recover_title),
+                status = stringResource(R.string.ui_locked),
                 accountId = account,
                 nameTag = "app-lock-recovery-name"
             )
             if (state.busy) Text(stringResource(R.string.ui_please_wait), style = MaterialTheme.typography.bodyMedium)
             if (state.recovery != null) RecoverPage(state, entry, onAction, showAccount = false)
-            notice?.let { StatusLine(it.render(), tag = "app-lock-notice") }
+            notice?.let { StatusLine(it.render(), tag = "app-lock-notice", announce = refusals) }
             if (state.recovery != null) {
                 KitButton(
                     stringResource(R.string.ui_recover_account_action),
@@ -780,11 +833,14 @@ fun LockRecoveryScreen(
 
 /**
  * A refusal or failure as one status line (the lock family's error line, as on iOS and desktop): an inline leading alert icon
- * and body text in the error colour, no heading. The text is the line's one accessibility node: it carries the [tag], is read
- * once by screen readers when it appears, and takes [onClick] when the line can be dismissed. The icon is decoration.
+ * and body text in the error colour, no heading, no container and no dismiss action. The text is the line's one
+ * accessibility node and carries the [tag]. Each new [announce] (a refusal event, or the start of a wait) draws the text as a
+ * new polite live region, which screen readers announce when it appears: a refusal that repeats the previous text is
+ * announced again. The live region holds only the first text of an event, so a ticking countdown is announced when the wait
+ * starts and not on each tick. The icon is decoration.
  */
 @Composable
-internal fun StatusLine(text: String, tag: String? = null, onClick: (() -> Unit)? = null) {
+internal fun StatusLine(text: String, tag: String? = null, announce: Any? = Unit) {
     val theme = LocalRFTheme.current
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)) {
         // The icon sits on the first line of the text at any font scale; the text alone carries the meaning.
@@ -793,15 +849,17 @@ internal fun StatusLine(text: String, tag: String? = null, onClick: (() -> Unit)
         Box(Modifier.heightIn(min = with(LocalDensity.current) { line.toDp() })) {
             KitIcon("circle-alert", STATUS_ICON, theme.danger, Modifier.align(Alignment.Center))
         }
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = theme.danger,
-            modifier = Modifier.weight(1f)
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                .semantics { liveRegion = LiveRegionMode.Polite }
-                .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-        )
+        key(announce) {
+            val first = remember { text }
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = theme.danger,
+                modifier = Modifier.weight(1f)
+                    .semantics { if (text == first) liveRegion = LiveRegionMode.Polite }
+                    .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+            )
+        }
     }
 }
 
@@ -813,7 +871,8 @@ private const val STATUS_LINE = 1.4f
 /**
  * The unlock form shared by the cover, the only account's lock page and a row's lock page (one unlock layout for one state):
  * the instruction, the code field, one status line and Unlock. The account row above it and any quiet link below it are
- * the caller's.
+ * the caller's. Each new [statusKey] (a refusal, a wait) brings the status line and Unlock under it into view, so at the
+ * largest text in landscape the line is never left below the fold.
  */
 @Composable
 internal fun UnlockFormBody(
@@ -823,8 +882,11 @@ internal fun UnlockFormBody(
     onEdited: () -> Unit,
     status: @Composable () -> Unit,
     unlockTag: String,
-    onUnlock: () -> Unit
+    onUnlock: () -> Unit,
+    statusKey: Any? = null
 ) {
+    val theme = LocalRFTheme.current
+    val shown = remember { BringIntoViewRequester() }
     Text(stringResource(R.string.app_lock_body), style = MaterialTheme.typography.bodyLarge)
     AccountCodeField(
         code,
@@ -834,9 +896,26 @@ internal fun UnlockFormBody(
         helper = stringResource(R.string.ui_account_code_explanation),
         onEdited = onEdited
     )
-    status()
-    KitButton(stringResource(R.string.ui_unlock), onUnlock, Modifier.fillMaxWidth(), enabled = enabled, tag = unlockTag)
+    Column(Modifier.bringIntoViewRequester(shown), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+        status()
+        KitButton(stringResource(R.string.ui_unlock), onUnlock, Modifier.fillMaxWidth(), enabled = enabled, tag = unlockTag)
+    }
+    LaunchedEffect(statusKey) { if (statusKey != null) shown.bringIntoView() }
 }
+
+/** What brought a status line on: the start of a wait, or a refusal; each new one is announced and brought into view. */
+internal sealed interface StatusEvent {
+    data class Wait(val count: Int) : StatusEvent
+    data class Refusal(val count: Int) : StatusEvent
+}
+
+/**
+ * The wrong-code line. When core reports how many code attempts are left ([attemptsLeft]), the same line carries the count
+ * ("That account code is not right. 3 attempts left."); without it, the plain sentence.
+ */
+internal fun wrongCodeText(attemptsLeft: Long? = null): UiText =
+    attemptsLeft?.takeIf { it > 0L }?.let { UiText.Quantity(R.plurals.app_lock_code_wrong_attempts, it.toULong()) }
+        ?: uiText(R.string.app_lock_code_wrong)
 
 /**
  * The lock family's frame: the form column capped at the kit's form width (480 dp), centred, and scrolling, so in landscape,

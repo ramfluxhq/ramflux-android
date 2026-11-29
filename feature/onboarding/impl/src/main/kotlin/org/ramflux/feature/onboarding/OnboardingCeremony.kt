@@ -144,7 +144,7 @@ internal class ChallengeEntry {
 
 @Composable
 internal fun ChallengePage(state: OnboardingState, entry: ChallengeEntry) {
-    Text(stringResource(R.string.ui_check_your_phrase))
+    // The top bar already reads "Check your phrase": the heading is not repeated in the body.
     state.challengePositions.forEachIndexed { index, position ->
         if (index < entry.words.size) {
             ErasableSecretField(
@@ -190,10 +190,12 @@ class RecoveryEntry {
 }
 
 /**
- * Phrase recovery of an account whose data is on this phone. Without a started recovery it lists the local accounts. With
- * one it names that account (name or "Account" and the short id line, unless [showAccount] is false because the
- * caller shows it), opens on a neutral instruction and asks for the phrase and the new code. There is no fingerprint to
- * compare: the account fingerprint (left to right) is only inside the collapsed Details.
+ * Phrase recovery of an account whose data is on this phone. Without a started recovery it lists the local accounts; a
+ * refusal about one of them is drawn directly under its row and names it. With a started recovery it names that account
+ * (name or "Account", the short id line and "Locked" when it is locked, unless [showAccount] is false because
+ * the caller shows it), opens on the neutral instruction (recovery needs the phrase and the current account code) and the
+ * caution, both plain secondary text, and asks for the phrase and the code. There is no fingerprint to compare: the account
+ * fingerprint (left to right) is only inside the collapsed "Technical details".
  */
 @Composable
 internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction: (OnboardingAction) -> Unit, showAccount: Boolean = true) {
@@ -204,6 +206,7 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
             return
         }
         Text(stringResource(R.string.ui_recover_choose_account))
+        val refused = state.notice?.takeIf { it.drawnInChooser(state) }
         for (account in state.accounts) {
             val begin = { onAction(OnboardingAction.BeginRecover(account.id)) }
             // The account list's row with a compact "Recover": the name and short id keep the width, the action its own.
@@ -213,17 +216,22 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
                 "recover-row-" + account.id,
                 KitRowAction(stringResource(R.string.ui_recover), begin, enabled = !state.busy, tag = "recover-" + account.id)
             )
+            if (refused?.accountId == account.id) StatusLine(refused.message.render(), tag = "recovery-notice", announce = refused)
         }
         return
     }
     if (showAccount) {
+        val account = state.accounts.firstOrNull { it.id == recovery.accountId }
         AccountIdentity(
-            state.accounts.firstOrNull { it.id == recovery.accountId }?.label,
+            account?.label,
+            status = if (account?.unlocked == false) stringResource(R.string.ui_locked) else null,
             accountId = recovery.accountId,
             nameTag = "recovery-account-name"
         )
     }
-    Text(stringResource(R.string.ui_recover_instruction), modifier = Modifier.testTag("recovery-instruction"))
+    val secondary = LocalRFTheme.current.secondary
+    Text(stringResource(R.string.ui_recover_requirements), color = secondary, modifier = Modifier.testTag("recovery-instruction"))
+    Text(stringResource(R.string.ui_recover_caution), color = secondary, modifier = Modifier.testTag("recovery-caution"))
     ErasableSecretField(
         entry.phrase,
         stringResource(R.string.ui_recovery_phrase),
@@ -233,6 +241,7 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
         limit = 400,
         showToggle = true,
         asciiKeyboard = true,
+        wrapShown = true,
         onEdited = entry::edited
     )
     AccountCodeField(
@@ -245,7 +254,7 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
     )
     var details by remember(recovery.accountId) { mutableStateOf(false) }
     KitButton(
-        stringResource(R.string.ui_details),
+        stringResource(R.string.ui_technical_details),
         { details = !details },
         kind = KitButtonKind.Text,
         tag = "recovery-details-toggle"

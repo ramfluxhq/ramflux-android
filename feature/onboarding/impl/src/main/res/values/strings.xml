@@ -113,8 +113,10 @@
     <string name="ui_recover">Recover</string>
     <!-- Label above the account anchor shown during recovery. -->
     <string name="ui_account_fingerprint">Account fingerprint</string>
-    <!-- Neutral instruction that opens the recovery page (no fingerprint to compare). -->
-    <string name="ui_recover_instruction">Enter this account\'s recovery phrase and choose a new six-digit account code. Recovery gives this phone new keys for the account and signs out its earlier devices.</string>
+    <!-- First paragraph of a recovery page: what recovery needs and what it does (current account code, not a new one). -->
+    <string name="ui_recover_requirements">To recover this account you need its recovery phrase and its current account code. Recovery removes the account\'s other devices.</string>
+    <!-- Second paragraph of a recovery page: a plain caution against phishing, not a warning style. -->
+    <string name="ui_recover_caution">Recover only if you started this yourself. Never enter your recovery phrase because a message, a website or another app asked you to.</string>
     <!-- Label of the recovery phrase field. -->
     <string name="ui_recovery_phrase">Recovery phrase</string>
     <!-- Button that submits the recovery phrase. -->
@@ -398,4 +400,8 @@
     <string name="ui_node_already_trusted">You already trust this node.</string>
     <string name="ui_create_one_try">You have one try. If a word does not match, this setup ends and you have to start again.</string>
     <string name="ui_builtin_nodes">Built-in nodes</string>
+    <!-- Collapsed disclosure on a recovery page that holds the account fingerprint. -->
+    <string name="ui_technical_details">Technical details</string>
+    <!-- Refusal in the recovery chooser, under the refused row: the account's name (or "Account") and its short id. -->
+    <string name="ui_recover_phrase_mismatch_named">The recovery phrase does not match %1$s (%2$s).</string>
 </resources>

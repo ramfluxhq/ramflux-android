@@ -53,9 +53,19 @@ fun OnboardingScreen(
         Box(frame, contentAlignment = Alignment.TopCenter) {
             Column(Modifier.fillMaxSize()) {
                 val subtitle = stringResource(R.string.ui_your_identity_your_connections)
+                // A returning user (accounts on this device) sees "Your accounts" and no onboarding welcome or tagline; a
+                // recovery page about one chosen account is titled "Recover this account".
+                val returning = state.accounts.isNotEmpty() && state.page.isWelcome
+                val title = when {
+                    state.page == OnboardingPage.RECOVER && state.recovery != null -> stringResource(R.string.app_lock_recover_title)
+                    returning -> stringResource(R.string.ui_your_accounts)
+                    else -> state.page.title.render()
+                }
+                // The account list and the recovery pages use the lock family's 480 dp form column.
+                val narrow = returning || state.page == OnboardingPage.RECOVER
                 Box(Modifier.testTag("onboarding-header")) {
                     KitPageHeader(
-                        state.page.title.render(),
+                        title,
                         subtitle = subtitle,
                         // The created account is reached by Continue only; going back into the finished ceremony is not offered.
                         // The welcome root and the lock page have no back control either (system back still works).
@@ -64,10 +74,17 @@ fun OnboardingScreen(
                 }
                 // The subtitle scrolls with the body, so at large font scales in short windows the fixed header and
                 // the actions keep their full height.
-                Column(Modifier.weight(1f).fillMaxWidth().testTag("onboarding-body").verticalScroll(rememberScrollState())) {
-                    Column(Modifier.fillMaxWidth().padding(theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                        // The tagline sits inside the padded column, so it keeps the shared gutter like every other line.
-                        Text(subtitle, color = theme.secondary, modifier = Modifier.testTag("onboarding-tagline"))
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().testTag("onboarding-body").verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Column(
+                        (if (narrow) Modifier.kitFormColumn() else Modifier.fillMaxWidth()).padding(theme.gap.dp),
+                        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                    ) {
+                        // The tagline sits inside the padded column, so it keeps the shared gutter like every other line. It is
+                        // onboarding's welcome: never on the returning user's list or on a recovery page.
+                        if (!narrow) Text(subtitle, color = theme.secondary, modifier = Modifier.testTag("onboarding-tagline"))
                         if (state.busy) {
                             KitEmpty(
                                 "loader",
@@ -211,8 +228,11 @@ fun OnboardingScreen(
                                 OnboardingPage.LOCAL_UNLOCK -> Unit
                                 OnboardingPage.RECOVER -> {
                                     RecoverPage(state, recovery, onAction)
-                                    // A refusal (a wrong phrase, an expiry) is one status line under the form, never a block.
-                                    state.notice?.let { StatusLine(it.message.render(), tag = "recovery-notice") }
+                                    // A refusal (a wrong phrase, an expiry) is one status line, never a block: under the refused
+                                    // account's row in the chooser (drawn by the chooser), else directly above the pinned Recover.
+                                    state.notice?.takeUnless { it.drawnInChooser(state) }?.let {
+                                        StatusLine(it.message.render(), tag = "recovery-notice", announce = it)
+                                    }
                                 }
                                 // One back control per step: the header's back returns to the start.
                                 OnboardingPage.PAIR -> Text(
@@ -222,7 +242,11 @@ fun OnboardingScreen(
                         }
                     }
                 }
-                OnboardingFooter(state, challenge, recovery, onAction)
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    Box(if (narrow) Modifier.kitFormColumn() else Modifier.fillMaxWidth()) {
+                        OnboardingFooter(state, challenge, recovery, onAction)
+                    }
+                }
             }
         }
     }
@@ -361,24 +385,42 @@ private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onActi
                     accountId = state.unlockAccountId,
                     nameTag = "unlock-account-name"
                 )
+                val waiting = state.unlockWaitSecs > 0L
                 UnlockFormBody(
                     code,
                     "unlock-code",
-                    enabled = !state.busy,
+                    enabled = !state.busy && !waiting,
                     // Retyping clears a wrong-code line, as on the cover; waits and other notices stay.
                     onEdited = { onAction(OnboardingAction.UnlockCodeEdited) },
-                    status = { state.notice?.let { StatusLine(it.message.render(), tag = "unlock-notice") } },
+                    statusKey = if (waiting) StatusEvent.Wait(state.unlockWaitStarts) else state.notice,
+                    status = {
+                        if (waiting) {
+                            // The cover's wait line: the countdown ticks, the announcement is made once when it starts.
+                            val wait = stringResource(
+                                R.string.app_lock_countdown,
+                                (state.unlockWaitSecs / 60).toString().padStart(2, '0'),
+                                (state.unlockWaitSecs % 60).toString().padStart(2, '0')
+                            )
+                            StatusLine(stringResource(R.string.app_lock_wait, wait), tag = "unlock-wait", announce = state.unlockWaitStarts)
+                        } else {
+                            state.notice?.let { StatusLine(it.message.render(), tag = "unlock-notice", announce = it) }
+                        }
+                    },
                     unlockTag = "unlock-account",
                     onUnlock = { onAction(OnboardingAction.SubmitUnlock(code)) }
                 )
-                state.recoverAccountId?.let { id ->
+                val recoverable = state.recoverAccountId
+                if (recoverable != null) {
                     KitButton(
                         stringResource(R.string.ui_recover_with_phrase),
-                        { onAction(OnboardingAction.BeginRecover(id)) },
+                        { onAction(OnboardingAction.BeginRecover(recoverable)) },
                         kind = KitButtonKind.Secondary,
                         enabled = !state.busy,
                         tag = "recover-locked"
                     )
+                } else {
+                    // Early recovery before the attempts are used up: the same recovery, under Unlock.
+                    state.unlockAccountId?.let { id -> RecoverEarly(enabled = !state.busy) { onAction(OnboardingAction.BeginRecover(id)) } }
                 }
                 state.forgetAccountId?.let { id ->
                     // One tap never removes an account: the button opens the confirmation.
@@ -420,6 +462,15 @@ private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onActi
     }
 }
 
+/** The welcome roots: with accounts on this device they are the returning user's account list. */
+private val OnboardingPage.isWelcome: Boolean
+    get() = this == OnboardingPage.START || this == OnboardingPage.CONTINUE || this == OnboardingPage.WELCOME ||
+        this == OnboardingPage.RESUME
+
+/** A refusal about one account while the chooser is shown is drawn by the chooser, under that account's row. */
+internal fun OnboardingNotice.drawnInChooser(state: OnboardingState): Boolean =
+    state.recovery == null && accountId != null && state.accounts.any { it.id == accountId }
+
 /** The pages that are roots of the flow or the lock page: they draw no back control in their header. */
 private val OnboardingPage.isRoot: Boolean
     get() = when (this) {
@@ -437,14 +488,12 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
     val hasAccounts = state.accounts.isNotEmpty()
     var adding by remember { mutableStateOf(openAdd) }
     if (hasAccounts) {
-        Text(
-            stringResource(R.string.ui_your_accounts),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.testTag("accounts-section")
-        )
-        for (account in state.accounts) {
-            // The whole row opens the account, or its lock page when it is locked.
-            AccountListRow(account, { if (!state.busy) onAction(OnboardingAction.SelectAccount(account.id)) }, account.id)
+        // The header reads "Your accounts"; the list itself carries the section's tag.
+        Column(Modifier.fillMaxWidth().testTag("accounts-section")) {
+            for (account in state.accounts) {
+                // The whole row opens the account, or its lock page when it is locked.
+                AccountListRow(account, { if (!state.busy) onAction(OnboardingAction.SelectAccount(account.id)) }, account.id)
+            }
         }
     } else {
         Text(
@@ -496,20 +545,29 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
 
 /**
  * One account on this device, the same row wherever accounts are listed ("Your accounts", the recovery chooser): the avatar,
- * the name or "Account" on one line (two at large text) with an ellipsis, the short id line always shown, the state when
- * locked, and an optional compact [action] the kit row keeps beside the text or drops under it, never over a starved name.
- * With an action the state takes its own line under the short id, so the end of the row holds the action alone.
+ * the name or "Account" on one line (two at large text) with an ellipsis, the short id line (monospaced) always shown, the
+ * state when locked in the secondary tone, and the chevron of a row that opens a page. An optional compact [action] (the
+ * chooser's "Recover") replaces the chevron; the kit row keeps it beside the text or drops it under the text, never over a
+ * starved name, and the state then takes its own line under the short id, so the end of the row holds the action alone.
  */
 @Composable
 internal fun AccountListRow(account: AccountItem, onClick: () -> Unit, testTag: String, action: KitRowAction? = null) {
+    val theme = LocalRFTheme.current
     val short = shortAccountId(account.id)
     val locked = if (account.unlocked) null else stringResource(R.string.ui_locked)
     KitRow(
         account.label.ifBlank { stringResource(R.string.ui_account_name_fallback) },
         onClick,
-        value = if (action != null && locked != null) buildString { appendLine(short).append(locked) } else short,
-        leading = { KitAccountAvatar(account.label, account.id, 36f) },
-        trailingContent = { if (action == null && locked != null) Text(locked) },
+        value = short,
+        valueMono = true,
+        detail = locked.takeIf { action != null },
+        leading = { KitAccountAvatar(account.label.ifBlank { null }, account.id, 36f) },
+        trailingContent = if (action == null && locked != null) {
+            { Text(locked, color = theme.secondary, style = MaterialTheme.typography.bodyMedium) }
+        } else {
+            null
+        },
+        chevronWithTrailing = true,
         testTag = testTag,
         action = action,
         singleLineLabel = true

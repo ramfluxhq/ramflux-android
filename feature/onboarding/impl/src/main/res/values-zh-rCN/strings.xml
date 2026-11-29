@@ -113,8 +113,10 @@
     <string name="ui_recover">恢复</string>
     <!-- Label above the account anchor shown during recovery. -->
     <string name="ui_account_fingerprint">账户指纹</string>
-    <!-- Neutral instruction that opens the recovery page (no fingerprint to compare). -->
-    <string name="ui_recover_instruction">输入此账户的恢复短语，并设置新的六位账户码。恢复会为本机生成新的账户密钥，并让之前的设备退出。</string>
+    <!-- First paragraph of a recovery page: what recovery needs and what it does (current account code, not a new one). -->
+    <string name="ui_recover_requirements">恢复此账户需要它的恢复短语和当前账户码。恢复会移除此账户的其他设备。</string>
+    <!-- Second paragraph of a recovery page: a plain caution against phishing, not a warning style. -->
+    <string name="ui_recover_caution">只有在你自己发起时才进行恢复。不要因为消息、网站或其他应用的要求而输入恢复短语。</string>
     <!-- Label of the recovery phrase field. -->
     <string name="ui_recovery_phrase">恢复短语</string>
     <!-- Button that submits the recovery phrase. -->
@@ -390,4 +392,8 @@
     <string name="ui_node_already_trusted">你已信任此节点。</string>
     <string name="ui_create_one_try">只有一次机会。如有词语不匹配，本次设置将结束，你需要重新开始。</string>
     <string name="ui_builtin_nodes">内置节点</string>
+    <!-- Collapsed disclosure on a recovery page that holds the account fingerprint. -->
+    <string name="ui_technical_details">技术详情</string>
+    <!-- Refusal in the recovery chooser, under the refused row: the account's name (or "Account") and its short id. -->
+    <string name="ui_recover_phrase_mismatch_named">恢复短语与 %1$s（%2$s）不匹配。</string>
 </resources>

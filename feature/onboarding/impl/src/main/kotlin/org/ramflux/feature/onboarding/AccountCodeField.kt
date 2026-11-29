@@ -68,6 +68,8 @@ internal fun AccountCodeField(
             },
             update = { view ->
                 view.isEnabled = enabled
+                // A disabled code field (a wait) cannot keep or take focus: the view refuses focus while disabled.
+                if (!enabled && view.isFocused) view.clearFocus()
                 view.bind(buffer, maskInput = true, maxChars = AccountCode.DIGITS, description = label, digitsOnly = true) {
                     filled = buffer.owned().size
                     edited()

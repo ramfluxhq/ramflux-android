@@ -853,7 +853,8 @@ class OnboardingViewModelTest {
     @Test fun aWrongCodeIsNamedAndNotRetriedSilently() = runTest(timeout = 5.seconds) {
         val (vm, accounts) = lockedVm(refused("AuthFailed", check = "wrong_passphrase"))
         assertEquals(1, accounts.unlocks)
-        assertEquals(R.string.ui_code_wrong, (vm.state.value.notice?.message as UiText.Resource).id)
+        // The lock family's one wrong-code sentence, as on the cover.
+        assertEquals(R.string.app_lock_code_wrong, (vm.state.value.notice?.message as UiText.Resource).id)
         assertNull(vm.state.value.recoverAccountId)
         // Retyping clears the wrong-code line, as on the cover.
         vm.onAction(OnboardingAction.UnlockCodeEdited)
@@ -908,13 +909,14 @@ class OnboardingViewModelTest {
 
     @Test fun aRateLimitedCodeShowsTheWaitTheSdkReported() = runTest(timeout = 5.seconds) {
         val (vm, _) = lockedVm(refused("UnlockRetryLater", 60))
-        val message = vm.state.value.notice?.message as UiText.Quantity
-        assertEquals(R.plurals.ui_code_retry_later, message.id)
-        assertEquals(60uL, message.value)
+        // The wait is the cover's countdown: the status line counts the reported wait down and is announced once.
+        assertNull(vm.state.value.notice)
+        assertTrue(vm.state.value.unlockWaitSecs in 59L..60L)
+        assertEquals(1, vm.state.value.unlockWaitStarts)
         // The wait is not a wrong code: editing the code keeps it.
         vm.onAction(OnboardingAction.UnlockCodeEdited)
         runCurrent()
-        assertEquals(message, vm.state.value.notice?.message)
+        assertTrue(vm.state.value.unlockWaitSecs > 0L)
     }
 
     @Test fun exhaustedAttemptsOfferPhraseRecoveryWhichNeedsTheAnchorPhraseAndCode() = runTest(timeout = 5.seconds) {

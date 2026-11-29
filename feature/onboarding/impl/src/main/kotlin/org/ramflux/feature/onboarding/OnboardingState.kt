@@ -58,11 +58,15 @@ enum class OnboardingPage(val board: String, val title: UiText) {
 enum class OperatorKeyIssue { MISMATCH }
 enum class OnboardingNoticeKind { ERROR, UNAVAILABLE, UNKNOWN_OUTCOME }
 
-/** [clearsOnEdit]: the notice answers the code just typed (a wrong or incomplete code) and ends when the code is edited. */
+/**
+ * [clearsOnEdit]: the notice answers the code just typed (a wrong or incomplete code) and ends when the code is edited.
+ * [accountId]: the notice is about that account (a refused recovery); the recovery chooser draws it under that account's row.
+ */
 @Immutable data class OnboardingNotice(
     val message: UiText,
     val kind: OnboardingNoticeKind = OnboardingNoticeKind.ERROR,
-    val clearsOnEdit: Boolean = false
+    val clearsOnEdit: Boolean = false,
+    val accountId: String? = null
 )
 
 /** A started phrase recovery: the account and its anchor (shown only inside the collapsed Details). */
@@ -102,5 +106,9 @@ enum class CreatedNetworking { CONNECTING, LIVE, NOT_CONFIRMED }
     /** The code page was opened from a row of "Your accounts": it offers "Back to accounts". */
     val unlockFromList: Boolean = false,
     /** Set when the SDK refused to open a locked account for a reason other than the code; it can then be removed. */
-    val forgetAccountId: String? = null
+    val forgetAccountId: String? = null,
+    /** The throttle wait of the code page, counted down each second; the code field and Unlock are disabled meanwhile. */
+    val unlockWaitSecs: Long = 0L,
+    /** Counts the waits of the code page that started: a wait is announced once, when it starts. */
+    val unlockWaitStarts: Int = 0
 )

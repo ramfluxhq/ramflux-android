@@ -38,6 +38,7 @@ class OnboardingViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), OnboardingState())
     private var work: Job? = null
+    private var unlockWait: Job? = null
     private var network: Job? = null
     private var phrase: RecoveryPhrase? = null
 
@@ -200,10 +201,12 @@ class OnboardingViewModel @Inject constructor(
                 val known = local.value.accounts.find { it.id == action.id }
                 if (known != null && !known.unlocked) {
                     pendingUnlock = action.id
+                    unlockWait?.cancel()
                     local.update {
                         it.copy(
                             page = OnboardingPage.LOCAL_UNLOCK,
                             notice = null,
+                            unlockWaitSecs = 0L,
                             unlockAccountId = action.id,
                             unlockFromList = true,
                             forgetAccountId = null,
@@ -424,7 +427,7 @@ class OnboardingViewModel @Inject constructor(
         val code = action.code.snapshot()
         action.code.clear()
         val incomplete = !AccountCode.complete(code)
-        if (local.value.page != OnboardingPage.LOCAL_UNLOCK || id.isNullOrEmpty() || incomplete) {
+        if (local.value.page != OnboardingPage.LOCAL_UNLOCK || id.isNullOrEmpty() || incomplete || local.value.unlockWaitSecs > 0L) {
             code.fill('\u0000')
             if (local.value.page == OnboardingPage.LOCAL_UNLOCK && incomplete) {
                 local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_enter_the_account_code), clearsOnEdit = true)) }
@@ -441,9 +444,14 @@ class OnboardingViewModel @Inject constructor(
                     }
                     else -> {
                         failure(result, unlock = true)
-                        val refusal = (result as? ClientResult.Failed)?.problem?.accountCodeRefusal()
+                        val problem = (result as? ClientResult.Failed)?.problem
+                        val refusal = problem?.accountCodeRefusal()
                         if (refusal == AccountCodeRefusal.WRONG_CODE) {
-                            local.update { it.copy(notice = it.notice?.copy(clearsOnEdit = true)) }
+                            // The lock family's one wrong-code sentence, as on the cover.
+                            local.update { it.copy(notice = OnboardingNotice(wrongCodeText(), clearsOnEdit = true)) }
+                        }
+                        if (refusal == AccountCodeRefusal.RETRY_LATER) {
+                            problem.retryAfterSecs?.takeIf { it > 0L }?.let(::startUnlockWait)
                         }
                         if (refusal == AccountCodeRefusal.ATTEMPTS_EXHAUSTED || refusal == AccountCodeRefusal.DEVICE_UNLOCK_UNAVAILABLE) {
                             local.update { it.copy(recoverAccountId = id) }
@@ -457,6 +465,26 @@ class OnboardingViewModel @Inject constructor(
             } finally {
                 code.fill('\u0000')
             }
+        }
+    }
+
+    /**
+     * Counts the code page's throttle wait down each second, as the cover does: the status line shows the wait and the code
+     * field and Unlock stay disabled until it ends. It ends early when the page changes.
+     */
+    private fun startUnlockWait(secs: Long) {
+        unlockWait?.cancel()
+        val deadline = System.nanoTime() + secs * 1_000_000_000L
+        local.update { it.copy(notice = null, unlockWaitStarts = it.unlockWaitStarts + 1) }
+        unlockWait = viewModelScope.launch {
+            while (local.value.page == OnboardingPage.LOCAL_UNLOCK) {
+                val left = (deadline - System.nanoTime()).coerceAtLeast(0L)
+                val shown = (left + 999_999_999L) / 1_000_000_000L
+                local.update { it.copy(unlockWaitSecs = shown) }
+                if (shown == 0L) return@launch
+                delay(1_000L)
+            }
+            local.update { it.copy(unlockWaitSecs = 0L) }
         }
     }
 
@@ -548,6 +576,15 @@ class OnboardingViewModel @Inject constructor(
                     failure(result)
                     if (refusal != null && refusal.recoveryOnly()) {
                         local.update { it.copy(notice = OnboardingNotice(codeText(refusal, null))) }
+                    }
+                    // The refusal names the account it was about: the chooser draws it under that account's row.
+                    local.update { state ->
+                        val notice = if (refusal == AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH) {
+                            OnboardingNotice(mismatchText(state, facts.accountId))
+                        } else {
+                            state.notice
+                        }
+                        state.copy(notice = notice?.copy(accountId = facts.accountId))
                     }
                     channel.send(OnboardingEvent.RecoveryRefused(refusal))
                 }
@@ -793,6 +830,13 @@ internal fun codeText(refusal: AccountCodeRefusal, retryAfterSecs: Long?): UiTex
     AccountCodeRefusal.APP_LOCK_CHANGE_BUSY -> uiText(R.string.app_lock_change_busy)
     AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH -> uiText(R.string.app_lock_phrase_wrong)
     AccountCodeRefusal.RECOVERY_EXPIRED -> uiText(R.string.app_lock_recovery_expired)
+}
+
+/** "The recovery phrase does not match Work (AbCd EfGh).": the refused account by its name or "Account", and its short id. */
+private fun mismatchText(state: OnboardingState, accountId: String): UiText {
+    val label = state.accounts.firstOrNull { it.id == accountId }?.label.orEmpty()
+    val name = if (label.isBlank()) uiText(R.string.ui_account_name_fallback) else UiText.Untrusted(label)
+    return uiText(R.string.ui_recover_phrase_mismatch_named, name, UiText.Code(shortAccountId(accountId)))
 }
 
 private fun ClientResult<*>.notice(unlock: Boolean = false): OnboardingNotice? = when (this) {
