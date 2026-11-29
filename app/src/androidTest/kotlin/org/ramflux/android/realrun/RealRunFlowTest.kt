@@ -2191,7 +2191,11 @@ class RealRunFlowTest {
             ui.tapText(nameB, Ui.LONG, "cold start 1: B's row")
             ui.need("unlock-account-name", Ui.LONG, "cold start 1: B's lock page")
             ui.need("back-to-accounts", Ui.SHORT, "cold start 1: Back to accounts on B's lock page")
+            // A row's lock page also has the top bar back arrow (announced "Back to accounts").
+            ui.need("unlock-header-back", Ui.SHORT, "cold start 1: the top bar back arrow on B's lock page")
             RunState[F23_SHORT_B] = ui.need("unlock-account-name-short-id", Ui.SHORT, "cold start 1: B's short id").text
+            ui.shot("23-cold-one-held-row-lock-page")
+            ui.dump("23-cold-one-held-row-lock-page")
             enterCode("unlock-code", codeB)
             ui.tap("unlock-account")
             assertTwoAccountShell("cold start 1: B opened")
@@ -2232,6 +2236,7 @@ class RealRunFlowTest {
                 ui.tap(rows[index], Ui.LONG)
                 ui.need("unlock-account-name", Ui.LONG, "cold start 2: row ${index + 1}'s lock page")
                 val short = ui.need("unlock-account-name-short-id", Ui.SHORT, "cold start 2: short id").text
+                ui.shot("23-cold-both-held-row-${index + 1}-lock-page")
                 if (short == shortB) {
                     ui.tap("back-to-accounts")
                     assertAccountList(emptyList(), "cold start 2, back from B's lock page")
