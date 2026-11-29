@@ -173,7 +173,7 @@ internal fun ChallengePage(state: OnboardingState, entry: ChallengeEntry) {
 }
 
 /** Recovery secrets stay in these buffers. Confirm reads them once and erases them. */
-internal class RecoveryEntry {
+class RecoveryEntry {
     val phrase = ErasableBuffer()
     val code = ErasableBuffer()
     var revision by mutableIntStateOf(0)

@@ -46,6 +46,10 @@ fun OnboardingScreen(
             CreateAccountPage(state, onAction, frame)
             return@Scaffold
         }
+        if (state.page == OnboardingPage.LOCAL_UNLOCK && state.sessionReady) {
+            LocalUnlockPage(state, unlockCode, onAction, frame)
+            return@Scaffold
+        }
         Box(frame, contentAlignment = Alignment.TopCenter) {
             Column(Modifier.fillMaxSize()) {
                 val subtitle = stringResource(R.string.ui_your_identity_your_connections)
@@ -71,7 +75,7 @@ fun OnboardingScreen(
                                 stringResource(R.string.ui_checking_the_current_state)
                             )
                         }
-                        state.notice?.let { notice ->
+                        state.notice?.takeIf { state.page != OnboardingPage.RECOVER }?.let { notice ->
                             KitEmpty(
                                 if (notice.kind == OnboardingNoticeKind.UNAVAILABLE) "inbox" else "circle-alert",
                                 if (notice.kind == OnboardingNoticeKind.UNAVAILABLE) {
@@ -192,68 +196,13 @@ fun OnboardingScreen(
                                 OnboardingPage.PHRASE -> PhrasePage(state, drawPhrase)
                                 OnboardingPage.CHALLENGE -> ChallengePage(state, challenge)
                                 OnboardingPage.CREATED -> CreatedAccountPage(state)
-                                OnboardingPage.LOCAL_UNLOCK -> {
-                                    // The lock page anatomy (D-2): initial, display name, "Locked", then the instruction.
-                                    AccountIdentity(
-                                        state.accounts.firstOrNull { it.id == state.unlockAccountId }?.label,
-                                        status = stringResource(R.string.ui_locked),
-                                        accountId = state.unlockAccountId,
-                                        nameTag = "unlock-account-name"
-                                    )
-                                    Text(stringResource(R.string.app_lock_body), style = MaterialTheme.typography.bodyLarge)
-                                    AccountCodeField(
-                                        unlockCode,
-                                        stringResource(R.string.ui_account_code),
-                                        "unlock-code",
-                                        enabled = !state.busy,
-                                        helper = stringResource(R.string.ui_account_code_explanation)
-                                    )
-                                    state.recoverAccountId?.let { id ->
-                                        KitButton(
-                                            stringResource(R.string.ui_recover_with_phrase),
-                                            { onAction(OnboardingAction.BeginRecover(id)) },
-                                            kind = KitButtonKind.Secondary,
-                                            enabled = !state.busy,
-                                            tag = "recover-locked"
-                                        )
-                                    }
-                                    state.forgetAccountId?.let { id ->
-                                        // One tap never removes an account: the button opens the confirmation.
-                                        var confirming by remember(id) { mutableStateOf(false) }
-                                        if (confirming) {
-                                            RemoveAccountDialog(
-                                                accountName = state.accounts.firstOrNull { it.id == id }?.label,
-                                                accountId = id,
-                                                busy = state.busy,
-                                                failed = false,
-                                                onConfirm = {
-                                                    confirming = false
-                                                    onAction(OnboardingAction.ForgetAccount(id))
-                                                },
-                                                onDismiss = { confirming = false }
-                                            )
-                                        }
-                                        KitButton(
-                                            stringResource(R.string.ui_forget_account_on_device),
-                                            { confirming = true },
-                                            kind = KitButtonKind.Secondary,
-                                            enabled = !state.busy,
-                                            tag = "forget-account"
-                                        )
-                                    }
-                                    if (state.unlockFromList) {
-                                        // A row's lock page returns to the account list (lead decision 17, row 6).
-                                        KitButton(
-                                            stringResource(R.string.ui_back_to_accounts),
-                                            { onAction(OnboardingAction.Back) },
-                                            Modifier.fillMaxWidth(),
-                                            kind = KitButtonKind.Text,
-                                            enabled = !state.busy,
-                                            tag = "back-to-accounts"
-                                        )
-                                    }
+                                // Drawn by LocalUnlockPage above.
+                                OnboardingPage.LOCAL_UNLOCK -> Unit
+                                OnboardingPage.RECOVER -> {
+                                    RecoverPage(state, recovery, onAction)
+                                    // A refusal (a wrong phrase, an expiry) is one status line under the form, never a block.
+                                    state.notice?.let { StatusLine(it.message.render(), tag = "recovery-notice") }
                                 }
-                                OnboardingPage.RECOVER -> RecoverPage(state, recovery, onAction)
                                 // One back control per step: the header's back returns to the start.
                                 OnboardingPage.PAIR -> Text(
                                     stringResource(R.string.ui_secure_setup_is_unavailable_no_account_phrase_or)
@@ -262,7 +211,7 @@ fun OnboardingScreen(
                         }
                     }
                 }
-                OnboardingFooter(state, challenge, unlockCode, recovery, onAction)
+                OnboardingFooter(state, challenge, recovery, onAction)
             }
         }
     }
@@ -272,7 +221,6 @@ fun OnboardingScreen(
 private fun OnboardingFooter(
     state: OnboardingState,
     challenge: ChallengeEntry,
-    unlockCode: ErasableBuffer,
     recovery: RecoveryEntry,
     onAction: (OnboardingAction) -> Unit
 ) {
@@ -308,12 +256,6 @@ private fun OnboardingFooter(
                 { onAction(OnboardingAction.ConfirmChallenge(challenge.words, challenge.code)) },
                 enabled = !state.busy && challenge.ready(state.challengePositions.size),
                 tag = "confirm-account"
-            )
-            OnboardingPage.LOCAL_UNLOCK -> KitButton(
-                stringResource(R.string.ui_unlock),
-                { onAction(OnboardingAction.SubmitUnlock(unlockCode)) },
-                enabled = !state.busy,
-                tag = "unlock-account"
             )
             OnboardingPage.RECOVER -> if (state.recovery != null) {
                 KitButton(
@@ -373,6 +315,101 @@ private fun OnboardingFooter(
                 )
             }
             else -> Unit
+        }
+    }
+}
+
+/**
+ * A locked account's own lock page outside the cover: a row's lock page from "Your accounts" (lead decision 17, row 6) or the
+ * unlock page an entry opens. It is the cover's unlock layout (one layout for one state: the account row, the instruction,
+ * the code field, one status line and Unlock, centred and capped like the cover), with no welcome title or tagline. A row's
+ * page adds a top bar back arrow and the quiet "Back to accounts" under Unlock, both returning to the list; system back does
+ * the same.
+ */
+@Composable
+private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onAction: (OnboardingAction) -> Unit, modifier: Modifier) {
+    val theme = LocalRFTheme.current
+    val back = { onAction(OnboardingAction.Back) }
+    Column(modifier.fillMaxSize()) {
+        if (state.unlockFromList) {
+            KitPageHeader(
+                "",
+                onBack = back,
+                backLabel = stringResource(R.string.ui_back_to_accounts),
+                divider = false,
+                tag = "unlock-header"
+            )
+        }
+        LockFrame(Modifier.weight(1f).padding(theme.gap.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                AccountIdentity(
+                    state.accounts.firstOrNull { it.id == state.unlockAccountId }?.label,
+                    status = stringResource(R.string.ui_locked),
+                    accountId = state.unlockAccountId,
+                    nameTag = "unlock-account-name"
+                )
+                UnlockFormBody(
+                    code,
+                    "unlock-code",
+                    enabled = !state.busy,
+                    onEdited = {},
+                    status = {
+                        state.notice?.let {
+                            Text(
+                                it.message.render(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.testTag("unlock-notice")
+                            )
+                        }
+                    },
+                    unlockTag = "unlock-account",
+                    onUnlock = { onAction(OnboardingAction.SubmitUnlock(code)) }
+                )
+                state.recoverAccountId?.let { id ->
+                    KitButton(
+                        stringResource(R.string.ui_recover_with_phrase),
+                        { onAction(OnboardingAction.BeginRecover(id)) },
+                        kind = KitButtonKind.Secondary,
+                        enabled = !state.busy,
+                        tag = "recover-locked"
+                    )
+                }
+                state.forgetAccountId?.let { id ->
+                    // One tap never removes an account: the button opens the confirmation.
+                    var confirming by remember(id) { mutableStateOf(false) }
+                    if (confirming) {
+                        RemoveAccountDialog(
+                            accountName = state.accounts.firstOrNull { it.id == id }?.label,
+                            accountId = id,
+                            busy = state.busy,
+                            failed = false,
+                            onConfirm = {
+                                confirming = false
+                                onAction(OnboardingAction.ForgetAccount(id))
+                            },
+                            onDismiss = { confirming = false }
+                        )
+                    }
+                    KitButton(
+                        stringResource(R.string.ui_forget_account_on_device),
+                        { confirming = true },
+                        kind = KitButtonKind.Secondary,
+                        enabled = !state.busy,
+                        tag = "forget-account"
+                    )
+                }
+                if (state.unlockFromList) {
+                    // Placed like the single lock page's "Add another account": the quiet link directly under the actions.
+                    KitButton(
+                        stringResource(R.string.ui_back_to_accounts),
+                        back,
+                        Modifier.fillMaxWidth(),
+                        kind = KitButtonKind.Text,
+                        enabled = !state.busy,
+                        tag = "back-to-accounts"
+                    )
+                }
+            }
         }
     }
 }

@@ -89,6 +89,8 @@ fun KitPageHeader(
     large: Boolean = false,
     subtitle: String? = null,
     onBack: (() -> Unit)? = null,
+    /** What the back arrow announces; "Navigate up" by default, or where it leads (for example "Back to accounts"). */
+    backLabel: String? = null,
     onInfo: (() -> Unit)? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
@@ -118,7 +120,7 @@ fun KitPageHeader(
                 RfMetrics.iconBack,
                 theme.text,
                 onBack,
-                label = stringResource(R.string.kit_navigate_up),
+                label = backLabel ?: stringResource(R.string.kit_navigate_up),
                 tag = tag?.let { "$it-back" },
                 vector = Icons.AutoMirrored.Filled.ArrowBack
             )
