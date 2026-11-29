@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
 import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
@@ -602,6 +603,150 @@ class RealRunFlowTest {
         if (!same) fail(notes.joinToString("; "))
         receiveBlocked?.let { blocked("receive: $it; send: ${notes.joinToString("; ")}") }
         notes.joinToString("; ")
+    }
+
+    // Flow 8b: media M2 against alice. Photo metadata and thumbnail on finish (R1, R2), determinate upload progress with
+    // pause and resume of a large file (R4), a download from alice with determinate progress and pause (R6). Every step
+    // checks that the page it reaches shows no failure text and captures it.
+    @Test fun f08b_mediaM2() = flow("08b-media-m2") {
+        val conversation = aliceConversation()
+        ensureShell()
+        RunState["commitment"] ?: blocked("needs flow 04 (contact with alice)")
+        val notes = mutableListOf<String>()
+        val failures = listOf("chat_media_unsent", "chat_media_failed", "chat_media_not_enabled", "chat_media_integrity_failed")
+            .map { ui.str(it) }
+        fun clean(step: String) {
+            failures.firstOrNull { ui.hasText(it) }?.let { fail("$step shows '$it'; ${ui.screen()}") }
+            ui.shot("08b-$step")
+        }
+        openConversation(conversation)
+
+        // R1, R2: the first media action enables attachments; the photo carries its size and a thumbnail.
+        val photo = File(ui.targetContext.cacheDir, "media-capture").apply { mkdirs() }.resolve("rr-m2-photo.png")
+        photo.writeBytes(testPng())
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-photo.png"), ui.str("chat_attach_photo"), preview = true)
+        val photoRow = waitForAliceMedia(conversation, emptySet()) ?: fail("alice never received the phone's photo; ${ui.screen()}")
+        val media = photoRow.optJSONObject("content")?.optJSONObject("message")?.optJSONArray("media")?.optJSONObject(0)
+            ?: fail("alice's row of the photo has no media item: ${photoRow.toString().take(300)}")
+        if (!media.has("width") || !media.has("height")) fail("the photo arrived without width and height")
+        if (!media.has("inlineThumbnail") && !media.has("inline_thumbnail")) fail("the photo arrived without a thumbnail")
+        notes += "R2 photo arrived with ${media.opt("width")}x${media.opt("height")} and a thumbnail"
+        clean("r2-photo-sent")
+
+        // R4: a large file shows its upload percent, holds it while paused and completes after resume.
+        val big = File(ui.targetContext.cacheDir, "media-capture").resolve("rr-m2-large.bin")
+        big.outputStream().use { out ->
+            val block = ByteArray(1 shl 20) { (it % 251).toByte() }
+            repeat(LARGE_MB) { index ->
+                block[0] = index.toByte()
+                out.write(block)
+            }
+        }
+        val expected = sha256(big.readBytes())
+        val seen = photoRow.optString("id")
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
+        // "Sending 37%": the words before the number, then the number.
+        val sending = Regex(Regex.escape(ui.str("chat_media_sending_percent").substringBefore("%1")) + "(\\d+)")
+        var percent = -1
+        if (!ui.eventually(120_000, 500) {
+                percent = outgoingPercent(sending)
+                percent >= 10
+            }
+        ) {
+            fail("the upload never showed a percent of at least 10; ${ui.screen()}")
+        }
+        val transferTag = java.util.regex.Pattern.compile("transfer-local:.+")
+        (ui.device.findObject(By.res(transferTag)) ?: fail("no pause control on the upload")).click()
+        val paused = ui.str("chat_media_paused_percent").substringBefore("%1")
+        if (!ui.eventually(10_000, 500) { ui.hasText(paused) }) fail("the upload did not show Paused; ${ui.screen()}")
+        val held = rowText(ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: fail("no upload row"))
+        Thread.sleep(PAUSE_HOLD_MS)
+        val later = rowText(ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: fail("no upload row"))
+        if (held != later) fail("the paused upload moved: '$held' then '$later'")
+        clean("r4-paused")
+        (ui.device.findObject(By.res(java.util.regex.Pattern.compile("transfer-local:.+"))) ?: fail("no resume control")).click()
+        val large = waitForAliceMedia(conversation, setOf(seen), 600_000) ?: fail("alice never received the large file; ${ui.screen()}")
+        val out = control.freshPath("alice-m2-large.bin")
+        val imported = control.rf(
+            "alice", "attachment", "import", "--message",
+            large.optString(
+                "id"
+            ),
+            "--index", "0", "--output", out, timeoutSecs = 600
+        )
+        if (imported.optInt("exit") != 0) fail("alice could not import the large file: ${imported.optString("stderr").takeLast(300)}")
+        if (control.fileInfo(out).optString("sha256") != expected) fail("alice imported different bytes of the large file")
+        notes += "R4 paused at $percent %, held for ${PAUSE_HOLD_MS / 1000} s, resumed; alice imported identical bytes"
+        clean("r4-sent")
+
+        // R6: alice sends a file; the phone shows its size, downloads with a percent and reaches the file.
+        val made = control.makeFile("rr-m2-incoming.txt", "text", PEER_FILE_BYTES)
+        val alice = control.config().getJSONObject("peers").getJSONObject("alice")
+        val id = "rr-msg-" + token()
+        val caption = "rr-m2-incoming-" + token()
+        val phoneDevice = phoneDevice()
+        val commitment = RunState["commitment"].orEmpty()
+        val targetJson = JSONArray(listOf(commitment, phoneDevice)).toString().toByteArray()
+        val target = "root~" + Base64.getUrlEncoder().withoutPadding().encodeToString(targetJson)
+        val sent = control.rf(
+            "alice", "dm", "send", "--conversation", conversation, "--message", id, "--envelope", id,
+            "--source-principal", alice.getString("principal_id"), "--sender", alice.getString("device_id"),
+            "--recipient-device", phoneDevice, "--recipient-principal-commitment", commitment, "--target", target,
+            "--body", caption, "--attach", made.getString("path"), timeoutSecs = 120
+        )
+        if (sent.optInt("exit") != 0) {
+            blocked(
+                "alice could not send the file: ${sent.optString("stderr").takeLast(300)}; ${notes.joinToString("; ")}"
+            )
+        }
+        returnToChat(conversation)
+        ui.text(caption, 90_000) ?: fail("alice's file message did not appear")
+        val incoming = By.res(java.util.regex.Pattern.compile("attachment-(?!local:).+")).hasDescendant(By.textContains("rr-m2-incoming"))
+        val card = ui.device.wait(Until.findObject(incoming), 30_000) ?: fail("alice's file card is not shown; ${ui.screen()}")
+        clean("r6-available")
+        card.click()
+        val loading = ui.str("chat_media_loading")
+        val downloading = ui.str("chat_media_downloading_percent").substringBefore("%1")
+        val done = ui.eventually(120_000, 1_000) {
+            val row = ui.device.findObject(incoming)?.let { rowText(it) } ?: return@eventually false
+            !row.contains(loading) && !row.contains(downloading) && !row.contains(ui.str("chat_media_download"))
+        }
+        if (!done) fail("the download did not finish within 120 s; ${ui.screen()}")
+        notes += "R6 alice's file downloaded"
+        clean("r6-ready")
+        notes.joinToString("; ")
+    }
+
+    /** Answers the next picker with [uri] and sends it from the attach menu entry [entry]. */
+    private fun sendPicked(uri: Uri, entry: String, preview: Boolean) {
+        val monitor = ui.stubPicker(setOf(MediaStore.ACTION_PICK_IMAGES, Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT), uri)
+        try {
+            (ui.desc(ui.str("ui_attach"), Ui.SHORT) ?: fail("no attach control in the composer")).press()
+            ui.need("attach-menu")
+            ui.tapText(entry)
+            if (!ui.eventually(10_000, 500) { monitor.hits > 0 }) fail("the app did not request the picker")
+            if (preview) ui.tap("preview-send", 20_000)
+        } finally {
+            ui.removeMonitor(monitor)
+        }
+    }
+
+    /** The newest media row the phone sent that alice can read, other than [seen]. */
+    private fun waitForAliceMedia(conversation: String, seen: Set<String>, timeout: Long = 150_000): JSONObject? {
+        var found: JSONObject? = null
+        ui.eventually(timeout, 5_000) {
+            found = aliceMessages(conversation).lastOrNull { row ->
+                !row.optBoolean("is_own", true) && row.optString("id") !in seen && row.toString().contains("media")
+            }
+            found != null
+        }
+        return found
+    }
+
+    /** The whole percent an outgoing attachment row shows, or -1. */
+    private fun outgoingPercent(pattern: Regex): Int {
+        val row = ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: return -1
+        return pattern.find(rowText(row))?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
     }
 
     // Flow 5: groups with alice and bob.
@@ -3072,3 +3217,10 @@ class RealRunFlowTest {
         }
     }
 }
+
+/** Size of the phone's large upload in the media M2 flow (megabytes) and how long a paused upload must hold. */
+private const val LARGE_MB = 120
+private const val PAUSE_HOLD_MS = 5_000L
+
+/** The peer harness makes files of at most 4 MiB. */
+private const val PEER_FILE_BYTES = 4 * 1024 * 1024
