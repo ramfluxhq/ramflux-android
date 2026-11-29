@@ -6,9 +6,12 @@ package org.ramflux.feature.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,19 +20,22 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import java.util.Locale
 import org.ramflux.data.AccountCode
 import org.ramflux.data.AppLanguage
 import org.ramflux.data.ContactRequestPolicy
+import org.ramflux.data.shortAccountId
 import org.ramflux.designsystem.*
 import org.ramflux.designsystem.kit.*
 import org.ramflux.feature.settings.impl.R
@@ -58,7 +64,8 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                 stringResource(R.string.settings_account_security),
                 { onAction(SettingsAction.Page(SettingsPage.ACCOUNT)) },
                 icon = "user-round",
-                value = state.accountLabel ?: stringResource(R.string.settings_account_needed_short),
+                value = state.accountLabel?.let { it.ifEmpty { stringResource(R.string.settings_account_unknown) } }
+                    ?: stringResource(R.string.settings_account_needed_short),
                 enabled = state.accountLabel != null,
                 testTag = "account-security"
             )
@@ -157,16 +164,8 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                 { onAction(SettingsAction.Page(SettingsPage.PRIVACY)) },
                 icon = "shield",
                 value = stringResource(R.string.settings_privacy_help),
-                testTag = "privacy"
-            )
-            KitRow(
-                stringResource(R.string.settings_lock_account),
-                { onAction(SettingsAction.Lock) },
-                icon = "lock",
-                value = stringResource(R.string.settings_lock_account_help),
-                enabled = state.accountLabel != null,
                 divider = false,
-                testTag = "lock-account"
+                testTag = "privacy"
             )
         }
     }
@@ -201,19 +200,23 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
         val signOut = exit == SettingsAccountExit.SIGN_OUT
         item("confirm-exit") {
             Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
-                KitSecurityWarning(
-                    stringResource(
-                        if (signOut) R.string.settings_sign_out_confirm_title else R.string.settings_remove_account_confirm_title
-                    ),
-                    stringResource(
-                        if (signOut) R.string.settings_sign_out_confirm_body else R.string.settings_remove_account_confirm_body
-                    ),
-                    if (signOut) KitWarningTone.Warning else KitWarningTone.Danger
-                )
+                // D-2: the confirmation names the account it acts on.
+                // The name is the one fixed when the confirmation opened, never the label of a later read.
+                val name = state.exitAccountName.orEmpty().ifEmpty { stringResource(R.string.settings_account_unknown) }
+                if (signOut) {
+                    KitSecurityWarning(
+                        stringResource(R.string.settings_sign_out_confirm_title, name),
+                        stringResource(R.string.settings_sign_out_confirm_body),
+                        KitWarningTone.Warning
+                    )
+                } else {
+                    RemoveConfirmation(name, state.exitAccountId, state.exitUnderstood, onAction)
+                }
                 KitButton(
                     stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_account),
                     { onAction(SettingsAction.ConfirmAccountExit) },
                     kind = KitButtonKind.Destructive,
+                    enabled = signOut || state.exitUnderstood,
                     tag = "confirm-exit"
                 )
                 KitButton(
@@ -230,16 +233,28 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
 @Composable
 private fun CodeChangeForm(form: SettingsCodeChange, onAction: (SettingsAction) -> Unit) {
     val theme = LocalRFTheme.current
-    val next = form.currentDigits == 6
+    // The keypad types into the first unfinished field: current, then new, then the repeat.
+    val target = when {
+        form.currentDigits < 6 -> 0
+        form.nextDigits < 6 -> 1
+        else -> 2
+    }
     Column(Modifier.testTag("code-form"), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-        KitCodeField(stringResource(R.string.settings_code_current), form.currentDigits, focused = !next, tag = "code-current")
+        KitCodeField(stringResource(R.string.settings_code_current), form.currentDigits, focused = target == 0, tag = "code-current")
         KitCodeField(
             stringResource(R.string.settings_code_new),
             form.nextDigits,
-            focused = next,
+            focused = target == 1,
             error = form.problem?.render(),
             helper = stringResource(R.string.settings_code_new_help),
             tag = "code-new"
+        )
+        KitCodeField(
+            stringResource(R.string.settings_code_repeat),
+            form.repeatDigits,
+            focused = target == 2,
+            error = if (form.mismatch) stringResource(R.string.settings_code_mismatch) else null,
+            tag = "code-repeat"
         )
         // Digits go straight to the view model's erasable arrays: no text editor, IME or undo history holds them.
         for (row in KEYPAD) {
@@ -250,14 +265,14 @@ private fun CodeChangeForm(form: SettingsCodeChange, onAction: (SettingsAction) 
                             KEY_NONE -> Unit
                             KEY_DELETE -> KitButton(
                                 stringResource(R.string.settings_code_delete),
-                                { onAction(SettingsAction.CodeDigit(next, null)) },
+                                { onAction(codeKey(target, form, null)) },
                                 kind = KitButtonKind.Secondary,
                                 enabled = !form.working,
                                 tag = "code-delete"
                             )
                             else -> KitButton(
                                 key.toString(),
-                                { onAction(SettingsAction.CodeDigit(next, '0' + key)) },
+                                { onAction(codeKey(target, form, '0' + key)) },
                                 kind = KitButtonKind.Secondary,
                                 enabled = !form.working,
                                 tag = "code-key-$key"
@@ -270,7 +285,7 @@ private fun CodeChangeForm(form: SettingsCodeChange, onAction: (SettingsAction) 
         KitButton(
             stringResource(R.string.settings_code_submit),
             { onAction(SettingsAction.SubmitCodeChange) },
-            enabled = !form.working && form.currentDigits == 6 && form.nextDigits == 6,
+            enabled = !form.working && form.currentDigits == 6 && form.nextDigits == 6 && form.repeatDigits == 6 && !form.mismatch,
             tag = "code-submit"
         )
         KitButton(stringResource(R.string.settings_cancel), {
@@ -279,27 +294,43 @@ private fun CodeChangeForm(form: SettingsCodeChange, onAction: (SettingsAction) 
     }
 }
 
+/** The action for a keypad key: a digit goes to the target field; delete steps back to the new code from an empty repeat. */
+private fun codeKey(target: Int, form: SettingsCodeChange, digit: Char?): SettingsAction = when {
+    target == 2 && (digit != null || form.repeatDigits > 0) -> SettingsAction.RepeatDigit(digit)
+    target == 2 -> SettingsAction.CodeDigit(true, null)
+    else -> SettingsAction.CodeDigit(target == 1, digit)
+}
+
 internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
     val privacy = state.privacy
     item("privacy-policy") {
+        val theme = LocalRFTheme.current
+        val auto = privacy.policy == ContactRequestPolicy.AUTO_ACCEPT
         SettingsGroup(stringResource(R.string.settings_contact_requests)) {
-            for (policy in ContactRequestPolicy.entries) {
-                KitRow(
-                    stringResource(
-                        if (policy == ContactRequestPolicy.MANUAL) R.string.settings_requests_manual else R.string.settings_requests_auto
-                    ),
-                    { onAction(SettingsAction.RequestPolicy(policy)) },
-                    value = stringResource(
-                        if (policy == ContactRequestPolicy.MANUAL) {
-                            R.string.settings_requests_manual_help
-                        } else {
-                            R.string.settings_requests_auto_help
-                        }
-                    ),
-                    trailing = if (privacy.policy == policy) KitRowTrailing.Check else KitRowTrailing.None,
+            // One switch (D-15): off means every request is reviewed.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_requests_auto_switch))
+                    Text(
+                        stringResource(if (auto) R.string.settings_requests_auto_help else R.string.settings_requests_manual_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.secondary
+                    )
+                }
+                KitSwitch(
+                    checked = auto,
+                    onChecked = {
+                        onAction(
+                            SettingsAction.RequestPolicy(if (it) ContactRequestPolicy.AUTO_ACCEPT else ContactRequestPolicy.MANUAL)
+                        )
+                    },
                     enabled = !privacy.loading && privacy.policy != null,
-                    divider = policy != ContactRequestPolicy.entries.last(),
-                    testTag = "policy:" + policy.wire
+                    label = stringResource(R.string.settings_requests_auto_switch),
+                    tag = "policy:auto",
+                    stateKnown = privacy.policy != null
                 )
             }
         }
@@ -507,6 +538,20 @@ internal fun LazyListScope.appLockPage(state: SettingsState, onAction: (Settings
             }
         }
     }
+    item("app-lock-now") {
+        SettingsGroup(stringResource(R.string.settings_lock_now)) {
+            KitRow(
+                stringResource(R.string.settings_lock_now),
+                { onAction(SettingsAction.Lock) },
+                icon = "lock",
+                value = stringResource(R.string.settings_lock_account_help),
+                // The one lock entry: it needs the app lock on, so the two lock concepts are not shown side by side.
+                enabled = usable && lock.enabled && state.accountLabel != null,
+                divider = false,
+                testTag = "lock-account"
+            )
+        }
+    }
     item("app-lock-biometric") {
         SettingsGroup(stringResource(R.string.settings_app_lock_biometric_group)) {
             KitRow(
@@ -579,7 +624,8 @@ val LocalAppLockReauthSecure = staticCompositionLocalOf { true }
 private fun AppLockReauthSheet(lock: SettingsAppLock, onAction: (SettingsAction) -> Unit) {
     val theme = LocalRFTheme.current
     val secure = LocalAppLockReauthSecure.current
-    Dialog(
+    // Under the app-lock cover the sheet is removed and the request refused (CancelReauth), as a dismissal does.
+    CoverAwareDialog(
         onDismissRequest = { onAction(SettingsAction.CancelReauth) },
         properties = DialogProperties(
             usePlatformDefaultWidth = true,
@@ -717,12 +763,15 @@ internal fun LazyListScope.pairingPage(
                         stringResource(R.string.settings_pairing_confirm_body),
                         KitWarningTone.Danger
                     )
+                    // Approving grants authority: initial and screen-reader focus start on Cancel, which reads first.
+                    val cancelFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
+                    KitButton(stringResource(R.string.settings_pairing_decline), {
+                        onAction(SettingsAction.DeclinePairing)
+                    }, Modifier.focusRequester(cancelFocus), kind = KitButtonKind.Secondary, tag = "pairing-decline")
                     KitButton(stringResource(R.string.settings_pairing_approve), {
                         onAction(SettingsAction.ConfirmApprovePairing)
                     }, tag = "pairing-confirm-approve")
-                    KitButton(stringResource(R.string.settings_pairing_decline), {
-                        onAction(SettingsAction.DeclinePairing)
-                    }, kind = KitButtonKind.Secondary, tag = "pairing-decline")
                 }
             }
         }
@@ -894,4 +943,44 @@ internal fun sasGlyph(index: Int): String {
     val point = SAS_CODE_POINTS.getOrNull(index) ?: return index.toString()
     val glyph = String(Character.toChars(point))
     return if (index in SAS_PRESENTATION) glyph + Char(0xFE0F) else glyph
+}
+
+/** The removal confirmation, laid out like the lock page's remove dialog: account row, short id, body, "I understand". */
+@Composable
+private fun RemoveConfirmation(name: String, accountId: String?, understood: Boolean, onAction: (SettingsAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    Text(stringResource(R.string.settings_remove_account_confirm_title), style = MaterialTheme.typography.titleMedium)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(theme.gap.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        KitAvatar(name.take(1), 48f, KitAvatarKind.Person)
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.testTag("remove-dialog-name"))
+            accountId?.let {
+                Text(
+                    shortAccountId(it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.secondary,
+                    modifier = Modifier.testTag("remove-dialog-name-short-id")
+                )
+            }
+        }
+    }
+    Text(stringResource(R.string.settings_remove_dialog_body), style = MaterialTheme.typography.bodyMedium)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = understood, role = Role.Checkbox, onValueChange = { onAction(SettingsAction.ExitUnderstood(it)) })
+            .testTag("remove-understand"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(checked = understood, onCheckedChange = null)
+        Text(
+            stringResource(R.string.settings_remove_understand),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = theme.gap.dp)
+        )
+    }
 }

@@ -2,34 +2,28 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <resources>
     <string name="ui_account_access_is_unavailable_value">Account access is unavailable: %1$s</string>
-    <string name="ui_account_state_could_not_be_read_code_value">Account state could not be read (%1$s).</string>
     <string name="ui_back">Back</string>
-    <string name="ui_conversation">Conversation</string>
+    <string name="ui_conversation">Chat</string>
     <string name="ui_loading_messages">Loading messages</string>
     <string name="ui_message_content_is_unavailable">Message content is unavailable.</string>
-    <string name="ui_message_deleted">Message deleted</string>
+    <string name="ui_message_deleted">This message was deleted</string>
     <string name="ui_message_history_is_unavailable">Message history is unavailable.</string>
     <string name="ui_no_messages">No messages</string>
     <string name="ui_private_data_is_closed">Private data is closed.</string>
-    <string name="ui_read_failed_code_value">Read failed (%1$s).</string>
     <string name="ui_reading_private_data">Reading private data…</string>
-    <string name="ui_refresh">Refresh</string>
     <string name="ui_secure_account_access_is_required_on_this_device">secure account access is required on this device.</string>
     <string name="ui_send">Send</string>
-    <string name="ui_send_availability_failed_code_value">Send availability failed (%1$s).</string>
     <string name="ui_send_outcome_is_unknown_refresh_before_making_another">Send outcome is unknown. Refresh before making another request.</string>
     <string name="ui_sending_unavailable_draft_kept">Sending unavailable. Draft kept.</string>
     <string name="ui_sending_unavailable_value">Sending unavailable: %1$s</string>
     <string name="ui_the_active_account_changed_return_to_conversations">The active account changed. Return to conversations.</string>
     <string name="ui_the_feature_is_not_installed">the feature is not installed.</string>
-    <string name="ui_the_message_was_not_sent_code_value">The message was not sent (%1$s).</string>
-    <string name="ui_the_sdk_operation_is_not_available_in_this">the SDK operation is not available in this version.</string>
+    <string name="ui_the_sdk_operation_is_not_available_in_this">Not available yet.</string>
     <string name="ui_this_conversation_has_no_messages">This conversation has no messages.</string>
     <string name="ui_unable_to_continue">Unable to continue</string>
     <string name="ui_conversation_details_unavailable">Conversation details unavailable</string>
     <string name="ui_call_record_unavailable">Call record · details unavailable</string>
     <string name="ui_attach">Attach</string>
-    <string name="ui_delivery_submitted">Submitted</string>
     <string name="ui_delivery_failed">Delivery failed</string>
     <string name="ui_edited">Edited</string>
     <string name="ui_reply">Reply</string>
@@ -42,7 +36,6 @@
     <string name="chat_member_fallback">Member</string>
     <string name="ui_peer_typing">The other person is typing.</string>
     <string name="ui_typing_unavailable">Typing is unavailable.</string>
-    <string name="ui_action_failed_code_value">Action failed (%1$s).</string>
     <string name="ui_cancel">Cancel</string>
     <string name="ui_receipt_sent">Sent</string>
     <string name="ui_receipt_delivered">Delivered</string>
@@ -64,7 +57,7 @@
     <string name="chat_message_actions">Message actions</string>
     <!-- Message action that copies the message text to the clipboard. -->
     <string name="chat_action_copy">Copy text</string>
-    <!-- Status line under an own message the SDK refused or failed to send. -->
+    <!-- Status line under an own message the service refused or failed to send. -->
     <string name="chat_not_sent">Not sent</string>
     <!-- Action next to "Not sent" that sends the same message again. -->
     <string name="chat_retry">Retry</string>
@@ -72,7 +65,7 @@
     <string name="chat_discard">Discard</string>
     <!-- Status inside an own bubble that waits for a connection before it is sent. -->
     <string name="chat_queued">Queued</string>
-    <!-- Status inside an own bubble that is being handed to the SDK. -->
+    <!-- Status inside an own bubble that is being handed to the service. -->
     <string name="chat_sending">Sending</string>
     <!-- Notice above the timeline while messages wait for the connection to return. -->
     <string name="chat_offline_notice">Offline · messages will be sent when the connection returns</string>
@@ -92,7 +85,7 @@
     <string name="chat_media_not_staged">The selected item could not be prepared for sending.</string>
     <!-- Status inside a media bubble that is not on this device yet; tapping downloads it. -->
     <string name="chat_media_download">Tap to download</string>
-    <!-- Status inside a media bubble while it downloads; the SDK reports no byte progress. -->
+    <!-- Status inside a media bubble while it downloads; the service reports no byte progress. -->
     <string name="chat_media_loading">Downloading…</string>
     <!-- Status inside a media bubble whose download failed; tapping retries. -->
     <string name="chat_media_failed">Download failed · tap to retry</string>
@@ -239,11 +232,11 @@
     <string name="chat_react_more">More reactions</string>
     <!-- Shown while the direct-conversation details are read. -->
     <string name="direct_details_loading">Reading the conversation details…</string>
-    <!-- Shown when the SDK did not return the conversation row. -->
+    <!-- Shown when the service did not return the conversation row. -->
     <string name="direct_details_unavailable">The conversation details could not be read. Try again later.</string>
     <!-- Switch that mutes this direct conversation. -->
     <string name="direct_details_mute">Mute notifications</string>
-    <!-- Shown when the SDK refused to change the mute state. -->
+    <!-- Shown when the service refused to change the mute state. -->
     <string name="direct_details_mute_failed">Mute did not change. Try again.</string>
     <!-- Row with the size of this conversation's decrypted media on this phone. -->
     <string name="direct_details_storage">Storage for this conversation</string>
@@ -251,7 +244,7 @@
     <string name="chat_media_queued">Waiting to send</string>
     <!-- Status on an attachment this phone tried to send and the service refused. -->
     <string name="chat_media_unsent">Not sent</string>
-    <!-- A send the SDK refused because the contact's home node is not known yet (no contact card imported); the entry keeps a Retry. -->
+    <!-- A send the service refused because the contact's home node is not known yet (no contact card imported); the entry keeps a Retry. -->
     <string name="chat_card_submit_unknown">The card answer may or may not have been sent. Check the conversation before you answer again.</string>
     <string name="chat_card_request_changed">This request changed. Review it again.</string>
     <string name="chat_card_tap_again">The card changed before your tap. Tap again.</string>
@@ -349,4 +342,6 @@
         <item quantity="one">%1$s and %2$d other left</item>
         <item quantity="other">%1$s and %2$d others left</item>
     </plurals>
+    <string name="ui_try_again">Try again</string>
+    <string name="ui_message_deleted_own">You deleted this message</string>
 </resources>

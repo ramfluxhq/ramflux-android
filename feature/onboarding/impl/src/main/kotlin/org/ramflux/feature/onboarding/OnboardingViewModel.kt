@@ -12,8 +12,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import org.ramflux.data.*
 import org.ramflux.designsystem.UiText
-import org.ramflux.designsystem.failureDetail
-import org.ramflux.designsystem.failureWords
+import org.ramflux.designsystem.failureSentence
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.onboarding.impl.R
 
@@ -247,13 +246,14 @@ class OnboardingViewModel @Inject constructor(
         }
     }
     private fun reviewAddress() {
-        if (local.value.operatorKey.isBlank()) {
-            local.update { it.copy(operatorKeyIssue = OperatorKeyIssue.REQUIRED) }
-            return
-        }
         val preview = DiscoveryOriginParser.preview(local.value.address)
         if (preview == null) {
             local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_enter_an_https_address_without_a_username_or))) }
+            return
+        }
+        // Without an operator key only an https node is pinned (first connection); plain http needs the key.
+        if (local.value.operatorKey.isBlank() && !preview.origin.startsWith("https://")) {
+            local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_use_an_https_address))) }
             return
         }
         candidate = null
@@ -263,7 +263,6 @@ class OnboardingViewModel @Inject constructor(
         if (local.value.page != OnboardingPage.CONFIRM) return
         val address = local.value.normalizedOrigin ?: return
         val operatorKey = local.value.operatorKey
-        if (operatorKey.isBlank()) return
         candidate = null
         local.update { it.copy(page = OnboardingPage.CHECKING, identity = null) }
         launch {
@@ -271,7 +270,7 @@ class OnboardingViewModel @Inject constructor(
             checkCurrent()
             when (result) {
                 is ClientResult.Ready -> {
-                    if (result.value.node.publicKey != operatorKey) {
+                    if (operatorKey.isNotBlank() && result.value.node.publicKey != operatorKey) {
                         local.update {
                             it.copy(
                                 page = OnboardingPage.ADDRESS,
@@ -289,16 +288,10 @@ class OnboardingViewModel @Inject constructor(
                                 result.value.node.id,
                                 result.value.node.url,
                                 result.value.fingerprint,
-                                result.value.node.keyChanged
+                                result.value.node.keyChanged,
+                                alreadyTrusted = alreadyTrusted(result.value, operatorKey)
                             ),
-                            notice = if (result.value.node.keyChanged) {
-                                OnboardingNotice(
-                                    uiText(R.string.ui_the_saved_node_key_changed_confirmation_is_blocked),
-                                    OnboardingNoticeKind.UNAVAILABLE
-                                )
-                            } else {
-                                null
-                            }
+                            notice = null
                         )
                     }
                 }
@@ -309,12 +302,29 @@ class OnboardingViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * A node already pinned with this very key is shown as trusted: nothing to confirm. The reply decides first (the SDK keeps
+     * the stored non-TOFU pin of a same-key node in it), then the saved list. A TOFU pin does not count when the person enters
+     * the operator key, so the key can still be upgraded to an operator pin.
+     */
+    private fun alreadyTrusted(found: DiscoveredNode, operatorKey: String): Boolean {
+        if (found.node.keyChanged) return false
+        val stored = found.node.pinSource
+        if (stored != null && stored != "tofu") return true
+        val saved = savedNodes.find { it.id == found.node.id && it.publicKey == found.node.publicKey } ?: return false
+        return operatorKey.isBlank() || saved.pinSource != "tofu"
+    }
     private fun confirm() {
         val current = candidate ?: return
-        if (current.node.keyChanged || current.node.publicKey != local.value.operatorKey) return
+        val key = local.value.operatorKey
+        if (key.isNotBlank() && current.node.publicKey != key) return
+        // A changed key is only trusted through the matching operator key.
+        if (current.node.keyChanged && key.isBlank()) return
+        if (key.isBlank() && !current.node.url.startsWith("https://")) return
         local.update { it.copy(page = OnboardingPage.SAVING) }
         launch {
-            val result = nodes.confirm(current, local.value.operatorKey)
+            val result = nodes.confirm(current, key)
             checkCurrent()
             when (result) {
                 is ClientResult.Ready -> {
@@ -401,8 +411,11 @@ class OnboardingViewModel @Inject constructor(
     private fun forgetAccount(accountId: String) {
         if (local.value.forgetAccountId != accountId) return
         launch {
+            // Read before the call: a removed account leaves the name memory.
+            val name = accounts.knownLabel(accountId)
             when (val result = accounts.removeLocal(accountId)) {
                 is ClientResult.Ready -> {
+                    accounts.announceRemoved(name)
                     checkCurrent()
                     pendingUnlock = null
                     requestedUnlock = ""
@@ -749,8 +762,7 @@ private fun ClientResult<*>.notice(unlock: Boolean = false): OnboardingNotice? =
             when {
                 problem.outcome == ClientOutcome.UNKNOWN ->
                     uiText(R.string.ui_the_outcome_is_unknown_refresh_the_current_state)
-                else -> failureWords(check)
-                    ?: uiText(R.string.ui_the_request_did_not_complete_code_value_refresh, failureDetail(problem.code, name, check))
+                else -> failureSentence(problem.code, name, check)
             },
             if (problem.outcome == ClientOutcome.UNKNOWN) OnboardingNoticeKind.UNKNOWN_OUTCOME else OnboardingNoticeKind.ERROR
         )

@@ -201,29 +201,43 @@ class SettingsViewModel @Inject constructor(
                     devices.revoke(account, device).also { if (it is ClientResult.Ready) read() }
                 }
             }
-            SettingsAction.Lock -> {
-                val account = activeAccount
-                clientDebugEvent("settings.lock.tap.account:" + (account != null) + ".loading:" + local.value.loading + ".ticket:" + ticket)
-                if (account == null) return
-                capability {
-                    clientDebugEvent("settings.lock.call")
-                    accounts.lock(account).also {
-                        clientDebugEvent("settings.lock.result:" + it.javaClass.simpleName + ".ticket:" + ticket)
-                        if (it is ClientResult.Ready) event(SettingsEvent.OpenAccount)
-                    }
+            SettingsAction.Lock -> lockNow()
+            is SettingsAction.AccountExit -> activeAccount?.let { account ->
+                // The confirmation acts on the account and name shown when it opened, whatever a later read rebinds.
+                local.update {
+                    it.copy(
+                        confirmExit = action.exit,
+                        exitAccountId = account,
+                        exitAccountName = it.accountLabel,
+                        exitUnderstood = false
+                    )
                 }
             }
-            is SettingsAction.AccountExit -> if (activeAccount != null) local.update { it.copy(confirmExit = action.exit) }
-            SettingsAction.CancelAccountExit -> local.update { it.copy(confirmExit = null) }
+            SettingsAction.CancelAccountExit -> closeExit()
+            is SettingsAction.ExitUnderstood -> if (local.value.confirmExit == SettingsAccountExit.REMOVE) {
+                local.update { it.copy(exitUnderstood = action.checked) }
+            }
             SettingsAction.ConfirmAccountExit -> {
                 val exit = local.value.confirmExit ?: return
-                local.update { it.copy(confirmExit = null) }
-                val account = activeAccount ?: return
+                val target = local.value.exitAccountId
+                val name = local.value.exitAccountName
+                val understood = local.value.exitUnderstood
+                closeExit()
+                // Removal needs the box; the target must still be the open account, otherwise nothing leaves the phone.
+                if (target == null || target != activeAccount) return
+                if (exit == SettingsAccountExit.REMOVE && !understood) return
                 capability {
                     when (exit) {
-                        SettingsAccountExit.SIGN_OUT -> accounts.signOut(account)
-                        SettingsAccountExit.REMOVE -> accounts.removeLocal(account)
-                    }.also { if (it is ClientResult.Ready) event(SettingsEvent.OpenAccount) }
+                        SettingsAccountExit.SIGN_OUT -> accounts.signOut(target)
+                        SettingsAccountExit.REMOVE -> accounts.removeLocal(target)
+                    }.also {
+                        if (it is ClientResult.Ready) {
+                            // The notice is drawn by the app window, so it survives this page leaving for the picker
+                            // or onboarding (the last account) and names the account the confirmation showed.
+                            if (exit == SettingsAccountExit.REMOVE) accounts.announceRemoved(name)
+                            event(SettingsEvent.OpenAccount)
+                        }
+                    }
                 }
             }
             SettingsAction.StartPairing -> startPairing()
@@ -247,6 +261,7 @@ class SettingsViewModel @Inject constructor(
                 local.update { it.copy(codeChange = SettingsCodeChange(open = true)) }
             }
             is SettingsAction.CodeDigit -> codeDigit(action.next, action.digit)
+            is SettingsAction.RepeatDigit -> repeatDigit(action.digit)
             SettingsAction.SubmitCodeChange -> submitCodeChange()
             SettingsAction.CloseCodeChange -> closeCodeChange()
             is SettingsAction.ReauthDigit -> reauthDigit(action.digit)
@@ -593,11 +608,11 @@ class SettingsViewModel @Inject constructor(
                                 null
                             },
                             exhausted = status.codeAttemptsExhausted,
-                            waitSecs = status.codeRetryAfterMs?.let { (it + 999L) / 1000L } ?: 0L
+                            waitSecs = status.codeRetryAfterSecs ?: 0L
                         )
                     )
                 }
-                startWait(status.codeRetryAfterMs)
+                startWait(status.codeRetryAfterSecs)
             }
             is ClientResult.Failed -> local.update {
                 it.copy(appLock = it.appLock.copy(loading = false, problem = result.problem.message()))
@@ -612,10 +627,10 @@ class SettingsViewModel @Inject constructor(
      * Counts the throttle wait down from core's figure on the monotonic clock. Nothing is stored and nothing is asked
      * again when the count ends.
      */
-    private fun startWait(waitMs: Long?) {
+    private fun startWait(waitSecs: Long?) {
         waitJob?.cancel()
-        if (waitMs == null || waitMs <= 0L) return
-        val deadline = System.nanoTime() + waitMs * 1_000_000L
+        if (waitSecs == null || waitSecs <= 0L) return
+        val deadline = System.nanoTime() + waitSecs * 1_000_000_000L
         waitJob = viewModelScope.launch {
             while (true) {
                 val left = (deadline - System.nanoTime()).coerceAtLeast(0L)
@@ -630,8 +645,10 @@ class SettingsViewModel @Inject constructor(
     // The account-code change: digits live only in these arrays and are wiped on every exit.
     private val currentCode = CharArray(AccountCode.DIGITS)
     private val nextCode = CharArray(AccountCode.DIGITS)
+    private val repeatCode = CharArray(AccountCode.DIGITS)
     private var currentCount = 0
     private var nextCount = 0
+    private var repeatCount = 0
     private var codeJob: Job? = null
     private var usernameJob: Job? = null
 
@@ -639,7 +656,31 @@ class SettingsViewModel @Inject constructor(
         val form = local.value.codeChange
         if (!form.open || form.working) return
         if (next) nextCount = typed(nextCode, nextCount, digit) else currentCount = typed(currentCode, currentCount, digit)
-        local.update { it.copy(codeChange = form.copy(currentDigits = currentCount, nextDigits = nextCount, problem = null, done = false)) }
+        publishCodeForm(form)
+    }
+
+    private fun repeatDigit(digit: Char?) {
+        val form = local.value.codeChange
+        if (!form.open || form.working) return
+        repeatCount = typed(repeatCode, repeatCount, digit)
+        publishCodeForm(form)
+    }
+
+    /** Publishes the digit counts and whether the repeated code differs from the new one (only once all six are typed). */
+    private fun publishCodeForm(form: SettingsCodeChange) {
+        val mismatch = repeatCount == AccountCode.DIGITS && nextCount == AccountCode.DIGITS && !repeatCode.contentEquals(nextCode)
+        local.update {
+            it.copy(
+                codeChange = form.copy(
+                    currentDigits = currentCount,
+                    nextDigits = nextCount,
+                    repeatDigits = repeatCount,
+                    mismatch = mismatch,
+                    problem = null,
+                    done = false
+                )
+            )
+        }
     }
     private fun typed(buffer: CharArray, count: Int, digit: Char?): Int = when {
         digit == null -> if (count > 0) {
@@ -657,12 +698,24 @@ class SettingsViewModel @Inject constructor(
     private fun submitCodeChange() {
         val account = activeAccount ?: return
         val form = local.value.codeChange
-        if (!form.open || form.working || currentCount != AccountCode.DIGITS || nextCount != AccountCode.DIGITS) return
+        val complete = currentCount == AccountCode.DIGITS && nextCount == AccountCode.DIGITS && repeatCount == AccountCode.DIGITS
+        if (!form.open || form.working || !complete || !repeatCode.contentEquals(nextCode)) return
         // The repository wipes these copies; the form's own arrays are wiped right after.
         val current = currentCode.copyOf()
         val next = nextCode.copyOf()
         wipeCodes()
-        local.update { it.copy(codeChange = form.copy(currentDigits = 0, nextDigits = 0, working = true, problem = null)) }
+        local.update {
+            it.copy(
+                codeChange = form.copy(
+                    currentDigits = 0,
+                    nextDigits = 0,
+                    repeatDigits = 0,
+                    mismatch = false,
+                    working = true,
+                    problem = null
+                )
+            )
+        }
         codeJob = viewModelScope.launch {
             val result = security.changeAccountCode(account, current, next)
             local.update {
@@ -679,8 +732,10 @@ class SettingsViewModel @Inject constructor(
     private fun wipeCodes() {
         currentCode.fill('\u0000')
         nextCode.fill('\u0000')
+        repeatCode.fill('\u0000')
         currentCount = 0
         nextCount = 0
+        repeatCount = 0
     }
 
     /**
@@ -773,6 +828,30 @@ class SettingsViewModel @Inject constructor(
         local.update { it.copy(loading = false) }
         viewModelScope.launch { channel.send(event) }
     }
+    private fun closeExit() = local.update {
+        it.copy(confirmExit = null, exitAccountId = null, exitAccountName = null, exitUnderstood = false)
+    }
+
+    /**
+     * Lock now: `account.app_lock.lock`. The app lock cover comes up from the app lock state, so nothing navigates here. A
+     * refusal named `app_lock_disabled` means the lock is off after all: the row turns off and says "Not available yet.".
+     */
+    private fun lockNow() {
+        val account = activeAccount ?: return
+        if (!local.value.appLock.enabled) return
+        capability {
+            val result = security.lockApp(account)
+            when {
+                result is ClientResult.Ready -> session.recheckAppLock()
+                result is ClientResult.Failed && result.problem.appLockDisabled() -> {
+                    local.update { it.copy(appLock = it.appLock.copy(enabled = false, problem = uiText(R.string.settings_blocked_by_sdk))) }
+                    return@capability ClientResult.Ready(Unit)
+                }
+            }
+            result
+        }
+    }
+
     private fun capability(call: suspend () -> ClientResult<Unit>) {
         capability?.cancel()
         val expected = ticket
@@ -853,7 +932,8 @@ class SettingsViewModel @Inject constructor(
                 if (local.value.page == SettingsPage.APP_LOCK) readAppLock()
                 local.update {
                     it.copy(
-                        accountLabel = confirmed.label ?: confirmed.id,
+                        // An account without a display name shows as Unknown; an id is never a user-facing name.
+                        accountLabel = confirmed.label.orEmpty(),
                         devices = when (rows) {
                             is ClientResult.Ready -> rows.value.map { row -> SettingsDevice(row.id, row.local) }.toPersistentList()
                             else -> persistentListOf()
@@ -868,14 +948,12 @@ class SettingsViewModel @Inject constructor(
                         username = when (name) {
                             is ClientResult.Ready -> name.value.name?.let { uiText(R.string.settings_username_value, UiText.Untrusted(it)) }
                                 ?: uiText(R.string.settings_username_none)
-                            is ClientResult.Failed -> uiText(
-                                R.string.settings_username_unavailable,
-                                UiText.Data(name.problem.statusName ?: name.problem.code.toString())
-                            )
-                            is ClientResult.Unavailable -> uiText(
-                                R.string.settings_username_unavailable,
-                                UiText.Data(name.reason.name.lowercase())
-                            )
+                            // The directory's refusal reads as one sentence; its code and reason go to the log.
+                            is ClientResult.Failed -> {
+                                failureSentence(name.problem.code, name.problem.statusName, name.problem.check)
+                                uiText(R.string.settings_username_unavailable)
+                            }
+                            is ClientResult.Unavailable -> uiText(R.string.settings_username_unavailable)
                         },
                         statusProblem = when (status) {
                             is ClientResult.Ready -> null
@@ -920,7 +998,7 @@ private val DEVICE_NAME = android.os.Build.MODEL?.takeIf { it.isNotBlank() }?.ta
 private fun ClientProblem.message(): UiText = if (outcome == ClientOutcome.UNKNOWN) {
     uiText(R.string.settings_unknown_outcome)
 } else {
-    failureText(R.string.settings_read_failed, code, statusName, check)
+    failureSentence(code, statusName, check)
 }
 private fun UnavailableReason.message(): UiText = uiText(
     when (this) {
@@ -956,3 +1034,5 @@ private fun AccountStatus.presentation() = SettingsStatus(
     ),
     lastRun?.let { UiText.DateTime(it) } ?: uiText(R.string.settings_not_recorded)
 )
+
+private fun ClientProblem.appLockDisabled() = statusName == "app_lock_disabled" || check == "app_lock_disabled"

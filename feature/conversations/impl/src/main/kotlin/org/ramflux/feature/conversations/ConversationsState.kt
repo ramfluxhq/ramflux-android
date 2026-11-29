@@ -46,7 +46,6 @@ import org.ramflux.designsystem.UiText
     val problemKind: ClientFailureKind? = null,
     val unavailable: UiText? = null,
     val unavailableReason: UnavailableReason? = null,
-    val searchAvailable: Boolean = false,
     /** Contacts whose identity is changed and not accepted (the list shows a warning glyph on their direct rows). */
     val changedPeers: ImmutableSet<String> = persistentSetOf()
 )

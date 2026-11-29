@@ -12,7 +12,7 @@ from pathlib import Path
 # Run order of the brief; ids match RealRunFlowTest.
 FLOWS = [
     ("01-connect-create", "1 Connect to the node, create an account (phrase, word check, code), completion follows networking"),
-    ("02-lock-unlock", "1 Lock from settings; the locked state offers the account; unlock with the code"),
+    ("02-lock-unlock", "1 Lock now from the App lock page (account.app_lock.lock); the app-lock cover comes up; unlock with the code"),
     ("03-cold-start", "1 Cold start (new app process) offers the account; unlock"),
     ("04-contacts-alice", "6 Contacts: add alice, she accepts, alice listed, her profile opens"),
     ("05-conversations", "3 Conversation list shows the direct conversation with alice"),
@@ -32,6 +32,7 @@ FLOWS = [
     ("19-group-system-lines", "5 RFGUI-72: group system events are centred named lines, no undisplayable bubble, peers show names not device ids"),
     ("20-app-lock", "2 App lock (G05): off by default; on with timeout Immediately; lock form; wrong and right code; BACK; relocks; menu under the cover; force-stop; turned off"),
     ("21-card-gallery", "Cards (G10) test build: the gallery draws every fixture and scenario from the card runtime; Run conformance checks A to C with no FAIL; card-conformance.json is kept in artifacts/"),
+    ("22-exhaust-recover-remove", "2 App lock lock states (G10b): throttle waits, exhausted page, recover from the phrase, remove from this device (the dialog and the toast name the account)"),
 ]
 
 

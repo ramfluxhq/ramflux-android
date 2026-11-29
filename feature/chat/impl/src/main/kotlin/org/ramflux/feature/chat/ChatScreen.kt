@@ -59,9 +59,11 @@ import org.ramflux.data.ChatReaction
 import org.ramflux.data.IdentityReviewError
 import org.ramflux.data.IdentityState
 import org.ramflux.designsystem.Bidi
+import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.UntrustedKind
+import org.ramflux.designsystem.appLockWindowContext
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitBubble
@@ -88,6 +90,7 @@ import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.KitUnreadDivider
 import org.ramflux.designsystem.kit.KitWarningTone
 import org.ramflux.designsystem.kit.kitBubbleCap
+import org.ramflux.designsystem.rememberAppLockCoveredNow
 import org.ramflux.designsystem.render
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.chat.impl.R
@@ -331,7 +334,6 @@ private fun ChatHeader(state: ChatState, rooted: Boolean, onAction: (ChatAction)
         },
         onCall = if (showCall && !group) ({ onAction(ChatAction.Call) }) else null,
         onMore = if (state.loaded) onMenu else null,
-        backLabel = stringResource(R.string.ui_back),
         callLabel = stringResource(R.string.chat_call),
         moreLabel = stringResource(R.string.chat_conversation_menu),
         tag = "chat-header",
@@ -349,7 +351,7 @@ private fun EmptyTimeline(state: ChatState, onAction: (ChatAction) -> Unit, modi
             stringResource(R.string.ui_unable_to_continue),
             problem.render(),
             modifier,
-            action = stringResource(R.string.ui_refresh),
+            action = stringResource(R.string.ui_try_again),
             onAction = { onAction(ChatAction.Refresh) }
         )
         state.loading -> KitEmpty(
@@ -639,7 +641,7 @@ private fun Bubble(row: MessageItem, own: Boolean, group: Boolean, stamps: Stamp
         modifier,
         kind = if (own) KitBubbleKind.Own else KitBubbleKind.Incoming,
         time = status,
-        edited = if (row.edited) stringResource(R.string.ui_edited) else null,
+        edited = if (row.edited && !row.deleted) stringResource(R.string.ui_edited) else null,
         sender = if (group && !own) row.sender.ifBlank { stringResource(R.string.chat_member_fallback) } else null,
         agentTag = if (group && !own && row.senderAi) stringResource(org.ramflux.core.designsystem.R.string.kit_ai_marker) else null,
         pending = row.delivery == LocalDelivery.QUEUED || row.delivery == LocalDelivery.SENDING ||
@@ -647,7 +649,9 @@ private fun Bubble(row: MessageItem, own: Boolean, group: Boolean, stamps: Stamp
         read = row.receipt == Receipt.READ,
         failed = row.delivery == LocalDelivery.FAILED || row.groupDelivery?.kind == GroupDeliveryKind.NOT_SENT,
         quote = row.replyPreview?.render(),
-        ticks = row.receipt != null && row.delivery == null,
+        // A deleted message is a tombstone: quiet outline, italic text, the time stays, no ticks or edit mark.
+        tombstone = row.deleted,
+        ticks = row.receipt != null && row.delivery == null && !row.deleted,
         receiptLabel = row.receipt?.let { stringResource(receiptLabel(it)) },
         maxWidth = cap,
         tag = row.id
@@ -932,7 +936,10 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     )
     val reactions = !row.deleted && !row.placeholder && row.delivery == null && state.mls == null
     var picker by remember(row.id) { mutableStateOf(false) }
-    if (picker) {
+    // The sheet closes when the app-lock cover rises, so it is not there after unlock either.
+    val covered = LocalAppLockCovered.current
+    LaunchedEffect(covered) { if (covered) picker = false }
+    if (picker && !covered) {
         EmojiSheet({ onAction(ChatAction.React(it)) }, { picker = false })
         return
     }
@@ -972,18 +979,21 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
 
 /**
  * The platform emoji picker (androidx.emoji2) for any reaction; the view model accepts one grapheme the
- * SDK takes. The picker view draws with the system emoji font and stays inside this window.
+ * SDK takes. The picker view draws with the system emoji font. A long press opens the library's skin-tone popup, a
+ * window of its own: the view is created in an app-lock window context, so that popup is closed when the cover rises
+ * (on every API level), and a pick that arrives while the cover is up, from that popup or the grid, is dropped.
  */
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.EmojiSheet(onPick: (String) -> Unit, onClose: () -> Unit) {
     val theme = LocalRFTheme.current
+    val coveredNow = rememberAppLockCoveredNow()
     BackHandler(onBack = onClose)
     Column(Modifier.matchParentSize().background(theme.bg).testTag("emoji-picker")) {
         KitPageHeader(stringResource(R.string.chat_react_more), actionLabel = stringResource(R.string.ui_cancel), onAction = onClose)
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { context ->
-                androidx.emoji2.emojipicker.EmojiPickerView(context).apply {
-                    setOnEmojiPickedListener { picked -> onPick(picked.emoji) }
+                androidx.emoji2.emojipicker.EmojiPickerView(context.appLockWindowContext()).apply {
+                    setOnEmojiPickedListener { picked -> if (!coveredNow()) onPick(picked.emoji) }
                 }
             },
             modifier = Modifier.fillMaxWidth().weight(1f)

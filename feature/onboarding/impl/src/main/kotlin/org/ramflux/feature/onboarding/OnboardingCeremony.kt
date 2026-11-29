@@ -153,20 +153,24 @@ internal fun ChallengePage(state: OnboardingState, entry: ChallengeEntry) {
                 stringResource(R.string.ui_recovery_word_position, position),
                 "challenge-$index",
                 enabled = !state.busy,
-                password = false,
+                password = true,
                 limit = 64,
+                showToggle = true,
+                asciiKeyboard = true,
                 onEdited = entry::edited
             )
         }
     }
     AccountCodeField(
         entry.code,
-        stringResource(R.string.ui_choose_account_code),
+        stringResource(R.string.ui_account_code),
         "account-code",
         enabled = !state.busy,
         helper = stringResource(R.string.ui_account_code_explanation),
         onEdited = entry::edited
     )
+    // Core allows one word check per ceremony; a failed check ends it, so the person is told before the one try.
+    Text(stringResource(R.string.ui_create_one_try), color = LocalRFTheme.current.secondary, modifier = Modifier.testTag("create-one-try"))
 }
 
 /** Recovery secrets stay in these buffers. Confirm reads them once and erases them. */
@@ -230,8 +234,10 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
         stringResource(R.string.ui_recovery_phrase),
         "recovery-phrase-entry",
         enabled = !state.busy,
-        password = false,
+        password = true,
         limit = 400,
+        showToggle = true,
+        asciiKeyboard = true,
         onEdited = entry::edited
     )
     AccountCodeField(
@@ -247,7 +253,6 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
 @Composable
 internal fun CreatedAccountPage(state: OnboardingState) {
     Text(stringResource(R.string.ui_account_created_detail))
-    state.createdAccountId?.let { Text(it) }
     state.createdNetworking?.let { networking ->
         Text(
             stringResource(

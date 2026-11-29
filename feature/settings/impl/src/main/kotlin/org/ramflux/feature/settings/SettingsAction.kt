@@ -28,6 +28,7 @@ sealed interface SettingsAction {
     /** Asks for confirmation; nothing leaves the phone until [ConfirmAccountExit]. */
     data class AccountExit(val exit: SettingsAccountExit) : SettingsAction
     data object ConfirmAccountExit : SettingsAction
+    data class ExitUnderstood(val checked: Boolean) : SettingsAction
     data object CancelAccountExit : SettingsAction
 
     /** Linking a new device: this phone invites, compares, reviews and approves. */
@@ -64,6 +65,9 @@ sealed interface SettingsAction {
 
     /** One typed digit (or deletion with null) of the current or the new account code. */
     data class CodeDigit(val next: Boolean, val digit: Char?) : SettingsAction
+
+    /** One typed digit (or deletion with null) of the repeated new account code. */
+    data class RepeatDigit(val digit: Char?) : SettingsAction
     data object SubmitCodeChange : SettingsAction
     data object CloseCodeChange : SettingsAction
 

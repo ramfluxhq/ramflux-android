@@ -22,21 +22,31 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
+import org.ramflux.designsystem.LocalInAppLockCover
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.kit.KitButton
+import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.markAsAppLockCoverView
+import org.ramflux.feature.onboarding.impl.R
 
 /** Owned secret text. [replace], [splice], [removeOutside], and [clear] wipe the previous array. */
 class ErasableBuffer {
@@ -109,7 +119,10 @@ class ErasableBuffer {
     }
 }
 
-/** Secret field. Keystrokes live in [buffer], and leaving the composition wipes that buffer. */
+/**
+ * Secret field. Keystrokes live in [buffer], and leaving the composition wipes that buffer. With [showToggle] the label row
+ * carries a per-field Show / Hide action: the entry is masked by default (when [password]) and reveals only while shown.
+ */
 @Composable
 fun ErasableSecretField(
     buffer: ErasableBuffer,
@@ -118,11 +131,15 @@ fun ErasableSecretField(
     enabled: Boolean,
     password: Boolean,
     limit: Int,
+    showToggle: Boolean = false,
+    asciiKeyboard: Boolean = !password,
     onEdited: () -> Unit
 ) {
     val theme = LocalRFTheme.current
+    var shown by remember { mutableStateOf(false) }
     val edited by rememberUpdatedState(onEdited)
     val viewRef = remember { arrayOfNulls<ErasableSecretView>(1) }
+    val inCover = LocalInAppLockCover.current
     DisposableEffect(buffer) {
         buffer.onCleared = {
             viewRef[0]?.forgetImeState()
@@ -134,7 +151,20 @@ fun ErasableSecretField(
             buffer.clear()
         }
     }
-    Text(label)
+    if (showToggle) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f))
+            KitButton(
+                stringResource(if (shown) R.string.ui_hide else R.string.ui_show),
+                { shown = !shown },
+                kind = KitButtonKind.Text,
+                enabled = enabled,
+                tag = fieldTag + "-show"
+            )
+        }
+    } else {
+        Text(label)
+    }
     // The field is left to right in every locale (see ErasableSecretView), including its host.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         AndroidView(
@@ -142,11 +172,12 @@ fun ErasableSecretField(
                 ErasableSecretView(context).apply {
                     tag = fieldTag
                     viewRef[0] = this
+                    if (inCover) markAsAppLockCoverView()
                 }
             },
             update = { view ->
                 view.isEnabled = enabled
-                view.bind(buffer, password, limit, label) { edited() }
+                view.bind(buffer, password && !shown, limit, label, asciiKeyboard = asciiKeyboard) { edited() }
                 view.applyStyle(theme.text.toArgb(), theme.line.toArgb(), theme.size_body, theme.gap)
             },
             modifier = Modifier.fillMaxWidth().testTag(fieldTag)
@@ -162,6 +193,7 @@ class ErasableSecretView(context: Context) : View(context) {
     private var secret: ErasableBuffer? = null
     private var mask = true
     private var digits = false
+    private var ascii = false
     private var limit = 0
     private var onEdited: (() -> Unit)? = null
     private var selStart = 0
@@ -203,6 +235,7 @@ class ErasableSecretView(context: Context) : View(context) {
         maxChars: Int,
         description: String,
         digitsOnly: Boolean = false,
+        asciiKeyboard: Boolean = !maskInput,
         edited: () -> Unit
     ) {
         if (secret !== next) {
@@ -213,8 +246,10 @@ class ErasableSecretView(context: Context) : View(context) {
             compEnd = -1
             pendingAccent = 0
         }
+        if (mask != maskInput) invalidate()
         mask = maskInput
         digits = digitsOnly
+        ascii = asciiKeyboard
         limit = maxChars.coerceAtLeast(0)
         prepareMaskGlyphs()
         contentDescription = description
@@ -269,9 +304,9 @@ class ErasableSecretView(context: Context) : View(context) {
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!isEnabled) return null
         outAttrs.inputType = if (digits) DIGITS_INPUT_TYPE else SECRET_INPUT_TYPE
-        // Recovery words are Latin: ask for an ASCII-capable keyboard. A masked passphrase may use any
-        // script, so it only keeps the privacy flags.
-        outAttrs.imeOptions = if (mask) SECRET_IME_OPTIONS else SECRET_IME_OPTIONS or EditorInfo.IME_FLAG_FORCE_ASCII
+        // Recovery words are Latin: ask for an ASCII-capable keyboard, whether they are masked or shown. A passphrase
+        // that may use any script only keeps the privacy flags.
+        outAttrs.imeOptions = if (ascii) SECRET_IME_OPTIONS or EditorInfo.IME_FLAG_FORCE_ASCII else SECRET_IME_OPTIONS
         outAttrs.initialSelStart = selStart
         outAttrs.initialSelEnd = selEnd
         outAttrs.initialCapsMode = 0
