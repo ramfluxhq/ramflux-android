@@ -22,9 +22,6 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -33,7 +30,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -41,10 +37,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.withClip
 import org.ramflux.designsystem.LocalInAppLockCover
 import org.ramflux.designsystem.LocalRFTheme
-import org.ramflux.designsystem.kit.KitButton
-import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitOutlinedField
 import org.ramflux.designsystem.markAsAppLockCoverView
 import org.ramflux.feature.onboarding.impl.R
 
@@ -120,8 +116,9 @@ class ErasableBuffer {
 }
 
 /**
- * Secret field. Keystrokes live in [buffer], and leaving the composition wipes that buffer. With [showToggle] the label row
- * carries a per-field Show / Hide action: the entry is masked by default (when [password]) and reveals only while shown.
+ * Secret field. Keystrokes live in [buffer], and leaving the composition wipes that buffer. The label sits above an outlined
+ * box (the kit's outlined field); with [showToggle] the box carries a trailing Show / Hide action: the entry is masked by
+ * default (when [password]) and reveals only while shown.
  */
 @Composable
 fun ErasableSecretField(
@@ -137,6 +134,7 @@ fun ErasableSecretField(
 ) {
     val theme = LocalRFTheme.current
     var shown by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     val edited by rememberUpdatedState(onEdited)
     val viewRef = remember { arrayOfNulls<ErasableSecretView>(1) }
     val inCover = LocalInAppLockCover.current
@@ -151,39 +149,40 @@ fun ErasableSecretField(
             buffer.clear()
         }
     }
-    if (showToggle) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f))
-            KitButton(
-                stringResource(if (shown) R.string.ui_hide else R.string.ui_show),
-                { shown = !shown },
-                kind = KitButtonKind.Text,
-                enabled = enabled,
-                tag = fieldTag + "-show"
+    KitOutlinedField(
+        label,
+        focused = focused,
+        enabled = enabled,
+        trailingLabel = if (showToggle) stringResource(if (shown) R.string.ui_hide else R.string.ui_show) else null,
+        onTrailing = { shown = !shown },
+        trailingTag = fieldTag + "-show"
+    ) {
+        // The field is left to right in every locale (see ErasableSecretView), including its host.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            AndroidView(
+                factory = { context ->
+                    ErasableSecretView(context).apply {
+                        tag = fieldTag
+                        viewRef[0] = this
+                        setOnFocusChangeListener { _, hasFocus -> focused = hasFocus }
+                        if (inCover) markAsAppLockCoverView()
+                    }
+                },
+                update = { view ->
+                    view.isEnabled = enabled
+                    view.bind(buffer, password && !shown, limit, label, asciiKeyboard = asciiKeyboard) { edited() }
+                    // The outlined box is the field's frame: the view draws no rule of its own, and its padding is the kit
+                    // field's 12 dp inset.
+                    view.applyStyle(theme.text.toArgb(), theme.line.toArgb(), theme.size_body, theme.gap * FIELD_INSET, rule = false)
+                },
+                modifier = Modifier.weight(1f).testTag(fieldTag)
             )
         }
-    } else {
-        Text(label)
-    }
-    // The field is left to right in every locale (see ErasableSecretView), including its host.
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        AndroidView(
-            factory = { context ->
-                ErasableSecretView(context).apply {
-                    tag = fieldTag
-                    viewRef[0] = this
-                    if (inCover) markAsAppLockCoverView()
-                }
-            },
-            update = { view ->
-                view.isEnabled = enabled
-                view.bind(buffer, password && !shown, limit, label, asciiKeyboard = asciiKeyboard) { edited() }
-                view.applyStyle(theme.text.toArgb(), theme.line.toArgb(), theme.size_body, theme.gap)
-            },
-            modifier = Modifier.fillMaxWidth().testTag(fieldTag)
-        )
     }
 }
+
+/** The kit field's text inset (12 dp) as a share of the theme gap (16 dp). */
+private const val FIELD_INSET = 0.75f
 
 /**
  * Secret entry that does not use [android.widget.TextView]. The platform text editor keeps an undo
@@ -201,6 +200,7 @@ class ErasableSecretView(context: Context) : View(context) {
     private var compStart = -1
     private var compEnd = -1
     private var pendingAccent = 0
+    private var drawRule = true
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fontMetrics = Paint.FontMetrics()
@@ -259,7 +259,8 @@ class ErasableSecretView(context: Context) : View(context) {
         setAutofillHints()
     }
 
-    fun applyStyle(textColor: Int, lineColor: Int, sizeSp: Float, gapDp: Float) {
+    fun applyStyle(textColor: Int, lineColor: Int, sizeSp: Float, gapDp: Float, rule: Boolean = true) {
+        drawRule = rule
         textPaint.color = textColor
         textPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, resources.displayMetrics)
         linePaint.color = lineColor
@@ -329,21 +330,26 @@ class ErasableSecretView(context: Context) : View(context) {
         if (digits) return
         val owned = secret?.owned() ?: return
         val baseline = textBaseline()
-        if (owned.isNotEmpty()) {
-            if (mask) {
-                val count = owned.size.coerceAtMost(maskGlyphs.size)
-                if (count > 0) {
-                    canvas.drawText(maskGlyphs, 0, count, paddingLeft.toFloat(), baseline, textPaint)
-                }
-            } else {
-                canvas.drawText(owned, 0, owned.size, paddingLeft.toFloat(), baseline, textPaint)
-            }
-        }
+        // The view's own size, read outside the clip block (whose receiver, the canvas, also has a width and height).
+        val inner = (width - paddingRight).toFloat()
         val rule = (height - paddingBottom).toFloat()
-        canvas.drawLine(paddingLeft.toFloat(), rule, (width - paddingRight).toFloat(), rule, linePaint)
-        if (isFocused) {
-            val caret = caretX(owned)
-            canvas.drawLine(caret, paddingTop.toFloat(), caret, rule, textPaint)
+        // A long entry ends at the view's inner edge: it never runs under the field's trailing Show / Hide.
+        canvas.withClip(0f, 0f, inner, height.toFloat()) {
+            if (owned.isNotEmpty()) {
+                if (mask) {
+                    val count = owned.size.coerceAtMost(maskGlyphs.size)
+                    if (count > 0) {
+                        canvas.drawText(maskGlyphs, 0, count, paddingLeft.toFloat(), baseline, textPaint)
+                    }
+                } else {
+                    canvas.drawText(owned, 0, owned.size, paddingLeft.toFloat(), baseline, textPaint)
+                }
+            }
+            if (drawRule) canvas.drawLine(paddingLeft.toFloat(), rule, inner, rule, linePaint)
+            if (isFocused) {
+                val caret = caretX(owned)
+                canvas.drawLine(caret, paddingTop.toFloat(), caret, rule, textPaint)
+            }
         }
     }
 

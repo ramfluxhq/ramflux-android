@@ -765,7 +765,10 @@ object RunCode {
         }
     }
 
-    fun save(digits: CharArray) {
+    fun save(digits: CharArray) = seal(file, digits)
+
+    /** Seals [digits] into [target] with the run's Keystore key. */
+    internal fun seal(target: File, digits: CharArray) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val plain = ByteArray(digits.size) { digits[it].code.toByte() }
@@ -774,13 +777,16 @@ object RunCode {
         } finally {
             plain.fill(0)
         }
-        file.writeBytes(byteArrayOf(cipher.iv.size.toByte()) + cipher.iv + sealed)
+        target.writeBytes(byteArrayOf(cipher.iv.size.toByte()) + cipher.iv + sealed)
     }
 
     /** The saved code (the caller wipes it), or null when this install has none. */
-    fun load(): CharArray? {
-        if (!file.exists()) return null
-        val bytes = file.readBytes()
+    fun load(): CharArray? = unseal(file)
+
+    /** The code sealed in [source] (the caller wipes it), or null when there is none. */
+    internal fun unseal(source: File): CharArray? {
+        if (!source.exists()) return null
+        val bytes = source.readBytes()
         val ivSize = bytes[0].toInt()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 1, ivSize))
@@ -802,6 +808,24 @@ object RunCode {
                 .build()
         )
         return generator.generateKey()
+    }
+}
+
+/**
+ * The codes of the throwaway accounts flow 23 creates, for its cold-start steps in the next app processes (am force-stop
+ * cannot run inside the suite). Sealed like [RunCode], one file per account, erased when the flow ends; never sent to the
+ * Mac, passed as an argument or logged.
+ */
+object ThrowawayCodes {
+    private fun file(name: String) =
+        File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "realrun-throwaway-$name.bin")
+
+    fun save(name: String, digits: CharArray) = RunCode.seal(file(name), digits)
+
+    fun load(name: String): CharArray? = RunCode.unseal(file(name))
+
+    fun erase(name: String) {
+        file(name).delete()
     }
 }
 

@@ -4,4 +4,10 @@
 package org.ramflux.feature.onboarding.api
 import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
-@Serializable data class OnboardingRoute(val openCreate: Boolean = false, val unlockId: String = "", val recoverId: String = "") : NavKey
+/** [openAdd] opens the welcome page with the setup choices shown (a lock page's "Add another account"). */
+@Serializable data class OnboardingRoute(
+    val openCreate: Boolean = false,
+    val unlockId: String = "",
+    val recoverId: String = "",
+    val openAdd: Boolean = false,
+) : NavKey

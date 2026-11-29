@@ -21,12 +21,17 @@ internal interface ClientLifecycleDriver {
     /** Registers the one listener called for every SDK refusal that names the app lock. */
     fun onAppLockRefused(listener: () -> Unit) = Unit
 }
-internal class AndroidClientLifecycleDriver(private val context: Context, private val descriptor: String, private val openConfig: CoreOpenConfig = CoreOpenConfig()) : ClientLifecycleDriver {
+internal class AndroidClientLifecycleDriver(
+    private val context: Context,
+    private val descriptor: String,
+    private val openConfig: CoreOpenConfig = CoreOpenConfig(),
+    presented: PresentedAccount = PresentedAccount(),
+) : ClientLifecycleDriver {
     @Volatile private var host: AndroidCoreHost? = null
     @Volatile private var refused: (() -> Unit)? = null
     private val sdk: RepositoryTransport = SdkRepositoryTransport { (host?.state?.value as? HostState.Running)?.client }
     val transport: RepositoryTransport = AppLockRefusalTransport(sdk) { refused?.invoke() }
-    private val reader = AppLockReader(transport)
+    private val reader = AppLockReader(transport, presented)
     override suspend fun open(): ClientResult<Unit> {
         if (host == null) when (val created = AndroidCoreHost.create(context, descriptor, openConfig)) {
             is CoreResult.Failure -> return ClientResult.Failed(created.error.appProblem())

@@ -38,15 +38,25 @@ data class ClientSnapshot(
     val appLockEnabled: Boolean = false,
     /** The account the cover unlocks while LOCKED (never the active account: a locked account is not active). */
     val appLockAccount: String? = null,
+    /**
+     * While LOCKED: the lock is the only account's own lock page at the root of the app (lead decision 17, row 7), not a
+     * cover over the window; no account is open, and the page offers "Add another account".
+     */
+    val appLockPage: Boolean = false,
     /** Set when an open session failed (resume or suspend) while the lock was on, engaged or unread: the cover stays up. */
     val lockHeld: Boolean = false,
 )
 /**
  * Whether the app-lock cover is up: the session is open and its lock is on or its state is unread, or the session failed
- * after the lock was on, engaged or unread (a failed resume or suspend must not drop the cover).
+ * after the lock was on, engaged or unread (a failed resume or suspend must not drop the cover). The only account's lock
+ * page ([appLockPageShown]) is a root page, not a cover.
  */
 fun ClientSnapshot.appLockCovers(): Boolean =
-    (phase == ClientPhase.OPEN && appLock != AppLockPhase.OPEN) || ((phase == ClientPhase.FAILED || phase == ClientPhase.OPENING) && lockHeld)
+    (phase == ClientPhase.OPEN && appLock != AppLockPhase.OPEN && !appLockPageShown()) ||
+        ((phase == ClientPhase.FAILED || phase == ClientPhase.OPENING) && lockHeld)
+
+/** Whether the only account's own lock page shows at the root of the app (lead decision 17, row 7). */
+fun ClientSnapshot.appLockPageShown(): Boolean = phase == ClientPhase.OPEN && appLock == AppLockPhase.LOCKED && appLockPage
 
 /**
  * Whether the window must refuse capture right now, readable synchronously from a lifecycle callback: the lock was

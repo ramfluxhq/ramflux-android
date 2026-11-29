@@ -9,16 +9,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -70,6 +74,7 @@ import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ClientSnapshot
 import org.ramflux.data.accountCodeRefusal
 import org.ramflux.data.appLockCovers
+import org.ramflux.data.appLockPageShown
 import org.ramflux.data.clientDebugEvent
 import org.ramflux.designsystem.AppLockCoverFocus
 import org.ramflux.designsystem.LocalAppLockCoverFocus
@@ -79,6 +84,7 @@ import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.focusTrap
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.kitFormColumn
 import org.ramflux.designsystem.render
 import org.ramflux.designsystem.uiText
@@ -90,6 +96,8 @@ import org.ramflux.feature.onboarding.impl.R
  */
 data class AppLockCoverState(
     val phase: AppLockPhase = AppLockPhase.OPEN,
+    /** While LOCKED: the only account's own lock page at the root of the app (lead decision 17, row 7), not the cover. */
+    val page: Boolean = false,
     val busy: Boolean = false,
     val notice: UiText? = null,
     val waitSecs: Long = 0L,
@@ -173,6 +181,7 @@ class AppLockViewModel @Inject constructor(
         val account = status.appLockAccount
         screen.copy(
             phase = status.coverPhase(),
+            page = status.appLockPageShown(),
             accountId = account,
             name = screen.name.takeIf { account != null && screen.nameFor == account }
         )
@@ -481,19 +490,29 @@ private const val REMOVED_NOTICE_MILLIS = 5_000L
  */
 fun removalNoticeName(name: String?, coverUp: Boolean): String? = name?.takeIf { it.isNotBlank() && !coverUp }
 
-/** The cover for the app lock. Callers draw it above the shell, so the shell keeps its navigation state underneath. */
+/**
+ * The cover for the app lock. Callers draw it above the shell, so the shell keeps its navigation state underneath. With
+ * [asPage] it is instead the only account's own lock page (lead decision 17, row 7), drawn by the start screens at the root
+ * of the app: the same lock anatomy plus the quiet [onAddAccount], and the window cover draws nothing meanwhile.
+ */
 @Composable
-fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
+fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false, onAddAccount: () -> Unit = {}) {
     val theme = LocalRFTheme.current
     val ui by vm.state.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val pageUp = ui.page && ui.phase == AppLockPhase.LOCKED
+    val phase = when {
+        asPage -> if (pageUp) AppLockPhase.LOCKED else AppLockPhase.OPEN
+        pageUp -> AppLockPhase.OPEN
+        else -> ui.phase
+    }
     // While the cover is up, back does not pop the shell's stack underneath it. It only hides the keyboard: the typed
-    // code stays in the entry.
-    CoverBackGuard(covered = ui.phase != AppLockPhase.OPEN) { keyboard?.hide() }
+    // code stays in the entry. The root lock page has no stack underneath: back leaves the app as on any root page.
+    if (!asPage) CoverBackGuard(covered = phase != AppLockPhase.OPEN) { keyboard?.hide() }
     val code = remember { ErasableBuffer() }
-    LaunchedEffect(ui.phase) {
-        if (ui.phase != AppLockPhase.OPEN) {
+    LaunchedEffect(phase) {
+        if (phase != AppLockPhase.OPEN) {
             // The cover rises with the keyboard and focus released: nothing typed elsewhere reaches the shell.
             focus.clearFocus(force = true)
             keyboard?.hide()
@@ -508,22 +527,25 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
     // text is decided at draw time from the cover's current phase.
     var removedShown by remember { mutableStateOf(false) }
     var removedName by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(vm) {
-        vm.removed.collectLatest { name ->
-            removedName = name
-            removedShown = true
-            delay(REMOVED_NOTICE_MILLIS)
-            removedShown = false
-            removedName = null
+    // Only the window's cover collects the notices: the root lock page goes away with the removal it confirms.
+    if (!asPage) {
+        LaunchedEffect(vm) {
+            vm.removed.collectLatest { name ->
+                removedName = name
+                removedShown = true
+                delay(REMOVED_NOTICE_MILLIS)
+                removedShown = false
+                removedName = null
+            }
         }
     }
     val removedText = if (!removedShown) {
         null
     } else {
-        removalNoticeName(removedName, ui.phase != AppLockPhase.OPEN)?.let { resources.getString(R.string.ui_account_removed, it) }
+        removalNoticeName(removedName, phase != AppLockPhase.OPEN)?.let { resources.getString(R.string.ui_account_removed, it) }
             ?: resources.getString(R.string.ui_account_removed_unnamed)
     }
-    if (ui.removeOpen && ui.phase == AppLockPhase.LOCKED) {
+    if (ui.removeOpen && phase == AppLockPhase.LOCKED) {
         // The cover's own window: it is shown while the cover is up.
         CompositionLocalProvider(LocalInAppLockCover provides true) {
             RemoveAccountDialog(
@@ -536,7 +558,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
             )
         }
     }
-    when (ui.phase) {
+    when (phase) {
         AppLockPhase.OPEN -> Unit
         AppLockPhase.UNKNOWN -> CoverSurface {
             KitButton(
@@ -550,7 +572,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
             if (recovering != null) {
                 LockRecovery(
                     recovering,
-                    name = ui.name,
+                    name = ui.name.takeIf { ui.accountId == recovering },
                     notice = ui.recoveryNotice,
                     onBack = vm::endRecovery,
                     onRecovered = vm::recovered,
@@ -571,11 +593,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
                             // No code field after too many wrong codes: recover with the phrase, or remove the account here.
                             // A notice (the recovery's wrong code) sits above the title and can be dismissed.
                             ui.notice?.let {
-                                Text(
-                                    it.render(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.clickable { vm.dismissNotice() }.testTag("app-lock-notice")
-                                )
+                                StatusLine(it.render(), tag = "app-lock-notice", onClick = vm::dismissNotice)
                             }
                             Text(
                                 stringResource(R.string.app_lock_exhausted_title),
@@ -596,48 +614,40 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
                                 kind = KitButtonKind.Destructive,
                                 tag = "app-lock-remove"
                             )
+                            if (asPage) AddAnotherAccount(onAddAccount)
                         } else {
                             val waiting = ui.waitSecs > 0L
-                            Text(stringResource(R.string.app_lock_body), style = MaterialTheme.typography.bodyLarge)
-                            AccountCodeField(
+                            UnlockFormBody(
                                 code,
-                                stringResource(R.string.ui_account_code),
                                 "app-lock-code",
                                 enabled = !ui.busy && !waiting,
-                                helper = stringResource(R.string.ui_account_code_explanation),
-                                onEdited = vm::edited
+                                onEdited = vm::edited,
+                                status = {
+                                    // One status line, replaced on every state change: the countdown while a wait applies, else
+                                    // the notice.
+                                    if (waiting) {
+                                        val wait = stringResource(
+                                            R.string.app_lock_countdown,
+                                            (ui.waitSecs / 60).toString().padStart(2, '0'),
+                                            (ui.waitSecs % 60).toString().padStart(2, '0')
+                                        )
+                                        Text(
+                                            stringResource(
+                                                if (ui.phraseAccepted) R.string.app_lock_phrase_accepted else R.string.app_lock_wait,
+                                                wait
+                                            ),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.testTag("app-lock-wait")
+                                        )
+                                    } else {
+                                        // A wrong code is the lock family's error status line, like the recovery refusal.
+                                        ui.notice?.let { StatusLine(it.render(), tag = "app-lock-notice") }
+                                    }
+                                },
+                                unlockTag = "app-lock-unlock",
+                                onUnlock = { vm.unlock(code) }
                             )
-                            // One status line, replaced on every state change: the countdown while a wait applies, else the notice.
-                            if (waiting) {
-                                val wait = stringResource(
-                                    R.string.app_lock_countdown,
-                                    (ui.waitSecs / 60).toString().padStart(2, '0'),
-                                    (ui.waitSecs % 60).toString().padStart(2, '0')
-                                )
-                                Text(
-                                    stringResource(
-                                        if (ui.phraseAccepted) R.string.app_lock_phrase_accepted else R.string.app_lock_wait,
-                                        wait
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.testTag("app-lock-wait")
-                                )
-                            } else {
-                                ui.notice?.let {
-                                    Text(
-                                        it.render(),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.testTag("app-lock-notice")
-                                    )
-                                }
-                            }
-                            KitButton(
-                                stringResource(R.string.ui_unlock),
-                                { vm.unlock(code) },
-                                Modifier.fillMaxWidth(),
-                                enabled = !ui.busy && !waiting,
-                                tag = "app-lock-unlock"
-                            )
+                            if (asPage) AddAnotherAccount(onAddAccount)
                         }
                     }
                 }
@@ -659,6 +669,18 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel()) {
     }
 }
 
+/** The lock page's quiet way to the create, link and restore paths (lead decision 17, row 7: no dead end). */
+@Composable
+private fun AddAnotherAccount(onAddAccount: () -> Unit) {
+    KitButton(
+        stringResource(R.string.ui_add_another_account),
+        onAddAccount,
+        Modifier.fillMaxWidth(),
+        kind = KitButtonKind.Text,
+        tag = "app-lock-add-account"
+    )
+}
+
 /**
  * The phrase restore of the locked account, drawn inside the cover: the cover stays up and no shell page opens under it.
  * The account is fixed to the lock's account, so there is no picker and no other onboarding entry. Back returns to the
@@ -673,7 +695,6 @@ private fun LockRecovery(
     onRecovered: () -> Unit,
     onRefused: (AccountCodeRefusal?) -> Boolean
 ) {
-    val theme = LocalRFTheme.current
     val ceremony = hiltViewModel<OnboardingViewModel>(key = "app-lock-recovery")
     val state by ceremony.state.collectAsStateWithLifecycle()
     val entry = remember { RecoveryEntry() }
@@ -701,18 +722,40 @@ private fun LockRecovery(
         onBack()
     }
     BackHandler(onBack = leave)
+    LockRecoveryScreen(account, name, notice ?: state.notice?.message, state, entry, ceremony::onAction, leave)
+}
+
+/**
+ * What the cover's recovery draws: the account row, the neutral instruction with the phrase and code fields, a refusal as one
+ * status line under the form ([notice]), then Recover and Back.
+ */
+@Composable
+fun LockRecoveryScreen(
+    account: String,
+    name: String?,
+    notice: UiText?,
+    state: OnboardingState,
+    entry: RecoveryEntry,
+    onAction: (OnboardingAction) -> Unit,
+    onBack: () -> Unit
+) {
+    val theme = LocalRFTheme.current
     CoverSurface {
         Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp), modifier = Modifier.testTag("app-lock-recovery")) {
-            AccountIdentity(name, status = stringResource(R.string.app_lock_recover_title), nameTag = "app-lock-recovery-name")
+            // Decision 18: every recovery step names the account it recovers, with its short id line.
+            AccountIdentity(
+                name,
+                status = stringResource(R.string.app_lock_recover_title),
+                accountId = account,
+                nameTag = "app-lock-recovery-name"
+            )
             if (state.busy) Text(stringResource(R.string.ui_please_wait), style = MaterialTheme.typography.bodyMedium)
-            (notice ?: state.notice?.message)?.let {
-                Text(it.render(), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("app-lock-notice"))
-            }
+            if (state.recovery != null) RecoverPage(state, entry, onAction, showAccount = false)
+            notice?.let { StatusLine(it.render(), tag = "app-lock-notice") }
             if (state.recovery != null) {
-                RecoverPage(state, entry, ceremony::onAction)
                 KitButton(
                     stringResource(R.string.ui_recover_account_action),
-                    { ceremony.onAction(OnboardingAction.ConfirmRecover(entry.phrase, entry.code)) },
+                    { onAction(OnboardingAction.ConfirmRecover(entry.phrase, entry.code)) },
                     Modifier.fillMaxWidth(),
                     enabled = !state.busy && entry.ready(),
                     tag = "confirm-recovery"
@@ -720,11 +763,89 @@ private fun LockRecovery(
             }
             KitButton(
                 stringResource(R.string.ui_back),
-                leave,
+                onBack,
                 Modifier.fillMaxWidth(),
                 kind = KitButtonKind.Secondary,
                 tag = "app-lock-recovery-back"
             )
+        }
+    }
+}
+
+/**
+ * A refusal or failure as one status line (the lock family's error line, as on iOS and desktop): an inline leading alert icon
+ * and body text in the error colour, no heading. The text is the line's one accessibility node: it carries the [tag], is read
+ * once by screen readers when it appears, and takes [onClick] when the line can be dismissed. The icon is decoration.
+ */
+@Composable
+internal fun StatusLine(text: String, tag: String? = null, onClick: (() -> Unit)? = null) {
+    val theme = LocalRFTheme.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)) {
+        // The icon sits on the first line of the text at any font scale; the text alone carries the meaning.
+        val style = MaterialTheme.typography.bodyMedium
+        val line = style.lineHeight.takeIf { it.isSp } ?: (style.fontSize * STATUS_LINE)
+        Box(Modifier.heightIn(min = with(LocalDensity.current) { line.toDp() })) {
+            KitIcon("circle-alert", STATUS_ICON, theme.danger, Modifier.align(Alignment.Center))
+        }
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = theme.danger,
+            modifier = Modifier.weight(1f)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+        )
+    }
+}
+
+private const val STATUS_ICON = 18f
+
+/** The body line height as a share of its font size, when the style leaves it unspecified. */
+private const val STATUS_LINE = 1.4f
+
+/**
+ * The unlock form shared by the cover, the only account's lock page and a row's lock page (one unlock layout for one state):
+ * the instruction, the code field, one status line and Unlock. The account row above it and any quiet link below it are
+ * the caller's.
+ */
+@Composable
+internal fun UnlockFormBody(
+    code: ErasableBuffer,
+    codeTag: String,
+    enabled: Boolean,
+    onEdited: () -> Unit,
+    status: @Composable () -> Unit,
+    unlockTag: String,
+    onUnlock: () -> Unit
+) {
+    Text(stringResource(R.string.app_lock_body), style = MaterialTheme.typography.bodyLarge)
+    AccountCodeField(
+        code,
+        stringResource(R.string.ui_account_code),
+        codeTag,
+        enabled = enabled,
+        helper = stringResource(R.string.ui_account_code_explanation),
+        onEdited = onEdited
+    )
+    status()
+    KitButton(stringResource(R.string.ui_unlock), onUnlock, Modifier.fillMaxWidth(), enabled = enabled, tag = unlockTag)
+}
+
+/**
+ * The lock family's frame: the form column capped at the kit's form width (480 dp), centred, and scrolling, so in landscape,
+ * at the largest font scale or above the keyboard every control can be reached and the code slots keep their size.
+ */
+@Composable
+internal fun LockFrame(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // The frame sits on the theme's page tone with no Material surface: text takes the theme's text colour (dark theme).
+        CompositionLocalProvider(LocalContentColor provides LocalRFTheme.current.text) {
+            Box(Modifier.kitFormColumn()) { content() }
         }
     }
 }
@@ -755,13 +876,7 @@ private fun CoverSurface(content: @Composable () -> Unit) {
                 Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(theme.gap.dp)
                     .let { with(coverFocus) { it.coverAnchor() } }
             ) {
-                Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(Modifier.kitFormColumn()) { content() }
-                }
+                LockFrame { content() }
             }
         }
     }

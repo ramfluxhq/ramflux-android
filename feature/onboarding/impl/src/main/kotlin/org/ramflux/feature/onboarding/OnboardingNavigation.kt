@@ -20,6 +20,13 @@ fun OnboardingNavigation(
     openCreate: Boolean = false,
     unlockId: String = "",
     recoverId: String = "",
+    /** The welcome page opens with the setup choices shown. */
+    openAdd: Boolean = false,
+    /**
+     * False when this flow is the root page of the app (the account list of lead decision 17, row 6): back on its first
+     * page is then the system's, which leaves the app, instead of [onBack].
+     */
+    handleRootBack: Boolean = true,
     vm: OnboardingViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -29,7 +36,7 @@ fun OnboardingNavigation(
     LaunchedEffect(recoverId) {
         if (recoverId.isNotEmpty()) vm.requestRecovery(recoverId)
     }
-    BackHandler { vm.onAction(OnboardingAction.Back) }
+    BackHandler(enabled = handleRootBack || state.page != OnboardingPage.START) { vm.onAction(OnboardingAction.Back) }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
@@ -41,5 +48,5 @@ fun OnboardingNavigation(
             }
         }
     }
-    OnboardingScreen(state, vm::onAction, drawPhrase = vm::drawPhrase, modifier = modifier)
+    OnboardingScreen(state, vm::onAction, drawPhrase = vm::drawPhrase, modifier = modifier, openAdd = openAdd)
 }

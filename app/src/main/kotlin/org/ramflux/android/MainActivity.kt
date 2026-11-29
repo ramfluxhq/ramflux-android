@@ -38,7 +38,8 @@ import org.ramflux.android.shell.SHELL_ROUTE_POLICY
 import org.ramflux.android.shell.SHELL_TAB_ROOTS
 import org.ramflux.android.shell.StartupHost
 import org.ramflux.android.shell.StartupModel
-import org.ramflux.android.shell.StartupPlace
+import org.ramflux.android.shell.StartupView
+import org.ramflux.android.shell.startupView
 import org.ramflux.data.AppLockPhase
 import org.ramflux.data.AppearanceRepository
 import org.ramflux.data.ClientPhase
@@ -62,6 +63,7 @@ import org.ramflux.feature.appshell.AppShellNavigation
 import org.ramflux.feature.appshell.ShellPage
 import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.onboarding.AppLockCover
+import org.ramflux.feature.onboarding.AppLockViewModel
 import org.ramflux.feature.onboarding.BackupNavigation
 import org.ramflux.feature.onboarding.LocalRemoveDialogSecure
 import org.ramflux.feature.onboarding.OnboardingNavigation
@@ -118,6 +120,8 @@ class MainActivity : ComponentActivity() {
                     }
                     DisposableEffect(Unit) { onDispose { banners.chatOpened(null, null) } }
                     val coverFocus = remember { AppLockCoverFocus() }
+                    // One lock model for the window's cover and for the only account's lock page at the root (decision 17).
+                    val lock: AppLockViewModel = hiltViewModel()
                     // Picker results and taps in library windows read the cover from the session itself: on the return
                     // from the background they can arrive before this composition has seen the cover rise.
                     val coverReader = remember(session) {
@@ -138,7 +142,8 @@ class MainActivity : ComponentActivity() {
                             // The shell under the cover is hidden from accessibility services and UI automation.
                             Box(Modifier.fillMaxSize().hiddenWhileCovered(covered).focusBlockedWhileCovered(covered)) {
                                 AppShellNavigation(
-                                    shellReady = startupUi.place == StartupPlace.SHELL,
+                                    // Ready only while the host draws the shell: under the lock page, account-scoped root pages are dropped too.
+                                    shellReady = startupView(startupUi) == StartupView.SHELL,
                                     policy = SHELL_ROUTE_POLICY,
                                     tabs = tabs,
                                     sessionAccount = startupUi.activeAccount,
@@ -148,7 +153,7 @@ class MainActivity : ComponentActivity() {
                                             NotificationOpener(notificationRoutes, tabs)
                                             RamfluxShell(tabs, SHELL_ROUTE_POLICY, navigate)
                                             DeliverySheetHost(onSetUp = { navigate(DeliveryRoute) })
-                                        })
+                                        }, lockPage = { add -> AppLockCover(lock, asPage = true, onAddAccount = add) })
                                     }
                                 ) { onBack, navigate ->
                                     // Root-stack pages: ShellPage applies the window insets and the width cap the screens no longer own.
@@ -185,6 +190,7 @@ class MainActivity : ComponentActivity() {
                                                 openCreate = route.openCreate,
                                                 unlockId = route.unlockId,
                                                 recoverId = route.recoverId,
+                                                openAdd = route.openAdd,
                                                 modifier = it
                                             )
                                         }
@@ -192,7 +198,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             // The app-lock cover draws above every shell page; it keeps the shell state underneath.
-                            AppLockCover()
+                            AppLockCover(lock)
                         }
                     }
                 }

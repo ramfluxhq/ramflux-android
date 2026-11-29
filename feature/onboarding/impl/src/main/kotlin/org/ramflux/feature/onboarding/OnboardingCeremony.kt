@@ -19,6 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,17 +31,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ramflux.data.AccountCode
 import org.ramflux.designsystem.LocalRFTheme
-import org.ramflux.designsystem.kit.KitAvatar
-import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
+import org.ramflux.designsystem.kit.KitRowAction
 import org.ramflux.designsystem.kit.KitRowTrailing
-import org.ramflux.designsystem.kit.KitSecurityWarning
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
-import org.ramflux.designsystem.kit.KitWarningTone
 import org.ramflux.designsystem.kit.LtrCode
 import org.ramflux.designsystem.kit.LtrSecretWords
 import org.ramflux.designsystem.render
@@ -174,7 +173,7 @@ internal fun ChallengePage(state: OnboardingState, entry: ChallengeEntry) {
 }
 
 /** Recovery secrets stay in these buffers. Confirm reads them once and erases them. */
-internal class RecoveryEntry {
+class RecoveryEntry {
     val phrase = ErasableBuffer()
     val code = ErasableBuffer()
     var revision by mutableIntStateOf(0)
@@ -191,11 +190,13 @@ internal class RecoveryEntry {
 }
 
 /**
- * Phrase recovery of an account whose data is on this phone. Without a started recovery it lists the
- * local accounts; the anchor (fingerprint) is shown left to right for comparison before phrase entry.
+ * Phrase recovery of an account whose data is on this phone. Without a started recovery it lists the local accounts. With
+ * one it names that account (decision 18: name or "Account" and the short id line, unless [showAccount] is false because the
+ * caller shows it), opens on a neutral instruction and asks for the phrase and the new code. There is no fingerprint to
+ * compare: the account fingerprint (left to right) is only inside the collapsed Details.
  */
 @Composable
-internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction: (OnboardingAction) -> Unit) {
+internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction: (OnboardingAction) -> Unit, showAccount: Boolean = true) {
     val recovery = state.recovery
     if (recovery == null) {
         if (state.accountsLoaded && state.accounts.isEmpty()) {
@@ -204,31 +205,25 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
         }
         Text(stringResource(R.string.ui_recover_choose_account))
         for (account in state.accounts) {
-            KitRow(
-                account.label,
-                {},
-                value = account.subtitle.render(),
-                leading = { KitAvatar(account.label.take(1), 36f, KitAvatarKind.Person) },
-                trailingContent = {
-                    KitButton(
-                        stringResource(R.string.ui_recover),
-                        { onAction(OnboardingAction.BeginRecover(account.id)) },
-                        kind = KitButtonKind.Secondary,
-                        enabled = !state.busy,
-                        tag = "recover-" + account.id
-                    )
-                },
-                testTag = "recover-row-" + account.id
+            val begin = { onAction(OnboardingAction.BeginRecover(account.id)) }
+            // The account list's row with a compact "Recover": the name and short id keep the width, the action its own.
+            AccountListRow(
+                account,
+                { if (!state.busy) begin() },
+                "recover-row-" + account.id,
+                KitRowAction(stringResource(R.string.ui_recover), begin, enabled = !state.busy, tag = "recover-" + account.id)
             )
         }
         return
     }
-    KitSecurityWarning(
-        stringResource(R.string.ui_account_fingerprint),
-        stringResource(R.string.ui_recover_warning),
-        KitWarningTone.Warning
-    )
-    LtrCode(recovery.anchor, groupSize = 4, tag = "recovery-anchor")
+    if (showAccount) {
+        AccountIdentity(
+            state.accounts.firstOrNull { it.id == recovery.accountId }?.label,
+            accountId = recovery.accountId,
+            nameTag = "recovery-account-name"
+        )
+    }
+    Text(stringResource(R.string.ui_recover_instruction), modifier = Modifier.testTag("recovery-instruction"))
     ErasableSecretField(
         entry.phrase,
         stringResource(R.string.ui_recovery_phrase),
@@ -248,6 +243,19 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
         helper = stringResource(R.string.ui_account_code_explanation),
         onEdited = entry::edited
     )
+    var details by remember(recovery.accountId) { mutableStateOf(false) }
+    KitButton(
+        stringResource(R.string.ui_details),
+        { details = !details },
+        kind = KitButtonKind.Text,
+        tag = "recovery-details-toggle"
+    )
+    if (details) {
+        Column(Modifier.testTag("recovery-details"), verticalArrangement = Arrangement.spacedBy((LocalRFTheme.current.gap * .5f).dp)) {
+            Text(stringResource(R.string.ui_account_fingerprint), style = MaterialTheme.typography.labelLarge)
+            LtrCode(recovery.anchor, groupSize = 4, tag = "recovery-anchor")
+        }
+    }
 }
 
 @Composable

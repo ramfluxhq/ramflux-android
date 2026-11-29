@@ -409,6 +409,17 @@ class OnboardingScreenTest {
         assertEquals(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, secretInfo.inputType)
         // The words are masked until the per-field Show toggle reveals them.
         assertTrue(word.masksInput())
+        // Show is one button node in the accessibility (merged) tree: its drawn text is not announced a second time.
+        compose.onNodeWithTag("challenge-0-show")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.Role,
+                    androidx.compose.ui.semantics.Role.Button
+                )
+            )
+            .assert(hasContentDescription("Show"))
+            .assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsProperties.Text))
+            .onChildren().assertCountEquals(0)
         compose.onNodeWithTag("challenge-0-show", useUnmergedTree = true).performClick()
         compose.waitForIdle()
         assertFalse(view.findTagged("challenge-0").masksInput())

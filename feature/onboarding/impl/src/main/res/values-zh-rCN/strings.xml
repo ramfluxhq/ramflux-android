@@ -113,8 +113,8 @@
     <string name="ui_recover">恢复</string>
     <!-- Label above the account anchor shown during recovery. -->
     <string name="ui_account_fingerprint">账户指纹</string>
-    <!-- Warning shown before the recovery phrase is entered. -->
-    <string name="ui_recover_warning">请与你保存的指纹比对。恢复会为本机生成新的账户密钥，并让之前的设备退出。</string>
+    <!-- Neutral instruction that opens the recovery page (decision 18: no fingerprint to compare). -->
+    <string name="ui_recover_instruction">输入此账户的恢复短语，并设置新的六位账户码。恢复会为本机生成新的账户密钥，并让之前的设备退出。</string>
     <!-- Label of the recovery phrase field. -->
     <string name="ui_recovery_phrase">恢复短语</string>
     <!-- Button that submits the recovery phrase. -->
@@ -246,6 +246,8 @@
     <string name="ui_account_name_fallback">账户</string>
     <string name="ui_your_accounts">你的账户</string>
     <string name="ui_add_another_account">添加其他账户</string>
+    <!-- Action on a locked account's page, opened from the account list, that returns to that list. -->
+    <string name="ui_back_to_accounts">返回账户列表</string>
     <string name="ui_details">详细信息</string>
     <string name="ui_trust_this_node">信任此节点</string>
     <string name="ui_cancel">取消</string>

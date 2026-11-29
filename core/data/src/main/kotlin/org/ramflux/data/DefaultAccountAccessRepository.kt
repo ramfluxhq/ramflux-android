@@ -20,7 +20,9 @@ import org.ramflux.sdk.*
 
 internal class DefaultAccountAccessRepository(
     transport: RepositoryTransport,
-    private val stores: AccountScopedStores = AccountScopedStores()
+    private val stores: AccountScopedStores = AccountScopedStores(),
+    /** The account the window presents; an account the user opens (switch, unlock, a new account) becomes it. */
+    private val presented: PresentedAccount = PresentedAccount(),
 ) : AccountAccessRepository {
     private val accounts = DefaultAccountsRepository(transport)
     private val revisionCount = AtomicInteger()
@@ -167,6 +169,7 @@ internal class DefaultAccountAccessRepository(
             is CoreResult.Success -> {
                 result.value.close()
                 stores.admit(id)
+                presented.id = id
                 publishedRevisions.emit(revisionCount.incrementAndGet())
                 ClientResult.Ready(Unit)
             }

@@ -12,7 +12,9 @@ import org.ramflux.data.cards.CardSessionRepository
  * the host languages the app offers (see [appLanguages]).
  */
 class AndroidClientData(context: Context, expectedDescriptor: String, languages: List<AppLanguage>, openConfig: ClientOpenConfig = ClientOpenConfig()) {
-    private val driver = AndroidClientLifecycleDriver(context.applicationContext, expectedDescriptor, openConfig.toCore())
+    /** The account the window presents (lead decision 17): set by the account switch, read by the app-lock rule. */
+    private val presented = PresentedAccount()
+    private val driver = AndroidClientLifecycleDriver(context.applicationContext, expectedDescriptor, openConfig.toCore(), presented)
 
     /** Account-scoped host stores (drafts, media) register here; see [AccountScopedStores]. */
     val accountStores = AccountScopedStores()
@@ -26,7 +28,7 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val session: ClientSessionRepository = DefaultClientSessionRepository(driver, cards = cardPool)
 
     val nodes: NodeSetupRepository = DefaultNodeSetupRepository(driver.transport)
-    val accounts: AccountAccessRepository = DefaultAccountAccessRepository(driver.transport, accountStores)
+    val accounts: AccountAccessRepository = DefaultAccountAccessRepository(driver.transport, accountStores, presented)
     val ceremony: AccountCeremonyRepository = DefaultAccountCeremonyRepository(driver.transport)
     val conversations: ConversationDirectoryRepository = DefaultConversationDirectoryRepository(driver.transport)
     val history: MessageHistoryRepository = DefaultMessageHistoryRepository(driver.transport)

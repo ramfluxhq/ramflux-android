@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import java.util.Locale
@@ -202,7 +203,8 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
             Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
                 // D-2: the confirmation names the account it acts on.
                 // The name is the one fixed when the confirmation opened, never the label of a later read.
-                val name = state.exitAccountName.orEmpty().ifEmpty { stringResource(R.string.settings_account_unknown) }
+                val name = state.exitAccountName.orEmpty()
+                    .ifEmpty { stringResource(if (signOut) R.string.settings_account_unknown else R.string.settings_account_name_fallback) }
                 if (signOut) {
                     KitSecurityWarning(
                         stringResource(R.string.settings_sign_out_confirm_title, name),
@@ -210,10 +212,13 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                         KitWarningTone.Warning
                     )
                 } else {
-                    RemoveConfirmation(name, state.exitAccountId, state.exitUnderstood, onAction)
+                    RemoveConfirmation(name, state.exitAccountName, state.exitAccountId, state.exitUnderstood, onAction)
                 }
+                // Decision 19: the same confirmation as the lock page's, with the button "Remove" and the focus on Cancel.
+                val cancelFocus = remember(exit) { FocusRequester() }
+                if (!signOut) LaunchedEffect(exit) { cancelFocus.requestInitialFocus() }
                 KitButton(
-                    stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_account),
+                    stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_confirm),
                     { onAction(SettingsAction.ConfirmAccountExit) },
                     kind = KitButtonKind.Destructive,
                     enabled = signOut || state.exitUnderstood,
@@ -222,6 +227,7 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                 KitButton(
                     stringResource(R.string.settings_cancel),
                     { onAction(SettingsAction.CancelAccountExit) },
+                    Modifier.initialFocus(cancelFocus),
                     kind = KitButtonKind.Secondary,
                     tag = "cancel-exit"
                 )
@@ -947,7 +953,13 @@ internal fun sasGlyph(index: Int): String {
 
 /** The removal confirmation, laid out like the lock page's remove dialog: account row, short id, body, "I understand". */
 @Composable
-private fun RemoveConfirmation(name: String, accountId: String?, understood: Boolean, onAction: (SettingsAction) -> Unit) {
+private fun RemoveConfirmation(
+    name: String,
+    knownName: String?,
+    accountId: String?,
+    understood: Boolean,
+    onAction: (SettingsAction) -> Unit
+) {
     val theme = LocalRFTheme.current
     Text(stringResource(R.string.settings_remove_account_confirm_title), style = MaterialTheme.typography.titleMedium)
     Row(
@@ -955,13 +967,14 @@ private fun RemoveConfirmation(name: String, accountId: String?, understood: Boo
         horizontalArrangement = Arrangement.spacedBy(theme.gap.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        KitAvatar(name.take(1), 48f, KitAvatarKind.Person)
+        // The lock page's avatar: the tone from the account id, the person glyph when the name is not known.
+        KitAccountAvatar(knownName, accountId, 48f)
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.testTag("remove-dialog-name"))
             accountId?.let {
                 Text(
                     shortAccountId(it),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = theme.size_secondary.sp),
                     color = theme.secondary,
                     modifier = Modifier.testTag("remove-dialog-name-short-id")
                 )

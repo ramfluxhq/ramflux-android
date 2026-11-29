@@ -11,6 +11,16 @@ import org.ramflux.data.ClientPhase
 import org.ramflux.data.SavedNode
 
 class StartupDecisionTest {
+    @Test fun theLockPageIsDrawnBeforeTheShellWheneverTheLockReadingNamesIt() {
+        // The start facts saw an account open (or failed), the lock reading names the only account's lock page: never the shell.
+        assertEquals(StartupView.LOCK_PAGE, startupView(StartupUi(StartupPlace.SHELL, "", "", "", lockPage = true)))
+        assertEquals(StartupView.LOCK_PAGE, startupView(StartupUi(StartupPlace.UNLOCK, "", "", "", accountCount = 2, lockPage = true)))
+        assertEquals(StartupView.SHELL, startupView(StartupUi(StartupPlace.SHELL, "", "", "")))
+        assertEquals(StartupView.ACCOUNT_LIST, startupView(StartupUi(StartupPlace.UNLOCK, "", "", "", accountCount = 2)))
+        assertEquals(StartupView.PLACE, startupView(StartupUi(StartupPlace.UNLOCK, "", "", "", accountCount = 1)))
+        assertEquals(StartupView.PLACE, startupView(StartupUi(StartupPlace.GATEWAY, "", "", "")))
+    }
+
     @Test fun openingStaysOnTheSplash() {
         assertEquals(StartupPlace.SPLASH, decideStartup(ClientPhase.OPENING, StartupFacts()))
         assertEquals(StartupPlace.SPLASH, decideStartup(ClientPhase.CLOSED, StartupFacts()))
