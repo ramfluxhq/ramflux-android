@@ -352,17 +352,16 @@ internal class FixtureMlsAdmin(
         val target = roster(group)?.firstOrNull { it.anchor == anchor }
         if (target?.role == MlsGroupRole.OWNER) return fail("owner_protected")
         if (fixtureId == "F3-11") {
-            // This member is removed one second in; the reply comes after three.
-            later(
-                SEC
-            ) {
+            // Ana removes this member two seconds in, before the removal of Ana is applied; that removal is never applied, and
+            // its late reply (after four seconds) is the refusal a former member gets.
+            later(2 * SEC) {
                 emit(
                     group,
                     adminMembership(nextSeq(), now(), commitChange(MlsGroupChangeKind.REMOVED, "a-me", "Sam", me = true), by = ANA_A)
                 )
             }
-            delay(3 * SEC)
-            return ClientResult.Ready(MlsGroupCommit(nextSeq()))
+            delay(4 * SEC)
+            return fail("not_member")
         }
         val change = commitChange(kind, anchor, target?.display)
         return commit(group, { seq ->
