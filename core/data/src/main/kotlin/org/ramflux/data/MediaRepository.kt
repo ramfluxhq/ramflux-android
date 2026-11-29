@@ -25,6 +25,24 @@ data class StagedMedia(
     override fun toString() = "StagedMedia(<redacted>)"
 }
 
+/**
+ * What a media send hands to its commit point once every prepare exists: the prepare ids in item order, the generation
+ * of each, and the exact `conversation.send` request. The request goes only after the commit stored all of it.
+ */
+class PreparedSend(val prepares: List<String>, val generations: List<Long>, val body: String) {
+    override fun toString() = "PreparedSend(<redacted>)"
+}
+
+/** The stop of one running send, asked for with [MediaRepository.requestStop]. */
+interface SendStop {
+    /**
+     * Waits until the send has stopped at a checkpoint (it begins, uploads and finishes nothing more), then reads and,
+     * unless already `cleaning` or `fenced`, cancels every prepare it began, including one whose begin answered after the
+     * stop was asked for. True only when every one now reads `fenced` or is unknown to the SDK.
+     */
+    suspend fun settle(): Boolean
+}
+
 /** Where a send goes: a direct conversation (the peer is addressed by the conversation id) or a group. */
 data class MediaDestination(val conversation: String, val group: String?) {
     override fun toString() = "MediaDestination(<redacted>)"
@@ -76,9 +94,10 @@ interface MediaRepository {
     suspend fun download(account: String, attachment: MediaAttachment, progress: (TransferState) -> Unit = {}): TransferState
 
     /**
-     * Prepares every staged file, then sends them with [caption] as one message (1 to 16 items). [prepared] receives the
-     * prepare ids in item order and the exact `conversation.send` request once all exist, before anything can reach the
-     * peer. [delivered] receives the message id the send's answer carries, whatever its delivery state.
+     * Prepares every staged file, then sends them with [caption] as one message (1 to 16 items). [prepared] is the commit
+     * point: it receives the prepares and the exact `conversation.send` request once all exist, and `conversation.send`
+     * is issued only when it answers Ready (it stored them). Any other answer ends the send with that failure and nothing
+     * reaches the peer. [delivered] receives the message id the send's answer carries, whatever its delivery state.
      */
     suspend fun send(
         account: String,
@@ -86,7 +105,7 @@ interface MediaRepository {
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
-        prepared: suspend (List<String>, String) -> Unit = { _, _ -> },
+        prepared: suspend (PreparedSend) -> ClientResult<Unit> = { ClientResult.Ready(Unit) },
         delivered: (String) -> Unit = {},
         progress: (TransferState) -> Unit = {},
     ): ClientResult<SendReceipt>
@@ -101,7 +120,7 @@ interface MediaRepository {
      * Cancels the downloads the SDK holds for [account] and the sends' [prepares], and removes every media file of it
      * (sign-out, account removal); nothing recreates a folder of the account until it is admitted again.
      */
-    suspend fun purgeAccount(account: String, prepares: Collection<String> = emptyList())
+    suspend fun purgeAccount(account: String, prepares: Map<String, Long> = emptyMap())
 
     /** [account] opened again (unlock, sign-in): a purge no longer keeps its folders from being created. */
     fun admit(account: String) = Unit
@@ -139,11 +158,16 @@ interface MediaRepository {
         ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /**
-     * Stops the send [operationId] still preparing in this process: each prepare is read and, unless already `cleaning` or
-     * `fenced`, cancelled (`attachment.prepare.cancel`). True only when every prepare it began now reads `fenced` (or is
-     * unknown to the SDK); false when the send does not run here or that cannot be shown.
+     * Asks the send [operationId] running in this process to stop at its next checkpoint (after a begin answers, after
+     * each chunk, before the finish, at the commit point). Null when no send of it runs here.
      */
-    suspend fun stopUpload(account: String, operationId: String): Boolean = false
+    fun requestStop(account: String, operationId: String): SendStop? = null
+
+    /** Whether a stop was asked for the send [operationId] running here. */
+    fun stopRequested(account: String, operationId: String): Boolean = false
+
+    /** [requestStop] and [SendStop.settle] in one; false when the send does not run here. */
+    suspend fun stopUpload(account: String, operationId: String): Boolean = requestStop(account, operationId)?.settle() ?: false
 
     /** Whether the send with [prepares] may start again under a new key: cancel by the skip rule, then decide. */
     suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey = NewKey.UNKNOWN
@@ -207,14 +231,14 @@ class UnavailableMediaRepository : MediaRepository {
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
-        prepared: suspend (List<String>, String) -> Unit,
+        prepared: suspend (PreparedSend) -> ClientResult<Unit>,
         delivered: (String) -> Unit,
         progress: (TransferState) -> Unit,
     ): ClientResult<SendReceipt> = ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
     override suspend fun revoke(account: String, message: String): ClientResult<Unit> =
         ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
     override suspend fun purge(account: String, message: String) = Unit
-    override suspend fun purgeAccount(account: String, prepares: Collection<String>) = Unit
+    override suspend fun purgeAccount(account: String, prepares: Map<String, Long>) = Unit
     override suspend fun usage(account: String): Long = 0
     override fun outbox(account: String): File? = null
 }

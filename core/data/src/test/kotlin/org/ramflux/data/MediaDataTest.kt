@@ -388,7 +388,7 @@ class MediaDataTest {
             val prepared = mutableListOf<List<String>>()
             val states = mutableListOf<TransferState>()
             val send = backgroundScope.launch {
-                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { ids, _ -> prepared += ids }) { states += it }
+                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { sent -> prepared += sent.prepares; ClientResult.Ready(Unit) }) { states += it }
             }
             entered.await()
             while (events.subscriptionCount.value == 0) kotlinx.coroutines.yield()

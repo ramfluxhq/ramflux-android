@@ -48,20 +48,26 @@ object ChatDataModule {
     @Provides @Singleton
     fun outbox(@ApplicationContext context: Context): ChatOutboxRepository = EncryptedChatOutboxRepository(context)
 
-    /** Queued sends sealed for an account are erased before the account leaves this device. */
-    @Provides @Singleton @IntoSet
-    fun outboxStore(outbox: ChatOutboxRepository): AccountScopedStore = AccountScopedStore { outbox.clearAccount(it) }
-
     /**
      * Before an account leaves this device its running transfers are stopped and waited for, the SDK's downloads of it
-     * are cancelled and its media files are erased, together with the transient hand-over and camera copies. A lock stops
-     * the account's transfers before the SDK drains them; unlock admits it again.
+     * and the prepares of its queued and deleting sends are cancelled, its media files are erased, together with the
+     * transient hand-over and camera copies, and then its sealed outbox and delete journal are erased. The outbox goes
+     * last, in this one store, because the media purge reads it first. A lock stops the account's transfers before the
+     * SDK drains them; unlock admits it again.
      */
     @Provides @Singleton @IntoSet
-    fun mediaStore(@ApplicationContext context: Context, transfers: MediaTransfers): AccountScopedStore = object : AccountScopedStore {
+    fun mediaStore(
+        @ApplicationContext context: Context,
+        transfers: MediaTransfers,
+        outbox: ChatOutboxRepository
+    ): AccountScopedStore = object : AccountScopedStore {
         override suspend fun purgeAccount(account: String) {
-            transfers.purgeAccount(account)
-            ChatFileHandover.purge(context.applicationContext)
+            try {
+                transfers.purgeAccount(account)
+                ChatFileHandover.purge(context.applicationContext)
+            } finally {
+                outbox.clearAccount(account)
+            }
         }
 
         override fun seal(account: String) = transfers.seal(account)

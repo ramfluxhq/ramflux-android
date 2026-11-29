@@ -11,6 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.ramflux.data.AccountScopedStores
+import org.ramflux.data.ChatOutboxRepository
+import org.ramflux.data.MediaRepository
 import org.ramflux.data.MediaTransfers
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -24,8 +26,18 @@ class ChatAccountStoresTest {
             stored["a/c1"] = "draft"
             stored["b/c2"] = "kept"
         }
-        val media = FakeChatMedia()
-        val transfers = MediaTransfers(media, FakeChatSession(), backgroundScope)
+        val order = mutableListOf<String>()
+        val media = object : MediaRepository by FakeChatMedia() {
+            override suspend fun purgeAccount(account: String, prepares: Map<String, Long>) {
+                order += "media:$account"
+            }
+        }
+        val outbox = object : ChatOutboxRepository by FakeChatOutbox() {
+            override suspend fun clearAccount(account: String) {
+                order += "outbox:$account"
+            }
+        }
+        val transfers = MediaTransfers(media, FakeChatSession(), backgroundScope, outbox)
         val handover = File(context.cacheDir, "media-handover/report.pdf").apply {
             parentFile?.mkdirs()
             writeText("decrypted copy")
@@ -36,12 +48,13 @@ class ChatAccountStoresTest {
         }
         val stores = AccountScopedStores()
         stores.register(ChatDataModule.draftStore(drafts))
-        stores.register(ChatDataModule.mediaStore(context, transfers))
+        stores.register(ChatDataModule.mediaStore(context, transfers, outbox))
 
         assertTrue(stores.purgeBeforeClose("a"))
 
         assertEquals(setOf("b/c2"), drafts.stored.keys)
-        assertEquals(listOf("a"), media.purgedAccounts)
+        // The media purge reads the outbox (the queued sends' prepares) before the outbox is erased.
+        assertEquals(listOf("media:a", "outbox:a"), order)
         // The transient hand-over and camera copies go too: nothing decrypted stays behind for the account.
         assertFalse(handover.exists())
         assertFalse(capture.exists())

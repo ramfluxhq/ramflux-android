@@ -3,9 +3,11 @@
 
 package org.ramflux.data
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 /**
  * Downloads, uploads and deletes for everyone that outlive the screen that started them. They run over the SDK's live
@@ -32,6 +35,11 @@ import kotlinx.coroutines.sync.withPermit
  * (locked, a refusal raised by the SDK, or not read yet: on return from the background, at a cold start), when the
  * session leaves OPEN, and on sign-out and removal. Every opening runs one pass ([pass]) for the account. At most
  * [PER_ACCOUNT] imports run at once per account; the rest wait in order.
+ *
+ * One cancel sequence per send at a time ([SendLocks]): the local cancel, the commit point of a send, the new-key
+ * decision, the delete for everyone (from its journal record to its end, also when it continues at an opening) and
+ * Remove each hold the send's lock from their first read to their last store write. The upload itself is not under it,
+ * so a delete never waits for an upload.
  */
 class MediaTransfers(
     private val media: MediaRepository,
@@ -49,8 +57,11 @@ class MediaTransfers(
     private val deletes = HashMap<String, Job>()
     private val passes = HashMap<String, Long>()
 
-    /** Sends whose prepares were recorded, by upload key: their `conversation.send` may have been issued. */
-    private val issued = HashSet<String>()
+    /** One lock per send; see [SendLocks]. */
+    internal val locks = SendLocks()
+
+    /** Lock-holding sequences that run in this queue's scope, by account; a seal cancels them. */
+    private val sequences = HashMap<String, MutableSet<Job>>()
 
     /** Message ids the sends' own answers carried, by upload key; kept in memory and applied to the journal while open. */
     private val learned = HashMap<String, String>()
@@ -130,6 +141,8 @@ class MediaTransfers(
             uploads.clear()
             deletes.values.toList().forEach { it.cancel() }
             deletes.clear()
+            sequences.values.flatten().forEach { it.cancel() }
+            sequences.clear()
             resumed.clear()
             held.clear()
         }
@@ -152,7 +165,11 @@ class MediaTransfers(
             val stored = journalLock.withLock { journal.loadDeletes(account) }
             if (!gate.isOpen(account, epoch)) return@launch
             val known = stored.map { job -> learnedFor(job)?.let { job.copy(messageId = it) } ?: job }
-            if (known != stored) journalLock.withLock { journal.saveDeletes(account, known) }
+            if (known != stored) {
+                journalLock.withLock {
+                    journal.updateDeletes(account) { list -> list.map { job -> learnedFor(job)?.let { job.copy(messageId = job.messageId ?: it) } ?: job } }
+                }
+            }
             rows.update { map -> map + known.filter { it.outcome != DeleteOutcome.REVOKE_PENDING }.associateBy { uploadKey(account, it.operation) } }
             for (job in known.filter { it.outcome == DeleteOutcome.REVOKE_PENDING }) {
                 val message = job.messageId ?: continue
@@ -242,12 +259,13 @@ class MediaTransfers(
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
-        prepared: suspend (List<String>, String) -> Unit = { _, _ -> },
+        prepared: suspend (PreparedSend) -> ClientResult<Unit> = { ClientResult.Ready(Unit) },
     ): ClientResult<SendReceipt> {
         val key = uploadKey(account, operationId)
         val send = synchronized(jobs) {
             uploads[key]?.takeIf { it.isActive } ?: scope.async(start = CoroutineStart.LAZY) {
                 uploading.update { it + 1 }
+                var stoppedHere = false
                 try {
                     media.send(
                         account,
@@ -255,10 +273,7 @@ class MediaTransfers(
                         caption,
                         items,
                         operationId,
-                        { ids, body ->
-                            synchronized(jobs) { issued += key }
-                            prepared(ids, body)
-                        },
+                        { sent -> commit(account, operationId, sent, prepared) },
                         { message -> learn(account, operationId, message) },
                     ) { progress ->
                         // A pause the person asked for holds until the SDK reports the upload running again.
@@ -266,11 +281,12 @@ class MediaTransfers(
                             val keep = map[key] is TransferState.Paused && progress is TransferState.Uploading && progress.fraction == null
                             if (keep) map else map + (key to progress)
                         }
-                    }
+                    }.also { stoppedHere = (it as? ClientResult.Failed)?.problem?.statusName == STOPPED_HERE }
                 } finally {
                     uploading.update { it - 1 }
-                    states.update { it - key }
-                    synchronized(jobs) { issued -= key }
+                    // A send stopped here keeps its last state until the sequence that stopped it has stored its mark,
+                    // so the row keeps its label meanwhile.
+                    if (!stoppedHere) states.update { it - key }
                 }
             }.also { deferred ->
                 uploads[key] = deferred
@@ -279,6 +295,25 @@ class MediaTransfers(
         }
         send.start()
         return send.await()
+    }
+
+    /**
+     * The commit point of a send, holding its lock: nothing is stored or sent when a stop was asked for, a delete for
+     * everyone owns the key, or the account closed; otherwise [store] re-reads the entry and stores the prepares and the
+     * request in it, and its answer decides whether `conversation.send` is issued.
+     */
+    private suspend fun commit(
+        account: String,
+        operationId: String,
+        sent: PreparedSend,
+        store: suspend (PreparedSend) -> ClientResult<Unit>,
+    ): ClientResult<Unit> = locks.withLock(account, operationId) {
+        val key = uploadKey(account, operationId)
+        when {
+            gate.epoch(account) == null -> ClientResult.Failed(LOCKED)
+            media.stopRequested(account, operationId) || rows.value.containsKey(key) -> ClientResult.Failed(STOPPED)
+            else -> store(sent)
+        }
     }
 
     /** True while the send [operationId] runs in this process (pause and resume reach it through the SDK). */
@@ -302,18 +337,57 @@ class MediaTransfers(
     }
 
     /**
-     * Cancels the send [operationId] while it still prepares: its prepares are read and cancelled and the waiting call
-     * stops. False when its prepares were already recorded: its `conversation.send` may have gone, so only a delete for
-     * everyone can end it.
+     * The local cancel of a send whose request was not issued, holding its lock, in this queue's scope (it goes on when
+     * the chat closes): the running send is asked to stop at its next checkpoint (L1); [mark] re-reads the entry and
+     * stores the person's choice, or reports it issued (L2); only then may the row change (L3, inside [mark]). Then, once
+     * the send has stopped, every prepare it began is cancelled by the skip rule (L4); nothing there changes the row.
+     * Answers [mark]'s result, or [PendingMark.LOCKED] when the account is closed (nothing is called or stored).
      */
-    suspend fun cancelUpload(account: String, operationId: String): Boolean {
-        val key = uploadKey(account, operationId)
-        if (synchronized(jobs) { key in issued }) return false
-        // Stopped here only when every prepare it began now reads `fenced`; otherwise only a delete for everyone ends it.
-        if (!media.stopUpload(account, operationId)) return false
-        synchronized(jobs) { uploads.remove(key) }?.cancel()
-        states.update { it - key }
-        return true
+    suspend fun cancelPending(account: String, operationId: String, mark: suspend () -> PendingMark): PendingMark {
+        val decided = CompletableDeferred<PendingMark>()
+        val sequence = launchSequence(account) {
+            locks.withLock(account, operationId) {
+                if (gate.epoch(account) == null) {
+                    decided.complete(PendingMark.LOCKED)
+                    return@withLock
+                }
+                val stop = media.requestStop(account, operationId)
+                val result = try {
+                    mark()
+                } finally {
+                    states.update { it - uploadKey(account, operationId) }
+                }
+                decided.complete(result)
+                // Issued meanwhile (the commit point held the lock first): only a delete for everyone ends it now.
+                if (result == PendingMark.ISSUED) return@withLock
+                stop?.settle()
+            }
+        }
+        sequence.invokeOnCompletion { decided.complete(PendingMark.LOCKED) }
+        return decided.await()
+    }
+
+    /**
+     * "Send again" on a cancelled send that was never issued, holding the old key's lock: a stop still running here is
+     * settled first, then [write] gives the entry its new key in one store write. False when that write failed.
+     */
+    suspend fun restartCancelled(account: String, operationId: String, write: suspend () -> Boolean): Boolean =
+        locks.withLock(account, operationId) {
+            if (gate.epoch(account) == null) return@withLock false
+            media.requestStop(account, operationId)?.settle()
+            states.update { it - uploadKey(account, operationId) }
+            write()
+        }
+
+    /** Runs [block] holding the lock of the send [operationId] (Remove of a stopped send, for one). */
+    suspend fun <T> locked(account: String, operationId: String, block: suspend () -> T): T = locks.withLock(account, operationId) { block() }
+
+    private fun launchSequence(account: String, block: suspend () -> Unit): Job {
+        val job = scope.launch(start = CoroutineStart.LAZY) { block() }
+        synchronized(jobs) { sequences.getOrPut(account) { HashSet() } += job }
+        job.invokeOnCompletion { synchronized(jobs) { sequences[account]?.remove(job) } }
+        job.start()
+        return job
     }
 
     /**
@@ -323,20 +397,56 @@ class MediaTransfers(
      */
     suspend fun startDelete(job: DeleteJob): Boolean {
         val account = job.account
-        val key = uploadKey(account, job.operation)
-        val start = job.copy(outcome = DeleteOutcome.WORKING, messageId = job.messageId ?: learnedFor(job))
-        val stored = journalLock.withLock {
-            val list = journal.loadDeletes(account).filter { it.operation != job.operation }
-            journal.saveDeletes(account, list + start)
+        val operation = job.operation
+        val key = uploadKey(account, operation)
+        // A delete of the key already running: the tap joins it.
+        if (synchronized(jobs) { deletes[key]?.isActive == true }) return true
+        val written = CompletableDeferred<Boolean>()
+        val run = scope.launch(start = CoroutineStart.LAZY) {
+            // One hold from the journal record to the end of the run: no other sequence of the key runs in between.
+            locks.withLock(account, operation) {
+                val start = job.copy(outcome = DeleteOutcome.WORKING, messageId = job.messageId ?: learnedFor(job))
+                val stored = journalLock.withLock {
+                    journal.updateDeletes(account) { list -> list.filter { it.operation != operation } + start }
+                }
+                written.complete(stored is ClientResult.Ready)
+                if (stored !is ClientResult.Ready) return@withLock
+                rows.update { it + (key to start) }
+                // A closed account continues it at its next opening.
+                val epoch = gate.epoch(account) ?: return@withLock
+                runDelete(account, operation, epoch)
+            }
         }
-        if (stored !is ClientResult.Ready) return false
-        rows.update { it + (key to start) }
-        launchDelete(account, job.operation)
-        return true
+        run.invokeOnCompletion { written.complete(false) }
+        synchronized(jobs) { deletes[key] = run }
+        run.invokeOnCompletion { synchronized(jobs) { if (deletes[key] === run) deletes.remove(key) } }
+        run.start()
+        return written.await()
     }
 
-    /** Whether the send with [prepares] may start again under a new key (see [NewKey]). */
-    suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey = media.retireForNewKey(account, prepares)
+    /**
+     * The new-key decision of a send refused `expired`, holding its lock: [prepares] re-reads the entry (null when it is
+     * gone or has another key now), its prepares are read and cancelled by the skip rule, and [decide] stores the result
+     * (the new key, or "Sending stopped.") before the lock is released. Null when nothing was decided: a delete for
+     * everyone owns the key, the entry changed, or the account is closed.
+     */
+    suspend fun retireForNewKey(
+        account: String,
+        operationId: String,
+        prepares: suspend () -> List<String>?,
+        decide: suspend (NewKey) -> Unit,
+    ): NewKey? = locks.withLock(account, operationId) {
+        if (gate.epoch(account) == null || rows.value.containsKey(uploadKey(account, operationId))) return@withLock null
+        val current = prepares() ?: return@withLock null
+        val decision = if (current.isEmpty()) NewKey.ALLOWED else media.retireForNewKey(account, current)
+        decide(decision)
+        decision
+    }
+
+    /** Operations of [account] with a delete for everyone in its journal; a restored entry of one is never sent again. */
+    suspend fun deleteOperations(account: String): Set<String> =
+        journalLock.withLock { journal.loadDeletes(account) }.mapTo(HashSet()) { it.operation } +
+            rows.value.values.filter { it.account == account }.map { it.operation }
 
     /** Runs the delete [operation] again (Retry): from the read of its prepares, or straight to the delete with a known id. */
     fun retryDelete(account: String, operation: String) {
@@ -353,10 +463,10 @@ class MediaTransfers(
      * Remove from this phone, after the person confirmed: the record and the row go, with no SDK call (its prepares were
      * cancelled by the delete). A message whose id is known is hidden here the way "Delete from my devices" does.
      */
-    suspend fun removeDelete(account: String, operation: String): Boolean {
+    suspend fun removeDelete(account: String, operation: String): Boolean = locks.withLock(account, operation) {
         val key = uploadKey(account, operation)
-        val job = rows.value[key] ?: return false
-        if (job.outcome == DeleteOutcome.WORKING) return false
+        val job = rows.value[key] ?: return@withLock false
+        if (job.outcome == DeleteOutcome.WORKING) return@withLock false
         job.messageId?.let { message ->
             // Gated right before the call; a closed account hides it at its next open instead.
             if (!media.deleteLocally(account, job.conversation, message, LOCAL_KEY + operation) && gate.epoch(account) == null) {
@@ -365,15 +475,22 @@ class MediaTransfers(
         }
         synchronized(jobs) { deletes.remove(key) }?.cancel()
         forgetDelete(account, operation)
-        return true
+        true
     }
 
+    /** Runs the delete [operation] holding its lock: a waiter that gets the lock checks the account first and reads again. */
     private fun launchDelete(account: String, operation: String) {
         val key = uploadKey(account, operation)
         val epoch = gate.epoch(account) ?: return
         synchronized(jobs) {
             if (deletes[key]?.isActive == true) return
-            deletes[key] = scope.launch { runDelete(account, operation, epoch) }
+            val run = scope.launch {
+                locks.withLock(account, operation) {
+                    if (gate.isOpen(account, epoch)) runDelete(account, operation, epoch)
+                }
+            }
+            deletes[key] = run
+            run.invokeOnCompletion { synchronized(jobs) { if (deletes[key] === run) deletes.remove(key) } }
         }
     }
 
@@ -387,15 +504,24 @@ class MediaTransfers(
         ) { message -> record(account, operation) { it.copy(messageId = message) } }
         if (!gate.isOpen(account, epoch)) return
         when (end) {
-            DeleteEnd.DELETED, DeleteEnd.NEVER_DELIVERED -> forgetDelete(account, operation)
+            DeleteEnd.DELETED, DeleteEnd.NEVER_DELIVERED -> {
+                forgetDelete(account, operation)
+                eraseStaged(job)
+            }
             DeleteEnd.REVOKE_PENDING -> {
                 record(account, operation) { it.copy(outcome = DeleteOutcome.REVOKE_PENDING) }
                 rows.update { it - key }
+                eraseStaged(job)
             }
             DeleteEnd.STOPPED -> Unit
             DeleteEnd.UNDECIDED -> record(account, operation) { it.copy(outcome = DeleteOutcome.UNDECIDED) }
             DeleteEnd.NOT_DELETED -> record(account, operation) { it.copy(outcome = DeleteOutcome.NOT_DELETED) }
         }
+    }
+
+    /** The staged files of a delete that ended (deleted, or never delivered); kept until then for the row's picture. */
+    private suspend fun eraseStaged(job: DeleteJob) {
+        withContext(Dispatchers.IO) { job.media.forEach { java.io.File(it.path).delete() } }
     }
 
     /** A send's own answer carried [message]: kept in memory, and in the delete record when one exists and the account is open. */
@@ -410,18 +536,20 @@ class MediaTransfers(
     private suspend fun record(account: String, operation: String, change: (DeleteJob) -> DeleteJob) {
         val key = uploadKey(account, operation)
         journalLock.withLock {
-            val list = journal.loadDeletes(account)
-            val next = list.map { if (it.operation == operation) change(it) else it }
-            journal.saveDeletes(account, next)
-            next.firstOrNull { it.operation == operation }?.let { job ->
-                if (job.outcome != DeleteOutcome.REVOKE_PENDING && gate.epoch(account) != null) rows.update { it + (key to job) }
+            var changed: DeleteJob? = null
+            val written = journal.updateDeletes(account) { list ->
+                list.map { if (it.operation == operation) change(it).also { job -> changed = job } else it }
+            }
+            val job = changed
+            if (written is ClientResult.Ready && job != null && job.outcome != DeleteOutcome.REVOKE_PENDING && gate.epoch(account) != null) {
+                rows.update { it + (key to job) }
             }
         }
     }
 
     private suspend fun forgetDelete(account: String, operation: String) {
         val key = uploadKey(account, operation)
-        journalLock.withLock { journal.saveDeletes(account, journal.loadDeletes(account).filter { it.operation != operation }) }
+        journalLock.withLock { journal.updateDeletes(account) { list -> list.filter { it.operation != operation } } }
         rows.update { it - key }
         synchronized(jobs) { learned.remove(key) }
     }
@@ -479,15 +607,19 @@ class MediaTransfers(
         opened.update { it - account }
         val stopped = cancelAccount(account)
         stopped.forEach { it.join() }
-        // The purge alone may read the closed account's journal, for the prepares it cancels before the store goes.
-        val prepares = journalLock.withLock {
+        locks.forget(account)
+        // The purge alone may read the closed account's journal and outbox index, for the prepares it cancels before the
+        // stores go: queued issued sends with their stored generations, deletes with the first generation.
+        val prepares = LinkedHashMap<String, Long>()
+        journalLock.withLock {
             journal.admit(account)
             try {
-                journal.loadDeletes(account)
+                journal.queuedPrepares(account).forEach { (prepare, generation) -> prepares[prepare] = generation }
+                journal.loadDeletes(account).flatMap { it.prepares }.forEach { if (it !in prepares) prepares[it] = INITIAL_GENERATION }
             } finally {
                 journal.seal(account)
             }
-        }.flatMap { it.prepares }
+        }
         media.purgeAccount(account, prepares)
     }
 
@@ -501,6 +633,7 @@ class MediaTransfers(
             uploads.keys.removeAll { it.startsWith(prefix) }
             deletes.entries.filter { it.key.startsWith(prefix) }.forEach { stopped += it.value }
             deletes.keys.removeAll { it.startsWith(prefix) }
+            sequences.remove(account)?.let { stopped += it }
             resumed -= account
             held -= account
         }
@@ -513,6 +646,20 @@ class MediaTransfers(
 
     companion object {
         const val PER_ACCOUNT = 3
+
+        /** The generation a prepare starts with; the purge uses it for prepares whose generation was not stored. */
+        private const val INITIAL_GENERATION = 1L
+
+        private val LOCKED = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked")
+
+        /**
+         * The status of a send stopped on this device (a cancel, Send again, or a delete for everyone that owns the key):
+         * nothing was sent, and the sequence that stopped it decides the row, never the send's own result.
+         */
+        const val STOPPED_HERE = "stopped_here"
+
+        /** Stopped at the commit point: the person cancelled it or deletes it for everyone; nothing was sent. */
+        private val STOPPED = ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = STOPPED_HERE)
 
         /** The key of the local hide of a message whose delete for everyone the person gave up. */
         private const val LOCAL_KEY = "remove:"
@@ -539,3 +686,21 @@ val TransferState?.fraction: Float?
         is TransferState.Paused -> fraction
         else -> null
     }
+
+/** What the second step of a local cancel found when it read the entry again, holding the send's lock. */
+enum class PendingMark {
+    /** The choice is stored (cancelled, or the entry removed); the row may change now. */
+    MARKED,
+
+    /** The commit point stored prepares first: its request may have gone, so only a delete for everyone ends it. */
+    ISSUED,
+
+    /** No stored entry: nothing can be sent under the key. */
+    GONE,
+
+    /** The store write failed; the stop holds in this process only. */
+    FAILED,
+
+    /** The account is closed: nothing was read, stored or called. */
+    LOCKED,
+}

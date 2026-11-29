@@ -35,6 +35,9 @@ class CoreMock(private val abi: FakeAbi) {
     class Journal(val fingerprint: String, var completed: JsonObject? = null)
 
     val rows = LinkedHashMap<String, Row>()
+
+    /** Prepare ids by item operation id (`op:index`), so a begin of the same intent finds its row. */
+    val intents = HashMap<String, String>()
     val journal = HashMap<String, Journal>()
 
     /** Operations with a copy still admitted in the SDK (a send that went on after a suspend). */
@@ -111,9 +114,11 @@ class CoreMock(private val abi: FakeAbi) {
         val body = frame["body"] as? JsonObject ?: JsonObject(emptyMap())
         return when (method) {
             "attachment.prepare.begin" -> {
-                val id = "p-" + (rows.size + 1)
-                rows[id] = Row("accepting")
-                ok(method, buildJsonObject { put("prepare_id", id); put("generation", 1); put("state", "accepting") })
+                // The same intent (item operation id) returns the existing row whatever its state, and creates nothing.
+                val intent = body["operation_id"]?.jsonPrimitive?.content.orEmpty()
+                val id = intents.getOrPut(intent) { ("p-" + (rows.size + 1)).also { rows[it] = Row("accepting") } }
+                val row = rows.getValue(id)
+                ok(method, buildJsonObject { put("prepare_id", id); put("generation", row.generation); put("state", row.state) })
             }
             "attachment.prepare.chunk" -> ok(method, buildJsonObject { put("accepted_through", 0) })
             "attachment.prepare.finish" -> {

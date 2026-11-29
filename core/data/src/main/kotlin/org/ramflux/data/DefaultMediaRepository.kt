@@ -12,6 +12,7 @@ import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -79,8 +80,20 @@ class DefaultMediaRepository(
 
     private class Prepared(val id: String, val generation: Long, val size: Long)
 
+    /**
+     * One send running here. [prepares] holds every prepare whose begin answered, recorded at once (before the first
+     * chunk), so a stop finds a prepare whose upload has not ended. [stopping] is the stop asked for; [quiet] completes
+     * when the send will begin, upload and finish nothing more (at the commit point or when it ends).
+     */
     private class UploadHandle {
         val prepares = ArrayList<Prepared>()
+
+        @Volatile var stopping = false
+        val quiet = CompletableDeferred<Unit>()
+
+        fun record(prepared: Prepared) = synchronized(this) {
+            if (prepares.none { it.id == prepared.id }) prepares += prepared
+        }
     }
 
     private class ImportHandle(val id: String, val generation: Long, val length: Long, @Volatile var paused: Boolean)
@@ -269,7 +282,7 @@ class DefaultMediaRepository(
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
-        prepared: suspend (List<String>, String) -> Unit,
+        prepared: suspend (PreparedSend) -> ClientResult<Unit>,
         delivered: (String) -> Unit,
         progress: (TransferState) -> Unit,
     ): ClientResult<SendReceipt> {
@@ -286,29 +299,41 @@ class DefaultMediaRepository(
         synchronized(uploads) { uploads[key] = handle }
         try {
             items.forEachIndexed { index, item ->
-                var one = prepare(account, epoch, destination, item, "$operationId:$index", index in thumbnails) { fraction ->
+                // A stop asked for while the previous item finished: no begin for this one.
+                if (handle.stopping) return ClientResult.Failed(STOPPED)
+                var one = prepare(account, epoch, destination, item, "$operationId:$index", index in thumbnails, handle) { fraction ->
                     progress(TransferState.Preparing((index + fraction) / items.size))
                 }
                 if (one is PrepareResult.Refused && MediaRefusals.code(one.problem) == "large_attachments") {
                     // Attachments were switched off for this account since the last enable: enable once and try again.
                     synchronized(enabled) { enabled -= account }
                     enable(account, epoch)?.let { return ClientResult.Failed(it) }
-                    one = prepare(account, epoch, destination, item, "$operationId:$index", index in thumbnails) { fraction ->
+                    if (handle.stopping) return ClientResult.Failed(STOPPED)
+                    one = prepare(account, epoch, destination, item, "$operationId:$index", index in thumbnails, handle) { fraction ->
                         progress(TransferState.Preparing((index + fraction) / items.size))
                     }
                 }
                 when (one) {
-                    is PrepareResult.Done -> synchronized(handle) { handle.prepares += one.prepared }
+                    is PrepareResult.Done -> Unit
                     is PrepareResult.Refused -> return ClientResult.Failed(one.problem)
                 }
             }
-            val ids = synchronized(handle) { handle.prepares.map { it.id } }
+            val recorded = synchronized(handle) { handle.prepares.toList() }
+            val ids = recorded.map { it.id }
             val body = sendBodyText(destination, caption, ids)
+            // Nothing is begun, uploaded or finished after this point: a stop asked for now has every id it needs.
+            handle.quiet.complete(Unit)
             // A lock that landed during the last prepare step: nothing is recorded or sent; the send waits for the unlock.
             if (!gate.isOpen(account, epoch)) return ClientResult.Failed(LOCKED)
-            // The prepares and the exact request are recorded before anything can reach the peer, so a delete for
-            // everyone can find them, and replay the identical request, after a restart.
-            prepared(ids, body)
+            if (handle.stopping) return ClientResult.Failed(STOPPED)
+            // The commit point: the prepares and the exact request are stored before anything can reach the peer, so a
+            // delete for everyone can find them, and replay the identical request, after a restart. Without a stored
+            // copy nothing is sent; the prepares stay for a retry under the same key.
+            when (val committed = prepared(PreparedSend(ids, recorded.map { it.generation }, body))) {
+                is ClientResult.Ready -> Unit
+                is ClientResult.Failed -> return committed
+                is ClientResult.Unavailable -> return ClientResult.Failed(NOT_STORED)
+            }
             if (!gate.isOpen(account, epoch)) return ClientResult.Failed(LOCKED)
             progress(TransferState.Uploading(null))
             // Upload, key wrapping and grants all happen inside this one call; the transfer events report its bytes.
@@ -333,8 +358,10 @@ class DefaultMediaRepository(
                 }
             }
         } finally {
-            synchronized(uploads) { if (uploads[key] === handle) uploads.remove(key) }
-            synchronized(userPaused) { userPaused -= key }
+            handle.quiet.complete(Unit)
+            // An older send of the same key that ends late leaves the newer one's handle and the person's pause alone.
+            val mine = synchronized(uploads) { (uploads[key] === handle).also { if (it) uploads.remove(key) } }
+            if (mine) synchronized(userPaused) { userPaused -= key }
         }
     }
 
@@ -450,6 +477,8 @@ class DefaultMediaRepository(
         class Refused(val problem: ClientProblem) : PrepareResult
     }
 
+    private fun stopped() = PrepareResult.Refused(STOPPED)
+
     private suspend fun prepare(
         account: String,
         epoch: Long,
@@ -457,26 +486,35 @@ class DefaultMediaRepository(
         item: StagedMedia,
         operation: String,
         withThumbnail: Boolean,
+        handle: UploadHandle,
         progress: (Float) -> Unit,
     ): PrepareResult {
         val length = item.file.length()
-        val begun = ask(account, epoch) {
-            attachments.prepareBegin(
-                RepositoryContext(account),
-                SecretBody.fields {
-                    publicText("operation_id", operation)
-                    if (destination.group != null) {
-                        publicText("kind", "group")
-                        publicText("group_id", destination.group)
-                    } else {
-                        // As the reference CLI does, a direct conversation addresses its peer by the conversation id.
-                        publicText("kind", "dm")
-                        publicText("peer", destination.conversation)
-                    }
-                    chars("file_name", item.fileName.toCharArray())
-                    publicText("mime", item.mime)
-                },
-            )
+        // A begin is never torn down while in flight: its answer carries the id a stop has to cancel. It is recorded at
+        // once, before the first chunk.
+        val begun = withContext(NonCancellable) {
+            val reply = ask(account, epoch) {
+                attachments.prepareBegin(
+                    RepositoryContext(account),
+                    SecretBody.fields {
+                        publicText("operation_id", operation)
+                        if (destination.group != null) {
+                            publicText("kind", "group")
+                            publicText("group_id", destination.group)
+                        } else {
+                            // As the reference CLI does, a direct conversation addresses its peer by the conversation id.
+                            publicText("kind", "dm")
+                            publicText("peer", destination.conversation)
+                        }
+                        chars("file_name", item.fileName.toCharArray())
+                        publicText("mime", item.mime)
+                    },
+                )
+            }
+            if (reply is Reply.Body) {
+                reply.json.text("prepare_id")?.let { id -> handle.record(Prepared(id, reply.json.number("generation") ?: 1L, length)) }
+            }
+            reply
         }
         val start = when (begun) {
             is Reply.Problem -> return PrepareResult.Refused(begun.problem)
@@ -485,6 +523,8 @@ class DefaultMediaRepository(
         val prepareId = start.text("prepare_id") ?: return PrepareResult.Refused(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN))
         val generation = start.number("generation") ?: 1L
         val prepared = Prepared(prepareId, generation, length)
+        // Checkpoint after the begin: a stop asked for meanwhile ends here, and the stop cancels this prepare.
+        if (handle.stopping) return stopped()
         // A repeated begin with the same operation returns the existing prepare; an accepted one is reused.
         if (start.text("state") != "accepting") return PrepareResult.Done(prepared)
         val hasher = digest()
@@ -511,12 +551,16 @@ class DefaultMediaRepository(
                     }
                     offset += read
                     if (length > 0) progress(offset.toFloat() / length)
+                    // Checkpoint after each chunk.
+                    if (handle.stopping) return@withContext STOPPED
                 }
                 buffer.fill(0)
                 null
             }
         }
         if (failed != null) return PrepareResult.Refused(failed)
+        // Checkpoint before the finish.
+        if (handle.stopping) return stopped()
         val finish = ask(account, epoch) { attachments.prepareFinish(RepositoryContext(account), finishBody(prepared, hasher.hex(), item, withThumbnail)) }
         return when (finish) {
             is Reply.Problem -> PrepareResult.Refused(finish.problem)
@@ -575,19 +619,29 @@ class DefaultMediaRepository(
         return ClientResult.Ready(Unit)
     }
 
-    override suspend fun stopUpload(account: String, operationId: String): Boolean {
-        val handle = synchronized(uploads) { uploads["$account|$operationId"] } ?: return false
-        val epoch = gate.epoch(account) ?: return false
-        val prepares = synchronized(handle) { handle.prepares.toList() }
-        // Read first, like every cancel here: a prepare already `cleaning` or `fenced` is never cancelled again. Stopped
-        // only when every prepare it began is now `fenced` or unknown to the SDK.
-        var stopped = true
-        for (prepared in prepares) {
-            val state = settle(account, epoch, prepared.id)
-            if (state != "fenced" && state != NOT_OWNER) stopped = false
+    override fun requestStop(account: String, operationId: String): SendStop? {
+        val handle = synchronized(uploads) { uploads["$account|$operationId"] } ?: return null
+        handle.stopping = true
+        return object : SendStop {
+            override suspend fun settle(): Boolean {
+                // The send stops at its next checkpoint; only then is the list of prepares it began final.
+                handle.quiet.await()
+                val epoch = gate.epoch(account) ?: return false
+                val prepares = synchronized(handle) { handle.prepares.toList() }
+                // Read first, like every cancel here: a prepare already `cleaning` or `fenced` is never cancelled again.
+                // Stopped only when every prepare it began is now `fenced` or unknown to the SDK.
+                var stopped = true
+                for (prepared in prepares) {
+                    val state = settle(account, epoch, prepared.id)
+                    if (state != "fenced" && state != NOT_OWNER) stopped = false
+                }
+                return stopped
+            }
         }
-        return stopped
     }
+
+    override fun stopRequested(account: String, operationId: String): Boolean =
+        synchronized(uploads) { uploads["$account|$operationId"] }?.stopping == true
 
     /**
      * Whether a send whose request may have been issued can start again under a new key: each of its [prepares] is read
@@ -929,7 +983,7 @@ class DefaultMediaRepository(
      * (`attachment.import.cancel`, `attachment.prepare.cancel`, `attachment.transfer.list`), and only while the SDK
      * account is still open. [prepares] are the prepares of unsent and deleting sends the queue knows.
      */
-    override suspend fun purgeAccount(account: String, prepares: Collection<String>) {
+    override suspend fun purgeAccount(account: String, prepares: Map<String, Long>) {
         if (!usable(account)) return
         gate.close(account)
         synchronized(purging) { purging += account }
@@ -939,7 +993,7 @@ class DefaultMediaRepository(
                 synchronized(handle) { handle.prepares.forEach { cancels[it.id] = it.generation } }
             }
         }
-        prepares.forEach { if (it !in cancels) cancels[it] = INITIAL_GENERATION }
+        prepares.forEach { (prepare, generation) -> if (prepare !in cancels) cancels[prepare] = generation }
         for ((prepare, generation) in cancels) {
             // The purge reads no status: one cancel with the generation known here, never retried; a stale one expires
             // with its lease.
@@ -1258,8 +1312,6 @@ class DefaultMediaRepository(
         const val MAX_ATTEMPTS = 64
         const val NOT_OWNER = "not_owner"
 
-        /** The generation a prepare starts with; the purge uses it for prepares this process did not begin. */
-        const val INITIAL_GENERATION = 1L
         const val STALE = "stale_generation"
         const val DELETE_KEY = "delete:"
         val CANCELLED = setOf("cleaning", "fenced")
@@ -1273,6 +1325,12 @@ class DefaultMediaRepository(
 
         /** A locked or leaving account: the call waits for the next unlock. */
         val LOCKED = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked")
+
+        /** The person's stop ended the send at a checkpoint; nothing was sent. The sequence that asked owns the row. */
+        val STOPPED = ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = MediaTransfers.STOPPED_HERE)
+
+        /** The commit point could not store the prepares and the request: nothing was sent, a retry keeps the key. */
+        val NOT_STORED = ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE)
     }
 }
 

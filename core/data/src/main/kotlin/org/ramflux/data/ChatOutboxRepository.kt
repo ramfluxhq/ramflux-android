@@ -53,7 +53,10 @@ data class QueuedSend(
     val paused: Boolean = false,
     /** The last upload fraction shown, so a paused send keeps its percent after a restart. */
     val fraction: Float? = null,
-    /** The SDK prepares of this send in item order, recorded once all were begun, so a delete can find them after a restart. */
+    /**
+     * The SDK prepares of this send in item order, stored at its commit point before its request goes, so a delete can
+     * find them after a restart. A send with stored prepares or [body] is issued.
+     */
     val prepares: List<String> = emptyList(),
     /**
      * The person confirmed "Delete for everyone" while it uploaded. The entry is never sent again; the delete is finished
@@ -64,7 +67,17 @@ data class QueuedSend(
     val stopped: Boolean = false,
     /** The exact `conversation.send` request of a media send, recorded with [prepares]; a delete replays it unchanged. */
     val body: String? = null,
+    /**
+     * The person cancelled it before its request left. Stored before the row says so; a cancelled send is never sent by
+     * any automatic path, and "Send again" gives it a new key.
+     */
+    val cancelled: Boolean = false,
+    /** The generation of each of [prepares], stored with them; the sign-out purge cancels with it. */
+    val generations: List<Long> = emptyList(),
 ) {
+    /** Its request may have been issued: a body or a prepare id is stored. */
+    val issued: Boolean get() = prepares.isNotEmpty() || body != null
+
     override fun toString() = "QueuedSend(<redacted>)"
 }
 
@@ -81,7 +94,25 @@ interface ChatOutboxRepository : MediaDeleteJournal {
 
     /** Changes the stored sends of one conversation in one step, whether or not its chat is open. */
     suspend fun update(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>): ClientResult<Unit> =
-        save(account, conversation, change(load(account, conversation)))
+        when (val edited = edit(account, conversation) { change(it) }) {
+            is ClientResult.Ready -> ClientResult.Ready(Unit)
+            is ClientResult.Failed -> edited
+            is ClientResult.Unavailable -> edited
+        }
+
+    /**
+     * Reads the stored sends of one conversation and writes what [change] returns, in one step; a null answer writes
+     * nothing. Ready(true) only when the store read the current file and completed the write; a store that cannot be read
+     * is never written over.
+     */
+    suspend fun edit(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>?): ClientResult<Boolean> {
+        val next = change(load(account, conversation)) ?: return ClientResult.Ready(false)
+        return when (val saved = save(account, conversation, next)) {
+            is ClientResult.Ready -> ClientResult.Ready(true)
+            is ClientResult.Failed -> saved
+            is ClientResult.Unavailable -> saved
+        }
+    }
 }
 
 /**
@@ -93,6 +124,16 @@ interface MediaDeleteJournal {
 
     suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> =
         ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
+
+    /**
+     * Changes the journal of [account] in one step. Fails, writing nothing, when the stored journal cannot be read or the
+     * result would exceed the cap: a pending delete is never dropped.
+     */
+    suspend fun updateDeletes(account: String, change: (List<DeleteJob>) -> List<DeleteJob>): ClientResult<Unit> =
+        saveDeletes(account, change(loadDeletes(account)))
+
+    /** Prepares of the account's issued queued sends in every conversation, with their stored generations (the purge). */
+    suspend fun queuedPrepares(account: String): Map<String, Long> = emptyMap()
 
     /** Prepares of the account's sends the person paused, in every conversation; never resumed automatically. */
     suspend fun heldPrepares(account: String): Set<String> = emptySet()
@@ -120,6 +161,11 @@ class MemoryDeleteJournal : MediaDeleteJournal {
     }
 
     override suspend fun heldPrepares(account: String): Set<String> = synchronized(jobs) { held[account].orEmpty() }
+
+    /** Prepares of queued issued sends with their generations, by account. */
+    val queued = HashMap<String, Map<String, Long>>()
+
+    override suspend fun queuedPrepares(account: String): Map<String, Long> = synchronized(jobs) { queued[account].orEmpty() }
 
     /** Accounts sealed now. */
     val sealed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -153,121 +199,212 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
     }
 
     override fun readable(account: String): Boolean = account !in sealed
-    override suspend fun load(account: String, conversation: String): List<QueuedSend> = io { read(account, conversation) }
 
-    override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> = io { write(account, conversation, sends) }
+    /** What a read of one sealed file found: its text, nothing stored, or a file that cannot be opened (never guessed at). */
+    private sealed interface Opened {
+        data class Text(val text: String) : Opened
+        data object Absent : Opened
+        data object Unreadable : Opened
+    }
+
+    /** The stored sends, or null when the file cannot be decrypted or decoded (or the account is sealed). */
+    private fun readChecked(account: String, conversation: String): List<QueuedSend>? {
+        if (account in sealed) return null
+        val file = file(account, conversation) ?: return emptyList()
+        return when (val opened = openSealed(file, associated(account, conversation))) {
+            Opened.Absent -> emptyList()
+            Opened.Unreadable -> null
+            is Opened.Text -> try {
+                decode(opened.text)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    /** An unreadable file reads as empty here but stays on disk: nothing is written over it. */
+    override suspend fun load(account: String, conversation: String): List<QueuedSend> = io { readChecked(account, conversation).orEmpty() }
+
+    /**
+     * A whole-list write. It never clears the monotonic fields of a send it still contains (prepares and their
+     * generations, the request, cancelled, deleting, stopped): those are merged from the stored copy, so a stale snapshot
+     * of a reopened chat cannot erase what a commit stored meanwhile. Only removing the send, or a change of its key,
+     * clears them.
+     */
+    override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> = io {
+        val stored = readChecked(account, conversation) ?: return@io unreadable(account)
+        write(account, conversation, merged(stored, sends))
+    }
 
     override suspend fun update(
         account: String,
         conversation: String,
         change: (List<QueuedSend>) -> List<QueuedSend>,
-    ): ClientResult<Unit> = io { write(account, conversation, change(read(account, conversation))) }
-
-    override suspend fun loadDeletes(account: String): List<DeleteJob> = io {
-        if (account in sealed) return@io emptyList()
-        val file = deletesFile(account) ?: return@io emptyList()
-        openSealed(file, deletesAssociated(account))?.let { text ->
-            try {
-                decodeDeletes(account, text)
-            } catch (_: Exception) {
-                file.delete()
-                emptyList()
-            }
-        }.orEmpty()
+    ): ClientResult<Unit> = io {
+        val stored = readChecked(account, conversation) ?: return@io unreadable(account)
+        write(account, conversation, change(stored))
     }
 
-    override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> = io {
-        if (account in sealed) return@io ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked"))
-        val file = deletesFile(account) ?: return@io ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+    override suspend fun edit(
+        account: String,
+        conversation: String,
+        change: (List<QueuedSend>) -> List<QueuedSend>?,
+    ): ClientResult<Boolean> = io {
+        val stored = readChecked(account, conversation) ?: return@io unreadable(account)
+        val next = change(stored) ?: return@io ClientResult.Ready(false)
+        when (val written = write(account, conversation, next)) {
+            is ClientResult.Ready -> ClientResult.Ready(true)
+            is ClientResult.Failed -> written
+            is ClientResult.Unavailable -> written
+        }
+    }
+
+    private fun unreadable(account: String): ClientResult.Failed = if (account in sealed) {
+        ClientResult.Failed(LOCKED)
+    } else {
+        ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE, statusName = "unreadable"))
+    }
+
+    private fun merged(stored: List<QueuedSend>, next: List<QueuedSend>): List<QueuedSend> = next.map { send ->
+        val before = stored.firstOrNull { it.id == send.id && it.operation == send.operation } ?: return@map send
+        val keepPrepares = send.prepares.isEmpty() && before.prepares.isNotEmpty()
+        send.copy(
+            prepares = if (keepPrepares) before.prepares else send.prepares,
+            generations = if (keepPrepares) before.generations else send.generations,
+            body = send.body ?: before.body,
+            cancelled = send.cancelled || before.cancelled,
+            deleting = send.deleting || before.deleting,
+            stopped = send.stopped || before.stopped,
+        )
+    }
+
+    private fun readDeletes(account: String): List<DeleteJob>? {
+        if (account in sealed) return null
+        val file = deletesFile(account) ?: return emptyList()
+        return when (val opened = openSealed(file, deletesAssociated(account))) {
+            Opened.Absent -> emptyList()
+            Opened.Unreadable -> null
+            is Opened.Text -> try {
+                decodeDeletes(account, opened.text)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    override suspend fun loadDeletes(account: String): List<DeleteJob> = io { readDeletes(account).orEmpty() }
+
+    override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> = io { writeDeletes(account, jobs) }
+
+    override suspend fun updateDeletes(account: String, change: (List<DeleteJob>) -> List<DeleteJob>): ClientResult<Unit> = io {
+        val stored = readDeletes(account) ?: return@io unreadable(account)
+        writeDeletes(account, change(stored))
+    }
+
+    private fun writeDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> {
+        if (account in sealed) return ClientResult.Failed(LOCKED)
+        val file = deletesFile(account) ?: return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        // A full journal refuses: a pending delete for everyone is never dropped to make room.
+        if (jobs.size > MAX_SENDS) return ClientResult.Failed(FULL)
         if (jobs.isEmpty()) {
             file.delete()
-            return@io ClientResult.Ready(Unit)
+            return ClientResult.Ready(Unit)
         }
-        writeSealed(file, encodeDeletes(jobs.take(MAX_SENDS)), deletesAssociated(account))
+        return writeSealed(file, encodeDeletes(jobs), deletesAssociated(account))
     }
 
     override suspend fun heldPrepares(account: String): Set<String> = io {
         if (account in sealed) return@io emptySet()
-        val file = heldFile(account) ?: return@io emptySet()
-        openSealed(file, heldAssociated(account))?.let { text ->
-            try {
-                (Json.parseToJsonElement(text) as JsonObject).values.flatMap { list ->
-                    (list as JsonArray).mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
-                }.toSet()
-            } catch (_: Exception) {
-                file.delete()
-                emptySet()
-            }
-        }.orEmpty()
+        indexFile(account, HELD)?.let { readIndex(it, indexAssociated(account, HELD)) }?.values?.flatMap { it.keys }?.toSet().orEmpty()
     }
 
-    private fun read(account: String, conversation: String): List<QueuedSend> {
-        if (account in sealed) return emptyList()
-        val file = file(account, conversation) ?: return emptyList()
-        val text = openSealed(file, associated(account, conversation)) ?: return emptyList()
-        return try {
-            decode(text).take(MAX_SENDS)
-        } catch (_: Exception) {
-            file.delete()
-            emptyList()
-        }
+    override suspend fun queuedPrepares(account: String): Map<String, Long> = io {
+        if (account in sealed) return@io emptyMap()
+        val index = indexFile(account, ISSUED)?.let { readIndex(it, indexAssociated(account, ISSUED)) }.orEmpty()
+        index.values.fold(HashMap<String, Long>()) { all, prepares -> all.apply { putAll(prepares) } }
     }
 
     private fun write(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
-        if (account in sealed) return ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked"))
+        if (account in sealed) return ClientResult.Failed(LOCKED)
         val file = file(account, conversation) ?: return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        // Over the cap the write is refused; no send is dropped to make room.
+        if (sends.size > MAX_SENDS) return ClientResult.Failed(FULL)
         val written = if (sends.isEmpty()) {
             file.delete()
             ClientResult.Ready(Unit)
         } else {
-            writeSealed(file, encode(sends.take(MAX_SENDS)), associated(account, conversation))
+            writeSealed(file, encode(sends), associated(account, conversation))
         }
-        if (written is ClientResult.Ready) writeHeld(account, conversation, sends)
+        if (written is ClientResult.Ready) {
+            val key = digest(account + "\u0000" + conversation)
+            writeIndex(account, HELD, key, sends.filter { it.paused && !it.deleting }.flatMap { it.prepares }.associateWith { 0L })
+            writeIndex(account, ISSUED, key, sends.flatMap { send -> send.prepares.mapIndexed { i, p -> p to (send.generations.getOrNull(i) ?: 1L) } }.toMap())
+        }
         return written
     }
 
-    /** Keeps the per-account index of paused prepares in step with one conversation's sends. */
-    private fun writeHeld(account: String, conversation: String, sends: List<QueuedSend>) {
-        val file = heldFile(account) ?: return
-        val current = openSealed(file, heldAssociated(account))?.let {
-            try {
-                Json.parseToJsonElement(it) as JsonObject
-            } catch (_: Exception) {
-                null
-            }
-        } ?: JsonObject(emptyMap())
-        val held = sends.filter { it.paused && !it.deleting }.flatMap { it.prepares }
-        val key = digest(account + "\u0000" + conversation)
-        val next = JsonObject(
-            if (held.isEmpty()) current - key else current + (key to buildJsonArray { held.forEach { add(JsonPrimitive(it)) } }),
-        )
+    /** Keeps one per-account index (paused prepares, or every stored prepare with its generation) in step with one conversation. */
+    private fun writeIndex(account: String, kind: String, key: String, prepares: Map<String, Long>) {
+        val file = indexFile(account, kind) ?: return
+        val associated = indexAssociated(account, kind)
+        val current = readIndex(file, associated) ?: emptyMap()
+        val next = if (prepares.isEmpty()) current - key else current + (key to prepares)
         if (next == current) return
-        if (next.isEmpty()) file.delete() else writeSealed(file, next.toString(), heldAssociated(account))
+        if (next.isEmpty()) {
+            file.delete()
+        } else {
+            val json = buildJsonObject {
+                next.forEach { (conversation, ids) ->
+                    put(conversation, buildJsonObject { ids.forEach { (id, generation) -> put(id, JsonPrimitive(generation)) } })
+                }
+            }
+            writeSealed(file, json.toString(), associated)
+        }
     }
 
-    private fun openSealed(file: File, associated: ByteArray): String? {
-        if (!file.isFile) return null
+    /** An index; null when it cannot be read. Older paused-index files listed ids only; they read with generation 0. */
+    private fun readIndex(file: File, associated: ByteArray): Map<String, Map<String, Long>>? = when (val opened = openSealed(file, associated)) {
+        Opened.Absent -> emptyMap()
+        Opened.Unreadable -> null
+        is Opened.Text -> try {
+            (Json.parseToJsonElement(opened.text) as JsonObject).mapValues { (_, value) ->
+                when (value) {
+                    is JsonObject -> value.mapValues { (it.value as? JsonPrimitive)?.longOrNull ?: 1L }
+                    is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }.associateWith { 0L }
+                    else -> emptyMap()
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** A file that no longer opens (key replaced, file damaged) is reported, never deleted and never guessed at. */
+    private fun openSealed(file: File, associated: ByteArray): Opened {
+        if (!file.isFile) return Opened.Absent
         val plain = try {
             cipher.open(file.readBytes(), associated)
         } catch (_: Exception) {
-            // A file that no longer opens (key replaced, file damaged) is discarded, never guessed at.
-            file.delete()
-            return null
+            return Opened.Unreadable
         }
         return try {
-            String(plain, Charsets.UTF_8)
+            Opened.Text(String(plain, Charsets.UTF_8))
         } finally {
             plain.fill(0)
         }
     }
 
+    /** Encrypt, write a temporary file, fsync, rename; success only after the rename. */
     private fun writeSealed(file: File, text: String, associated: ByteArray): ClientResult<Unit> {
         val plain = text.toByteArray(Charsets.UTF_8)
         return try {
             val sealed = cipher.seal(plain, associated)
             file.parentFile?.mkdirs()
             val staging = File(file.parentFile, file.name + ".tmp")
-            staging.writeBytes(sealed)
+            java.io.FileOutputStream(staging).use { out ->
+                out.write(sealed)
+                out.fd.sync()
+            }
             if (!staging.renameTo(file)) {
                 staging.delete()
                 return ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
@@ -298,11 +435,11 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
 
     private fun deletesFile(account: String): File? = directory(account)?.let { File(it, digest("deletes\u0000" + account)) }
 
-    private fun heldFile(account: String): File? = directory(account)?.let { File(it, digest("held\u0000" + account)) }
+    private fun indexFile(account: String, kind: String): File? = directory(account)?.let { File(it, digest(kind + "\u0000" + account)) }
 
     private fun deletesAssociated(account: String) = ("deletes\u0000" + account).toByteArray(Charsets.UTF_8)
 
-    private fun heldAssociated(account: String) = ("held\u0000" + account).toByteArray(Charsets.UTF_8)
+    private fun indexAssociated(account: String, kind: String) = (kind + "\u0000" + account).toByteArray(Charsets.UTF_8)
 
     private fun usable(value: String) = value.isNotEmpty() && value.toByteArray(Charsets.UTF_8).size <= 256
 
@@ -324,6 +461,8 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                     if (send.deleting) put("deleting", JsonPrimitive(true))
                     if (send.stopped) put("stopped", JsonPrimitive(true))
                     send.body?.let { put("body", JsonPrimitive(it)) }
+                    if (send.cancelled) put("cancelled", JsonPrimitive(true))
+                    if (send.generations.isNotEmpty()) put("generations", buildJsonArray { send.generations.forEach { add(JsonPrimitive(it)) } })
                     put("media", encodeMedia(send.media))
                 }
             )
@@ -405,7 +544,9 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
             prepares(row["prepares"] as? JsonArray),
             (row["deleting"] as? JsonPrimitive)?.booleanOrNull ?: false,
             (row["stopped"] as? JsonPrimitive)?.booleanOrNull ?: false,
-            optional(row, "body")
+            optional(row, "body"),
+            (row["cancelled"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            (row["generations"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }.take(MAX_PREPARES)
         )
     }
 
@@ -451,5 +592,11 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
         const val MAX_SENDS = 64
         const val MAX_PREPARES = 16
         const val OUTBOX_ALIAS = "org.ramflux.chat.outbox.v1"
+        const val HELD = "held"
+        const val ISSUED = "issued"
+        val LOCKED = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked")
+
+        /** A store at its cap: the write is refused, nothing is dropped. */
+        val FULL = ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE, statusName = "store_full")
     }
 }

@@ -96,7 +96,9 @@ enum class LocalDelivery {
     /** A second line under [failure] ("It may have reached the chat."). */
     val failureDetail: UiText? = null,
     /** For a local row: what it is, which decides the actions it offers. */
-    val local: LocalRow = LocalRow.LOCAL
+    val local: LocalRow = LocalRow.LOCAL,
+    /** For a local row: whether Retry or "Send again" is offered (not when the files to send are gone). */
+    val canRetry: Boolean = true
 ) : TimelineItem {
     override fun toString() = "MessageItem(<redacted>)"
 }
@@ -273,7 +275,9 @@ enum class AttachmentStatus {
     /** Why a send or download failed, in the person's words; null uses the state's own text. */
     val note: UiText? = null,
     /** A video that can play while it downloads (the viewer reads the verified part through the SDK). */
-    val playable: Boolean = false
+    val playable: Boolean = false,
+    /** An own send whose request may have left: its cancel control is the delete for everyone. */
+    val issued: Boolean = false
 ) {
     val key: String get() = messageId + "/" + index
     override fun toString() = "AttachmentItem(<redacted>)"

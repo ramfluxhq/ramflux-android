@@ -152,13 +152,36 @@ class FakeChatDrafts : ChatDraftRepository {
 class FakeChatOutbox : ChatOutboxRepository {
     val stored = mutableMapOf<String, List<QueuedSend>>()
     val deletes = mutableMapOf<String, List<DeleteJob>>()
+
+    /** When it answers true for the list a write would store, that write is refused with a storage failure. */
+    var refuseWhen: (List<QueuedSend>) -> Boolean = { false }
+
+    /** Runs before each load, by its number (from 1); a test can hold one there. */
+    var beforeLoad: suspend (Int) -> Unit = {}
+    var loads = 0
+
+    /** Every store write in order, for tests that check what was stored before the screen changed. */
+    val log = mutableListOf<String>()
+
+    /** Runs before each one-step edit, by its number (from 1); a test can hold one there. */
+    var beforeEdit: suspend (Int) -> Unit = {}
+    var edits = 0
+    override suspend fun edit(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>?): ClientResult<Boolean> {
+        beforeEdit(++edits)
+        return super.edit(account, conversation, change)
+    }
     override suspend fun loadDeletes(account: String): List<DeleteJob> = deletes[account].orEmpty()
     override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> {
         if (jobs.isEmpty()) deletes.remove(account) else deletes[account] = jobs
         return ClientResult.Ready(Unit)
     }
-    override suspend fun load(account: String, conversation: String): List<QueuedSend> = stored["$account/$conversation"].orEmpty()
+    override suspend fun load(account: String, conversation: String): List<QueuedSend> {
+        beforeLoad(++loads)
+        return stored["$account/$conversation"].orEmpty()
+    }
     override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
+        if (refuseWhen(sends)) return ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
+        log += "stored:" + sends.joinToString(",") { it.id + (if (it.cancelled) "+cancelled" else "") + (if (it.issued) "+issued" else "") }
         if (sends.isEmpty()) stored.remove("$account/$conversation") else stored["$account/$conversation"] = sends
         return ClientResult.Ready(Unit)
     }
@@ -228,11 +251,22 @@ class FakeChatMedia : MediaRepository {
     var stopProof = true
     var retire = NewKey.STAY
     val retired = mutableListOf<List<String>>()
-    override suspend fun stopUpload(account: String, operationId: String): Boolean {
-        cancels += operationId
-        if (stopProof) prepareGate?.complete(Unit)
-        return stopProof
+
+    /** Sends asked to stop; a send waiting at [prepareGate] goes on to its next checkpoint and stops there. */
+    val stopping = mutableSetOf<String>()
+    private val running = mutableSetOf<String>()
+    override fun requestStop(account: String, operationId: String): SendStop? {
+        if (operationId !in running) return null
+        stopping += operationId
+        prepareGate?.complete(Unit)
+        return object : SendStop {
+            override suspend fun settle(): Boolean {
+                cancels += operationId
+                return stopProof
+            }
+        }
     }
+    override fun stopRequested(account: String, operationId: String) = operationId in stopping
     override suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey {
         retired += prepares
         return retire
@@ -256,7 +290,7 @@ class FakeChatMedia : MediaRepository {
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
-        prepared: suspend (List<String>, String) -> Unit,
+        prepared: suspend (PreparedSend) -> ClientResult<Unit>,
         delivered: (String) -> Unit,
         progress: (TransferState) -> Unit
     ): ClientResult<SendReceipt> {
@@ -264,22 +298,38 @@ class FakeChatMedia : MediaRepository {
         destinations.add(destination)
         captions.add(caption)
         operations.add(operationId)
-        prepareGate?.let {
-            progress(TransferState.Preparing(.3f))
-            it.await()
-            if (cancels.contains(operationId)) {
-                return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "cancelled"))
+        running += operationId
+        try {
+            prepareGate?.let {
+                progress(TransferState.Preparing(.3f))
+                it.await()
             }
+            if (operationId in stopping) {
+                return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = MediaTransfers.STOPPED_HERE))
+            }
+            val ids = prepareIds(operationId)
+            if (ids.isNotEmpty()) {
+                // The request goes only once the commit point stored the prepares and the request.
+                when (val stored = prepared(PreparedSend(ids, ids.map { 1L }, bodyOf(operationId)))) {
+                    is ClientResult.Ready -> Unit
+                    is ClientResult.Failed -> return stored
+                    is ClientResult.Unavailable -> return stored
+                }
+            }
+            requests.add(operationId)
+            sendGate?.let {
+                progress(sendProgress)
+                it.await()
+            }
+            (sendResult as? ClientResult.Ready)?.let { delivered(it.value.messageId) }
+            return sendResult
+        } finally {
+            running -= operationId
         }
-        val ids = prepareIds(operationId)
-        if (ids.isNotEmpty()) prepared(ids, bodyOf(operationId))
-        sendGate?.let {
-            progress(sendProgress)
-            it.await()
-        }
-        (sendResult as? ClientResult.Ready)?.let { delivered(it.value.messageId) }
-        return sendResult
     }
+
+    /** Operations whose `conversation.send` was issued (after a successful commit). */
+    val requests = mutableListOf<String>()
     val operations = mutableListOf<String>()
     override suspend fun revoke(account: String, message: String): ClientResult<Unit> {
         revoked.add(message)
@@ -289,7 +339,7 @@ class FakeChatMedia : MediaRepository {
         purged.add(message)
     }
     val purgedAccounts = mutableListOf<String>()
-    override suspend fun purgeAccount(account: String, prepares: Collection<String>) {
+    override suspend fun purgeAccount(account: String, prepares: Map<String, Long>) {
         purgedAccounts.add(account)
     }
     override suspend fun usage(account: String): Long = 0
@@ -302,6 +352,9 @@ class FakeChatMedia : MediaRepository {
 
 class FakeChatStager : MediaStager {
     var dropped = 0
+
+    /** A real staged file for camera and image picks, for tests that restore the outbox from its files. */
+    var imageFile: (() -> java.io.File)? = null
     val captures = mutableListOf<String>()
     val visuals = mutableListOf<String>()
     var visualResult: (String) -> StageResult = { uri ->
@@ -318,7 +371,7 @@ class FakeChatStager : MediaStager {
         return image(account, uri)
     }
     override suspend fun image(account: String, uri: String) =
-        StagedMedia(java.io.File("/tmp/staged-" + uri.hashCode()), "IMG_1.jpg", "image/jpeg")
+        StagedMedia(imageFile?.invoke() ?: java.io.File("/tmp/staged-" + uri.hashCode()), "IMG_1.jpg", "image/jpeg")
     override suspend fun file(account: String, uri: String): StagedMedia? = null
     override fun dropMemory() {
         dropped++

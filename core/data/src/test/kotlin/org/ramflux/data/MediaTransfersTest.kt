@@ -30,12 +30,12 @@ class MediaTransfersTest {
             caption: String,
             items: List<StagedMedia>,
             operationId: String,
-            prepared: suspend (List<String>, String) -> Unit,
+            prepared: suspend (PreparedSend) -> ClientResult<Unit>,
             delivered: (String) -> Unit,
             progress: (TransferState) -> Unit
         ): ClientResult<SendReceipt> {
             sending++
-            prepared(listOf("p-$operationId"), "{}")
+            prepared(PreparedSend(listOf("p-$operationId"), listOf(1L), "{}"))
             progress(TransferState.Preparing(.5f))
             progress(TransferState.Uploading(.2f))
             try {
@@ -77,14 +77,16 @@ class MediaTransfersTest {
             return ClientResult.Ready(Unit)
         }
 
-        override suspend fun stopUpload(account: String, operationId: String): Boolean {
-            cancels += operationId
-            sendGate.complete(ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "cancelled")))
-            return true
+        override fun requestStop(account: String, operationId: String): SendStop = object : SendStop {
+            override suspend fun settle(): Boolean {
+                cancels += operationId
+                sendGate.complete(ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "cancelled")))
+                return true
+            }
         }
 
         val purged = mutableListOf<String>()
-        override suspend fun purgeAccount(account: String, prepares: Collection<String>) {
+        override suspend fun purgeAccount(account: String, prepares: Map<String, Long>) {
             // Every job of the account has ended before the store is erased, and the account is closed.
             assertFalse(account in accountsRunning)
             assertEquals(null, gate.epoch(account))
@@ -227,8 +229,8 @@ class MediaTransfersTest {
         assertTrue(queue.resumeUpload("a", "op-9"))
         assertEquals(TransferState.Uploading(.2f), queue.current.value[key])
         assertEquals(listOf("op-9" to true, "op-9" to false), media.pauses)
-        // Its prepares were recorded, so its request may have left: Cancel here is refused (only a delete ends it).
-        assertFalse(queue.cancelUpload("a", "op-9"))
+        // Its prepares were stored, so its request may have left: the local cancel reads it issued and stops nothing.
+        assertEquals(PendingMark.ISSUED, queue.cancelPending("a", "op-9") { PendingMark.ISSUED })
         assertTrue(media.cancels.isEmpty())
         assertTrue(queue.uploadRunning("a", "op-9"))
         media.sendGate.complete(ClientResult.Ready(SendReceipt("m")))
@@ -296,4 +298,96 @@ class MediaTransfersTest {
         runCurrent()
         assertEquals(1, media.running)
     }
+
+    /** A repository whose cancel steps log their start and end and wait for [release] in between. */
+    private class SerialMedia(val log: MutableList<String>) : MediaRepository by UnavailableMediaRepository() {
+        val release = CompletableDeferred<Unit>()
+        var deleteName = "delete"
+
+        suspend fun step(name: String) {
+            log += "$name:start"
+            release.await()
+            log += "$name:end"
+        }
+
+        override suspend fun send(
+            account: String,
+            destination: MediaDestination,
+            caption: String,
+            items: List<StagedMedia>,
+            operationId: String,
+            prepared: suspend (PreparedSend) -> ClientResult<Unit>,
+            delivered: (String) -> Unit,
+            progress: (TransferState) -> Unit
+        ): ClientResult<SendReceipt> = when (val stored = prepared(PreparedSend(listOf("p1"), listOf(1L), "{}"))) {
+            is ClientResult.Ready -> ClientResult.Ready(SendReceipt("m"))
+            is ClientResult.Failed -> stored
+            is ClientResult.Unavailable -> stored
+        }
+
+        override suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey {
+            step("newKey")
+            return NewKey.STAY
+        }
+
+        override suspend fun runDelete(job: DeleteJob, epoch: Long, known: () -> String?, learn: suspend (String) -> Unit): DeleteEnd {
+            step(deleteName)
+            return DeleteEnd.UNDECIDED
+        }
+    }
+
+    @Test fun everyCancelSequencePairIsSerialised() {
+        // D44: the local cancel, the commit point, the new-key decision, the delete, its continuation at an opening and
+        // Remove, two at a time on one send: the second starts only after the first ended.
+        val kinds = listOf("cancel", "commit", "newKey", "delete", "continuation", "remove")
+        for (first in kinds) for (second in kinds) {
+            // The continuation is the pass of an opening: it can only come first here (a second opening would close
+            // the account and cancel the first sequence, which L22 covers).
+            if (first == second || (first in DELETES && second in DELETES) || second == "continuation") continue
+            runTest(timeout = 5.seconds) {
+                val log = java.util.concurrent.CopyOnWriteArrayList<String>()
+                val media = SerialMedia(log)
+                val journal = MemoryDeleteJournal()
+                val job = DeleteJob("a", "local:op", "op", "c", null, "", 1, listOf("p1"), body = "{}")
+                if (first == "continuation") {
+                    media.deleteName = "continuation"
+                    journal.saveDeletes("a", listOf(job))
+                }
+                val queue = MediaTransfers(media, Session(), backgroundScope, journal)
+                runCurrent()
+                fun start(kind: String) {
+                    when (kind) {
+                        "cancel" -> backgroundScope.launch { queue.cancelPending("a", "op") { media.step("cancel"); PendingMark.MARKED } }
+                        "commit" -> backgroundScope.launch {
+                            queue.upload("a", MediaDestination("c", null), "", emptyList(), "op") { media.step("commit"); ClientResult.Ready(Unit) }
+                        }
+                        "newKey" -> backgroundScope.launch { queue.retireForNewKey("a", "op", { listOf("p1") }) {} }
+                        "delete" -> backgroundScope.launch {
+                            media.deleteName = "delete"
+                            queue.startDelete(job)
+                        }
+                        "continuation" -> Unit
+                        "remove" -> backgroundScope.launch { queue.locked("a", "op") { media.step("remove") } }
+                    }
+                }
+                start(first)
+                runCurrent()
+                assertEquals("$first first", listOf("$first:start"), log.toList())
+                start(second)
+                runCurrent()
+                assertEquals("$second waits for $first", listOf("$first:start"), log.toList())
+                media.release.complete(Unit)
+                runCurrent()
+                // After a delete for everyone holds the key, a commit or a new key reads it and does nothing.
+                val expected = if (first in DELETES && second in setOf("commit", "newKey")) {
+                    listOf("$first:start", "$first:end")
+                } else {
+                    listOf("$first:start", "$first:end", "$second:start", "$second:end")
+                }
+                assertEquals("$first then $second", expected, log.toList())
+            }
+        }
+    }
+
+    private val DELETES = setOf("delete", "continuation")
 }

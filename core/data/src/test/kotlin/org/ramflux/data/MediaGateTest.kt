@@ -368,7 +368,7 @@ class MediaGateTest {
         val staged = File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
         val recorded = mutableListOf<List<String>>()
         val sent = scope.backgroundScope.async {
-            repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { ids, _ -> recorded += ids })
+            repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { sent -> recorded += sent.prepares; ClientResult.Ready(Unit) })
         }
         held.entered.await()
         session.status.value = ClientSnapshot(ClientPhase.OPEN, 1, appLock = AppLockPhase.LOCKED, appLockAccount = "a")
@@ -485,7 +485,7 @@ class MediaGateTest {
             val staged = File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
             var prepare = ""
             val send = backgroundScope.async {
-                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { ids, _ -> prepare = ids.single() })
+                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { sent -> prepare = sent.prepares.single(); ClientResult.Ready(Unit) })
             }
             until("send issued") { prepare.isNotEmpty() && events.subscriptionCount.value > 0 }
             if (!clientResumes) repo.pauseUpload("a", "op", true)
