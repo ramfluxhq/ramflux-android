@@ -51,17 +51,37 @@ class ChatScreenshotTest(
         private val kinds =
             listOf(
                 "loading", "error", "empty", "rows", "group", "bidi", "board", "actions", "outbox", "media", "album", "gallery", "cards",
-                "downloads", "download-ends", "uploads", "unsent", "album-transfer", "viewer-error"
+                "downloads", "download-files", "download-ends", "download-single", "uploads", "upload-files", "unsent",
+                "album-transfer", "viewer-error"
             )
+
+        /** Media transfer states also captured in the dark theme at 360 dp, at 100 % and 200 % text. */
+        private val darkMedia =
+            listOf("downloads", "download-files", "download-ends", "uploads", "upload-files", "album-transfer", "unsent")
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-dark{1}-{2}-locale{3}-font{4}")
         fun cases(): List<Array<Any>> {
             val light = listOf(360, 393, 700).flatMap { width -> kinds.map { arrayOf<Any>(width, false, it, 1f) } }
             val dark = kinds.map { arrayOf<Any>(393, true, it, 1f) }
-            val large = listOf("rows", "bidi", "board", "actions", "outbox", "downloads", "uploads", "album-transfer", "viewer-error")
-                .map { arrayOf<Any>(360, false, it, 2f) }
-            return (light + dark + large).flatMap { row -> locales.map { tag -> arrayOf(row[0], row[1], row[2], tag, row[3]) } }
+            val large = listOf(
+                "rows", "bidi", "board", "actions", "outbox", "downloads", "download-files", "uploads", "upload-files", "album-transfer",
+                "viewer-error"
+            ).map { arrayOf<Any>(360, false, it, 2f) }
+            val darkSmall = darkMedia.flatMap { listOf(arrayOf<Any>(360, true, it, 1f), arrayOf<Any>(360, true, it, 2f)) }
+            // The real cancel-send confirmation over the chat, at the narrowest phone width.
+            val dialog = listOf(false, true).flatMap { theme -> listOf(1f, 2f).map { arrayOf<Any>(320, theme, "cancel-dialog", it) } }
+            return (light + dark + large + darkSmall + dialog).flatMap { row ->
+                locales.map { tag ->
+                    arrayOf(
+                        row[0],
+                        row[1],
+                        row[2],
+                        tag,
+                        row[3]
+                    )
+                }
+            }
         }
 
         private val clock = ChatBoards.clock
@@ -141,8 +161,7 @@ class ChatScreenshotTest(
                     )
                 )
             )
-            // Media M2 download states (common rule table 4.1): D1 video with the declared length, D3 playable at 40 %,
-            // D5 paused, a file downloading with its controls, D2 waiting.
+            // Downloads: a video not downloaded yet with its declared length and size, and a video playable at 40 %.
             "downloads" -> transfers(
                 MessageItem(
                     "d1",
@@ -177,7 +196,10 @@ class ChatScreenshotTest(
                             progress = .4f, durationMs = 1_830_000, playable = true
                         )
                     )
-                ),
+                )
+            )
+            // A paused picture download, then file rows: one downloading at 12 % with its ring, one waiting.
+            "download-files" -> transfers(
                 MessageItem(
                     "d5",
                     "Peer",
@@ -220,7 +242,23 @@ class ChatScreenshotTest(
                     )
                 )
             )
-            // D7 failed (integrity), D8 expired, D9 removed by sender, D10 not on this device.
+            // Single pictures that ended: download failed, no longer available, removed by sender.
+            "download-single" -> transfers(
+                *listOf(AttachmentStatus.FAILED, AttachmentStatus.EXPIRED, AttachmentStatus.REVOKED).mapIndexed { index, status ->
+                    MessageItem(
+                        "end$index",
+                        "Peer",
+                        false,
+                        false,
+                        UiText.Data(""),
+                        at(10, 20 + index),
+                        attachments = persistentListOf(
+                            AttachmentItem("end$index", 0, AttachmentKind.IMAGE, "photo.jpg", 1_000_000, 2f, status)
+                        )
+                    )
+                }.toTypedArray()
+            )
+            // Download ends: failed verification, an album with an expired and a removed tile, not on this device.
             "download-ends" -> transfers(
                 MessageItem(
                     "e",
@@ -275,7 +313,7 @@ class ChatScreenshotTest(
                     )
                 )
             )
-            // Upload states: S1 preparing, S2 sending at 60 %, S3 paused, S6 cancelled.
+            // Uploads: a video preparing at 30 %, a picture sending at 60 %.
             "uploads" -> transfers(
                 MessageItem(
                     "local:s1",
@@ -318,45 +356,69 @@ class ChatScreenshotTest(
                             progress = .6f
                         )
                     )
-                ),
-                MessageItem(
-                    "local:s3",
-                    "",
-                    true,
-                    false,
-                    UiText.Data(""),
-                    at(10, 22),
-                    delivery = LocalDelivery.QUEUED,
-                    attachments = persistentListOf(
-                        AttachmentItem(
-                            "local:s3",
-                            0,
-                            AttachmentKind.FILE,
-                            "archive.zip",
-                            120_000_000,
-                            4f / 3f,
-                            AttachmentStatus.PAUSED,
-                            progress = .45f
-                        )
-                    )
-                ),
-                MessageItem(
-                    "local:s6",
-                    "",
-                    true,
-                    false,
-                    UiText.Data(""),
-                    at(10, 23),
-                    delivery = LocalDelivery.FAILED,
-                    attachments = persistentListOf(
-                        AttachmentItem("local:s6", 0, AttachmentKind.IMAGE, "IMG_3.jpg", 3_000_000, 3f / 4f, AttachmentStatus.CANCELLED)
-                    )
                 )
             )
-            // S5 not sent, with the reason from the refusal table (common rule 4.3).
+            // File sends: sending at 12 %, paused at 45 %, cancelled, deleting for everyone, and a delete that did not go through.
+            "upload-files" -> transfers(
+                *listOf(
+                    Triple(AttachmentStatus.SENDING, .12f, LocalDelivery.SENDING),
+                    Triple(AttachmentStatus.PAUSED, .45f, LocalDelivery.QUEUED),
+                    Triple(AttachmentStatus.CANCELLED, null, LocalDelivery.FAILED),
+                    Triple(AttachmentStatus.DELETING, null, LocalDelivery.SENDING),
+                    Triple(AttachmentStatus.DELETE_FAILED, null, LocalDelivery.FAILED)
+                ).mapIndexed { index, (status, progress, delivery) ->
+                    MessageItem(
+                        "local:f$index",
+                        "",
+                        true,
+                        false,
+                        UiText.Data(""),
+                        at(10, 20 + index),
+                        delivery = delivery,
+                        attachments = persistentListOf(
+                            AttachmentItem(
+                                "local:f$index",
+                                0,
+                                AttachmentKind.FILE,
+                                "archive-$index.zip",
+                                120_000_000,
+                                4f / 3f,
+                                status,
+                                progress = progress
+                            )
+                        ),
+                        failure = if (status == AttachmentStatus.DELETE_FAILED) uiText(R.string.chat_delete_everyone_failed) else null
+                    )
+                }.toTypedArray()
+            )
+            // The real confirmation of a cancel while sending, over the chat.
+            "cancel-dialog" -> transfers(
+                MessageItem(
+                    "local:s2",
+                    "",
+                    true,
+                    false,
+                    UiText.Data("From the offsite"),
+                    at(10, 21),
+                    delivery = LocalDelivery.SENDING,
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "local:s2",
+                            0,
+                            AttachmentKind.IMAGE,
+                            "IMG_2.jpg",
+                            3_000_000,
+                            4f / 3f,
+                            AttachmentStatus.SENDING,
+                            progress = .6f
+                        )
+                    )
+                )
+            ).copy(cancelSend = "local:s2")
+            // Not sent, with the reason from the refusal table; the other person is named where known.
             "unsent" -> transfers(
                 *listOf(
-                    uiText(R.string.chat_media_peer_upgrade),
+                    uiText(R.string.chat_media_peer_upgrade_named, UiText.Data("Project")),
                     uiText(R.string.chat_media_recipient_limit_count, UiText.Number(64)),
                     uiText(R.string.chat_media_manifest_too_large),
                     uiText(R.string.chat_media_quota_exceeded)
@@ -612,7 +674,18 @@ class ChatScreenshotTest(
                 }
             }
         }
-        compose.onRoot().captureRoboImage("build/outputs/roborazzi/chat-$width-$dark-$kind-$localeTag-font$fontScale.png")
+        val path = "build/outputs/roborazzi/chat-$width-$dark-$kind-$localeTag-font$fontScale.png"
+        if (kind == "viewer-error") {
+            // The player reports the undecodable file asynchronously; the capture waits for the error line.
+            compose.waitUntil(VIEWER_ERROR_WAIT_MS) { compose.onAllNodesWithTag("viewer-error").fetchSemanticsNodes().isNotEmpty() }
+        }
+        if (kind == "cancel-dialog") {
+            // The dialog has its own window; the capture takes every window of the screen.
+            compose.onNodeWithTag("cancel-send-confirm").assertExists()
+            com.github.takahirom.roborazzi.captureScreenRoboImage(path)
+        } else {
+            compose.onRoot().captureRoboImage(path)
+        }
     }
 
     private fun framed(kind: String) = kind == "board" || kind == "actions"
@@ -626,4 +699,5 @@ class ChatScreenshotTest(
 }
 
 private const val HEIGHT = 852
+private const val VIEWER_ERROR_WAIT_MS = 10_000L
 private const val HOME = 30
