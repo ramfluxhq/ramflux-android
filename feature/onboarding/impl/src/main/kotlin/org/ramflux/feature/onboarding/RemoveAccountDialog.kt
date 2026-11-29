@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -38,9 +40,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import org.ramflux.designsystem.CoverAwareDialog
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.initialFocus
-import org.ramflux.designsystem.requestInitialFocus
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.requestInitialFocus
 import org.ramflux.feature.onboarding.impl.R
 
 /**
@@ -81,7 +83,9 @@ internal fun RemoveAccountDialog(
         CompositionLocalProvider(LocalContentColor provides theme.text) {
             Column(
                 // A Dialog is its own window: test tags reach the accessibility tree as ids only when set here too.
-                Modifier.background(theme.bg).semantics { testTagsAsResourceId = true }.testTag("remove-dialog").padding(theme.gap.dp),
+                // It scrolls: at large text in a short window Cancel stays reachable.
+                Modifier.background(theme.bg).semantics { testTagsAsResourceId = true }.testTag("remove-dialog")
+                    .verticalScroll(rememberScrollState()).padding(theme.gap.dp),
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
                 // Decision 19: focus starts on Cancel. The request runs inside the dialog's own composition, where the requester is
