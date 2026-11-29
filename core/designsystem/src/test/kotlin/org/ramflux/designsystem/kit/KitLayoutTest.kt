@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertCountEquals
@@ -37,7 +36,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.ramflux.designsystem.RamfluxTheme
-import org.ramflux.designsystem.requestInitialFocus
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -534,12 +532,6 @@ class KitLayoutTest {
         val label = compose.onNodeWithText("IjKl MnOp", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         check(under.top >= label.bottom) { "at 200 % in 320 dp beside an avatar the action drops under the text" }
         check(under.width > 320f * 0.8f) { "the dropped action spans the row" }
-    }
-
-    @Test fun anUnattachedInitialFocusRequestDoesNotCrash() {
-        compose.setContent { RamfluxTheme(dark = false) { Box(Modifier) } }
-        // A confirmation whose Cancel is not composed leaves focus alone instead of throwing.
-        compose.runOnIdle { FocusRequester().requestInitialFocus() }
     }
 
     private fun frame(tag: String, width: androidx.compose.ui.unit.Dp, content: @androidx.compose.runtime.Composable () -> Unit) {

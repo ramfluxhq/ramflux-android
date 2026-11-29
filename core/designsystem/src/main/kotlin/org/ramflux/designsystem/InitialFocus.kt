@@ -18,21 +18,9 @@ fun Modifier.initialFocus(requester: FocusRequester): Modifier = focusRequester(
 
 /**
  * Requests the initial focus set up by [initialFocus]. A requester that is not attached (the control is not in the
- * composition, for example a Cancel that a later change shows only conditionally) leaves focus where it is instead of
- * crashing the confirmation; every other failure still propagates.
+ * composition, for example a Cancel that a later change shows only conditionally) is a no-op: Compose logs a warning and
+ * focus stays where it is.
  */
 fun FocusRequester.requestInitialFocus() {
-    try {
-        requestFocus()
-    } catch (error: IllegalStateException) {
-        if (!error.isUnattachedRequester()) throw error
-    }
+    requestFocus()
 }
-
-/** Compose's error for a requester with no attached focus target reads "FocusRequester is not initialized. ...". */
-private fun IllegalStateException.isUnattachedRequester(): Boolean {
-    val text = message ?: return false
-    return text.startsWith(FocusRequester::class.java.simpleName) && NOT_ATTACHED in text
-}
-
-private const val NOT_ATTACHED = "initialized"
