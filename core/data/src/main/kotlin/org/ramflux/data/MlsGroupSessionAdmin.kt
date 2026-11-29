@@ -263,7 +263,11 @@ private suspend fun MlsGroupSession.runCommit(
     // After each own admin reply the info is read again, coalesced (2.8). A refusal that says the role moved reads it too.
     when (val code = result.codeOf()) {
         null -> scheduleInfo(account, epoch, group)
-        "not_admin", "not_owner" -> scheduleInfo(account, epoch, group)
+        "not_admin", "not_owner" -> {
+            // The role moved elsewhere: the member list is read again too, so this account leaves the section it no longer holds.
+            scheduleInfo(account, epoch, group)
+            rereadMembers(account, epoch, group)
+        }
         "void_not_head" -> {
             scheduleInfo(account, epoch, group)
             fillGap(account, group, force = true)

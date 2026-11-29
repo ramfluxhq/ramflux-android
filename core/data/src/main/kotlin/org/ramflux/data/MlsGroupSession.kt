@@ -401,7 +401,8 @@ class MlsGroupSession(
         // The warning counter and the catch-up version when the read is issued: the info only replaces what no event touched since (2.7, 3.5).
         val issued = txn(account, epoch) { a ->
             val mark = a.groups[group]?.admin?.let { it.warnings.counter to it.catchUp.version } ?: (0L to 0L)
-            a.withGroup(group) { it.copy(info = it.info.copy(loading = true)) } to mark
+            // A group this account was removed or banned from is not read again: it is no longer a member.
+            if (a.outOf(group)) a to null else a.withGroup(group) { it.copy(info = it.info.copy(loading = true)) } to mark
         } ?: return@launchFor
         val result = repository.info(account, group)
         var rejoined = false
@@ -523,9 +524,22 @@ class MlsGroupSession(
     fun loadMembers(account: String, group: String) = launchFor(account) { epoch ->
         val go = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (g.members.loading) a to false
+            if (g.members.loading || a.outOf(group)) a to false
             else a.withGroup(group) { it.copy(members = MlsMembersState(loading = true)) } to true
         } ?: return@launchFor
+        if (go) membersPage(account, epoch, group, null, replace = true)
+    }
+
+    /**
+     * Reads the first page of a loaded member list again, keeping the rows on screen until it lands: after a refusal that says
+     * this account's role moved, its own row must leave the old section.
+     */
+    internal suspend fun rereadMembers(account: String, epoch: Long, group: String) {
+        val go = txn(account, epoch) { a ->
+            val g = a.groups[group] ?: MlsGroupData()
+            if (!g.members.loaded || g.members.loading || a.outOf(group)) a to false
+            else a.withGroup(group) { it.copy(members = it.members.copy(loading = true, failure = null)) } to true
+        } ?: return
         if (go) membersPage(account, epoch, group, null, replace = true)
     }
 
@@ -550,7 +564,7 @@ class MlsGroupSession(
     private suspend fun membersStart(account: String, epoch: Long, group: String): String? = txn(account, epoch) { a ->
         val g = a.groups[group] ?: MlsGroupData()
         val cursor = g.members.cursor
-        if (cursor == null || g.members.loading) a to null
+        if (cursor == null || g.members.loading || a.outOf(group)) a to null
         else a.withGroup(group) { it.copy(members = it.members.copy(loading = true, failure = null)) } to cursor
     }
 
@@ -1226,6 +1240,10 @@ class MlsGroupSession(
         data.value = now.copy(accounts = now.accounts + (account to block(now.accounts[account] ?: MlsAccountData())))
         true
     }
+
+    /** This account was removed or banned from [group]: nothing of the group is requested again (it is no longer a member). */
+    internal fun MlsAccountData.outOf(group: String): Boolean =
+        groups[group]?.timeline?.readOnly.let { it == MlsReadOnly.REMOVED || it == MlsReadOnly.BANNED }
 
     internal fun MlsAccountData.withGroup(id: String, change: (MlsGroupData) -> MlsGroupData): MlsAccountData =
         copy(groups = groups + (id to change(groups[id] ?: MlsGroupData())))

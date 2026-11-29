@@ -289,7 +289,7 @@
     <string name="group_chat_error_paced">操作过于频繁。请在 %1$s 之后再试。</string>
     <string name="group_chat_error_message_not_found">此消息已不存在。</string>
     <string name="group_chat_error_not_author">你只能删除自己的消息。</string>
-    <string name="group_chat_error_unavailable">群组需要更新版本的 Ramflux。请更新应用后使用。</string>
+    <string name="group_chat_error_unavailable">此版本的 Ramflux 暂不支持群组。</string>
     <string name="group_chat_error_generic">出了点问题。请重试。</string>
     <string name="group_state_removed">你已被移出此群组。</string>
     <string name="group_state_banned">你已被此群组封禁。</string>

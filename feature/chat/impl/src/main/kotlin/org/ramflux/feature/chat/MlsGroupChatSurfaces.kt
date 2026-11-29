@@ -292,9 +292,12 @@ internal fun MlsServiceRow(row: MessageItem, voidable: Boolean, modifier: Modifi
     }
 }
 
-/** The one action of the head commit's row: "Undo this change". It opens the confirmation; nothing is sent by it. */
+/**
+ * The one action of the head commit's row: "Undo this change", under a handle and the change itself as the title, with Cancel.
+ * It opens the confirmation; nothing is sent by it.
+ */
 @Composable
-internal fun BoxScope.MlsVoidActionSheet(rowId: String, onAction: (ChatAction) -> Unit) {
+internal fun BoxScope.MlsVoidActionSheet(row: MessageItem, onAction: (ChatAction) -> Unit) {
     if (LocalAppLockCovered.current) return
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.Dismiss) }
@@ -302,15 +305,30 @@ internal fun BoxScope.MlsVoidActionSheet(rowId: String, onAction: (ChatAction) -
     Column(
         Modifier.align(
             Alignment.BottomCenter
-        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(theme.gap.dp).testTag("mls-void-action-sheet"),
-        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(vertical = theme.gap.dp)
+            .testTag("mls-void-action-sheet"),
+        verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
     ) {
+        KitSheetHandle()
+        // The title and the entries share the row gutter, as on the member action sheet.
+        KitSheetTitle(
+            row.line?.let { groupLineText(it) } ?: row.content.render(),
+            Modifier.padding(horizontal = theme.gap.dp),
+            tag = "mls-void-action-title"
+        )
         KitRow(
             stringResource(R.string.group_void_action),
-            { onAction(ChatAction.MlsUndo(rowId)) },
+            { onAction(ChatAction.MlsUndo(row.id)) },
             trailing = KitRowTrailing.None,
             divider = false,
             testTag = "mls-void-action"
+        )
+        KitRow(
+            stringResource(R.string.group_delete_cancel),
+            { onAction(ChatAction.Dismiss) },
+            trailing = KitRowTrailing.None,
+            divider = false,
+            testTag = "mls-void-action-cancel"
         )
     }
 }

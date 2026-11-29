@@ -84,8 +84,9 @@ fun MlsRequestsScreen(state: MlsRequestsUi, onAction: (MlsRequestsAction) -> Uni
                     tag = "mls-requests-busy"
                 )
             }
-            // A wait that one row's refusal reports shows in that row only; the page line is for a wait that no row reports.
-            if (state.paced && state.rows.none { it.failure?.code == "paced" }) {
+            // The pace holds Approve on every row. The row whose approval was refused says why in that row; the page line says it for
+            // every other row whose Approve is greyed for the same reason.
+            if (state.paced && state.rows.any { !it.expired && it.phase == MlsRequestPhase.IDLE && it.failure?.code != "paced" }) {
                 KitMeta(
                     failureText(MlsFailure("paced", state.pacedUntil)),
                     Modifier.padding(horizontal = theme.gap.dp),

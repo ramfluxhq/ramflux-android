@@ -33,7 +33,7 @@
     <string name="group_error_host_unreachable">Can\'t reach the group\'s server.</string>
     <string name="group_error_unknown_invite">This invite doesn\'t exist.</string>
     <string name="group_error_request_not_found">This request is no longer pending.</string>
-    <string name="group_error_unavailable">Groups need a newer version of Ramflux. Update the app to use them.</string>
+    <string name="group_error_unavailable">Groups aren\'t available in this version of Ramflux yet.</string>
     <string name="group_error_generic">Something went wrong. Try again.</string>
     <string name="group_list_title">Groups</string>
     <string name="group_list_empty">No groups yet</string>
@@ -107,7 +107,7 @@
     <string name="group_leave_title">Leave this group?</string>
     <string name="group_leave_body">You\'ll stop getting messages from this group. You need a new invite to join again.</string>
     <string name="group_leave_confirm">Leave</string>
-    <string name="group_leave_owner">The owner can\'t leave the group yet.</string>
+    <string name="group_leave_owner">The group owner can\'t leave the group. To stop its notifications, set Notifications on this device to None.</string>
     <string name="group_leave_done">You left this group.</string>
     <string name="group_leaving">Leaving…</string>
     <string name="group_warning_host_ip_visible">The group\'s server (%1$s) can see your network address.</string>

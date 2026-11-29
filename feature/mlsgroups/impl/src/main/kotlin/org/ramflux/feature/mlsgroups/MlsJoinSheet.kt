@@ -3,7 +3,6 @@
 
 package org.ramflux.feature.mlsgroups
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -19,7 +17,6 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -28,13 +25,10 @@ import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitSheetHandle
+import org.ramflux.designsystem.kit.KitSheetTitle
 import org.ramflux.designsystem.kit.KitTextField
-import org.ramflux.designsystem.kit.shapeOf
 import org.ramflux.feature.mlsgroups.impl.R
-
-private const val GRABBER_W = 36f
-private const val GRABBER_H = 4f
-private const val GRABBER_R = 2f
 
 /**
  * The join sheet (derived design D-M2-2, the add-contact dialog look): the field, Paste (reads the clipboard on the tap only),
@@ -57,18 +51,13 @@ internal fun MlsJoinSheet(sheet: MlsJoinSheetUi, onAction: (MlsGroupsAction) -> 
             containerColor = theme.overlay,
             contentColor = theme.text,
             properties = ModalBottomSheetProperties(securePolicy = policy),
-            dragHandle = {
-                Box(
-                    Modifier.padding(top = theme.gap.dp).size(GRABBER_W.dp, GRABBER_H.dp).clip(shapeOf(GRABBER_R))
-                        .background(theme.line_strong)
-                )
-            }
+            dragHandle = { KitSheetHandle(Modifier.padding(top = theme.gap.dp)) }
         ) {
             Column(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = theme.gap.dp, vertical = theme.gap.dp),
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
-                KitMeta(stringResource(R.string.group_join_title), Modifier.testTag("mls-join-title"))
+                KitSheetTitle(stringResource(R.string.group_join_title), tag = "mls-join-title")
                 KitTextField(
                     value = sheet.link,
                     onValue = { onAction(MlsGroupsAction.Link(it)) },
@@ -100,12 +89,13 @@ internal fun MlsJoinSheet(sheet: MlsJoinSheetUi, onAction: (MlsGroupsAction) -> 
                     }
                 }
                 sheet.result?.let { Outcome(it, onAction) }
+                // The sheet ends with Cancel, like every other sheet; it closes the sheet and clears the field.
                 KitButton(
-                    stringResource(R.string.group_join_close),
+                    stringResource(R.string.group_invite_cancel),
                     { onAction(MlsGroupsAction.CloseJoin) },
                     Modifier.fillMaxWidth(),
-                    kind = KitButtonKind.Text,
-                    tag = "mls-join-close"
+                    kind = KitButtonKind.Secondary,
+                    tag = "mls-join-cancel"
                 )
             }
         }

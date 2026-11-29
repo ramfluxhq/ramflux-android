@@ -798,7 +798,7 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         need("mls-join-field")
         if (fieldText("mls-join-field") == TYPED_LINK) fail("the typed link survived the lock")
         shot("w3-12", "q-join-reopened-empty")
-        tap("mls-join-close")
+        tap("mls-join-cancel")
         gone("mls-join-sheet")
     }
 

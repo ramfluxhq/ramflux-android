@@ -297,7 +297,7 @@
     <string name="group_chat_error_paced">You\'re making changes too quickly. Try again after %1$s.</string>
     <string name="group_chat_error_message_not_found">This message no longer exists.</string>
     <string name="group_chat_error_not_author">You can only delete your own messages.</string>
-    <string name="group_chat_error_unavailable">Groups need a newer version of Ramflux. Update the app to use them.</string>
+    <string name="group_chat_error_unavailable">Groups aren\'t available in this version of Ramflux yet.</string>
     <string name="group_chat_error_generic">Something went wrong. Try again.</string>
     <string name="group_state_removed">You were removed from this group.</string>
     <string name="group_state_banned">You were banned from this group.</string>

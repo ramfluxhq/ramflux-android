@@ -23,6 +23,7 @@ import org.ramflux.feature.mlsgroups.impl.R
 
 private const val SECS_PER_MINUTE = 60L
 private const val MINUTES_PER_HOUR = 60L
+private const val MILLIS_PER_MINUTE = 60_000L
 
 /**
  * The typed text of a failed or unavailable call. An unknown code is the generic text, never the code itself. [adminAction] is set
@@ -44,9 +45,31 @@ internal fun failureText(failure: MlsFailure, adminAction: Boolean = false): Str
     failure.code == "unknown_invite" -> stringResource(R.string.group_error_unknown_invite)
     failure.code == "request_not_found" -> stringResource(R.string.group_error_request_not_found)
     failure.code == "rate_limited" -> stringResource(R.string.group_error_rate_limited)
-    failure.code == "paced" && failure.detail != null -> stringResource(R.string.group_error_paced, timeText(failure.detail ?: 0L))
-    failure.code == "paced" -> stringResource(R.string.group_error_paced_later)
+    failure.code == "paced" -> pacedText(failure.detail)
     else -> stringResource(R.string.group_error_generic)
+}
+
+/**
+ * A pace that ends at [until]: the clock time when it ends today, the date and time when later. A wait under a minute, or one
+ * with no end time, reads "Try again in a moment".
+ */
+@Composable
+internal fun pacedText(until: Long?): String {
+    val now = System.currentTimeMillis()
+    if (until == null || until - now < MILLIS_PER_MINUTE) return stringResource(R.string.group_error_paced_later)
+    val locale = LocalConfiguration.current.locales[0]
+    val clock = try {
+        val zone = ZoneId.systemDefault()
+        val end = Instant.ofEpochMilli(until).atZone(zone)
+        if (end.toLocalDate() == Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) {
+            DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(end)
+        } else {
+            null
+        }
+    } catch (_: java.time.DateTimeException) {
+        null
+    }
+    return stringResource(R.string.group_error_paced, clock ?: timeText(until))
 }
 
 /** The typed text of a join refusal; an unknown reason is the generic refusal. */

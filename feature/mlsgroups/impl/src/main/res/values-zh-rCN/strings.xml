@@ -33,7 +33,7 @@
     <string name="group_error_host_unreachable">无法连接到群组服务器。</string>
     <string name="group_error_unknown_invite">此邀请不存在。</string>
     <string name="group_error_request_not_found">此申请已不在等待中。</string>
-    <string name="group_error_unavailable">群组需要更新版本的 Ramflux。请更新应用后使用。</string>
+    <string name="group_error_unavailable">此版本的 Ramflux 暂不支持群组。</string>
     <string name="group_error_generic">出了点问题。请重试。</string>
     <string name="group_list_title">群组</string>
     <string name="group_list_empty">还没有群组</string>
@@ -107,7 +107,7 @@
     <string name="group_leave_title">退出此群组？</string>
     <string name="group_leave_body">你将不再收到此群组的消息。再次加入需要新的邀请。</string>
     <string name="group_leave_confirm">退出</string>
-    <string name="group_leave_owner">群主暂时不能退出群。</string>
+    <string name="group_leave_owner">群主无法退出群组。如不想再收到此群组的通知，可将“此设备上的通知”设为“无”。</string>
     <string name="group_leave_done">你已退出此群组。</string>
     <string name="group_leaving">正在退出…</string>
     <string name="group_warning_host_ip_visible">群组服务器（%1$s）可以看到你的网络地址。</string>
@@ -233,7 +233,7 @@
     <string name="group_members_details_host">主机节点</string>
     <string name="group_members_details_tier">规模等级</string>
     <string name="group_members_details_position">最新位置</string>
-    <string name="group_leave_owner_transfer">请先把群主转让给其他成员。</string>
+    <string name="group_leave_owner_transfer">请先将群主身份转让给其他成员。</string>
     <string name="group_requests_approve_confirm_title_unnamed">允许此人加入 %1$s？</string>
     <string name="group_requests_approve_unnamed_note">对方未提供名字。</string>
     <string name="group_error_not_admin_anymore">你已不再是此群组的管理员。如有需要，请联系群主或管理员。</string>

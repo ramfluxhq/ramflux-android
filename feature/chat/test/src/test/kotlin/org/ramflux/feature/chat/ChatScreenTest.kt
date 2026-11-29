@@ -263,6 +263,28 @@ class ChatScreenTest {
         assertEquals(ResolvedTextDirection.Ltr, paragraph(english))
     }
 
+    @Test fun theUndoSheetTitlesTheChangeAndEndsWithCancel() {
+        val actions = mutableListOf<ChatAction>()
+        val row = MessageItem(
+            "s9",
+            "",
+            false,
+            false,
+            UiText.Data(""),
+            stamp,
+            service = true,
+            line = GroupLine.Removed(GroupName("Ana", false), GroupName("Ben", false))
+        )
+        val state = ChatState(loaded = true, rows = persistentListOf(row), selectedId = "s9", mls = MlsChatUi(voidableRowId = "s9"))
+        compose.setContent { RamfluxTheme { ChatScreen(state, { actions.add(it) }, clock = clock) } }
+        compose.onNodeWithTag("mls-void-action-title", useUnmergedTree = true).assertTextContains("Ben", substring = true)
+        compose.onNodeWithTag("mls-void-action").performClick()
+        compose.onNodeWithTag("mls-void-action-cancel").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(ChatAction.MlsUndo("s9"), ChatAction.Dismiss), actions.filter { it !is ChatAction.Shown })
+        }
+    }
+
     private fun message(id: String, text: String) = MessageItem(id, "Peer", false, false, UiText.Data(text), stamp)
 
     private fun paragraph(text: String): ResolvedTextDirection {

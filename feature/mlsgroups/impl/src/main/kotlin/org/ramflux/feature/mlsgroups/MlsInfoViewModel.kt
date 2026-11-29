@@ -52,7 +52,7 @@ class MlsInfoViewModel(private val session: MlsGroupSession) : ViewModel() {
         val target = current
         when (action) {
             is MlsInfoAction.Open -> open(action.account, action.groupId)
-            MlsInfoAction.Refresh -> target?.let { session.loadInfo(it.account, it.group) }
+            MlsInfoAction.Refresh -> if (remote.value.removal == null) target?.let { session.loadInfo(it.account, it.group) }
             MlsInfoAction.AskLeave -> if (target != null) confirm.value = true
             MlsInfoAction.CancelLeave -> confirm.value = false
             MlsInfoAction.ConfirmLeave -> {
@@ -60,7 +60,9 @@ class MlsInfoViewModel(private val session: MlsGroupSession) : ViewModel() {
                 if (remote.value.removal == null) target?.let { session.leaveGroup(it.account, it.group) }
             }
             MlsInfoAction.Invites -> target?.let { channel.send(MlsInfoEvent.Invites(it.account, it.group)) }
-            MlsInfoAction.Members -> target?.let { channel.send(MlsInfoEvent.Members(it.account, it.group)) }
+            MlsInfoAction.Members -> if (remote.value.removal == null) {
+                target?.let { channel.send(MlsInfoEvent.Members(it.account, it.group)) }
+            }
             MlsInfoAction.Requests -> target?.let { channel.send(MlsInfoEvent.Requests(it.account, it.group)) }
             MlsInfoAction.Settings -> target?.let { channel.send(MlsInfoEvent.Settings(it.account, it.group)) }
             is MlsInfoAction.Push -> target?.let { session.setPush(it.account, it.group, action.push) }

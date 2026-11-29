@@ -11,8 +11,16 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.ramflux.data.MlsFailure
+import org.ramflux.data.MlsReadOnly
+import org.ramflux.data.MlsRequestPhase
 import org.ramflux.designsystem.*
 import org.ramflux.feature.groups.impl.R
+import org.ramflux.feature.mlsgroups.MlsInfoScreen
+import org.ramflux.feature.mlsgroups.MlsInfoUi
+import org.ramflux.feature.mlsgroups.MlsRequestRowUi
+import org.ramflux.feature.mlsgroups.MlsRequestsScreen
+import org.ramflux.feature.mlsgroups.MlsRequestsUi
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 @OptIn(ExperimentalTestApi::class)
@@ -20,6 +28,41 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class GroupsScreenTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun aRemovedOrBannedMemberHasNoMembersEntryOnGroupInfo() {
+        var state by mutableStateOf(MlsInfoUi(known = true, name = "Design"))
+        compose.setContent { RamfluxTheme { MlsInfoScreen(state, {}) } }
+        compose.onNodeWithTag("mls-info-members-entry", useUnmergedTree = true).assertExists()
+        for (removal in listOf(MlsReadOnly.REMOVED, MlsReadOnly.BANNED)) {
+            state = MlsInfoUi(known = true, name = "Design", readOnly = true, removal = removal)
+            compose.waitForIdle()
+            compose.onNodeWithTag("mls-info-members-entry", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("mls-removal-notice", useUnmergedTree = true).assertExists()
+        }
+    }
+
+    @Test fun aPaceSaysWhyOnEveryGreyedApproveAndAShortWaitHasNoClockTime() {
+        fun row(id: String, failure: MlsFailure?) =
+            MlsRequestRowUi(id, id, false, null, null, MlsRequestPhase.IDLE, failure, expired = false)
+        val soon = System.currentTimeMillis() + 30_000L
+        var state by mutableStateOf(
+            MlsRequestsUi(
+                rows = persistentListOf(row("Dana", MlsFailure("paced", soon)), row("Eve", null)),
+                loaded = true,
+                paced = true,
+                pacedUntil = soon
+            )
+        )
+        compose.setContent { RamfluxTheme { MlsRequestsScreen(state, {}) } }
+        val later = "You're making changes too quickly. Try again in a moment."
+        // Dana's row says why her approval was refused; the page line says why Eve's Approve is greyed too.
+        compose.onNodeWithTag("mls-request-error-0", useUnmergedTree = true).assertTextEquals(later)
+        compose.onNodeWithTag("mls-requests-paced", useUnmergedTree = true).assertTextEquals(later)
+        // Only the refused row is held: its own line is enough.
+        state = state.copy(rows = persistentListOf(row("Dana", MlsFailure("paced", soon))))
+        compose.waitForIdle()
+        compose.onNodeWithTag("mls-requests-paced", useUnmergedTree = true).assertDoesNotExist()
+    }
 
     @Test fun rowsAndHostConfirmationOnlyEmitTypedActions() {
         val actions = mutableListOf<GroupsAction>()

@@ -136,11 +136,14 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                         testTag = "mls-settings-entry"
                     )
                 }
-                KitRow(
-                    stringResource(R.string.group_info_members_entry),
-                    { onAction(MlsInfoAction.Members) },
-                    testTag = "mls-info-members-entry"
-                )
+                // A member who was removed or banned has no member list to open: the group no longer shows it to them.
+                if (state.removal == null) {
+                    KitRow(
+                        stringResource(R.string.group_info_members_entry),
+                        { onAction(MlsInfoAction.Members) },
+                        testTag = "mls-info-members-entry"
+                    )
+                }
                 // Any member may create invites; the list and revoke cover this account's own invites.
                 if (!state.readOnly) {
                     KitRow(

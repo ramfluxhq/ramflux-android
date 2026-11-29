@@ -208,7 +208,7 @@ fun ChatScreen(
                 }
             }
             val undoRow = state.mls?.voidableRowId?.takeIf { it == state.selectedId }
-            if (undoRow != null) MlsVoidActionSheet(undoRow, onAction)
+            if (undoRow != null && selected != null) MlsVoidActionSheet(selected, onAction)
             if (selected != null && undoRow == null && actionsFor(selected, state.mls != null).isNotEmpty()) {
                 MessageActions(selected, state, stamps, anchors.pressed, onAction)
             }

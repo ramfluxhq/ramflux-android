@@ -664,7 +664,7 @@ internal class MlsGroupWalk(private val ui: Ui, private val control: PeerControl
         need("mls-join-field")
         if (ui.field("mls-join-field").text == TYPED_LINK) fail("the typed link survived the lock: ${ui.screen()}")
         shot("w3-12", "q-join-reopened-empty")
-        tap("mls-join-close")
+        tap("mls-join-cancel")
         gone("mls-join-sheet")
         counters("F3-12")
     }

@@ -39,10 +39,19 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
     private val menu = MutableStateFlow<String?>(null)
     private val ask = MutableStateFlow<Pair<MlsMemberActionKind, String>?>(null)
 
-    /** A confirmed action waiting for its result: its kind, target and name, and whether the group showed it in flight yet. */
-    private class Awaited(val kind: MlsMemberActionKind, val anchor: String, val display: String?, var seen: Boolean = false)
+    /**
+     * A confirmed action waiting for the membership event that applies it: its kind, target and name, and the refusal that was
+     * already on screen when it was confirmed (a refusal only ends the wait when it is a new one).
+     */
+    private class Awaited(
+        val kind: MlsMemberActionKind,
+        val anchor: String,
+        val display: String?,
+        val staleFailure: org.ramflux.data.MlsAdminFailure?
+    )
 
     private var awaited: Awaited? = null
+    private var lastFailure: org.ramflux.data.MlsAdminFailure? = null
     private val done = MutableStateFlow<MlsMemberDoneUi?>(null)
     private val clock: () -> Long = System::currentTimeMillis
     private val channel = MlsScreenEvents<MlsMembersEvent>()
@@ -53,12 +62,16 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
     fun onAction(action: MlsMembersAction) {
         val a = account
         val g = group
+        // A member who was removed or banned asks for no member page (the session refuses it as well).
+        val inGroup = shown.value.removal == null
         when (action) {
             is MlsMembersAction.Open -> open(action.account, action.groupId)
-            MlsMembersAction.LoadMore, MlsMembersAction.Retry -> if (a != null && g != null) session.loadMoreMembers(a, g)
+            MlsMembersAction.LoadMore, MlsMembersAction.Retry -> if (a != null && g != null && inGroup) session.loadMoreMembers(a, g)
             is MlsMembersAction.Search -> {
                 query.value = action.query
-                if (action.query.isNotBlank() && a != null && g != null && shown.value.hasMore) session.loadAllMembers(a, g)
+                if (action.query.isNotBlank() && a != null && g != null && shown.value.hasMore && inGroup) {
+                    session.loadAllMembers(a, g)
+                }
             }
             is MlsMembersAction.OpenMenu -> {
                 if (a != null && g != null) session.clearAdminFailure(a, g)
@@ -82,7 +95,8 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                 ask.value = null
                 done.value = null
                 if (pending != null && a != null && g != null) {
-                    awaited = Awaited(pending.first, pending.second, shown.value.rows.firstOrNull { it.anchor == pending.second }?.display)
+                    val display = shown.value.rows.firstOrNull { it.anchor == pending.second }?.display
+                    awaited = Awaited(pending.first, pending.second, display, lastFailure)
                     when (pending.first) {
                         MlsMemberActionKind.MAKE_ADMIN -> session.setRole(a, g, pending.second, MlsGroupRole.ADMIN)
                         MlsMemberActionKind.MAKE_MEMBER -> session.setRole(a, g, pending.second, MlsGroupRole.MEMBER)
@@ -105,19 +119,32 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     /**
-     * The awaited action completed when the group showed it in flight and then neither runs nor waits for its event any more,
-     * with no refusal for it. A refusal ends the wait silently (the refusal line says why).
+     * The awaited action completed only when the member list shows its change for the target (the row left, or moved to the new
+     * role; the list follows the membership event and the complete re-read), with nothing of it still running and no new refusal.
+     * A refusal ends the wait silently (the refusal line says why). Once this account is removed, banned or has left, the wait is
+     * dropped without a line: the removal notice explains the state, and the change may never have happened.
      */
-    private fun settle(busyTarget: String?, admin: org.ramflux.data.MlsAdminState): MlsMemberDoneUi? {
+    private fun settle(
+        admin: org.ramflux.data.MlsAdminState,
+        timeline: org.ramflux.data.MlsTimelineState,
+        members: org.ramflux.data.MlsMembersState
+    ): MlsMemberDoneUi? {
+        lastFailure = admin.lastFailure
         val wait = awaited ?: return null
-        if (busyTarget == wait.anchor) {
-            wait.seen = true
+        val refused = admin.lastFailure?.let { it !== wait.staleFailure && it.target == wait.anchor } == true
+        if (refused || timeline.readOnly != null) {
+            awaited = null
             return null
         }
-        val refused = admin.lastFailure?.let { it.target == wait.anchor } == true
-        if (!wait.seen && !refused) return null
+        if (admin.slot != null || admin.pending != null) return null
+        val row = members.rows.firstOrNull { it.anchor == wait.anchor }
+        val applied = when (wait.kind) {
+            MlsMemberActionKind.REMOVE, MlsMemberActionKind.BAN -> members.loaded && row == null
+            MlsMemberActionKind.MAKE_ADMIN -> row?.role == MlsGroupRole.ADMIN
+            MlsMemberActionKind.MAKE_MEMBER -> row?.role == MlsGroupRole.MEMBER
+        }
+        if (!applied) return null
         awaited = null
-        if (refused || admin.slot != null || admin.pending != null) return null
         return MlsMemberDoneUi(wait.kind, wait.display).also { done.value = it }
     }
 
@@ -172,7 +199,7 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                 val busyTarget = (admin.slot ?: admin.pending?.action)?.takeIf {
                     it.kind == MlsAdminKind.ROLE || it.kind == MlsAdminKind.REMOVE || it.kind == MlsAdminKind.BAN
                 }?.target
-                val finished = settle(busyTarget, admin)
+                val finished = settle(admin, timeline, members)
                 val rows = members.rows.filter { needle.isEmpty() || it.display?.lowercase()?.contains(needle) == true }
                     .map {
                         MlsMemberUi(
@@ -210,7 +237,8 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                     }?.failure,
                     details = info.group?.let { MlsDetailsUi(it.hostNode, it.tier, it.lastLogSeq) },
                     removal = timeline.readOnly?.takeIf { it == MlsReadOnly.REMOVED || it == MlsReadOnly.BANNED },
-                    done = finished ?: doneLine
+                    // A member who is no longer in the group is told that, never that an action of theirs completed.
+                    done = if (readOnly) null else finished ?: doneLine
                 )
             }.collect { shown.value = it }
         }

@@ -483,24 +483,33 @@ class GroupsViewModelTest {
     ) : MlsGroupRepository by UnavailableMlsGroups {
         val bus = MutableSharedFlow<MlsGroupSignal>(extraBufferCapacity = 16)
         var leaves = 0
+        var infoReads = 0
+        var memberReads = 0
+        var myRole = role
+        var remove: ClientResult<MlsGroupCommit> = ClientResult.Ready(MlsGroupCommit(10))
         var name: ClientResult<MlsGroupCommit> = ClientResult.Ready(MlsGroupCommit(11))
-        override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> = ClientResult.Ready(
-            MlsGroup(
-                groupId, "Design", 2, 0, true, role, null, false, MlsGroupPush.ALL, MlsGroupCatchUp.IDLE, 0, 0, false, null, null, null,
-                9, null, 0, 0, 0, null
+        override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> {
+            infoReads += 1
+            return ClientResult.Ready(
+                MlsGroup(
+                    groupId, "Design", 2, 0, true, myRole, null, false, MlsGroupPush.ALL, MlsGroupCatchUp.IDLE, 0, 0, false, null, null,
+                    null, 9, null, 0, 0, 0, null
+                )
             )
-        )
-        override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> =
-            ClientResult.Ready(
+        }
+        override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> {
+            memberReads += 1
+            return ClientResult.Ready(
                 MlsGroupPage(
                     listOf(
-                        MlsGroupMember("a-me", "Sam", role, false, 1, true),
+                        MlsGroupMember("a-me", "Sam", myRole, false, 1, true),
                         MlsGroupMember("a-dana", "Dana", MlsGroupRole.MEMBER, false, 1, false)
                     ),
                     null
                 )
             )
-        override suspend fun removeMember(account: String, groupId: String, anchor: String) = ClientResult.Ready(MlsGroupCommit(10))
+        }
+        override suspend fun removeMember(account: String, groupId: String, anchor: String) = remove
         override suspend fun requests(
             account: String,
             groupId: String,
@@ -549,6 +558,98 @@ class GroupsViewModelTest {
         runCurrent()
         assertEquals(MlsReadOnly.REMOVED, vm.state.value.removal)
         assertTrue(vm.state.value.rows.all { it.actions.isEmpty() })
+    }
+
+    private fun refusal(code: String): ClientResult<MlsGroupCommit> =
+        ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = code))
+
+    private fun TestScope.removingDana(repo: AdminRepo): MlsMembersViewModel {
+        val vm = MlsMembersViewModel(MlsGroupSession(repo, backgroundScope))
+        taking(vm.state)
+        vm.onAction(MlsMembersAction.Open("a", "g"))
+        runCurrent()
+        vm.onAction(MlsMembersAction.OpenMenu("a-dana"))
+        vm.onAction(MlsMembersAction.Choose(MlsMemberActionKind.REMOVE))
+        runCurrent()
+        vm.onAction(MlsMembersAction.Confirm)
+        runCurrent()
+        return vm
+    }
+
+    @Test fun mlsMembersShowNoCompletionLineWhenThisAccountIsRemovedDuringTheAction() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo()
+        val vm = removingDana(repo)
+        // Dana removes this account first; the removal of Dana is never applied.
+        repo.bus.emit(membership(10, MlsGroupChangeKind.REMOVED, "a-me", me = true))
+        runCurrent()
+        assertEquals(MlsReadOnly.REMOVED, vm.state.value.removal)
+        assertNull("no line for a removal that did not happen", vm.state.value.done)
+        assertTrue("Dana is still listed", vm.state.value.rows.any { it.anchor == "a-dana" })
+    }
+
+    @Test fun mlsMembersConfirmARemovalOnlyOnceTheTargetsEventArrives() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo()
+        val vm = removingDana(repo)
+        // The commit's position arrives with no change to Dana: nothing is confirmed yet.
+        repo.bus.emit(membership(10, MlsGroupChangeKind.JOINED, "a-new"))
+        runCurrent()
+        assertNull(vm.state.value.done)
+        assertTrue(vm.state.value.rows.any { it.anchor == "a-dana" })
+        repo.bus.emit(membership(11, MlsGroupChangeKind.REMOVED, "a-dana"))
+        runCurrent()
+        assertEquals(MlsMemberDoneUi(MlsMemberActionKind.REMOVE, "Dana"), vm.state.value.done)
+    }
+
+    @Test fun mlsMembersShowTheRefusalOfAnActionAndNoCompletionLine() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo().apply { remove = refusal("owner_protected") }
+        val vm = removingDana(repo)
+        assertEquals("owner_protected", vm.state.value.actionFailure?.code)
+        assertNull(vm.state.value.done)
+    }
+
+    @Test fun mlsMembersReadTheListAgainWhenTheRoleMovedElsewhere() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo().apply { remove = refusal("not_admin") }
+        val vm = MlsMembersViewModel(MlsGroupSession(repo, backgroundScope))
+        taking(vm.state)
+        vm.onAction(MlsMembersAction.Open("a", "g"))
+        runCurrent()
+        assertEquals(MlsGroupRole.OWNER, vm.state.value.rows.first { it.me }.role)
+        vm.onAction(MlsMembersAction.OpenMenu("a-dana"))
+        vm.onAction(MlsMembersAction.Choose(MlsMemberActionKind.REMOVE))
+        runCurrent()
+        // The owner was made a plain member on another device; the server refuses the removal.
+        repo.myRole = MlsGroupRole.MEMBER
+        vm.onAction(MlsMembersAction.Confirm)
+        runCurrent()
+        assertEquals("not_admin", vm.state.value.actionFailure?.code)
+        assertEquals("this account left the old section", MlsGroupRole.MEMBER, vm.state.value.rows.first { it.me }.role)
+        assertEquals(2, repo.memberReads)
+    }
+
+    @Test fun aRemovedMemberAsksForNoMemberOrInfoReadAndHasNoMembersEntry() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo()
+        val session = MlsGroupSession(repo, backgroundScope)
+        val info = MlsInfoViewModel(session)
+        taking(info.state)
+        val events = taking(info.events)
+        info.onAction(MlsInfoAction.Open("a", "g"))
+        runCurrent()
+        repo.bus.emit(membership(12, MlsGroupChangeKind.REMOVED, "a-me", me = true))
+        runCurrent()
+        assertEquals(MlsReadOnly.REMOVED, info.state.value.removal)
+        val reads = repo.infoReads to repo.memberReads
+        info.onAction(MlsInfoAction.Refresh)
+        info.onAction(MlsInfoAction.Members)
+        runCurrent()
+        assertTrue("no Members entry opens", events.none { it is MlsInfoEvent.Members })
+        val members = MlsMembersViewModel(session)
+        taking(members.state)
+        members.onAction(MlsMembersAction.Open("a", "g"))
+        members.onAction(MlsMembersAction.Search("da"))
+        members.onAction(MlsMembersAction.LoadMore)
+        runCurrent()
+        assertEquals("nothing is read for a group this account is no longer in", reads, repo.infoReads to repo.memberReads)
+        assertEquals("the notice stays", MlsReadOnly.REMOVED, members.state.value.removal)
     }
 
     @Test fun mlsInfoOffersNoLeaveToABannedMemberAndTheOwnerLeaveTextFollowsTheCore() = runTest(timeout = 5.seconds) {

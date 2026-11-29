@@ -17,7 +17,7 @@ import org.ramflux.designsystem.Bidi
 import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.feature.chat.impl.R
 
-/** A peer name inside a host sentence: "You", the neutral "Member" for a missing name, never the anchor. Isolated (S10). */
+/** A peer name inside a host sentence: "You", "Unnamed person" for a missing name, never the anchor. Isolated (S10). */
 @Composable
 private fun nameText(name: GroupName): String = when {
     name.me -> stringResource(R.string.group_timeline_you)

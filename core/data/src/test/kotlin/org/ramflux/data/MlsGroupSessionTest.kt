@@ -1044,6 +1044,23 @@ class MlsGroupSessionTest {
         assertEquals(2, fake.count("list"))
     }
 
+    @Test fun aSwitchToNoAccountClearsEveryAccountAndLeavesNothingForTheReleaseToAdmit() = runTest {
+        val fake = Fake()
+        val s = MlsGroupSession(fake, scope(this))
+        s.loadGroups("a")
+        s.loadGroups("b")
+        assertEquals(2, fake.count("list"))
+        // The app lock holds a; then no account is presented any more.
+        s.appLocked("a")
+        s.switched(null)
+        assertTrue("every account is cleared", setOf("a", "b").all { it in s.data.value.purged })
+        // The app lock held nothing any more: its release admits no account.
+        s.appUnlocked()
+        s.loadGroups("a")
+        s.loadGroups("b")
+        assertEquals("no call for a cleared account", 2, fake.count("list"))
+    }
+
     @Test fun anAppLockedAccountSwitchedAwayFromIsNotAdmittedByTheRelease() = runTest {
         val fake = Fake()
         val s = MlsGroupSession(fake, scope(this))
