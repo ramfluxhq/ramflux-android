@@ -98,14 +98,29 @@ internal fun Attachments(items: List<AttachmentItem>, own: Boolean, time: String
 }
 
 /** A whole percent, floor; null while the transfer has no byte count yet. */
-private fun percent(progress: Float?): Int? = progress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
+/** The whole percent of [progress], formatted for the locale ("45%", "٤٥٪"); null while unknown. */
+@Composable
+private fun percent(progress: Float?): String? {
+    val whole = progress?.let { (it.coerceIn(0f, 1f) * 100).toInt() } ?: return null
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    return java.text.NumberFormat.getPercentInstance(locale).format(whole / 100.0)
+}
+
+/** A file size whose number and unit never break apart ("300\u00A0MB"). */
+internal fun sizeText(context: android.content.Context, bytes: Long): String =
+    android.text.format.Formatter.formatShortFileSize(context, bytes).replace(' ', '\u00A0')
 
 @Composable
 private fun statusText(item: AttachmentItem): String? {
     val percent = percent(item.progress)
     return when (item.status) {
         AttachmentStatus.HIDDEN -> stringResource(R.string.chat_media_hidden)
-        AttachmentStatus.AVAILABLE -> stringResource(R.string.chat_media_download)
+        // The size goes with the offer, so the person decides before a large download on mobile data.
+        AttachmentStatus.AVAILABLE -> if (item.size > 0) {
+            stringResource(R.string.chat_media_download_size, sizeText(LocalContext.current, item.size))
+        } else {
+            stringResource(R.string.chat_media_download)
+        }
         AttachmentStatus.LOADING -> percent?.let { stringResource(R.string.chat_media_downloading_percent, it) }
             ?: stringResource(R.string.chat_media_loading)
         AttachmentStatus.READY -> null
@@ -134,7 +149,9 @@ private fun statusIcon(item: AttachmentItem): String? = when (item.status) {
     AttachmentStatus.LOADING, AttachmentStatus.SENDING, AttachmentStatus.PREPARING, AttachmentStatus.DELETING -> "loader-circle"
     AttachmentStatus.PAUSED -> "pause"
     AttachmentStatus.QUEUED, AttachmentStatus.WAITING -> "clock-3"
-    AttachmentStatus.UNSENT, AttachmentStatus.DELETE_FAILED -> "circle-alert"
+    AttachmentStatus.UNSENT -> "circle-alert"
+    // The failed mark beside the bubble already says it; the row keeps its own icon.
+    AttachmentStatus.DELETE_FAILED -> null
     AttachmentStatus.CANCELLED -> "circle-x"
     AttachmentStatus.EXPIRED -> "timer-off"
     AttachmentStatus.REVOKED -> "trash-2"
@@ -178,8 +195,8 @@ private fun sizeLine(item: AttachmentItem): String? {
     if (item.outgoing || item.status !in setOf(AttachmentStatus.LOADING, AttachmentStatus.PAUSED)) return null
     val fraction = item.progress ?: return null
     val context = LocalContext.current
-    val done = android.text.format.Formatter.formatShortFileSize(context, (item.size * fraction).toLong())
-    val total = android.text.format.Formatter.formatShortFileSize(context, item.size)
+    val done = sizeText(context, (item.size * fraction).toLong())
+    val total = sizeText(context, item.size)
     return stringResource(R.string.chat_media_size_of, done, total)
 }
 
@@ -256,7 +273,7 @@ private fun description(item: AttachmentItem) = stringResource(
 @Composable
 private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onAction: (ChatAction) -> Unit) {
     val status = statusText(item)
-    val size = android.text.format.Formatter.formatShortFileSize(LocalContext.current, item.size)
+    val size = sizeText(LocalContext.current, item.size)
     val transferring = item.status in TRANSFERRING
     // A refusal reason goes on its own line under the row, where it may wrap; the row keeps the size only.
     val meta = when {
@@ -740,7 +757,7 @@ internal fun BoxScope.Gallery(sheet: GallerySheet, onAction: (ChatAction) -> Uni
                 LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("gallery-files"), state = list) {
                     items(sheet.items, key = { it.key }, contentType = { it.kind }) { item ->
                         val status = statusText(item)
-                        val size = android.text.format.Formatter.formatShortFileSize(LocalContext.current, item.size)
+                        val size = sizeText(LocalContext.current, item.size)
                         KitRow(
                             item.fileName.ifEmpty { stringResource(R.string.chat_attach_file) },
                             { onAction(ChatAction.OpenAttachment(item.key)) },
@@ -822,7 +839,7 @@ private fun PreviewRow(item: PreviewItem, index: Int, editable: Boolean, onActio
     val thumb = (theme.gap * 4).dp
     val target = with(LocalDensity.current) { thumb.roundToPx() }
     val image = if (item.kind == AttachmentKind.VIDEO) rememberVideoPoster(item.path, target) else rememberMediaImage(item.path, target)
-    val size = android.text.format.Formatter.formatShortFileSize(LocalContext.current, item.size)
+    val size = sizeText(LocalContext.current, item.size)
     KitRow(
         size,
         {},

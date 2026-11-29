@@ -40,6 +40,24 @@ enum class Receipt { SENT, DELIVERED, READ }
 enum class ComposerMode { SEND, REPLY, EDIT }
 
 /** A message this device has not yet handed to the SDK, shown at the end of the timeline. */
+/** What a local row is, which decides the actions it offers. */
+enum class LocalRow {
+    /** A send whose request never left this device: it can be sent again or discarded. */
+    LOCAL,
+
+    /** Cancelled by the person before its request left: shown neutral, with "Send again" and "Delete". */
+    CANCELLED,
+
+    /** A media send whose request may have left: Retry, or delete for everyone; never dropped here alone. */
+    SENT_MAYBE,
+
+    /** A delete for everyone in progress: no action. */
+    DELETING,
+
+    /** A delete for everyone that did not finish: Retry, or remove from this phone after a confirmation. */
+    UNDECIDED
+}
+
 enum class LocalDelivery {
     /** Waiting for a live session; it is sent when the connection returns (board MOB-B08). */
     QUEUED,
@@ -71,7 +89,11 @@ enum class LocalDelivery {
     /** The author is an SDK-verified AI agent (shown with the AI marker). */
     val senderAi: Boolean = false,
     /** What failed, when it is not the send itself (a delete for everyone that did not go through); null is "Not sent". */
-    val failure: UiText? = null
+    val failure: UiText? = null,
+    /** A second line under [failure] ("It may have reached the chat."). */
+    val failureDetail: UiText? = null,
+    /** For a local row: what it is, which decides the actions it offers. */
+    val local: LocalRow = LocalRow.LOCAL
 ) : TimelineItem {
     override fun toString() = "MessageItem(<redacted>)"
 }
@@ -118,7 +140,9 @@ enum class LocalDelivery {
     /** The live import the viewer plays from while the video still downloads; null otherwise. */
     val viewerStream: org.ramflux.data.ImportReader? = null,
     /** The local send whose cancel waits for the "delete for everyone" confirmation. */
-    val cancelSend: String? = null
+    val cancelSend: String? = null,
+    /** The undecided delete whose "Remove from this phone" waits for confirmation. */
+    val removeSend: String? = null
 ) {
     override fun toString() = "ChatState(<redacted>)"
 }

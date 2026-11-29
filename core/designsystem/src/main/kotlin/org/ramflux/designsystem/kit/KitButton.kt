@@ -45,12 +45,18 @@ fun KitButton(
     enabled: Boolean = true,
     loading: Boolean = false,
     focused: Boolean = false,
-    tag: String? = null
+    tag: String? = null,
+    /** A label that may wrap (a dialog button at large text): centred lines, vertical padding, at least the hit height. */
+    wrapping: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val designedDisabled = kind == KitButtonKind.Disabled || (kind == KitButtonKind.Primary && !enabled)
     val active = enabled && kind != KitButtonKind.Disabled && !loading
-    val height = if (kind == KitButtonKind.Text || size == KitButtonSize.Compact) RfMetrics.buttonCompact else RfMetrics.buttonHeight
+    val height = when {
+        wrapping -> RfMetrics.hit
+        kind == KitButtonKind.Text || size == KitButtonSize.Compact -> RfMetrics.buttonCompact
+        else -> RfMetrics.buttonHeight
+    }
     val weight = if (kind == KitButtonKind.Text) FontWeight.Medium else FontWeight.SemiBold
     val fill = when {
         designedDisabled -> theme.surface
@@ -88,10 +94,14 @@ fun KitButton(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = dp(RfMetrics.buttonPadH))
+                modifier = Modifier.padding(horizontal = dp(RfMetrics.buttonPadH), vertical = if (wrapping) dp(WRAP_PAD_V) else dp(0f))
             ) {
                 if (loading) KitSpinner(RfMetrics.tileGlyph, labelColor, Modifier.kitTag(tag?.let { "$it-spinner" }))
-                KitText(label, style = kitStyle(theme.size_mobile_body, weight, labelColor, RfMetrics.lineTitle))
+                KitText(
+                    label,
+                    style = kitStyle(theme.size_mobile_body, weight, labelColor, RfMetrics.lineTitle)
+                        .copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                )
             }
         }
     }
@@ -132,3 +142,6 @@ fun KitButton(
         }
     }
 }
+
+/** Vertical padding of a wrapping button label (dp). */
+private const val WRAP_PAD_V = 8f

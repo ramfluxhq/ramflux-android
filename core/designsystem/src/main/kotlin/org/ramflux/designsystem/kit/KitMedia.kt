@@ -49,6 +49,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.initialFocus
+import org.ramflux.designsystem.requestInitialFocus
 
 /**
  * An image, animated image or video bubble. The box size comes only from [aspect] (message data, clamped
@@ -493,16 +495,29 @@ internal fun KitConfirmPanel(
     ) {
         KitText(title, style = kitStyle(theme.size_body, FontWeight.SemiBold, theme.text, RfMetrics.lineBody))
         KitText(body, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
+        // A destructive confirmation starts on its dismiss button, so a keyboard or switch user never lands on the
+        // irreversible action first.
+        val start = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
         ConfirmButtons(dp(theme.gap), listOf(dismiss, confirm)) {
-            KitButton(dismiss, onDismiss, kind = KitButtonKind.Text, size = KitButtonSize.Compact, tag = tag?.let { "$it-dismiss" })
+            KitButton(
+                dismiss,
+                onDismiss,
+                modifier = if (destructive) Modifier.initialFocus(start) else Modifier,
+                kind = KitButtonKind.Text,
+                size = KitButtonSize.Compact,
+                tag = tag?.let { "$it-dismiss" },
+                wrapping = true
+            )
             KitButton(
                 confirm,
                 onConfirm,
                 kind = if (destructive) KitButtonKind.Destructive else KitButtonKind.Primary,
                 size = KitButtonSize.Compact,
-                tag = tag?.let { "$it-confirm" }
+                tag = tag?.let { "$it-confirm" },
+                wrapping = true
             )
         }
+        if (destructive) androidx.compose.runtime.LaunchedEffect(Unit) { start.requestInitialFocus() }
     }
 }
 

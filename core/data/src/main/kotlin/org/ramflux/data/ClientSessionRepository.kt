@@ -45,6 +45,8 @@ data class ClientSnapshot(
     val appLockPage: Boolean = false,
     /** Set when an open session failed (resume or suspend) while the lock was on, engaged or unread: the cover stays up. */
     val lockHeld: Boolean = false,
+    /** While [appLock] is OPEN: the account the window shows, read with the lock. Media work opens only for it. */
+    val shownAccount: String? = null,
 )
 /**
  * Whether the app-lock cover is up: the session is open and its lock is on or its state is unread, or the session failed

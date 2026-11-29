@@ -47,6 +47,7 @@ class MediaDataTest {
         val client = open(abi, "/test/media-send")
         try {
             val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {})
+            repo.gate.open("a")
             val staged = java.io.File(repo.outbox("a"), "IMG_1.jpg").apply { writeBytes(ByteArray(600_000) { 7 }) }
             val states = mutableListOf<TransferState>()
             val thumbnail = MediaThumbnail("image/jpeg", 320, 180, ByteArray(100) { (it % 7).toByte() })
@@ -117,6 +118,7 @@ class MediaDataTest {
         val client = open(abi, "/test/media-group")
         try {
             val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {})
+            repo.gate.open("a")
             val staged = java.io.File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
             // A group made on desktop or the CLI: the conversation id is not the group id.
             repo.send("a", MediaDestination("conv-x", "group-y"), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op")
@@ -164,6 +166,7 @@ class MediaDataTest {
         val client = open(abi, "/test/media-import")
         try {
             val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {})
+            repo.gate.open("a")
             val attachment = MediaAttachment("m", 0, MediaKind.FILE, "application/pdf", "report.pdf", 700_000, conversation = "c")
             assertNull(repo.localFile("a", attachment))
             val state = repo.download("a", attachment)
@@ -204,6 +207,7 @@ class MediaDataTest {
             assertEquals(0L, repo.usage("a"))
             // A pin without export reads the file out instead.
             val older = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {}, hasMethod = { false })
+            older.gate.open("a")
             polls = 0
             assertArrayEquals(plain, (older.download("a", attachment) as TransferState.Ready).file.readBytes())
             assertTrue(abi.submitted.any { it["method"]?.jsonPrimitive?.content == "attachment.import.read" })
@@ -230,6 +234,7 @@ class MediaDataTest {
             // The first begin answers `expired`: the one-hour handle lease, while the attachment itself is still valid.
             val transport = Refusing(SdkRepositoryTransport { client }) { method, count -> "expired".takeIf { method == "attachment.import.begin" && count == 1 } }
             val repo = DefaultMediaRepository(transport, root, digest, cipher, pause = {}, now = { 1_000L })
+            repo.gate.open("a")
             val open = MediaAttachment("m", 2, MediaKind.FILE, "application/pdf", "", 3, availableUntil = 5_000L, conversation = "c")
             assertTrue(repo.download("a", open) is TransferState.Ready)
             val begins = abi.submitted.filter { it["method"]?.jsonPrimitive?.content == "attachment.import.begin" }
@@ -238,7 +243,8 @@ class MediaDataTest {
             // Past the attachment's own expiry the same refusal is final: "no longer available".
             val late = Refusing(SdkRepositoryTransport { client }) { method, _ -> "expired".takeIf { method == "attachment.import.begin" } }
             val gone = MediaAttachment("n", 0, MediaKind.FILE, "application/pdf", "", 3, availableUntil = 500L, conversation = "c")
-            assertEquals(TransferState.Expired, DefaultMediaRepository(late, root, digest, cipher, pause = {}, now = { 1_000L }).download("a", gone))
+            val lateRepo = DefaultMediaRepository(late, root, digest, cipher, pause = {}, now = { 1_000L }).also { it.gate.open("a") }
+            assertEquals(TransferState.Expired, lateRepo.download("a", gone))
             assertEquals(1, late.counts["attachment.import.begin"])
         } finally {
             client.close()
@@ -264,6 +270,7 @@ class MediaDataTest {
         try {
             val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
             val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = { gate.await() })
+            repo.gate.open("a")
             val video = MediaAttachment("message-secret", 0, MediaKind.VIDEO, "video/mp4", "", 9, conversation = "conversation-secret", durationMs = 30_000)
             val states = mutableListOf<TransferState>()
             val job = backgroundScope.launch { repo.download("a", video) { states += it } }
@@ -351,73 +358,6 @@ class MediaDataTest {
         assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("video/mp4"))
     }
 
-    @Test fun aDeleteReplaysTheSendOnlyWhenEveryPrepareIsAdmitted() = runTest(timeout = 10.seconds) {
-        val root = Files.createTempDirectory("media").toFile()
-        val states = HashMap<String, String>()
-        var deliveries = 0
-        val abi = FakeAbi().apply {
-            onSubmitted = { frame ->
-                val body = frame["body"]?.jsonObject
-                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
-                    "attachment.prepare.status" -> {
-                        val id = body!!["prepare_id"]!!.jsonPrimitive.content
-                        json("""{"prepare_id":"$id","generation":2,"state":"${states.getValue(id)}"}""")
-                    }
-                    "conversation.send" -> {
-                        // Like core: only a key whose prepares are all admitted answers with its stored message; in any
-                        // other state the whole send runs again and delivers it.
-                        val prepares = body!!["prepares"]!!.jsonArray.map { it.jsonObject["prepare_id"]!!.jsonPrimitive.content }
-                        if (prepares.any { states[it] != "admitted" }) deliveries++
-                        json("""{"message_id":"delivered","conversation_id":"c","delivery_state":"submitted"}""")
-                    }
-                    else -> json("{}")
-                }
-            }
-        }
-        val client = open(abi, "/test/media-delete")
-        try {
-            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {}, checkWaits = emptyList())
-            val to = MediaDestination("c", null)
-            fun calls(method: String) = abi.submitted.filter { it["method"]?.jsonPrimitive?.content == method }
-
-            states.putAll(mapOf("p1" to "admitted", "p2" to "admitted"))
-            assertEquals(DeleteResolution.Sent("delivered"), repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = false))
-            val replay = calls("conversation.send").single()
-            assertEquals("op", replay["operation_id"]?.jsonPrimitive?.content)
-            assertEquals("cap", replay["body"]!!.jsonObject["text"]?.jsonPrimitive?.content)
-            assertTrue(calls("attachment.prepare.cancel").isEmpty())
-
-            // Uploaded but not granted: nothing was delivered. The prepares are cancelled; no replay, nothing to delete.
-            states.putAll(mapOf("p1" to "committed", "p2" to "uploading"))
-            assertEquals(DeleteResolution.NeverSent, repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = false))
-            assertEquals(listOf("p1", "p2"), calls("attachment.prepare.cancel").map { it["body"]!!.jsonObject["prepare_id"]?.jsonPrimitive?.content })
-            assertEquals(2L, calls("attachment.prepare.cancel").first()["body"]!!.jsonObject["generation"]?.jsonPrimitive?.long)
-
-            // Granted: maybe delivered. The grants are retired by the cancel, but the delete is not claimed.
-            states.putAll(mapOf("p1" to "granted", "p2" to "granted"))
-            assertEquals(DeleteResolution.Undecided, repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = false))
-            assertEquals(4, calls("attachment.prepare.cancel").size)
-
-            // Cancelled already: never sent only when the send's own answer said so; cleaning prepares are not cancelled again.
-            states.putAll(mapOf("p1" to "cleaning", "p2" to "cleaning"))
-            assertEquals(DeleteResolution.Undecided, repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = false))
-            assertEquals(DeleteResolution.NeverSent, repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = true))
-            assertEquals(4, calls("attachment.prepare.cancel").size)
-            assertEquals(DeleteResolution.NeverSent, repo.resolveDelete("a", to, "cap", emptyList(), "op", knownNotSent = false))
-
-            // A locked account decides nothing and calls nothing.
-            val before = abi.submitted.size
-            repo.seal("a")
-            assertEquals(DeleteResolution.Undecided, repo.resolveDelete("a", to, "cap", listOf("p1"), "op", knownNotSent = false))
-            assertEquals(before, abi.submitted.size)
-            assertEquals(1, calls("conversation.send").size)
-            assertEquals("no delete path may deliver the message", 0, deliveries)
-        } finally {
-            client.close()
-            root.deleteRecursively()
-        }
-    }
-
     @Test fun anUploadTheSdkStartedPausedIsResumedButNeverForAPersonsPauseOrALockedAccount() = runTest(timeout = 10.seconds) {
         val root = Files.createTempDirectory("media").toFile()
         // The calls arrive on the SDK's threads; they are recorded in a list that is safe to read meanwhile.
@@ -443,11 +383,12 @@ class MediaDataTest {
             val repo = DefaultMediaRepository(
                 transport, root, digest, cipher, pause = { checks.await() }, transferEvents = { events }, checkWaits = listOf(1L),
             )
+            repo.gate.open("a")
             val staged = File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
             val prepared = mutableListOf<List<String>>()
             val states = mutableListOf<TransferState>()
             val send = backgroundScope.launch {
-                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { prepared += it }) { states += it }
+                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { ids, _ -> prepared += ids }) { states += it }
             }
             entered.await()
             while (events.subscriptionCount.value == 0) kotlinx.coroutines.yield()
@@ -470,7 +411,7 @@ class MediaDataTest {
             assertEquals(2, count("attachment.transfer.resume"))
 
             // Locked: the drain's paused snapshot is not resumed and nothing is listed for the account any more.
-            repo.seal("a")
+            repo.gate.close("a")
             events.emit(paused())
             checks.complete(Unit)
             repeat(20) { kotlinx.coroutines.yield() }
@@ -512,6 +453,7 @@ class MediaDataTest {
             val repo = DefaultMediaRepository(
                 transport, root, digest, cipher, pause = {}, transferEvents = { kotlinx.coroutines.flow.emptyFlow() }, checkWaits = listOf(1L),
             )
+            repo.gate.open("a")
             val staged = File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
             val send = backgroundScope.launch {
                 repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op")
@@ -551,6 +493,7 @@ class MediaDataTest {
                 polling.complete(Unit)
                 gate.await()
             })
+            repo.gate.open("a")
             val file = MediaAttachment("m", 0, MediaKind.FILE, "application/pdf", "", 3, conversation = "c")
             val download = backgroundScope.async { repo.download("a", file) }
             polling.await()
@@ -569,23 +512,13 @@ class MediaDataTest {
             assertNull(repo.outbox("a"))
             assertTrue(abi.submitted.none { it["method"]?.jsonPrimitive?.content == "attachment.import.export" })
             // A later sign-in admits the account again.
+            repo.gate.open("a")
             repo.admit("a")
             assertNotNull(repo.outbox("a"))
         } finally {
             client.close()
             root.deleteRecursively()
         }
-    }
-
-    @Test fun deleteRuleDecidesFromThePrepareStates() {
-        assertEquals(DeleteRule.Step.REPLAY, DeleteRule.decide(listOf("admitted", "admitted"), false))
-        assertEquals(DeleteRule.Step.NEVER_SENT, DeleteRule.decide(listOf("committed", "granted"), false))
-        assertEquals(DeleteRule.Step.NEVER_SENT, DeleteRule.decide(listOf("uploading"), false))
-        assertEquals(DeleteRule.Step.UNDECIDED, DeleteRule.decide(listOf("granted"), false))
-        assertEquals(DeleteRule.Step.UNDECIDED, DeleteRule.decide(listOf("admitted", "granted"), false))
-        assertEquals(DeleteRule.Step.UNDECIDED, DeleteRule.decide(listOf("cleaning", "fenced"), false))
-        assertEquals(DeleteRule.Step.NEVER_SENT, DeleteRule.decide(listOf("cleaning", "fenced"), true))
-        assertEquals(DeleteRule.Step.UNDECIDED, DeleteRule.decide(listOf("something-new"), true))
     }
 
     /** Holds every call of [method] until [gate] opens, after telling [entered]; the rest go through. */

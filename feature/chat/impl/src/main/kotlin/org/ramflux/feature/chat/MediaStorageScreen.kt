@@ -56,7 +56,7 @@ fun MediaStorageScreen(
 ) {
     val theme = LocalRFTheme.current
     val context = LocalContext.current
-    fun size(bytes: Long) = android.text.format.Formatter.formatShortFileSize(context, bytes)
+    fun size(bytes: Long) = sizeText(context, bytes)
     Column(modifier.fillMaxSize().background(theme.bg).testTag("media-storage")) {
         KitPageHeader(stringResource(R.string.storage_title), onBack = onBack, tag = "storage-header")
         if (state.closed) {

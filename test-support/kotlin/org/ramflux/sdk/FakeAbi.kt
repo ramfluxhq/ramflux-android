@@ -35,6 +35,8 @@ class FakeAbi : NativeCore {
     var completionBody = buildJsonObject { put("result", "ok") }
     /** Optional per-method reply body; null falls back to [completionBody]. */
     var bodyFor: ((String) -> JsonObject?)? = null
+    /** Optional whole completion frame per request, exactly as the C ABI would write it (error frames carry no `effects`). */
+    var frameFor: ((JsonObject) -> JsonObject?)? = null
 
     fun newClient(root: String = "/test/no_backup"): Long = open(buildJsonObject { put("data_root", root) }.toString().toByteArray()).handle
     fun client(core: Long) = clients.getValue(core)
@@ -146,8 +148,10 @@ class FakeAbi : NativeCore {
         val account = frame["account_id"]?.jsonPrimitive?.contentOrNull
         submitted.add(frame)
         onSubmitted?.invoke(frame)
+        val framed = frameFor?.invoke(frame)?.toString()?.toByteArray()
         state.operations[id] = Operation(method, account,
-            if (deadline <= System.currentTimeMillis().toULong()) completion(method, account, 10)
+            if (framed != null) framed
+            else if (deadline <= System.currentTimeMillis().toULong()) completion(method, account, 10)
             else if (pendingRequests) null else completion(method, account, completionCode), !pendingRequests)
         if (method in setOf("subscription.open", "bus.subscribe")) {
             state.subscription = id

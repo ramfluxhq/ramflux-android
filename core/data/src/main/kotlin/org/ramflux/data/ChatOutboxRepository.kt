@@ -32,6 +32,8 @@ data class QueuedMedia(
     val durationMs: Long? = null,
     val animated: Boolean? = null,
     val thumbnail: MediaThumbnail? = null,
+    /** Bytes of the staged file, kept for the row after the file itself is erased (a delete for everyone). */
+    val size: Long? = null,
 ) {
     override fun toString() = "QueuedMedia(<redacted>)"
 }
@@ -58,6 +60,8 @@ data class QueuedSend(
      * after a lock or restart.
      */
     val deleting: Boolean = false,
+    /** The exact `conversation.send` request of a media send, recorded with [prepares]; a delete replays it unchanged. */
+    val body: String? = null,
 ) {
     override fun toString() = "QueuedSend(<redacted>)"
 }
@@ -67,11 +71,44 @@ data class QueuedSend(
  * ciphertext in app-private no-backup storage under a non-exportable Keystore key, and are resumed with their
  * original operation ids on the next open. Admitted and discarded sends leave it.
  */
-interface ChatOutboxRepository {
+interface ChatOutboxRepository : MediaDeleteJournal {
     suspend fun load(account: String, conversation: String): List<QueuedSend>
     suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit>
     /** Removes every queued send of [account], for logout and account removal. */
     suspend fun clearAccount(account: String)
+
+    /** Changes the stored sends of one conversation in one step, whether or not its chat is open. */
+    suspend fun update(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>): ClientResult<Unit> =
+        save(account, conversation, change(load(account, conversation)))
+}
+
+/**
+ * The sealed record of deletes for everyone, by account, and the prepares of sends the person paused. The media queue
+ * reads both when an account opens, whichever chat is on screen.
+ */
+interface MediaDeleteJournal {
+    suspend fun loadDeletes(account: String): List<DeleteJob> = emptyList()
+
+    suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> =
+        ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
+
+    /** Prepares of the account's sends the person paused, in every conversation; never resumed automatically. */
+    suspend fun heldPrepares(account: String): Set<String> = emptySet()
+}
+
+/** A journal in memory only, for hosts and tests without sealed storage. */
+class MemoryDeleteJournal : MediaDeleteJournal {
+    private val jobs = HashMap<String, List<DeleteJob>>()
+    val held = HashMap<String, Set<String>>()
+
+    override suspend fun loadDeletes(account: String): List<DeleteJob> = synchronized(jobs) { jobs[account].orEmpty() }
+
+    override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> {
+        synchronized(this.jobs) { if (jobs.isEmpty()) this.jobs.remove(account) else this.jobs[account] = jobs }
+        return ClientResult.Ready(Unit)
+    }
+
+    override suspend fun heldPrepares(account: String): Set<String> = synchronized(jobs) { held[account].orEmpty() }
 }
 
 /** Files are named by a digest of the account and conversation ids, so no id appears on disk. */
@@ -79,41 +116,119 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
     constructor(context: Context) : this(File(context.applicationContext.noBackupFilesDir, "chat-outbox"), AesGcmDraftCipher.keystore(OUTBOX_ALIAS))
 
     private val guard = Mutex()
-    override suspend fun load(account: String, conversation: String): List<QueuedSend> = io {
-        val file = file(account, conversation) ?: return@io emptyList()
-        if (!file.isFile) return@io emptyList()
-        val plain = try {
-            cipher.open(file.readBytes(), associated(account, conversation))
-        } catch (_: Exception) {
-            // An outbox that no longer opens (key replaced, file damaged) is discarded, never guessed at.
+    override suspend fun load(account: String, conversation: String): List<QueuedSend> = io { read(account, conversation) }
+
+    override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> = io { write(account, conversation, sends) }
+
+    override suspend fun update(
+        account: String,
+        conversation: String,
+        change: (List<QueuedSend>) -> List<QueuedSend>,
+    ): ClientResult<Unit> = io { write(account, conversation, change(read(account, conversation))) }
+
+    override suspend fun loadDeletes(account: String): List<DeleteJob> = io {
+        val file = deletesFile(account) ?: return@io emptyList()
+        openSealed(file, deletesAssociated(account))?.let { text ->
+            try {
+                decodeDeletes(account, text)
+            } catch (_: Exception) {
+                file.delete()
+                emptyList()
+            }
+        }.orEmpty()
+    }
+
+    override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> = io {
+        val file = deletesFile(account) ?: return@io ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        if (jobs.isEmpty()) {
             file.delete()
-            return@io emptyList()
+            return@io ClientResult.Ready(Unit)
         }
-        try {
-            decode(String(plain, Charsets.UTF_8)).take(MAX_SENDS)
+        writeSealed(file, encodeDeletes(jobs.take(MAX_SENDS)), deletesAssociated(account))
+    }
+
+    override suspend fun heldPrepares(account: String): Set<String> = io {
+        val file = heldFile(account) ?: return@io emptySet()
+        openSealed(file, heldAssociated(account))?.let { text ->
+            try {
+                (Json.parseToJsonElement(text) as JsonObject).values.flatMap { list ->
+                    (list as JsonArray).mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                }.toSet()
+            } catch (_: Exception) {
+                file.delete()
+                emptySet()
+            }
+        }.orEmpty()
+    }
+
+    private fun read(account: String, conversation: String): List<QueuedSend> {
+        val file = file(account, conversation) ?: return emptyList()
+        val text = openSealed(file, associated(account, conversation)) ?: return emptyList()
+        return try {
+            decode(text).take(MAX_SENDS)
         } catch (_: Exception) {
             file.delete()
             emptyList()
+        }
+    }
+
+    private fun write(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
+        val file = file(account, conversation) ?: return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        val written = if (sends.isEmpty()) {
+            file.delete()
+            ClientResult.Ready(Unit)
+        } else {
+            writeSealed(file, encode(sends.take(MAX_SENDS)), associated(account, conversation))
+        }
+        if (written is ClientResult.Ready) writeHeld(account, conversation, sends)
+        return written
+    }
+
+    /** Keeps the per-account index of paused prepares in step with one conversation's sends. */
+    private fun writeHeld(account: String, conversation: String, sends: List<QueuedSend>) {
+        val file = heldFile(account) ?: return
+        val current = openSealed(file, heldAssociated(account))?.let {
+            try {
+                Json.parseToJsonElement(it) as JsonObject
+            } catch (_: Exception) {
+                null
+            }
+        } ?: JsonObject(emptyMap())
+        val held = sends.filter { it.paused && !it.deleting }.flatMap { it.prepares }
+        val key = digest(account + "\u0000" + conversation)
+        val next = JsonObject(
+            if (held.isEmpty()) current - key else current + (key to buildJsonArray { held.forEach { add(JsonPrimitive(it)) } }),
+        )
+        if (next == current) return
+        if (next.isEmpty()) file.delete() else writeSealed(file, next.toString(), heldAssociated(account))
+    }
+
+    private fun openSealed(file: File, associated: ByteArray): String? {
+        if (!file.isFile) return null
+        val plain = try {
+            cipher.open(file.readBytes(), associated)
+        } catch (_: Exception) {
+            // A file that no longer opens (key replaced, file damaged) is discarded, never guessed at.
+            file.delete()
+            return null
+        }
+        return try {
+            String(plain, Charsets.UTF_8)
         } finally {
             plain.fill(0)
         }
     }
 
-    override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> = io {
-        val file = file(account, conversation) ?: return@io ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
-        if (sends.isEmpty()) {
-            file.delete()
-            return@io ClientResult.Ready(Unit)
-        }
-        val plain = encode(sends.take(MAX_SENDS)).toByteArray(Charsets.UTF_8)
-        try {
-            val sealed = cipher.seal(plain, associated(account, conversation))
+    private fun writeSealed(file: File, text: String, associated: ByteArray): ClientResult<Unit> {
+        val plain = text.toByteArray(Charsets.UTF_8)
+        return try {
+            val sealed = cipher.seal(plain, associated)
             file.parentFile?.mkdirs()
             val staging = File(file.parentFile, file.name + ".tmp")
             staging.writeBytes(sealed)
             if (!staging.renameTo(file)) {
                 staging.delete()
-                return@io ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
+                return ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
             }
             ClientResult.Ready(Unit)
         } catch (_: Exception) {
@@ -139,6 +254,14 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
 
     private fun associated(account: String, conversation: String) = ("outbox\u0000" + account + "\u0000" + conversation).toByteArray(Charsets.UTF_8)
 
+    private fun deletesFile(account: String): File? = directory(account)?.let { File(it, digest("deletes\u0000" + account)) }
+
+    private fun heldFile(account: String): File? = directory(account)?.let { File(it, digest("held\u0000" + account)) }
+
+    private fun deletesAssociated(account: String) = ("deletes\u0000" + account).toByteArray(Charsets.UTF_8)
+
+    private fun heldAssociated(account: String) = ("held\u0000" + account).toByteArray(Charsets.UTF_8)
+
     private fun usable(value: String) = value.isNotEmpty() && value.toByteArray(Charsets.UTF_8).size <= 256
 
     private fun digest(value: String): String =
@@ -155,78 +278,128 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                     put("definite", JsonPrimitive(send.definite))
                     if (send.paused) put("paused", JsonPrimitive(true))
                     send.fraction?.let { put("fraction", JsonPrimitive(it)) }
-                    if (send.prepares.isNotEmpty()) put("prepares", buildJsonArray { send.prepares.forEach { add(JsonPrimitive(it)) } })
+                    if (send.prepares.isNotEmpty()) put("prepares", strings(send.prepares))
                     if (send.deleting) put("deleting", JsonPrimitive(true))
-                    put(
-                        "media",
-                        buildJsonArray {
-                            send.media.forEach { media ->
-                                add(
-                                    buildJsonObject {
-                                        put("path", JsonPrimitive(media.path))
-                                        put("file_name", JsonPrimitive(media.fileName))
-                                        put("mime", JsonPrimitive(media.mime))
-                                        media.width?.let { put("width", JsonPrimitive(it)) }
-                                        media.height?.let { put("height", JsonPrimitive(it)) }
-                                        media.durationMs?.let { put("duration_ms", JsonPrimitive(it)) }
-                                        media.animated?.let { put("animated", JsonPrimitive(it)) }
-                                        media.thumbnail?.let { thumb ->
-                                            put(
-                                                "thumbnail",
-                                                buildJsonObject {
-                                                    put("mime", JsonPrimitive(thumb.mime))
-                                                    put("width", JsonPrimitive(thumb.width))
-                                                    put("height", JsonPrimitive(thumb.height))
-                                                    put("bytes", JsonPrimitive(java.util.Base64.getEncoder().encodeToString(thumb.bytes)))
-                                                }
-                                            )
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    )
+                    send.body?.let { put("body", JsonPrimitive(it)) }
+                    put("media", encodeMedia(send.media))
                 }
             )
         }
     }.toString()
 
+    private fun strings(values: List<String>) = buildJsonArray { values.forEach { add(JsonPrimitive(it)) } }
+
+    private fun encodeMedia(media: List<QueuedMedia>) = buildJsonArray {
+        media.forEach { item ->
+            add(
+                buildJsonObject {
+                    put("path", JsonPrimitive(item.path))
+                    put("file_name", JsonPrimitive(item.fileName))
+                    put("mime", JsonPrimitive(item.mime))
+                    item.width?.let { put("width", JsonPrimitive(it)) }
+                    item.height?.let { put("height", JsonPrimitive(it)) }
+                    item.durationMs?.let { put("duration_ms", JsonPrimitive(it)) }
+                    item.animated?.let { put("animated", JsonPrimitive(it)) }
+                    item.size?.let { put("size", JsonPrimitive(it)) }
+                    item.thumbnail?.let { thumb ->
+                        put(
+                            "thumbnail",
+                            buildJsonObject {
+                                put("mime", JsonPrimitive(thumb.mime))
+                                put("width", JsonPrimitive(thumb.width))
+                                put("height", JsonPrimitive(thumb.height))
+                                put("bytes", JsonPrimitive(java.util.Base64.getEncoder().encodeToString(thumb.bytes)))
+                            }
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun string(value: JsonObject, key: String) = requireNotNull((value[key] as? JsonPrimitive)?.takeIf { it.isString }?.content)
+
+    private fun optional(value: JsonObject, key: String) = (value[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun decodeMedia(array: JsonArray?): List<QueuedMedia> = (array ?: JsonArray(emptyList())).map { media ->
+        val item = media as JsonObject
+        fun number(key: String) = (item[key] as? JsonPrimitive)?.longOrNull
+        QueuedMedia(
+            string(item, "path"),
+            string(item, "file_name"),
+            string(item, "mime"),
+            number("width")?.toInt(),
+            number("height")?.toInt(),
+            number("duration_ms"),
+            (item["animated"] as? JsonPrimitive)?.booleanOrNull,
+            (item["thumbnail"] as? JsonObject)?.let { thumb ->
+                MediaThumbnail(
+                    string(thumb, "mime"),
+                    requireNotNull((thumb["width"] as? JsonPrimitive)?.longOrNull).toInt(),
+                    requireNotNull((thumb["height"] as? JsonPrimitive)?.longOrNull).toInt(),
+                    java.util.Base64.getDecoder().decode(string(thumb, "bytes"))
+                )
+            },
+            number("size")?.takeIf { it >= 0 }
+        )
+    }
+
+    private fun prepares(array: JsonArray?): List<String> = (array ?: JsonArray(emptyList())).mapNotNull { prepare ->
+        (prepare as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() && it.length <= 256 }
+    }.take(MAX_PREPARES)
+
     private fun decode(text: String): List<QueuedSend> = (Json.parseToJsonElement(text) as JsonArray).map { element ->
         val row = element as JsonObject
-        fun string(value: JsonObject, key: String) = requireNotNull((value[key] as? JsonPrimitive)?.takeIf { it.isString }?.content)
         QueuedSend(
             string(row, "id"),
             string(row, "operation"),
             string(row, "text"),
             requireNotNull((row["sent_at"] as? JsonPrimitive)?.longOrNull),
             (row["definite"] as? JsonPrimitive)?.booleanOrNull ?: false,
-            ((row["media"] as? JsonArray) ?: JsonArray(emptyList())).map { media ->
-                val item = media as JsonObject
-                fun number(key: String) = (item[key] as? JsonPrimitive)?.longOrNull
-                QueuedMedia(
-                    string(item, "path"),
-                    string(item, "file_name"),
-                    string(item, "mime"),
-                    number("width")?.toInt(),
-                    number("height")?.toInt(),
-                    number("duration_ms"),
-                    (item["animated"] as? JsonPrimitive)?.booleanOrNull,
-                    (item["thumbnail"] as? JsonObject)?.let { thumb ->
-                        MediaThumbnail(
-                            string(thumb, "mime"),
-                            requireNotNull((thumb["width"] as? JsonPrimitive)?.longOrNull).toInt(),
-                            requireNotNull((thumb["height"] as? JsonPrimitive)?.longOrNull).toInt(),
-                            java.util.Base64.getDecoder().decode(string(thumb, "bytes"))
-                        )
-                    }
-                )
-            },
+            decodeMedia(row["media"] as? JsonArray),
             (row["paused"] as? JsonPrimitive)?.booleanOrNull ?: false,
             (row["fraction"] as? JsonPrimitive)?.content?.toFloatOrNull()?.takeIf { it in 0f..1f },
-            ((row["prepares"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { prepare ->
-                (prepare as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() && it.length <= 256 }
-            }.take(MAX_PREPARES),
-            (row["deleting"] as? JsonPrimitive)?.booleanOrNull ?: false
+            prepares(row["prepares"] as? JsonArray),
+            (row["deleting"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            optional(row, "body")
+        )
+    }
+
+    private fun encodeDeletes(jobs: List<DeleteJob>): String = buildJsonArray {
+        for (job in jobs) {
+            add(
+                buildJsonObject {
+                    put("id", JsonPrimitive(job.id))
+                    put("operation", JsonPrimitive(job.operation))
+                    put("conversation", JsonPrimitive(job.conversation))
+                    job.group?.let { put("group", JsonPrimitive(it)) }
+                    put("text", JsonPrimitive(job.text))
+                    put("sent_at", JsonPrimitive(job.sentAt))
+                    put("prepares", strings(job.prepares))
+                    put("media", encodeMedia(job.media))
+                    job.messageId?.let { put("message_id", JsonPrimitive(it)) }
+                    put("outcome", JsonPrimitive(job.outcome.name.lowercase()))
+                    job.body?.let { put("body", JsonPrimitive(it)) }
+                }
+            )
+        }
+    }.toString()
+
+    private fun decodeDeletes(account: String, text: String): List<DeleteJob> = (Json.parseToJsonElement(text) as JsonArray).map { element ->
+        val row = element as JsonObject
+        DeleteJob(
+            account,
+            string(row, "id"),
+            string(row, "operation"),
+            string(row, "conversation"),
+            optional(row, "group"),
+            string(row, "text"),
+            requireNotNull((row["sent_at"] as? JsonPrimitive)?.longOrNull),
+            prepares(row["prepares"] as? JsonArray),
+            decodeMedia(row["media"] as? JsonArray),
+            optional(row, "message_id")?.takeIf { it.isNotEmpty() && it.length <= 256 },
+            DeleteOutcome.entries.firstOrNull { it.name.lowercase() == optional(row, "outcome") } ?: DeleteOutcome.WORKING,
+            optional(row, "body")
         )
     }
 

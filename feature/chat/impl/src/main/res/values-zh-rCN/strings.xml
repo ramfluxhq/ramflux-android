@@ -85,7 +85,7 @@
     <string name="chat_media_download">点按下载</string>
     <string name="chat_media_loading">正在下载…</string>
     <!-- Status inside a media bubble whose download failed; tapping retries. -->
-    <string name="chat_media_failed">下载失败 · 点按重试</string>
+    <string name="chat_media_failed">下载失败，点按重试</string>
     <!-- Status of an attachment whose 24-hour access window has passed. -->
     <string name="chat_media_expired">已不可用</string>
     <!-- Status of an attachment the sender removed. -->
@@ -271,7 +271,7 @@
     <!-- Media send refused: more recipient devices than the limit; %1$s is the device limit. -->
     <string name="chat_media_recipient_limit_count">接收设备过多，无法发送媒体（上限 %1$s 台）。</string>
     <!-- Media send refused: the file is over the size limit. -->
-    <string name="chat_media_file_too_large">文件过大。</string>
+    <string name="chat_media_file_too_large">文件过大，无法发送。</string>
     <!-- Media send refused: too many items in one message. -->
     <string name="chat_media_manifest_too_large">一次发送的项目过多，请分批发送。</string>
     <!-- Media send refused: the account's server storage is full. -->
@@ -284,24 +284,24 @@
     <string name="chat_media_integrity_failed">无法验证此文件，请重试。</string>
     <!-- A transfer waits for the connection and continues on its own. -->
     <string name="chat_media_waiting_connection">正在等待网络连接</string>
-    <!-- Status of a download; %1$d is the whole percent done. -->
-    <string name="chat_media_downloading_percent">正在下载 %1$d%%</string>
-    <!-- Status of an own upload; %1$d is the whole percent done. -->
-    <string name="chat_media_sending_percent">正在发送 %1$d%%</string>
-    <!-- Status while an own attachment is handed to the service; %1$d is the whole percent done. -->
-    <string name="chat_media_preparing_percent">正在准备 %1$d%%</string>
+    <!-- Status of a download; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_downloading_percent">正在下载 %1$s</string>
+    <!-- Status of an own upload; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_sending_percent">正在发送 %1$s</string>
+    <!-- Status while an own attachment is handed to the service; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_preparing_percent">正在准备 %1$s</string>
     <!-- Status while an own attachment is prepared, before any percent is known. -->
     <string name="chat_media_preparing">正在准备…</string>
-    <!-- Status of a paused transfer; %1$d is the whole percent done when it was paused. -->
-    <string name="chat_media_paused_percent">已暂停 · %1$d%%</string>
+    <!-- Status of a paused transfer; %1$d is the whole percent done, formatted for the locale when it was paused. -->
+    <string name="chat_media_paused_percent">已暂停 · %1$s</string>
     <!-- Status of a paused transfer whose percent is not known. -->
     <string name="chat_media_paused">已暂停</string>
     <!-- Status of an own send cancelled before it was sent; retry and discard are offered. -->
     <string name="chat_media_cancelled">已取消</string>
     <!-- Status of a download waiting for a free slot. -->
     <string name="chat_media_waiting">等待中</string>
-    <!-- Compact transfer percent on an album tile; %1$d is the whole percent. -->
-    <string name="chat_media_percent">%1$d%%</string>
+    <!-- Compact transfer percent on an album tile; %1$s is the whole percent, formatted for the locale. -->
+    <string name="chat_media_percent">%1$s</string>
     <!-- Size line of a download; %1$s is the size done, %2$s the total size. -->
     <string name="chat_media_size_of">%1$s / %2$s</string>
     <!-- Control that pauses an upload or download. -->
@@ -313,7 +313,7 @@
     <!-- Title of the confirmation before a send already being uploaded is cancelled. -->
     <string name="chat_cancel_send_title">要为所有人删除吗？</string>
     <!-- Body of the cancel-send confirmation. -->
-    <string name="chat_cancel_send_body">此消息正在发送，取消后将为所有人删除。</string>
+    <string name="chat_cancel_send_body">上传将停止，该消息将为聊天中的所有人移除。</string>
     <!-- Confirm button of the cancel-send confirmation. -->
     <string name="chat_cancel_send_confirm">为所有人删除</string>
     <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
@@ -331,7 +331,21 @@
     <!-- Shown when an animated image could not be cleaned of its metadata, so it was not sent. -->
     <string name="chat_media_metadata_not_removed">这张图片未发送，无法移除其中的位置等信息。</string>
     <!-- File row of a running download: percent, then "{done} of {total}". -->
-    <string name="chat_media_percent_size">%1$d%% · %2$s</string>
+    <string name="chat_media_percent_size">%1$s · %2$s</string>
     <!-- Accessibility label of an album tile with its state, as in "Image, removed by sender". -->
     <string name="chat_media_tile_state">%1$s，%2$s</string>
+    <string name="chat_delete_everyone_maybe_reached">聊天中的其他人可能已收到。</string>
+    <string name="chat_remove_from_phone">从此手机移除</string>
+    <string name="chat_remove_from_phone_title">要从此手机移除吗？</string>
+    <string name="chat_remove_from_phone_body">已收到的人仍会保留它。</string>
+    <string name="chat_remove">移除</string>
+    <string name="chat_send_again">重新发送</string>
+    <string name="chat_delete">删除</string>
+    <string name="chat_media_send_failed">无法发送。</string>
+    <string name="chat_media_download_size">点按下载，%1$s</string>
+    <string name="chat_media_cancel_download_of">取消下载 %1$s</string>
+    <string name="chat_media_cancel_sending_of">取消发送 %1$s</string>
+    <string name="chat_media_pause_of">暂停 %1$s</string>
+    <string name="chat_media_resume_of">继续 %1$s</string>
+    <string name="chat_media_the_album">此相册</string>
 </resources>

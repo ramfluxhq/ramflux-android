@@ -7,6 +7,7 @@ import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -29,11 +30,12 @@ class MediaTransfersTest {
             caption: String,
             items: List<StagedMedia>,
             operationId: String,
-            prepared: suspend (List<String>) -> Unit,
+            prepared: suspend (List<String>, String) -> Unit,
+            delivered: (String) -> Unit,
             progress: (TransferState) -> Unit
         ): ClientResult<SendReceipt> {
             sending++
-            prepared(listOf("p-$operationId"))
+            prepared(listOf("p-$operationId"), "{}")
             progress(TransferState.Preparing(.5f))
             progress(TransferState.Uploading(.2f))
             try {
@@ -75,38 +77,17 @@ class MediaTransfersTest {
             return ClientResult.Ready(Unit)
         }
 
-        /** What the send answers once its prepares are cancelled; core's answer is a definite `cancelled`. */
-        var stopped: ClientResult<SendReceipt> = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "cancelled"))
-
         override suspend fun stopUpload(account: String, operationId: String): Boolean {
             cancels += operationId
-            sendGate.complete(stopped)
+            sendGate.complete(ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "cancelled")))
             return true
         }
 
-        var resolution: DeleteResolution = DeleteResolution.NeverSent
-        val resolved = mutableListOf<Boolean>()
-        override suspend fun resolveDelete(
-            account: String,
-            destination: MediaDestination,
-            caption: String,
-            prepares: List<String>,
-            operationId: String,
-            knownNotSent: Boolean
-        ): DeleteResolution {
-            resolved += knownNotSent
-            return resolution
-        }
-
-        val sealedAccounts = mutableListOf<String>()
         val purged = mutableListOf<String>()
-        override fun seal(account: String) {
-            sealedAccounts += account
-        }
-
-        override suspend fun purgeAccount(account: String) {
-            // Every job of the account has ended before the store is erased.
+        override suspend fun purgeAccount(account: String, prepares: Collection<String>) {
+            // Every job of the account has ended before the store is erased, and the account is closed.
             assertFalse(account in accountsRunning)
+            assertEquals(null, gate.epoch(account))
             purged += account
         }
 
@@ -114,7 +95,7 @@ class MediaTransfersTest {
     }
 
     private class Session : ClientSessionRepository {
-        override val status = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, 1))
+        override val status = MutableStateFlow(open())
         override suspend fun foreground() = Unit
         override suspend fun background() = Unit
         override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
@@ -122,9 +103,15 @@ class MediaTransfersTest {
 
     private fun item(id: String) = MediaAttachment(id, 0, MediaKind.IMAGE, "image/jpeg", "x.jpg", 1)
 
+    private companion object {
+        /** The session with account "a" shown and its app lock read open. */
+        fun open(generation: Long = 1) = ClientSnapshot(ClientPhase.OPEN, generation, appLock = AppLockPhase.OPEN, shownAccount = "a")
+    }
+
     @Test fun atMostThreeImportsRunPerAccountAndTheRestWaitInOrder() = runTest(timeout = 5.seconds) {
         val media = GatedMedia()
         val queue = MediaTransfers(media, Session(), backgroundScope)
+        runCurrent()
         (1..5).forEach { queue.download("a", item("m$it")) }
         runCurrent()
         assertEquals(3, media.running)
@@ -141,6 +128,8 @@ class MediaTransfersTest {
         val media = GatedMedia()
         val session = Session()
         val queue = MediaTransfers(media, session, backgroundScope)
+        runCurrent()
+        queue.openAccount("b")
         queue.download("a", item("m1"))
         queue.download("b", item("m2"))
         runCurrent()
@@ -182,6 +171,7 @@ class MediaTransfersTest {
     @Test fun aDownloadPausesResumesAndCancelsThroughTheRepository() = runTest(timeout = 5.seconds) {
         val media = GatedMedia()
         val queue = MediaTransfers(media, Session(), backgroundScope)
+        runCurrent()
         val video = MediaAttachment("v", 0, MediaKind.VIDEO, "video/mp4", "", 1)
         val key = MediaTransfers.key("a", video)
         queue.download("a", video)
@@ -206,9 +196,10 @@ class MediaTransfersTest {
     @Test fun pendingDownloadsResumeOncePerSessionAndPausedOnesWait() = runTest(timeout = 5.seconds) {
         val media = GatedMedia()
         val session = Session()
-        val queue = MediaTransfers(media, session, backgroundScope)
         media.pending = listOf(PendingDownload(item("p"), paused = true, fraction = .3f), PendingDownload(item("r"), paused = false, fraction = null))
-        queue.resumePending("a")
+        val queue = MediaTransfers(media, session, backgroundScope)
+        runCurrent()
+        // The opening's own pass resumed them already; a second call changes nothing.
         queue.resumePending("a")
         runCurrent()
         assertEquals(TransferState.Paused(.3f), queue.current.value[MediaTransfers.key("a", item("p"))])
@@ -216,9 +207,8 @@ class MediaTransfersTest {
         // A lock ends the session's transfers; the next unlock resumes again.
         session.status.value = ClientSnapshot(ClientPhase.CLOSED, 1)
         runCurrent()
-        session.status.value = ClientSnapshot(ClientPhase.OPEN, 2)
-        runCurrent()
-        queue.resumePending("a")
+        assertEquals(0, media.running)
+        session.status.value = open(2)
         runCurrent()
         assertEquals(1, media.running)
         assertTrue(queue.current.value[MediaTransfers.key("a", item("p"))] is TransferState.Paused)
@@ -237,66 +227,45 @@ class MediaTransfersTest {
         assertTrue(queue.resumeUpload("a", "op-9"))
         assertEquals(TransferState.Uploading(.2f), queue.current.value[key])
         assertEquals(listOf("op-9" to true, "op-9" to false), media.pauses)
-        // Cancel while it prepares stops the prepares and the waiting call.
-        queue.cancelUpload("a", "op-9")
-        runCurrent()
-        assertEquals(listOf("op-9"), media.cancels)
-        assertFalse(queue.uploadRunning("a", "op-9"))
-        assertEquals(null, queue.current.value[key])
-        assertFalse(queue.pauseUpload("a", "op-9"))
+        // Its prepares were recorded, so its request may have left: Cancel here is refused (only a delete ends it).
+        assertFalse(queue.cancelUpload("a", "op-9"))
+        assertTrue(media.cancels.isEmpty())
+        assertTrue(queue.uploadRunning("a", "op-9"))
+        media.sendGate.complete(ClientResult.Ready(SendReceipt("m")))
         caller.join()
     }
 
-    @Test fun aDeleteOfASendRunningHereUsesItsOwnResult() = runTest(timeout = 5.seconds) {
+    @Test fun aSendOfTheSameKeyJoinsTheOneRunningHere() = runTest(timeout = 5.seconds) {
         val media = GatedMedia()
         val queue = MediaTransfers(media, Session(), backgroundScope)
-        launch { runCatching { queue.upload("a", MediaDestination("c", null), "cap", emptyList(), "op") } }
+        val first = backgroundScope.async { queue.upload("a", MediaDestination("c", null), "", emptyList(), "op") }
+        val second = backgroundScope.async { queue.upload("a", MediaDestination("c", null), "", emptyList(), "op") }
         runCurrent()
-        // Delivered just before the cancel landed: the send's own answer names the message, which is erased.
-        media.stopped = ClientResult.Ready(SendReceipt("delivered"))
-        val erased = mutableListOf<String>()
-        assertTrue(queue.deleteSend("a", MediaDestination("c", null), "cap", listOf("p-op"), "op") { erased += it; true })
-        assertEquals(listOf("delivered"), erased)
-        assertEquals(listOf("op"), media.cancels)
-        assertTrue(media.resolved.isEmpty())
-    }
-
-    @Test fun aDeleteThatStoppedTheSendDefinitelyKnowsItWasNotSent() = runTest(timeout = 5.seconds) {
-        val media = GatedMedia()
-        val queue = MediaTransfers(media, Session(), backgroundScope)
-        launch { runCatching { queue.upload("a", MediaDestination("c", null), "cap", emptyList(), "op") } }
-        runCurrent()
-        val erased = mutableListOf<String>()
-        assertTrue(queue.deleteSend("a", MediaDestination("c", null), "cap", listOf("p-op"), "op") { erased += it; true })
-        assertEquals(listOf(true), media.resolved)
-        assertTrue(erased.isEmpty())
-        // Not running here (after a restart): the prepares decide, and an undecided state is not reported as done.
-        media.resolution = DeleteResolution.Undecided
-        assertFalse(queue.deleteSend("a", MediaDestination("c", null), "cap", listOf("p-x"), "x") { erased += it; true })
-        assertEquals(listOf(true, false), media.resolved)
-        media.resolution = DeleteResolution.Sent("admitted")
-        assertTrue(queue.deleteSend("a", MediaDestination("c", null), "cap", listOf("p-x"), "x") { erased += it; true })
-        assertEquals(listOf("admitted"), erased)
+        // A reopened chat resends its restored entry: it waits for the running send instead of starting a second.
+        assertEquals(1, media.sending)
+        media.sendGate.complete(ClientResult.Ready(SendReceipt("m")))
+        assertEquals(first.await(), second.await())
+        assertEquals(listOf("op"), media.sends)
     }
 
     @Test fun aSealedAccountStopsItsWorkAndAPurgeWaitsForIt() = runTest(timeout = 5.seconds) {
         val media = GatedMedia()
         val queue = MediaTransfers(media, Session(), backgroundScope)
+        runCurrent()
+        queue.openAccount("b")
         queue.download("a", item("m1"))
         queue.download("b", item("m2"))
         runCurrent()
         assertEquals(2, media.running)
         queue.seal("a")
         runCurrent()
-        assertEquals(listOf("a"), media.sealedAccounts)
+        assertEquals(null, media.gate.epoch("a"))
         assertEquals(1, media.running)
-        // Nothing starts for a sealed account, and no delete runs for it.
+        // Nothing starts for a sealed account.
         queue.download("a", item("m3"))
         queue.resumePending("a")
         runCurrent()
         assertEquals(1, media.running)
-        assertFalse(queue.deleteSend("a", MediaDestination("c", null), "", listOf("p"), "op") { true })
-        assertTrue(media.resolved.isEmpty())
         queue.admit("a")
         queue.download("a", item("m3"))
         runCurrent()
@@ -311,16 +280,17 @@ class MediaTransfersTest {
         val media = GatedMedia()
         val session = Session()
         val queue = MediaTransfers(media, session, backgroundScope)
+        runCurrent()
         queue.download("a", item("m1"))
         runCurrent()
         session.status.value = ClientSnapshot(ClientPhase.OPEN, 1, appLock = AppLockPhase.LOCKED, appLockAccount = "a")
         runCurrent()
-        assertEquals(listOf("a"), media.sealedAccounts)
+        assertEquals(null, media.gate.epoch("a"))
         assertEquals(0, media.running)
         queue.download("a", item("m2"))
         runCurrent()
         assertEquals(0, media.running)
-        session.status.value = ClientSnapshot(ClientPhase.OPEN, 1, appLock = AppLockPhase.OPEN)
+        session.status.value = open()
         runCurrent()
         queue.download("a", item("m2"))
         runCurrent()

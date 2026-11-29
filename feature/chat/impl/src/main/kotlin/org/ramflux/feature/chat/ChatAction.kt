@@ -58,8 +58,16 @@ sealed interface ChatAction {
     /** Sends a failed or queued local message again. */
     data class Retry(val id: String) : ChatAction
 
-    /** Drops a failed local message. */
+    /** Drops a failed local message whose request never left this device. */
     data class Discard(val id: String) : ChatAction
+
+    /** Asks to delete for everyone a local media send whose request may have left (it opens the confirmation). */
+    data class DeleteSend(val id: String) : ChatAction
+
+    /** Asks to remove an undecided delete for everyone from this phone only (it opens the confirmation). */
+    data class RemoveFromPhone(val id: String) : ChatAction
+    data object ConfirmRemove : ChatAction
+    data object DismissRemove : ChatAction
     data object Details : ChatAction
     data object Call : ChatAction
 

@@ -264,42 +264,121 @@ data class TransferEvent(
     }
 }
 
-/** What a delete for everyone of a send that started uploading found out about its message. */
-sealed interface DeleteResolution {
-    /** The message never reached anyone: its prepares are cancelled and the row can go. */
-    data object NeverSent : DeleteResolution
+/**
+ * Where a delete for everyone of a send that may have left this device stands. A delete that finished leaves no record:
+ * either it was deleted for everyone with the message id the SDK stored, or a prepare read `fenced` after this device's
+ * cancel, which proves nothing was delivered.
+ */
+enum class DeleteOutcome {
+    /** Working, or waiting for the account to open or for a connection; it continues by itself. */
+    WORKING,
 
-    /** The message was delivered as [messageId]; it is deleted for everyone next. */
-    data class Sent(val messageId: String) : DeleteResolution {
-        override fun toString() = "Sent(<redacted>)"
-    }
+    /** It cannot be told whether the message reached anyone; Retry asks again, Remove keeps it off this phone only. */
+    UNDECIDED,
 
-    /** It cannot be decided now (no answer, a refusal, or a state the client cannot read); the delete is tried again. */
-    data object Undecided : DeleteResolution
+    /** The message id is known but the delete for everyone did not go through; Retry deletes it again. */
+    NOT_DELETED,
+
+    /** Deleted for everyone; only the revoke is asked again at the next open. Shows nothing. */
+    REVOKE_PENDING,
+}
+
+/** How one run of the delete procedure ended. */
+enum class DeleteEnd {
+    /** Deleted for everyone with the SDK's own message id. */
+    DELETED,
+
+    /** Deleted for everyone; the SDK still reports the relay retirement pending, so the revoke is asked again later. */
+    REVOKE_PENDING,
+
+    /** A prepare read `fenced` after this device's cancel: the message never reached anyone. */
+    NEVER_DELIVERED,
+
+    /** A step had no answer (lock, connection, suspend): the delete continues at the next open. */
+    STOPPED,
+
+    /** It cannot be decided now. */
+    UNDECIDED,
+
+    /** The id is known and the delete for everyone was refused. */
+    NOT_DELETED,
 }
 
 /**
- * Which step a delete for everyone takes from the prepare states the SDK reports. Grants are registered only after every
- * upload committed, and the message is delivered only after that, so a prepare still before `granted` means nothing was
- * delivered. Only when every prepare is `admitted` does the SDK answer a send replayed with its key with the stored
- * message; in any other state a replay would run the send again and deliver it. `granted` is either "not delivered" or
- * "delivered, admission not recorded yet", and a cancelled prepare tells nothing by itself: both stay undecided unless
- * the send's own result said it was not sent.
+ * A send the person deletes for everyone, kept sealed from the moment they confirm until the delete ends. [body] is the
+ * exact `conversation.send` request that was sent under [operation] (null when it was never recorded); a replay sends
+ * it unchanged. [text] and [media] only draw the row. [messageId] is the delivered id once the SDK's stored answer gave
+ * it; it is kept so a retry deletes it.
  */
-object DeleteRule {
-    enum class Step { REPLAY, NEVER_SENT, UNDECIDED }
+data class DeleteJob(
+    val account: String,
+    val id: String,
+    val operation: String,
+    val conversation: String,
+    val group: String?,
+    val text: String,
+    val sentAt: Long,
+    val prepares: List<String>,
+    val media: List<QueuedMedia> = emptyList(),
+    val messageId: String? = null,
+    val outcome: DeleteOutcome = DeleteOutcome.WORKING,
+    val body: String? = null,
+) {
+    val destination: MediaDestination get() = MediaDestination(conversation, group)
 
-    /** Prepare states before grants exist. */
-    val OPEN = setOf("accepting", "accepted", "reserved", "sealing", "bound", "uploading", "committed")
+    override fun toString() = "DeleteJob(<redacted>)"
+}
 
-    /** Prepare states after a cancel. */
-    val CANCELLED = setOf("cleaning", "fenced")
-
-    fun decide(states: List<String>, knownNotSent: Boolean): Step = when {
-        states.isEmpty() -> Step.NEVER_SENT
-        states.all { it == "admitted" } -> Step.REPLAY
-        states.any { it in OPEN } -> Step.NEVER_SENT
-        knownNotSent && states.all { it in CANCELLED || it == "granted" } -> Step.NEVER_SENT
-        else -> Step.UNDECIDED
+/** The stored answer of `conversation.send` replayed under its own key after every prepare was cancelled. */
+sealed interface ReplayAnswer {
+    data class Delivered(val messageId: String) : ReplayAnswer {
+        override fun toString() = "Delivered(<redacted>)"
     }
+
+    /** Success with no message id: every delivery failed. */
+    data object NoId : ReplayAnswer
+
+    /** Refused `cancelled`: the journal is not completed, so whether an interrupted run reached anyone is unknown. */
+    data object Refused : ReplayAnswer
+
+    /** Another run of the key is still admitted (`OperationReconciliationRequired`). */
+    data object Busy : ReplayAnswer
+
+    /** No answer (lock, connection, suspend, deadline): ask again at the next open. */
+    data object NoAnswer : ReplayAnswer
+
+    /** Any other refusal. */
+    data object Other : ReplayAnswer
+}
+
+/** Refusals of a media send that prove this execution delivered nothing; every other failure leaves the outcome unknown. */
+object SendRefusals {
+    /** Raised only before delivery on a direct send. They decide the send row ("Not sent"), never a delete. */
+    val DEFINITE = setOf(
+        "peer_upgrade_required", "recipient_limit", "file_too_large", "manifest_too_large", "quota_exceeded", "disk_full",
+        "expired", "upload_rejected", "large_attachments", "layout_invalid", "stream_closed", "authority_unavailable", "cancelled",
+    )
+
+    /** The bus name of the refusal that means another run of the same operation is still admitted. */
+    const val RECONCILE = "OperationReconciliationRequired"
+
+    /** Status names that mean "no answer now": a lock, a drain, a suspend, a lost connection. The call may be made again. */
+    val NO_ANSWER = setOf(
+        "app_locked", "account_unavailable", "shutdown_draining", "locked", "Suspended", "AccountBusy", "unavailable", "offline",
+        "closed", "Closed", "DeadlineExceeded", "deadline_exceeded",
+    )
+
+    /** SDK status codes that mean "no answer now" whatever the name: unavailable, deadline, busy, shutdown, suspended. */
+    private val NO_ANSWER_CODES = setOf(4, 9, 10, 18, 24, 25, 26, 30)
+
+    fun code(problem: ClientProblem): String? = problem.statusName ?: problem.check
+
+    /** Only the error's `reason_code` (the problem's [ClientProblem.check]) tells it; names and messages never do. */
+    fun reconcile(problem: ClientProblem) = problem.check == RECONCILE
+
+    /** True when the call got no answer that decides anything: it is asked again later under the same key. */
+    fun noAnswer(problem: ClientProblem): Boolean =
+        problem.kind == ClientFailureKind.UNAVAILABLE || problem.kind == ClientFailureKind.SHUTDOWN_PENDING ||
+            problem.code in NO_ANSWER_CODES || problem.statusName in NO_ANSWER || problem.check in NO_ANSWER ||
+            problem.isAppLocked()
 }

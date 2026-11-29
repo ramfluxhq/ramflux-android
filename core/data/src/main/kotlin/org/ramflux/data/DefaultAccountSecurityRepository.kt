@@ -141,7 +141,10 @@ internal class DefaultAccountSecurityRepository(
         stores.seal(account)
         return when (val reply = transport.unattended(account) { accounts.accountApp_lockLock(RepositoryContext(account, UUID.randomUUID().toString()), JsonObject(emptyMap())) }) {
             is CoreResult.Failure -> {
-                stores.admit(account)
+                // The lock may have been applied although its answer failed: the account is admitted again only when its
+                // app lock reads unlocked now. Any other answer keeps it closed until the next unlock.
+                val state = (appLockState(account) as? ClientResult.Ready)?.value?.state
+                if (state == AppLockState.UNLOCKED || state == AppLockState.ARMED) stores.admit(account)
                 ClientResult.Failed(reply.appProblem())
             }
             is CoreResult.Success -> ClientResult.Ready(Unit)

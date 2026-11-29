@@ -125,7 +125,8 @@ class FakeChatAccounts : AccountAccessRepository {
     override suspend fun setup(action: AccountSetupAction): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.ONBOARDING)
 }
 class FakeChatSession : ClientSessionRepository {
-    override val status = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, 1))
+    /** Account "a" is shown and its app lock reads open, so media work may act for it. */
+    override val status = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, 1, appLock = AppLockPhase.OPEN, shownAccount = "a"))
     override suspend fun foreground() {}
     override suspend fun background() {
         status.value = status.value.copy(phase = ClientPhase.CLOSED)
@@ -150,6 +151,12 @@ class FakeChatDrafts : ChatDraftRepository {
 
 class FakeChatOutbox : ChatOutboxRepository {
     val stored = mutableMapOf<String, List<QueuedSend>>()
+    val deletes = mutableMapOf<String, List<DeleteJob>>()
+    override suspend fun loadDeletes(account: String): List<DeleteJob> = deletes[account].orEmpty()
+    override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> {
+        if (jobs.isEmpty()) deletes.remove(account) else deletes[account] = jobs
+        return ClientResult.Ready(Unit)
+    }
     override suspend fun load(account: String, conversation: String): List<QueuedSend> = stored["$account/$conversation"].orEmpty()
     override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
         if (sends.isEmpty()) stored.remove("$account/$conversation") else stored["$account/$conversation"] = sends
@@ -161,6 +168,7 @@ class FakeChatOutbox : ChatOutboxRepository {
 }
 
 class FakeChatMedia : MediaRepository {
+    override val gate = MediaGate()
     val held = mutableMapOf<String, java.io.File>()
     var downloadResult: (MediaAttachment) -> TransferState = { TransferState.Ready(java.io.File("/tmp/" + it.messageId)) }
     val downloads = mutableListOf<String>()
@@ -183,15 +191,16 @@ class FakeChatMedia : MediaRepository {
     /** Prepare ids a send reports once prepared; empty for a send that never reaches `conversation.send`. */
     var prepareIds: (String) -> List<String> = { listOf("p-$it") }
 
-    /** What a send stopped by a delete answers: like core, a definite `cancelled` unless set otherwise. */
-    var stopResult: ClientResult<SendReceipt> = ClientResult.Failed(
-        ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "cancelled")
-    )
-    private var stopped: ClientResult<SendReceipt>? = null
+    /** How a run of the delete procedure ends; the procedure itself is tested in the data layer against a core fake. */
+    var deleteEnd: (DeleteJob) -> DeleteEnd = { DeleteEnd.NEVER_DELIVERED }
+    val ran = mutableListOf<DeleteJob>()
+    val hidden = mutableListOf<String>()
 
-    /** What a delete finds out about a send not running here; the real decision is tested in the data layer. */
-    var resolution: DeleteResolution = DeleteResolution.NeverSent
-    val resolved = mutableListOf<Triple<String, List<String>, Boolean>>()
+    /** The exact request a send reports with its prepares. */
+    fun bodyOf(operationId: String) = """{"conversation_id":"c","text":"","prepares":[{"prepare_id":"p-$operationId"}]}"""
+
+    /** When set, a send reports preparing and waits here before its prepares are recorded. */
+    var prepareGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     val stream = object : ImportReader {
         override val length = 10L
         override suspend fun read(offset: Long, max: Int) = ByteArray(0)
@@ -216,21 +225,17 @@ class FakeChatMedia : MediaRepository {
     }
     override suspend fun stopUpload(account: String, operationId: String): Boolean {
         cancels += operationId
-        val gate = sendGate ?: return false
-        stopped = stopResult
-        gate.complete(Unit)
+        prepareGate?.complete(Unit)
         return true
     }
-    override suspend fun resolveDelete(
-        account: String,
-        destination: MediaDestination,
-        caption: String,
-        prepares: List<String>,
-        operationId: String,
-        knownNotSent: Boolean
-    ): DeleteResolution {
-        resolved += Triple(operationId, prepares, knownNotSent)
-        return resolution
+    override suspend fun runDelete(job: DeleteJob, epoch: Long, known: () -> String?, learn: suspend (String) -> Unit): DeleteEnd {
+        if (!gate.isOpen(job.account, epoch)) return DeleteEnd.STOPPED
+        ran += job.copy(messageId = known() ?: job.messageId)
+        return deleteEnd(job)
+    }
+    override suspend fun deleteLocally(account: String, conversation: String, message: String, operationId: String): Boolean {
+        hidden += message
+        return true
     }
     override suspend fun cancelDownload(account: String, attachment: MediaAttachment) {
         cancels += attachment.messageId
@@ -242,22 +247,28 @@ class FakeChatMedia : MediaRepository {
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
-        prepared: suspend (List<String>) -> Unit,
+        prepared: suspend (List<String>, String) -> Unit,
+        delivered: (String) -> Unit,
         progress: (TransferState) -> Unit
     ): ClientResult<SendReceipt> {
         sent.add(items)
         destinations.add(destination)
         captions.add(caption)
         operations.add(operationId)
-        prepared(prepareIds(operationId))
+        prepareGate?.let {
+            progress(TransferState.Preparing(.3f))
+            it.await()
+            if (cancels.contains(operationId)) {
+                return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "cancelled"))
+            }
+        }
+        val ids = prepareIds(operationId)
+        if (ids.isNotEmpty()) prepared(ids, bodyOf(operationId))
         sendGate?.let {
             progress(sendProgress)
             it.await()
         }
-        stopped?.let {
-            stopped = null
-            return it
-        }
+        (sendResult as? ClientResult.Ready)?.let { delivered(it.value.messageId) }
         return sendResult
     }
     val operations = mutableListOf<String>()
@@ -269,7 +280,7 @@ class FakeChatMedia : MediaRepository {
         purged.add(message)
     }
     val purgedAccounts = mutableListOf<String>()
-    override suspend fun purgeAccount(account: String) {
+    override suspend fun purgeAccount(account: String, prepares: Collection<String>) {
         purgedAccounts.add(account)
     }
     override suspend fun usage(account: String): Long = 0

@@ -81,11 +81,22 @@ object ChatDataModule {
             )
         } ?: UnavailableMediaRepository()
 
-    /** One queue per process; its downloads end with the unlocked session (see [MediaTransfers]). */
+    /** One queue per process; its work runs only while its account is open (see [MediaTransfers]). */
     @Provides @Singleton
-    fun transfers(@ApplicationContext context: Context, media: MediaRepository, session: ClientSessionRepository): MediaTransfers {
+    fun transfers(
+        @ApplicationContext context: Context,
+        media: MediaRepository,
+        session: ClientSessionRepository,
+        outbox: ChatOutboxRepository
+    ): MediaTransfers {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        return MediaTransfers(media, session, scope).also { MediaTransferServiceController(context.applicationContext, it).start(scope) }
+        // The outbox store keeps the sealed delete journal and the paused-send index the queue reads at each open.
+        return MediaTransfers(
+            media,
+            session,
+            scope,
+            outbox
+        ).also { MediaTransferServiceController(context.applicationContext, it).start(scope) }
     }
 
     @Provides @Singleton
