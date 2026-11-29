@@ -958,7 +958,7 @@ class RealRunFlowTest {
         if (!reach("confirm-exit")) fail("Sign out asked for no confirmation: ${ui.screen()}")
         ui.shot("14-sign-out-confirm")
         ui.tap("confirm-exit")
-        // Signed out, the only account's own lock page shows at the root (lead decision 17; its "Add another account" tells
+        // Signed out, the only account's own lock page shows at the root (its "Add another account" row tells
         // it from the window cover), or the account chooser. A sign-out never raises the app-lock cover.
         val locked = ui.first(
             "app-lock-add-account",
