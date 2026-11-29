@@ -379,9 +379,10 @@ if [ "$COVER_CHECKS" = 1 ]; then ARGS+=(-e rf_cover_checks 1); fi
 #   3. f20 again while it hands over (at most twice);
 #   4. f15 removes the account (no flow on the run's account may follow it);
 #   5. f22, then f23 (and f23 again while it hands over), which create their own accounts on the emptied install.
+#   6. f24 (and again while it hands over): it creates its own account and removes it.
 # Flows not named below run in invocation 2.
 FIRST_GROUP="f01 f02 f04 f05 f06 f07 f08 f17 f21"
-SPECIAL="$FIRST_GROUP f03 f15 f20 f22 f23"
+SPECIAL="$FIRST_GROUP f03 f15 f20 f22 f23 f24"
 pick() { local out="" flow; for flow in "$@"; do selected "$flow" && out="$out $flow"; done; printf '%s' "${out# }"; }
 REST=""
 for flow in $SELECTED; do case " $SPECIAL " in *" $flow "*) ;; *) REST="$REST $flow" ;; esac; done
@@ -482,6 +483,7 @@ selected f20 && continue_handover f20
 run_invocation $(pick f15)
 run_invocation $(pick f22)
 if selected f23; then run_invocation f23; continue_handover f23; fi
+if selected f24; then run_invocation f24; continue_handover f24; fi
 [ "$INVOCATIONS" -gt 0 ] || die "nothing to run"
 
 # 9. Flow table.
