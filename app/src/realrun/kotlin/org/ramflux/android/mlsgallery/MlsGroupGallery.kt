@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -219,7 +221,11 @@ private fun MlsGroupFixtureScreen(host: MlsGroupFixtureHost, onExit: () -> Unit)
 
 @Composable
 private fun Menu(host: MlsGroupFixtureHost, onExit: () -> Unit, open: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // The counters and controls push the view buttons below a phone screen: the menu scrolls so a walk can reach every button.
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text(host.fixture.id + " " + stringResource(host.fixture.title), style = MaterialTheme.typography.titleMedium)
         Calls(host)
         Controls(host, host.fixture.group)

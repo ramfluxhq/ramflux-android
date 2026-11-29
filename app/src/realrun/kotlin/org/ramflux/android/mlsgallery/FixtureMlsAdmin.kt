@@ -396,7 +396,8 @@ internal class FixtureMlsAdmin(
     suspend fun skip(group: String): ClientResult<MlsCatchUpResult> {
         hit("group.catch_up")
         if (unavailable) return off()
-        catchJobs.remove(group)?.cancel()
+        // The job stays listed (cancelled), so the info read after the rejoin does not start the catch-up script again.
+        catchJobs[group]?.cancel()
         val late = group == G_LATE
         if (late) {
             // The idle event arrives one second in; the reply comes after three and must change nothing.
