@@ -166,7 +166,11 @@ class FakeChatOutbox : ChatOutboxRepository {
     /** Runs before each one-step edit, by its number (from 1); a test can hold one there. */
     var beforeEdit: suspend (Int) -> Unit = {}
     var edits = 0
-    override suspend fun edit(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>?): ClientResult<Boolean> {
+    override suspend fun edit(
+        account: String,
+        conversation: String,
+        change: (List<QueuedSend>) -> List<QueuedSend>?
+    ): ClientResult<Boolean> {
         beforeEdit(++edits)
         return super.edit(account, conversation, change)
     }
@@ -313,7 +317,9 @@ class FakeChatMedia : MediaRepository {
                 it.await()
             }
             if (operationId in stopping) {
-                return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = MediaTransfers.STOPPED_HERE))
+                return ClientResult.Failed(
+                    ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = MediaTransfers.STOPPED_HERE)
+                )
             }
             val ids = prepareIds(operationId)
             if (ids.isNotEmpty()) {

@@ -633,7 +633,12 @@ class ChatViewModelTest {
 
     /** A stager whose picks are real files in a temporary folder, so a restore finds them. */
     private fun realFiles() = FakeChatStager().apply {
-        imageFile = { java.io.File.createTempFile("staged", ".jpg").apply { writeBytes(ByteArray(8)); deleteOnExit() } }
+        imageFile = {
+            java.io.File.createTempFile("staged", ".jpg").apply {
+                writeBytes(ByteArray(8))
+                deleteOnExit()
+            }
+        }
     }
 
     /**
@@ -658,7 +663,10 @@ class ChatViewModelTest {
     }
 
     /** A new view model and queue over the same stores, as after process death; it opens the chat. */
-    private fun TestScope.relaunched(outbox: FakeChatOutbox, session: FakeChatSession = FakeChatSession()): Pair<ChatViewModel, FakeChatMedia> {
+    private fun TestScope.relaunched(
+        outbox: FakeChatOutbox,
+        session: FakeChatSession = FakeChatSession()
+    ): Pair<ChatViewModel, FakeChatMedia> {
         val media = FakeChatMedia()
         val vm = mediaChat(media, session = session, outbox = outbox)
         observe(vm)
@@ -880,7 +888,8 @@ class ChatViewModelTest {
         runCurrent()
         assertTrue(outbox.stored["a/c"].isNullOrEmpty())
         // An issued media send whose files are gone is restored for its delete, and never sent as text.
-        outbox.stored["a/c"] = listOf(restored(paused = false).copy(media = listOf(QueuedMedia("/missing/file", "IMG_1.jpg", "image/jpeg"))))
+        val missing = QueuedMedia("/missing/file", "IMG_1.jpg", "image/jpeg")
+        outbox.stored["a/c"] = listOf(restored(paused = false).copy(media = listOf(missing)))
         load(vm)
         runCurrent()
         vm.onAction(ChatAction.Retry(vm.row().id))

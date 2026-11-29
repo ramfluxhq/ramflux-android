@@ -438,7 +438,13 @@ class ChatScreenshotTest(
                     delivery = LocalDelivery.FAILED,
                     attachments = persistentListOf(
                         AttachmentItem(
-                            "local:st", 0, AttachmentKind.IMAGE, "IMG_1.jpg", 2_000_000, 4f / 3f, AttachmentStatus.STOPPED,
+                            "local:st",
+                            0,
+                            AttachmentKind.IMAGE,
+                            "IMG_1.jpg",
+                            2_000_000,
+                            4f / 3f,
+                            AttachmentStatus.STOPPED,
                             localPath = picture(0)
                         )
                     ),
@@ -749,21 +755,23 @@ class ChatScreenshotTest(
                     DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
                         DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, HEIGHT.dp))) {
                             // The platform image decoder is not on the test JVM: the person's own pictures are read here.
-                            androidx.compose.runtime.CompositionLocalProvider(org.ramflux.media.LocalMediaImageSource provides ::testImage) {
-                            RamfluxTheme(dark) {
-                                if (frame) {
-                                    Column(Modifier.fillMaxSize()) {
-                                        KitStatusBar("9:41")
-                                        ChatScreen(state, {}, Modifier.weight(1f), clock = clock, showDetails = true, showCall = true)
-                                        Box(
-                                            Modifier.fillMaxWidth().height(HOME.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) { KitHomeIndicator() }
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                org.ramflux.media.LocalMediaImageSource provides ::testImage
+                            ) {
+                                RamfluxTheme(dark) {
+                                    if (frame) {
+                                        Column(Modifier.fillMaxSize()) {
+                                            KitStatusBar("9:41")
+                                            ChatScreen(state, {}, Modifier.weight(1f), clock = clock, showDetails = true, showCall = true)
+                                            Box(
+                                                Modifier.fillMaxWidth().height(HOME.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) { KitHomeIndicator() }
+                                        }
+                                    } else {
+                                        ChatScreen(state, {}, clock = clock)
                                     }
-                                } else {
-                                    ChatScreen(state, {}, clock = clock)
                                 }
-                            }
                             }
                         }
                     }
@@ -800,7 +808,12 @@ class ChatScreenshotTest(
         val full = android.graphics.BitmapFactory.decodeFile(file.path) ?: return null
         val scale = target.toFloat() / maxOf(full.width, full.height)
         val scaled = if (scale < 1f) {
-            android.graphics.Bitmap.createScaledBitmap(full, maxOf(1, (full.width * scale).toInt()), maxOf(1, (full.height * scale).toInt()), true)
+            android.graphics.Bitmap.createScaledBitmap(
+                full,
+                maxOf(1, (full.width * scale).toInt()),
+                maxOf(1, (full.height * scale).toInt()),
+                true
+            )
         } else {
             full
         }
@@ -846,7 +859,16 @@ class ChatScreenshotTest(
         sentAt,
         delivery = LocalDelivery.FAILED,
         attachments = persistentListOf(
-            AttachmentItem(id, 0, AttachmentKind.IMAGE, "IMG_1.jpg", 2_000_000, 4f / 3f, AttachmentStatus.CANCELLED, localPath = picture(id.last().digitToInt()))
+            AttachmentItem(
+                id,
+                0,
+                AttachmentKind.IMAGE,
+                "IMG_1.jpg",
+                2_000_000,
+                4f / 3f,
+                AttachmentStatus.CANCELLED,
+                localPath = picture(id.last().digitToInt())
+            )
         ),
         local = LocalRow.CANCELLED
     )
