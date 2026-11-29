@@ -1267,8 +1267,10 @@ class RealRunFlowTest {
         val name = RunState["name"] ?: blocked("needs the display name flow f01 stores: $NO_ACCOUNT")
         openAccountSecurity()
         if (!reach("remove-account")) fail("Account and security has no Remove from this phone row: ${ui.screen()}")
+        ui.assertNoErrorElements("Account and security")
         ui.tap("remove-account")
         if (!reach("confirm-exit")) fail("Remove from this phone asked for no confirmation: ${ui.screen()}")
+        ui.assertNoErrorElements("the remove confirmation")
         // The short id identifies the account after the removal even where a row reads "Account" (no known name).
         val short = ui.find("remove-dialog-name-short-id", 500)?.text.orEmpty()
         if (ui.find("remove-dialog-name", 1_000)?.text != name || short.isBlank()) {
@@ -1287,6 +1289,7 @@ class RealRunFlowTest {
         if (toast) ui.shot("15-removed-toast")
         val after = ui.first("startup-gateway", "startup-welcome", "onboarding-header", "startup-unlock-header", timeout = Ui.LONG)
             ?: fail("no start state after the removal: ${ui.screen()}")
+        ui.assertNoErrorElements("the start state after the removal ('$after')")
         val stillListed = ui.eventually(5_000) { ui.hasExactText(name) || ui.hasExactText(short) }
         ui.shot("15-removed")
         if (stillListed) fail("the removed account '$name' ($short) is still offered: ${ui.screen()}")
@@ -2295,6 +2298,7 @@ class RealRunFlowTest {
             // Step 1: lock, ten wrong codes, the exhausted page, also after a relaunch.
             relaunch()
             lockForm()
+            ui.assertNoErrorElements("the lock form")
             assertCoverShortId("the lock form")
             ui.shot("22-lock-form")
             var lastFailureAt = exhaustWithWrongCodes(secrets.code, detailed = true, notes = notes)
@@ -2333,7 +2337,8 @@ class RealRunFlowTest {
             if (notice != ui.str("app_lock_code_wrong")) {
                 fail("the wrong code was not refused with a wrong-code notice: ${ui.screen()}")
             }
-            assertExhaustedPage(name)
+            // The one expected error: the wrong-code line, directly above Recover.
+            assertExhaustedPage(name, notice = ui.str("app_lock_code_wrong"))
             ui.shot("22-recover-wrong-code")
             lastFailureAt = System.currentTimeMillis()
             // Step 3: the right phrase and the right code, after the wait of the last failure: unlocked, the lock still on.
@@ -2662,6 +2667,18 @@ class RealRunFlowTest {
             // P5: background and return on A raises the cover; A's code opens A.
             relaunch()
             lockForm()
+            ui.assertNoErrorElements("P5 the cover")
+            // Early recovery under Unlock, before any attempt is used: recovery step 1 is neutral; Back returns to the form.
+            ui.tap("app-lock-recover-early", Ui.LONG)
+            ui.need("recovery-instruction", Ui.LONG, "P5 early recovery: step 1")
+            if (ui.find("recovery-instruction", 500)?.text != ui.str("ui_recover_requirements")) {
+                fail("P5 early recovery: step 1 does not say that recovery needs the current account code: ${ui.screen()}")
+            }
+            ui.assertNoErrorElements("P5 early recovery step 1")
+            ui.tap("app-lock-recovery-back")
+            lockForm()
+            ui.assertNoErrorElements("P5 the cover after the early recovery")
+            notes += "P5: the early recovery under Unlock opened a neutral recovery step 1; Back returned to the code form"
             enterCode("app-lock-code", a.code)
             ui.tap("app-lock-unlock")
             appLockOpened()
@@ -2670,6 +2687,7 @@ class RealRunFlowTest {
             // P6: relaunch with A engaged shows the cover; A's code opens A.
             relaunch()
             lockForm()
+            ui.assertNoErrorElements("P6 the cover")
             enterCode("app-lock-code", a.code)
             ui.tap("app-lock-unlock")
             appLockOpened()
@@ -2728,6 +2746,7 @@ class RealRunFlowTest {
             ui.need("back-to-accounts", Ui.SHORT, "cold start 1: Back to accounts on B's lock page")
             // A row's lock page also has the top bar back arrow (announced "Back to accounts").
             ui.need("unlock-header-back", Ui.SHORT, "cold start 1: the top bar back arrow on B's lock page")
+            ui.assertNoErrorElements("cold start 1: B's lock page")
             RunState[F23_SHORT_B] = ui.need("unlock-account-name-short-id", Ui.SHORT, "cold start 1: B's short id").text
             ui.shot("23-cold-one-held-row-lock-page")
             ui.dump("23-cold-one-held-row-lock-page")
@@ -2771,6 +2790,7 @@ class RealRunFlowTest {
                 ui.tap(rows[index], Ui.LONG)
                 ui.need("unlock-account-name", Ui.LONG, "cold start 2: row ${index + 1}'s lock page")
                 val short = ui.need("unlock-account-name-short-id", Ui.SHORT, "cold start 2: short id").text
+                ui.assertNoErrorElements("cold start 2: row ${index + 1}'s lock page")
                 ui.shot("23-cold-both-held-row-${index + 1}-lock-page")
                 if (short == shortB) {
                     ui.tap("back-to-accounts")
@@ -2813,6 +2833,7 @@ class RealRunFlowTest {
         if (ui.find("app-lock-retry", 300) != null || ui.find("app-lock-code", 300) != null) {
             fail("$step: a cover is up over the account list: ${ui.screen()}")
         }
+        ui.assertNoErrorElements("$step: the account list")
     }
 
     private fun f23Lost(what: String): Nothing {
@@ -2876,8 +2897,10 @@ class RealRunFlowTest {
         openAccountSecurity()
         ui.tap("sign-out", Ui.SHORT)
         ui.need("confirm-exit", Ui.LONG, "sign-out confirmation")
+        ui.assertNoErrorElements("the sign-out confirmation")
         ui.tap("confirm-exit")
         ui.need("onboarding-header", Ui.LONG, "account chooser")
+        ui.assertNoErrorElements("the account chooser after the sign-out")
     }
 
     /** Opens [name] from the chooser with its account code, and lowers the app-lock cover with the same code if it asks. */
@@ -3159,11 +3182,22 @@ class RealRunFlowTest {
         return failedAt
     }
 
-    /** The exhausted page: its marker, restore and remove offered, no code field, the locked account's own name on top. */
-    private fun assertExhaustedPage(name: String) {
+    /**
+     * The exhausted page: its marker, restore and remove offered, no code field, the locked account's own name on top. With
+     * [notice] (the recovery's wrong code) that line is the page's one error element, directly above Recover; otherwise
+     * the page shows no error element.
+     */
+    private fun assertExhaustedPage(name: String, notice: String? = null) {
         ui.need("app-lock-exhausted", Ui.LONG, "exhausted page")
-        ui.need("app-lock-restore")
+        val restore = ui.need("app-lock-restore")
         ui.need("app-lock-remove")
+        if (notice == null) {
+            ui.assertNoErrorElements("the exhausted page")
+        } else {
+            ui.assertOnlyError("the exhausted page after the recovery's wrong code", "app-lock-notice", notice)
+            val line = ui.need("app-lock-notice").visibleBounds
+            if (line.bottom > restore.visibleBounds.top) fail("the recovery's wrong-code line is not above Recover: ${ui.screen()}")
+        }
         if (ui.find("app-lock-code", 1_000) != null) fail("the exhausted page still has the code field: ${ui.screen()}")
         if (ui.find("app-lock-unlock", 500) != null) fail("the exhausted page still has the unlock button: ${ui.screen()}")
         if (ui.find("app-lock-name", 500)?.text != name) fail("the exhausted page does not name the account: ${ui.screen()}")
@@ -3186,6 +3220,10 @@ class RealRunFlowTest {
         ui.need("recovery-instruction")
         ui.need("app-lock-recovery-name-short-id")
         if (ui.find("recovery-anchor", 500) != null) fail("the recovery page shows the fingerprint outside Details: ${ui.screen()}")
+        if (ui.find("recovery-instruction", 500)?.text != ui.str("ui_recover_requirements")) {
+            fail("recovery step 1 does not say that recovery needs the phrase and the current account code: ${ui.screen()}")
+        }
+        ui.assertNoErrorElements("recovery step 1")
         secretScreen = true
         try {
             ui.keys("recovery-phrase-entry", phrase)
@@ -3248,6 +3286,7 @@ class RealRunFlowTest {
     private fun removeFromExhaustedPage(name: String): String {
         ui.tap("app-lock-remove", Ui.LONG)
         ui.need("remove-dialog", Ui.LONG, "remove dialog")
+        ui.assertNoErrorElements("the remove dialog")
         val held = if (args.coverChecks) "; ${coverCheckRemoveDialog()}" else ""
         // The short id identifies the account after the removal even where a row reads "Account" (no known name).
         val short = ui.find("remove-dialog-name-short-id", 500)?.text.orEmpty()
@@ -3278,6 +3317,7 @@ class RealRunFlowTest {
             "onboarding-header", "startup-gateway", "startup-welcome", "startup-unlock-header", "unlock-account-name", "shell-locked",
             timeout = Ui.LONG
         ) ?: fail("no start state after the removal: ${ui.screen()}")
+        ui.assertNoErrorElements("the start state after the removal ('$after')")
         if (ui.find("app-lock-code", 1_000) != null || ui.find("app-lock-exhausted", 500) != null) {
             fail(
                 "the cover is still up after the removal"

@@ -474,6 +474,44 @@ class Ui(private val control: PeerControl) {
         }
     }
 
+    /**
+     * No error element on a page that is not in an error state. Once the page has settled (1.5 s after its anchor showed),
+     * none of [ERROR_ELEMENTS] may be shown in any window of the app, except the tags in [allowed] (the wait line where a
+     * wait applies). The failure names the page, the element and its text.
+     */
+    fun assertNoErrorElements(page: String, allowed: Set<String> = emptySet()) {
+        Thread.sleep(PAGE_SETTLE)
+        device.waitForIdle()
+        for (tag in ERROR_ELEMENTS) {
+            if (tag in allowed) continue
+            val shown = shownText(tag) ?: continue
+            throw FlowStop("FAIL", "page '$page' shows the error element '$tag' ('$shown') outside an error state; ${screen()}")
+        }
+    }
+
+    /**
+     * A page whose expected state is an error: exactly the one element [tag] of [ERROR_ELEMENTS] is shown, and its text is
+     * [text] (the rule's wording in the phone's language).
+     */
+    fun assertOnlyError(page: String, tag: String, text: String) {
+        Thread.sleep(PAGE_SETTLE)
+        device.waitForIdle()
+        val shown = shownText(tag) ?: throw FlowStop("FAIL", "page '$page' does not show the expected error '$tag'; ${screen()}")
+        if (shown != text) throw FlowStop("FAIL", "page '$page': '$tag' reads '$shown', expected '$text'")
+        for (other in ERROR_ELEMENTS) {
+            if (other == tag) continue
+            val extra = shownText(other) ?: continue
+            throw FlowStop("FAIL", "page '$page' shows a second error element '$other' ('$extra') besides '$tag'")
+        }
+    }
+
+    /** The text of the node tagged [tag] in any window of the app ("" when it has none), or null when it is not shown. */
+    private fun shownText(tag: String): String? {
+        val found = runCatching { device.findObject(By.res(tag))?.text }.getOrNull()
+        if (found != null) return found
+        return windowNode(tag)?.let { it.text?.toString().orEmpty() }
+    }
+
     /** Taps the brand's system prompts (from the [profile]) that cover the app; a generic phone has none. */
     fun dismissSystemDialogs() {
         for (dialog in profile.dialogs) {
@@ -810,6 +848,22 @@ class Ui(private val control: PeerControl) {
         private const val EDIT_TEXT = "android.widget.EditText"
         private const val MAX_SECRET = 4096
         private const val LONG_PRESS_MILLIS = 1_500L
+
+        /** How long a page settles after its anchor showed before it is checked for error elements. */
+        private const val PAGE_SETTLE = 1_500L
+
+        /**
+         * Every error element of the app: the status lines of the lock family (refusals, waits) and of the recovery, and
+         * the remove dialog's failure line. A new error element is added here in the same change that adds it to a page.
+         */
+        val ERROR_ELEMENTS = listOf(
+            "app-lock-notice",
+            "app-lock-wait",
+            "recovery-notice",
+            "unlock-notice",
+            "unlock-wait",
+            "remove-failed"
+        )
     }
 }
 
