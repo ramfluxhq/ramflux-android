@@ -170,6 +170,7 @@ internal class FixtureMlsGroupRepository(private val fixture: MlsGroupFixture, p
         )
         return when (link) {
             "rfinv-joined" -> joinedNow("g-joined", "Joined group")
+            REJOIN_LINK -> ClientResult.Ready(MlsGroupJoin.Joined(G_BOOK))
             "rfinv-slow" -> {
                 delay(4 * SEC)
                 joinedNow("g-slow", "Slow group")

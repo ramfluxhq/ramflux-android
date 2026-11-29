@@ -71,7 +71,7 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
 
         private val WALKS = listOf(
             "w3-01", "w3-02", "w3-03", "w3-04", "w3-05", "w3-06", "w3-07", "w3-08", "w3-09", "w3-10", "w3-11", "w3-12", "w3-13",
-            "w3-14", "w3-15"
+            "w3-14", "w3-15", "w3-16", "w3-17"
         )
         const val STEP = 100L
         const val STEP_WAIT = 15_000L
@@ -90,6 +90,9 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         const val LOCK_LATER_WAIT = 20_000L
         const val ABSENT_WAIT = 1_500L
         const val PACED_WAIT = 5_500L
+
+        // The bound of a committed member action (30 s) and a little more.
+        const val PENDING_BOUND_WAIT = 31_000L
         const val HOME_BACKS = 6
         const val MAX_SWIPES = 60
         const val NAME_TOO_LONG = 65
@@ -120,6 +123,8 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
             "w3-12" -> w312()
             "w3-13" -> w313()
             "w3-14" -> w314()
+            "w3-16" -> w316()
+            "w3-17" -> w317()
             else -> w315()
         }
     }
@@ -854,5 +859,59 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         need("mls-invite-days")
         need("mls-invite-note")
         shot("w3-15", "a-invite-presets-approval-on-note")
+    }
+
+    /** Removed from the group, then joined again: the member list and the info come back. */
+    private fun w316() {
+        openFixture("F3-15")
+        openView("members")
+        need("mls-member-menu-3")
+        shot("w3-16", "a-members-before-removal")
+        back()
+        tap("mls-f315-remove")
+        advance(EVENT_SETTLE)
+        openView("members")
+        appears("mls-removal-notice", EVENT_WAIT)
+        absent("mls-members-search")
+        absent("mls-member-menu-3")
+        shot("w3-16", "b-removed-notice-no-rows")
+        back()
+        openView("info")
+        appears("mls-removal-notice", EVENT_WAIT)
+        absent("mls-info-members")
+        shot("w3-16", "c-removed-info-name-and-notice")
+        back()
+        tap("mls-f315-join")
+        advance(EVENT_SETTLE)
+        openView("members")
+        need("mls-member-menu-3", EVENT_WAIT)
+        absent("mls-removal-notice")
+        shot("w3-16", "d-joined-again-list-back")
+        back()
+        openView("info")
+        need("mls-info-members-entry", EVENT_WAIT)
+        absent("mls-removal-notice")
+        shot("w3-16", "e-joined-again-info")
+    }
+
+    /** A removal is committed but its event never comes: at the bound the row is free again and the sent notice shows. */
+    private fun w317() {
+        openFixture("F3-16")
+        openView("members")
+        need("mls-member-menu-3")
+        tap("mls-member-menu-3")
+        tap("mls-member-action-remove")
+        need("mls-confirm-primary")
+        tap("mls-confirm-primary")
+        gone("mls-member-menu-3", FLIGHT_WAIT)
+        shot("w3-17", "a-remove-updating")
+        advance(PENDING_BOUND_WAIT)
+        appears("mls-member-sent-not-shown", EVENT_WAIT)
+        need("mls-member-menu-3")
+        absent("mls-member-done")
+        shot("w3-17", "b-sent-not-shown-row-free")
+        tap("mls-member-menu-3")
+        gone("mls-member-sent-not-shown")
+        shot("w3-17", "c-menu-tap-clears-the-notice")
     }
 }

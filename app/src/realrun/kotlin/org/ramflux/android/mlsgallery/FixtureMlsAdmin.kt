@@ -351,6 +351,8 @@ internal class FixtureMlsAdmin(
         }
         val target = roster(group)?.firstOrNull { it.anchor == anchor }
         if (target?.role == MlsGroupRole.OWNER) return fail("owner_protected")
+        // F3-16: the commit is answered, but its event never comes, so the wait ends at the bound with the sent notice.
+        if (fixtureId == "F3-16") return ClientResult.Ready(MlsGroupCommit(nextSeq()))
         if (fixtureId == "F3-11") {
             // Ana removes this member two seconds in, before the removal of Ana is applied; that removal is never applied, and
             // its late reply (after four seconds) is the refusal a former member gets.
@@ -508,6 +510,16 @@ internal class FixtureMlsAdmin(
                 later(8 * SEC) { session.appLocked(GALLERY_ACCOUNT) }
             }
         )
+        // F3-15: Ana removes this member; then a join link of the same group lets the member in again.
+        "F3-15" -> listOf(
+            FixtureControl("mls-f315-remove", R.string.mls_admin_remove_me) { _, group ->
+                val change = commitChange(MlsGroupChangeKind.REMOVED, "a-me", "Sam", me = true)
+                later(0L) { emit(group, adminMembership(nextSeq(), now(), change, by = ANA_A)) }
+            },
+            FixtureControl("mls-f315-join", R.string.mls_admin_join_again) { session, _ ->
+                session.submitJoin(GALLERY_ACCOUNT, REJOIN_LINK)
+            }
+        )
         else -> emptyList()
     }
 
@@ -518,4 +530,7 @@ internal class FixtureMlsAdmin(
 }
 
 private const val DANA_EXPIRY = 3 * 60_000L
+
+/** The join link of F3-15 that lets the removed member into "Book club" again. */
+internal const val REJOIN_LINK = "rfinv-rejoin-book"
 private const val SKIP_REPLY = 1_500L

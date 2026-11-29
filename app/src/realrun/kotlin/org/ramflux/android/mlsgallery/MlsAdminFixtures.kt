@@ -16,7 +16,7 @@ import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsJoinRequest
 
 /*
- * The data of the "Admin (M3)" fixtures F3-1 to F3-14 (common section 6). Names are neutral; the host is `node.example`; request
+ * The data of the "Admin (M3)" fixtures F3-1 to F3-16 (common section 6). Names are neutral; the host is `node.example`; request
  * ids carry the prefix `rq-` and anchors `a-`. The variants of a fixture are bound to their own group, so a runner needs no
  * toggle: it opens the group from the groups list.
  */
@@ -44,7 +44,9 @@ internal val ADMIN_FIXTURES: List<MlsGroupFixture> = listOf(
     MlsGroupFixture("F3-11", R.string.mls_group_f3_11, G_BOOK),
     MlsGroupFixture("F3-12", R.string.mls_group_f3_12, G_DESIGN),
     MlsGroupFixture("F3-13", R.string.mls_group_f3_13, G_OPEN),
-    MlsGroupFixture("F3-14", R.string.mls_group_f3_14, G_DESIGN)
+    MlsGroupFixture("F3-14", R.string.mls_group_f3_14, G_DESIGN),
+    MlsGroupFixture("F3-15", R.string.mls_group_f3_15, G_BOOK),
+    MlsGroupFixture("F3-16", R.string.mls_group_f3_16, G_DESIGN)
 )
 
 /** The groups every M3 fixture lists next to the three M2 groups; each variant of F3-2, F3-7, F3-9, F3-10 and F3-13 lives in one. */
