@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import org.ramflux.data.MediaTransfers
 import org.ramflux.feature.chat.impl.R
@@ -36,19 +37,20 @@ class MediaTransferService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this), type)
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this), type)
+        } catch (_: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException (API 31+): the transfer keeps running in-process.
+            stopSelf()
+        } catch (_: SecurityException) {
+            stopSelf()
+        }
         // Restarting after process death would find no unlocked session and nothing to transfer.
         return START_NOT_STICKY
     }
 
     companion object {
-        const val ACTION_STOP = "org.ramflux.media.transfer.stop"
         private const val NOTIFICATION_ID = 0x4d54
 
         /** The existing "system" channel; the notification names no file, sender or conversation. */
@@ -66,28 +68,64 @@ class MediaTransferService : Service() {
 }
 
 /**
- * Starts [MediaTransferService] while [MediaTransfers.active] is true (imports and uploads) and stops it
- * when the queue is idle. Without the manifest declaration this is a no-op.
+ * Starts [MediaTransferService] when [active] turns true (imports and uploads) and stops it when the
+ * queue is idle again. The idle state at app start sends nothing: a stop is only ever a `stopService`
+ * for a service this controller started, never a `startService`, which Android 8+ refuses (and throws)
+ * while the app is in the background. A start the platform refuses
+ * (`ForegroundServiceStartNotAllowedException`, `BackgroundServiceStartNotAllowedException`, both
+ * [IllegalStateException]s, or a [SecurityException]) is dropped: the transfer keeps running in this
+ * process without the notification. Without the manifest declaration this is a no-op.
  */
-class MediaTransferServiceController(private val context: Context, private val transfers: MediaTransfers) {
+class MediaTransferServiceController(private val active: Flow<Boolean>, private val host: Host) {
+    constructor(context: Context, transfers: MediaTransfers) : this(transfers.active, AndroidHost(context))
+
+    /** The platform side, a seam for tests. */
+    interface Host {
+        fun declared(): Boolean
+        fun startForeground()
+        fun stop()
+    }
+
     fun start(scope: CoroutineScope) {
-        if (!declared()) return
+        if (!host.declared()) return
         scope.launch {
-            transfers.active.collect { running ->
-                val intent = Intent(context, MediaTransferService::class.java)
-                if (running) {
-                    ContextCompat.startForegroundService(context, intent)
-                } else {
-                    context.startService(intent.setAction(MediaTransferService.ACTION_STOP))
+            var started = false
+            active.collect { running ->
+                if (running && !started) {
+                    started = startRefusable()
+                } else if (!running && started) {
+                    started = false
+                    host.stop()
                 }
             }
         }
     }
 
-    fun declared(): Boolean = try {
-        context.packageManager.getServiceInfo(ComponentName(context, MediaTransferService::class.java), PackageManager.GET_META_DATA)
+    private fun startRefusable(): Boolean = try {
+        host.startForeground()
         true
-    } catch (_: PackageManager.NameNotFoundException) {
+    } catch (_: IllegalStateException) {
         false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    private class AndroidHost(private val context: Context) : Host {
+        private fun intent() = Intent(context, MediaTransferService::class.java)
+
+        override fun declared(): Boolean = try {
+            context.packageManager.getServiceInfo(ComponentName(context, MediaTransferService::class.java), PackageManager.GET_META_DATA)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+
+        override fun startForeground() {
+            ContextCompat.startForegroundService(context, intent())
+        }
+
+        override fun stop() {
+            context.stopService(intent())
+        }
     }
 }
