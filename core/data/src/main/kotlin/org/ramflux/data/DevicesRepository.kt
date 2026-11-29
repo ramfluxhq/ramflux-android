@@ -23,6 +23,7 @@ interface DevicesRepository {
     suspend fun push_routeSet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun push_routeTest(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun refresh(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun rename(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun revoke(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun syncExport(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun transferAffirm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -74,6 +75,9 @@ class DefaultDevicesRepository(transport: RepositoryTransport) : SdkRepository(t
 
     override suspend fun refresh(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("device.refresh", "device", context, body)
+
+    override suspend fun rename(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("device.rename", "device", context, body)
 
     override suspend fun revoke(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("device.revoke", "device", context, body)
