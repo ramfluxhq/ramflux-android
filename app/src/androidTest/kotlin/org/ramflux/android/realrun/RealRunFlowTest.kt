@@ -953,8 +953,21 @@ class RealRunFlowTest {
         if (!reach("confirm-exit")) fail("Sign out asked for no confirmation: ${ui.screen()}")
         ui.shot("14-sign-out-confirm")
         ui.tap("confirm-exit")
-        val locked = ui.first("onboarding-header", "startup-unlock-header", "unlock-account-name", "shell-locked", timeout = Ui.LONG)
-            ?: fail("no signed-out state after Sign out: ${ui.screen()}")
+        // Signed out, the only account's own lock page shows at the root (lead decision 17; its "Add another account" tells
+        // it from the window cover), or the account chooser. A sign-out never raises the app-lock cover.
+        val locked = ui.first(
+            "app-lock-add-account",
+            "onboarding-header",
+            "startup-unlock-header",
+            "unlock-account-name",
+            "shell-locked",
+            timeout = Ui.LONG
+        )
+            ?: if (ui.find("app-lock-code", 500) != null) {
+                fail("Sign out raised the app-lock cover instead of the signed-out lock page or the account chooser: ${ui.screen()}")
+            } else {
+                fail("no signed-out state after Sign out: ${ui.screen()}")
+            }
         ui.shot("14-signed-out")
         unlock()
         // After an unlock the app reopens the screens that were open: here Account and security.
