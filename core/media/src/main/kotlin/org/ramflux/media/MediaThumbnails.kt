@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
 import org.ramflux.data.MediaThumbnail
 
 /**
- * The inline thumbnail carried in `attachment.prepare.finish` (common rule 4.4): made on this device from the
+ * The inline thumbnail carried in `attachment.prepare.finish`: made on this device from the
  * sender's own pixels only, JPEG, long edge at most [EDGE] px and at most [MAX_BYTES] bytes. The SDK checks that the
  * declared size matches the JPEG header, so the size is the encoded bitmap's.
  */

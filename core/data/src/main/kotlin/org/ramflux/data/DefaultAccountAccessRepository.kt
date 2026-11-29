@@ -191,8 +191,13 @@ internal class DefaultAccountAccessRepository(
     override suspend fun lock(id: String): ClientResult<Unit> {
         if (!acceptable(id)) return invalid()
         return serial(id) {
+            // Media work of the account stops before the SDK drains it, so nothing resumes or reads while it locks.
+            stores.seal(id)
             when (val locked = accounts.accountLock(RepositoryContext(id, UUID.randomUUID().toString()), SecretBody.fields {})) {
-                is CoreResult.Failure -> ClientResult.Failed(locked.appProblem())
+                is CoreResult.Failure -> {
+                    readmitIfOpen(id)
+                    ClientResult.Failed(locked.appProblem())
+                }
                 is CoreResult.Success -> {
                     locked.value.close()
                     publishedRevisions.emit(revisionCount.incrementAndGet())

@@ -69,7 +69,9 @@ enum class LocalDelivery {
     val delivery: LocalDelivery? = null,
     val attachments: ImmutableList<AttachmentItem> = persistentListOf(),
     /** The author is an SDK-verified AI agent (shown with the AI marker). */
-    val senderAi: Boolean = false
+    val senderAi: Boolean = false,
+    /** What failed, when it is not the send itself (a delete for everyone that did not go through); null is "Not sent". */
+    val failure: UiText? = null
 ) : TimelineItem {
     override fun toString() = "MessageItem(<redacted>)"
 }
@@ -113,9 +115,9 @@ enum class LocalDelivery {
     val viewerPosition: ViewerPosition? = null,
     /** The conversation gallery, while it is open. */
     val gallery: GallerySheet? = null,
-    /** The live import the viewer plays from while the video still downloads (common rule D4); null otherwise. */
+    /** The live import the viewer plays from while the video still downloads; null otherwise. */
     val viewerStream: org.ramflux.data.ImportReader? = null,
-    /** The local send whose cancel waits for the "delete for everyone" confirmation (common rule 4.1). */
+    /** The local send whose cancel waits for the "delete for everyone" confirmation. */
     val cancelSend: String? = null
 ) {
     override fun toString() = "ChatState(<redacted>)"
@@ -212,7 +214,13 @@ enum class AttachmentStatus {
     CANCELLED,
 
     /** A download waiting for a free slot (at most three run at once). */
-    WAITING
+    WAITING,
+
+    /** A local send the person deletes for everyone; the delete is running. */
+    DELETING,
+
+    /** That delete did not go through; Retry tries it again. */
+    DELETE_FAILED
 }
 
 @Immutable data class AttachmentItem(

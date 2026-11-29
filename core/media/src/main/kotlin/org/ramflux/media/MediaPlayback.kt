@@ -204,6 +204,12 @@ class LocalVideoPlayer internal constructor(internal val player: ExoPlayer) {
         }
     }
 
+    /** Stops playback where it is, as when the app goes to the background under the lock cover. */
+    fun pause() {
+        player.playWhenReady = false
+        player.pause()
+    }
+
     fun toggleMute() {
         muted = !muted
         player.volume = if (muted) 0f else 1f
@@ -236,7 +242,7 @@ fun rememberLocalVideoPlayer(path: String, muted: Boolean = false): LocalVideoPl
 }
 
 /**
- * A player over a download that is still running (common rules 4.5, D4): the media source reads spans of the live
+ * A player over a download that is still running: the media source reads spans of the live
  * import through [ImportDataSource], with no cache data source and no file. It starts at once, and the buffered track
  * follows the contiguous verified prefix, polled at most once a second.
  */

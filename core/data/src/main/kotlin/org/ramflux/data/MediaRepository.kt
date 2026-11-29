@@ -72,24 +72,37 @@ interface MediaRepository {
     /** Imports and stores one attachment; [progress] receives each state change. Cancellation cancels the import. */
     suspend fun download(account: String, attachment: MediaAttachment, progress: (TransferState) -> Unit = {}): TransferState
 
-    /** Prepares every staged file, then sends them with [caption] as one message (1 to 16 items). */
+    /**
+     * Prepares every staged file, then sends them with [caption] as one message (1 to 16 items). [prepared] receives the
+     * prepare ids in item order once all exist, before anything can reach the peer.
+     */
     suspend fun send(
         account: String,
         destination: MediaDestination,
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
+        prepared: suspend (List<String>) -> Unit = {},
         progress: (TransferState) -> Unit = {},
     ): ClientResult<SendReceipt>
 
-    /** Retires the relay grants of an erased message (the SDK does not do it on erase, request R7). */
+    /** Retires the relay grants of an erased message; delete for everyone also retires them in the SDK. */
     suspend fun revoke(account: String, message: String): ClientResult<Unit>
 
     /** Removes every stored and derived file of [message] (tombstone, local delete, revoke). */
     suspend fun purge(account: String, message: String)
 
-    /** Removes every media file of [account] (logout, account removal). */
+    /**
+     * Cancels the downloads the SDK holds for [account] and removes every media file of it (sign-out, account removal);
+     * nothing recreates a folder of the account until it is admitted again.
+     */
     suspend fun purgeAccount(account: String)
+
+    /** [account] locks or leaves: nothing resumes, lists, sends or reads for it until [admit]. */
+    fun seal(account: String) = Unit
+
+    /** [account] is open again (unlock, sign-in). */
+    fun admit(account: String) = Unit
 
     /** Bytes held in the media store of [account]. */
     suspend fun usage(account: String): Long
@@ -112,7 +125,10 @@ interface MediaRepository {
     /** Applies [MediaRetention] at [nowMs]; returns the bytes removed. */
     suspend fun evict(account: String, nowMs: Long): Long = 0
 
-    /** Pauses or resumes the running upload of the send [operationId] (`attachment.transfer.pause/resume`). */
+    /**
+     * Pauses or resumes the running upload of the send [operationId] (`attachment.transfer.pause/resume`). A pause made
+     * here is the person's; any other pause the SDK reports for the send is resumed while the account is open.
+     */
     suspend fun pauseUpload(account: String, operationId: String, paused: Boolean): ClientResult<Unit> =
         ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
 
@@ -121,10 +137,25 @@ interface MediaRepository {
         ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /**
-     * Cancels every prepare of the send [operationId] (`attachment.prepare.cancel`; after commit it retires the grants)
-     * and returns the message id when the SDK had already reported one.
+     * Cancels every prepare of the send [operationId] running in this process (`attachment.prepare.cancel`; after commit
+     * it retires the grants), so its `conversation.send` ends. False when the send does not run here.
      */
-    suspend fun cancelUpload(account: String, operationId: String): String? = null
+    suspend fun stopUpload(account: String, operationId: String): Boolean = false
+
+    /**
+     * Finds out what became of a send the person deletes for everyone, from the states of its [prepares] (see
+     * [DeleteRule]): never sent (its prepares are cancelled), sent with a message id (learned by replaying the send with
+     * its own key, only when that cannot deliver it again), or undecided (prepares cancelled, nothing claimed).
+     * [knownNotSent] is true when the send's own result said it was not sent.
+     */
+    suspend fun resolveDelete(
+        account: String,
+        destination: MediaDestination,
+        caption: String,
+        prepares: List<String>,
+        operationId: String,
+        knownNotSent: Boolean,
+    ): DeleteResolution = DeleteResolution.Undecided
 
     /** Cancels the download of [attachment] (`attachment.import.cancel`); its partial data is gone. */
     suspend fun cancelDownload(account: String, attachment: MediaAttachment) = Unit
@@ -169,6 +200,7 @@ class UnavailableMediaRepository : MediaRepository {
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
+        prepared: suspend (List<String>) -> Unit,
         progress: (TransferState) -> Unit,
     ): ClientResult<SendReceipt> = ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
     override suspend fun revoke(account: String, message: String): ClientResult<Unit> =
@@ -180,7 +212,7 @@ class UnavailableMediaRepository : MediaRepository {
 }
 
 /** Why a picked item could not be staged; each maps to its own message. */
-enum class StageRefusal { UNREADABLE, VIDEO_TOO_LONG, VIDEO_TOO_LARGE }
+enum class StageRefusal { UNREADABLE, VIDEO_TOO_LONG, VIDEO_TOO_LARGE, METADATA_NOT_REMOVED }
 
 sealed interface StageResult {
     data class Staged(val media: StagedMedia) : StageResult

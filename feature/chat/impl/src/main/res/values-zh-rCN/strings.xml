@@ -89,9 +89,9 @@
     <!-- Status of an attachment whose 24-hour access window has passed. -->
     <string name="chat_media_expired">已不可用</string>
     <!-- Status of an attachment the sender removed. -->
-    <string name="chat_media_revoked">发送者已移除</string>
+    <string name="chat_media_revoked">已被发送者删除</string>
     <!-- Status of an attachment this device holds no key for (paired after it was sent). -->
-    <string name="chat_media_not_on_device">本设备无法查看</string>
+    <string name="chat_media_not_on_device">在本设备上不可用</string>
     <!-- Status of an attachment from an untrusted sender; nothing is shown until tapped. -->
     <string name="chat_media_hidden">点按显示</string>
     <!-- Status inside an own media bubble while it is prepared and uploaded. -->
@@ -279,11 +279,11 @@
     <!-- Media send or download refused: this device has no space left. -->
     <string name="chat_media_disk_full">此设备存储空间不足。</string>
     <!-- Media refused because attachments are not available for this account. -->
-    <string name="chat_media_not_enabled">此账号暂不能使用媒体。</string>
+    <string name="chat_media_not_enabled">此账户暂时无法使用媒体。</string>
     <!-- A downloaded file failed its integrity check; the person can retry. -->
-    <string name="chat_media_integrity_failed">无法验证文件，请重试。</string>
+    <string name="chat_media_integrity_failed">无法验证此文件，请重试。</string>
     <!-- A transfer waits for the connection and continues on its own. -->
-    <string name="chat_media_waiting_connection">等待连接</string>
+    <string name="chat_media_waiting_connection">正在等待网络连接</string>
     <!-- Status of a download; %1$d is the whole percent done. -->
     <string name="chat_media_downloading_percent">正在下载 %1$d%%</string>
     <!-- Status of an own upload; %1$d is the whole percent done. -->
@@ -313,7 +313,7 @@
     <!-- Title of the confirmation before a send already being uploaded is cancelled. -->
     <string name="chat_cancel_send_title">要为所有人删除吗？</string>
     <!-- Body of the cancel-send confirmation. -->
-    <string name="chat_cancel_send_body">此消息正在发送。取消将为所有人删除它。</string>
+    <string name="chat_cancel_send_body">此消息正在发送，取消后将为所有人删除。</string>
     <!-- Confirm button of the cancel-send confirmation. -->
     <string name="chat_cancel_send_confirm">为所有人删除</string>
     <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
@@ -322,4 +322,16 @@
     <string name="chat_viewer_buffering">正在加载…</string>
     <!-- Accessibility label of the video position slider. -->
     <string name="chat_viewer_scrubber">播放位置</string>
+    <!-- Send refusal naming the other person (%1$s, their display name) whose app is too old for media. -->
+    <string name="chat_media_peer_upgrade_named">%1$s 需要更新 Ramflux 才能接收媒体。</string>
+    <!-- Row text while a send the person cancelled is being deleted for everyone. -->
+    <string name="chat_media_deleting">正在为所有人删除</string>
+    <!-- Failure line of a send whose delete for everyone did not go through; Retry follows it. -->
+    <string name="chat_delete_everyone_failed">未能为所有人删除。</string>
+    <!-- Shown when an animated image could not be cleaned of its metadata, so it was not sent. -->
+    <string name="chat_media_metadata_not_removed">这张图片未发送，无法移除其中的位置等信息。</string>
+    <!-- File row of a running download: percent, then "{done} of {total}". -->
+    <string name="chat_media_percent_size">%1$d%% · %2$s</string>
+    <!-- Accessibility label of an album tile with its state, as in "Image, removed by sender". -->
+    <string name="chat_media_tile_state">%1$s，%2$s</string>
 </resources>

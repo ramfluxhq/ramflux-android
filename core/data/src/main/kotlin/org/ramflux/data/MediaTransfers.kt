@@ -18,14 +18,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Downloads and uploads that outlive the screen that started them (media design 5.6, 5.10; common rules 4.1, 4.2).
- * Both run over the SDK's live gateway session inside this process: leaving a chat keeps them running, locking or
- * closing the session stops them here. The SDK keeps their durable records, so after unlock [resumePending] restarts
- * downloads under the same operation ids and the chat outbox resends uploads under theirs.
+ * Downloads, uploads and deletes for everyone that outlive the screen that started them. They run over the SDK's live
+ * gateway session inside this process: leaving a chat keeps them running, locking or closing the session stops them
+ * here. The SDK keeps their durable records, so after unlock [resumePending] restarts downloads under the same operation
+ * ids and the chat outbox resends uploads under theirs.
  *
- * At most [PER_ACCOUNT] imports run at once per account; the rest wait in order.
+ * An account that locks or leaves ([seal], [purgeAccount]) has its work stopped here and nothing new starts for it until
+ * it is admitted again ([admit]). At most [PER_ACCOUNT] imports run at once per account; the rest wait in order.
  */
 class MediaTransfers(
     private val media: MediaRepository,
@@ -38,6 +40,8 @@ class MediaTransfers(
     private val uploads = HashMap<String, Deferred<ClientResult<SendReceipt>>>()
     private val uploading = MutableStateFlow(0)
     private val resumed = HashSet<String>()
+    private val deletes = HashMap<String, Deferred<Boolean>>()
+    private val sealed = HashSet<String>()
 
     /** Transfer states by [key] or [uploadKey]; a settled entry stays until [forget] or the session closes. */
     val current: StateFlow<Map<String, TransferState>> = states.asStateFlow()
@@ -57,13 +61,32 @@ class MediaTransfers(
                 if (phase != ClientPhase.OPEN) cancelAll()
             }
         }
+        // The app lock fences the account in the SDK while the session stays open: its media work stops here too, and
+        // the app unlock admits it again.
+        scope.launch {
+            var lockedAccount: String? = null
+            session.status.collect { status ->
+                val open = status.phase == ClientPhase.OPEN
+                if (open && status.appLock == AppLockPhase.LOCKED) {
+                    status.appLockAccount?.takeIf { it != lockedAccount }?.let { account ->
+                        lockedAccount = account
+                        seal(account)
+                    }
+                } else if (open && status.appLock == AppLockPhase.OPEN) {
+                    lockedAccount?.let { admit(it) }
+                    lockedAccount = null
+                } else if (!open) {
+                    lockedAccount = null
+                }
+            }
+        }
     }
 
     /** Starts or joins the import of [attachment] for [account]. */
     fun download(account: String, attachment: MediaAttachment) {
         val key = key(account, attachment)
         synchronized(jobs) {
-            if (jobs[key]?.isActive == true) return
+            if (jobs[key]?.isActive == true || account in sealed) return
             states.update { it + (key to TransferState.Queued) }
             val gate = permits.getOrPut(account) { Semaphore(PER_ACCOUNT) }
             jobs[key] = scope.launch {
@@ -114,12 +137,13 @@ class MediaTransfers(
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
+        prepared: suspend (List<String>) -> Unit = {},
     ): ClientResult<SendReceipt> {
         val key = uploadKey(account, operationId)
         val send = scope.async(start = CoroutineStart.LAZY) {
             uploading.update { it + 1 }
             try {
-                media.send(account, destination, caption, items, operationId) { progress ->
+                media.send(account, destination, caption, items, operationId, prepared) { progress ->
                     // A pause the person asked for holds until the SDK reports the upload running again.
                     states.update { map ->
                         val held = map[key] is TransferState.Paused && progress is TransferState.Uploading && progress.fraction == null
@@ -157,16 +181,67 @@ class MediaTransfers(
         return media.pauseUpload(account, operationId, false) is ClientResult.Ready
     }
 
-    /**
-     * Cancels the send [operationId]: its prepares are cancelled first (after commit that retires the grants), then the
-     * waiting call. Returns the message id when the SDK had reported one, so the caller can delete it for everyone.
-     */
-    suspend fun cancelUpload(account: String, operationId: String): String? {
+    /** Cancels the send [operationId] while it still prepares: its prepares are cancelled and the waiting call stops. */
+    suspend fun cancelUpload(account: String, operationId: String) {
         val key = uploadKey(account, operationId)
-        val message = media.cancelUpload(account, operationId)
+        media.stopUpload(account, operationId)
         synchronized(jobs) { uploads.remove(key) }?.cancel()
         states.update { it - key }
-        return message
+    }
+
+    /**
+     * Stops the send [operationId] running here (its prepares are cancelled, which after commit retires the grants) and
+     * waits for its own result, so a message it delivered just before is still known. Null when none ran here or its
+     * result did not come in time.
+     */
+    suspend fun stopUpload(account: String, operationId: String): ClientResult<SendReceipt>? {
+        val key = uploadKey(account, operationId)
+        val running = synchronized(jobs) { uploads[key] } ?: return null
+        media.stopUpload(account, operationId)
+        return withTimeoutOrNull(STOP_WAIT_MS) {
+            try {
+                running.await()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                null
+            }
+        }
+    }
+
+    /**
+     * Deletes for everyone a send that started uploading, in this queue's scope so it goes on when the chat closes; a
+     * second call for the same send joins the first. True when it is finished: the message never reached anyone, or it
+     * was delivered and [erase] deleted it for everyone. False when it could not be decided or deleted now.
+     */
+    suspend fun deleteSend(
+        account: String,
+        destination: MediaDestination,
+        caption: String,
+        prepares: List<String>,
+        operationId: String,
+        erase: suspend (String) -> Boolean,
+    ): Boolean {
+        val key = DELETE_PREFIX + uploadKey(account, operationId)
+        val job = synchronized(jobs) {
+            if (account in sealed) return false
+            deletes[key]?.takeIf { !it.isCancelled } ?: scope.async(start = CoroutineStart.LAZY) {
+                var knownNotSent = false
+                when (val own = stopUpload(account, operationId)) {
+                    is ClientResult.Ready -> return@async erase(own.value.messageId)
+                    is ClientResult.Failed -> knownNotSent = own.problem.outcome != ClientOutcome.UNKNOWN &&
+                        own.problem.kind != ClientFailureKind.UNAVAILABLE
+                    else -> Unit
+                }
+                when (val found = media.resolveDelete(account, destination, caption, prepares, operationId, knownNotSent)) {
+                    DeleteResolution.NeverSent -> true
+                    is DeleteResolution.Sent -> erase(found.messageId)
+                    DeleteResolution.Undecided -> false
+                }
+            }.also { deletes[key] = it }
+        }
+        job.start()
+        val done = job.await()
+        synchronized(jobs) { if (deletes[key] === job) deletes.remove(key) }
+        return done
     }
 
     /** Cancels the download of [attachment]; its partial data is gone and the item is downloadable again. */
@@ -182,7 +257,7 @@ class MediaTransfers(
      * under their operation ids, so the SDK keeps their verified segments; paused ones show their percent and wait.
      */
     fun resumePending(account: String) {
-        if (!synchronized(jobs) { resumed.add(account) }) return
+        if (!synchronized(jobs) { account !in sealed && resumed.add(account) }) return
         scope.launch {
             media.pendingDownloads(account).forEach { pending ->
                 val key = key(account, pending.attachment)
@@ -202,12 +277,55 @@ class MediaTransfers(
         states.update { it - key }
     }
 
+    /** [account] locks: its imports, uploads and deletes stop here and nothing acts for it until [admit]. */
+    fun seal(account: String) {
+        media.seal(account)
+        cancelAccount(account, seal = true)
+    }
+
+    /** [account] is open again (unlock, sign-in). */
+    fun admit(account: String) {
+        synchronized(jobs) { sealed -= account }
+        media.admit(account)
+    }
+
+    /**
+     * Sign-out and removal: the account's work stops here and is waited for, then the media store cancels what the SDK
+     * still holds for it and erases its files. Nothing of the account starts again until it is admitted.
+     */
+    suspend fun purgeAccount(account: String) {
+        media.seal(account)
+        val stopped = cancelAccount(account, seal = true)
+        stopped.forEach { it.join() }
+        media.purgeAccount(account)
+    }
+
+    private fun cancelAccount(account: String, seal: Boolean): List<Job> {
+        val prefix = prefix(account)
+        val stopped = ArrayList<Job>()
+        synchronized(jobs) {
+            if (seal) sealed += account
+            jobs.entries.filter { it.key.startsWith(prefix) }.forEach { stopped += it.value }
+            jobs.keys.removeAll { it.startsWith(prefix) }
+            uploads.entries.filter { it.key.startsWith(prefix) }.forEach { stopped += it.value }
+            uploads.keys.removeAll { it.startsWith(prefix) }
+            deletes.entries.filter { it.key.startsWith(DELETE_PREFIX + prefix) }.forEach { stopped += it.value }
+            deletes.keys.removeAll { it.startsWith(DELETE_PREFIX + prefix) }
+            resumed -= account
+        }
+        stopped.forEach { it.cancel() }
+        states.update { map -> map.filterKeys { !it.startsWith(prefix) } }
+        return stopped
+    }
+
     private fun cancelAll() {
         synchronized(jobs) {
             jobs.values.forEach { it.cancel() }
             jobs.clear()
             uploads.values.toList().forEach { it.cancel() }
             uploads.clear()
+            deletes.values.toList().forEach { it.cancel() }
+            deletes.clear()
             resumed.clear()
         }
         states.value = emptyMap()
@@ -215,6 +333,10 @@ class MediaTransfers(
 
     companion object {
         const val PER_ACCOUNT = 3
+        private const val DELETE_PREFIX = "delete:"
+
+        /** How long a stopped send is waited for before its outcome counts as unknown. */
+        private const val STOP_WAIT_MS = 30_000L
 
         fun prefix(account: String) = "$account|"
 

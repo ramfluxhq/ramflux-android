@@ -51,6 +51,13 @@ data class QueuedSend(
     val paused: Boolean = false,
     /** The last upload fraction shown, so a paused send keeps its percent after a restart. */
     val fraction: Float? = null,
+    /** The SDK prepares of this send in item order, recorded once all were begun, so a delete can find them after a restart. */
+    val prepares: List<String> = emptyList(),
+    /**
+     * The person confirmed "Delete for everyone" while it uploaded. The entry is never sent again; the delete is finished
+     * after a lock or restart.
+     */
+    val deleting: Boolean = false,
 ) {
     override fun toString() = "QueuedSend(<redacted>)"
 }
@@ -148,6 +155,8 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                     put("definite", JsonPrimitive(send.definite))
                     if (send.paused) put("paused", JsonPrimitive(true))
                     send.fraction?.let { put("fraction", JsonPrimitive(it)) }
+                    if (send.prepares.isNotEmpty()) put("prepares", buildJsonArray { send.prepares.forEach { add(JsonPrimitive(it)) } })
+                    if (send.deleting) put("deleting", JsonPrimitive(true))
                     put(
                         "media",
                         buildJsonArray {
@@ -213,12 +222,17 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                 )
             },
             (row["paused"] as? JsonPrimitive)?.booleanOrNull ?: false,
-            (row["fraction"] as? JsonPrimitive)?.content?.toFloatOrNull()?.takeIf { it in 0f..1f }
+            (row["fraction"] as? JsonPrimitive)?.content?.toFloatOrNull()?.takeIf { it in 0f..1f },
+            ((row["prepares"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { prepare ->
+                (prepare as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() && it.length <= 256 }
+            }.take(MAX_PREPARES),
+            (row["deleting"] as? JsonPrimitive)?.booleanOrNull ?: false
         )
     }
 
     private companion object {
         const val MAX_SENDS = 64
+        const val MAX_PREPARES = 16
         const val OUTBOX_ALIAS = "org.ramflux.chat.outbox.v1"
     }
 }

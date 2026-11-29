@@ -40,16 +40,22 @@ import org.ramflux.sdk.SubscriptionFilter
 
 /**
  * [root] is the app's no-backup files directory (credential-encrypted storage, the SDK's own root).
- * [digest] creates the BLAKE3 digester the SDK expects in `attachment.prepare.finish`. [hasMethod] answers whether the
- * pinned SDK offers a method; methods added after the first media release are used only when it does.
+ * [digest] creates the BLAKE3 digester the SDK expects in `attachment.prepare.finish`. [cipher] seals the small marker
+ * files kept beside stored media (the download marker and the conversation marker), so no message or conversation id is
+ * on disk in clear. [hasMethod] answers whether the pinned SDK offers a method; methods added after the first media
+ * release are used only when it does. [transferEvents] replaces the SDK's transfer snapshots in tests; [checkWaits] are
+ * the waits before each look at `attachment.transfer.list` for an upload the SDK started paused.
  */
 class DefaultMediaRepository(
     transport: RepositoryTransport,
     private val root: File,
     private val digest: () -> PlaintextDigest,
+    private val cipher: DraftCipher,
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val hasMethod: (String) -> Boolean = { SdkMethodPolicy.methods.containsKey(it) },
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val transferEvents: ((String) -> Flow<TransferEvent>)? = null,
+    private val checkWaits: List<Long> = listOf(1_000L, 3_000L, 8_000L, 20_000L),
 ) : MediaRepository {
     private val attachments = DefaultAttachmentsRepository(transport)
     private val conversations = DefaultConversationsRepository(transport)
@@ -58,6 +64,18 @@ class DefaultMediaRepository(
 
     /** Sends whose prepares exist in this process, by account and operation id. */
     private val uploads = HashMap<String, UploadHandle>()
+
+    /**
+     * Accounts that are locked, signing out or being removed: nothing here resumes, lists, sends or reads for them until
+     * they are admitted again (unlock, sign-in).
+     */
+    private val sealedAccounts = HashSet<String>()
+
+    /** Accounts whose media folder is being erased: no file or folder of theirs is created until they are admitted again. */
+    private val purging = HashSet<String>()
+
+    /** Running sends the person paused (`account|operation`). Any other pause the SDK reports is its own and is resumed. */
+    private val userPaused = HashSet<String>()
 
     /** Imports whose handle is live in this process, by account and attachment key. */
     private val imports = HashMap<String, ImportHandle>()
@@ -77,13 +95,14 @@ class DefaultMediaRepository(
         withContext(Dispatchers.IO) { attachments.map { localFile(account, it) } }
 
     /**
-     * Imports one attachment (common rules 4.1, 4.2). The import keeps its durable SDK record across lock and process
+     * Imports one attachment. The import keeps its durable SDK record across lock and process
      * death: a cancelled coroutine leaves it for the next start under the same operation id, and only the person's
      * cancel (or a terminal refusal) ends it. A ready import is written into the store by `attachment.import.export`.
      */
     override suspend fun download(account: String, attachment: MediaAttachment, progress: (TransferState) -> Unit): TransferState {
         localFile(account, attachment)?.let { return TransferState.Ready(it) }
         val target = stored(account, attachment) ?: return TransferState.Failed(1, retryable = false)
+        if (!isOpen(account)) return TransferState.Failed(LOCKED.code, retryable = true, reason = "locked")
         enable(account)?.let { return MediaRefusals.stateFor(it) }
         val marker = withContext(Dispatchers.IO) { readPending(account, attachment) ?: Pending(attachment, null, false, 0) }
         writePending(account, marker)
@@ -195,10 +214,8 @@ class DefaultMediaRepository(
     /** `attachment.import.export` straight into the store path; the read-out loop only for a pin without it. */
     private suspend fun store(account: String, handle: ImportHandle, target: File, conversation: String): TransferState? {
         if (!hasMethod(EXPORT)) return readOut(account, handle.id, handle.generation, target, conversation)
-        withContext(Dispatchers.IO) {
-            target.parentFile?.mkdirs()
-            mark(target.parentFile, conversation)
-        }
+        val ready = withContext(Dispatchers.IO) { prepareFolder(account, target.parentFile, conversation) }
+        if (!ready) return null
         val body = SecretBody.fields {
             publicText("import_id", handle.id)
             publicUnsigned("generation", handle.generation.toULong())
@@ -212,8 +229,7 @@ class DefaultMediaRepository(
 
     private suspend fun readOut(account: String, importId: String, generation: Long, target: File, conversation: String): TransferState? =
         withContext(Dispatchers.IO) {
-            target.parentFile?.mkdirs()
-            mark(target.parentFile, conversation)
+            if (!prepareFolder(account, target.parentFile, conversation)) return@withContext null
             val staging = File(target.parentFile, target.name + ".part")
             try {
                 FileOutputStream(staging).use { out ->
@@ -255,11 +271,14 @@ class DefaultMediaRepository(
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
+        prepared: suspend (List<String>) -> Unit,
         progress: (TransferState) -> Unit,
     ): ClientResult<SendReceipt> {
         if (items.isEmpty() || items.size > MediaAttachment.MAX_PER_MESSAGE || !usable(account) || !usable(operationId)) {
             return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
         }
+        // A locked account sends nothing; the send waits in the outbox for the next unlock.
+        if (!isOpen(account)) return ClientResult.Failed(LOCKED)
         enable(account)?.let { return ClientResult.Failed(it) }
         val budget = ThumbnailBudget.of(limits(account), caption, items.size)
         val thumbnails = ThumbnailBudget.keep(items.map { it.thumbnail?.bytes?.size }, budget)
@@ -284,64 +303,111 @@ class DefaultMediaRepository(
                     is PrepareResult.Refused -> return ClientResult.Failed(one.problem)
                 }
             }
+            val ids = synchronized(handle) { handle.prepares.map { it.id } }
+            // Recorded before anything can reach the peer, so a delete for everyone can find them after a restart.
+            prepared(ids)
+            if (!isOpen(account)) return ClientResult.Failed(LOCKED)
             progress(TransferState.Uploading(null))
-            val body = SecretBody.takeJson(
-                buildJsonObject {
-                    put("conversation_id", destination.conversation)
-                    put("text", caption)
-                    destination.group?.let { put("group_id", it) }
-                    put("prepares", buildJsonArray { handle.prepares.forEach { add(buildJsonObject { put("prepare_id", it.id) }) } })
-                }.toString().toByteArray(),
-            )
             // Upload, key wrapping and grants all happen inside this one call; the transfer events report its bytes.
             val result = coroutineScope {
-                val watcher = launch { watchUpload(account, handle, progress) }
+                val watcher = launch { watchUpload(account, key, handle, progress) }
+                val checker = launch { checkPauses(account, key, handle) }
                 try {
-                    conversations.conversationSend(RepositoryContext(account, operationId), body)
+                    conversations.conversationSend(RepositoryContext(account, operationId), sendBody(destination, caption, ids))
                 } finally {
                     watcher.cancel()
+                    checker.cancel()
                 }
             }
             return when (result) {
                 is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
-                is CoreResult.Success -> when (val delivery = MessageHistoryMetadataReader.delivery(result.value, destination.conversation, null)) {
-                    is CoreResult.Failure -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN))
-                    is CoreResult.Success -> when {
-                        delivery.value.state == "submitted" && !delivery.value.partial -> {
-                            items.forEach { it.file.delete() }
-                            ClientResult.Ready(SendReceipt(delivery.value.messageId))
-                        }
-                        delivery.value.state == "failed" -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.NONE))
-                        else -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN))
-                    }
+                is CoreResult.Success -> receipt(result.value, destination).also {
+                    if (it is ClientResult.Ready) items.forEach { item -> item.file.delete() }
                 }
             }
         } finally {
             synchronized(uploads) { if (uploads[key] === handle) uploads.remove(key) }
+            synchronized(userPaused) { userPaused -= key }
         }
     }
 
-    /** Determinate upload progress of one send from its prepares' snapshots, weighted by plaintext size. */
-    private suspend fun watchUpload(account: String, handle: UploadHandle, progress: (TransferState) -> Unit) {
+    private fun sendBody(destination: MediaDestination, caption: String, prepares: List<String>): SecretBody = SecretBody.takeJson(
+        buildJsonObject {
+            put("conversation_id", destination.conversation)
+            put("text", caption)
+            destination.group?.let { put("group_id", it) }
+            put("prepares", buildJsonArray { prepares.forEach { add(buildJsonObject { put("prepare_id", it) }) } })
+        }.toString().toByteArray(),
+    )
+
+    private fun receipt(reply: SecretReply, destination: MediaDestination): ClientResult<SendReceipt> =
+        when (val delivery = MessageHistoryMetadataReader.delivery(reply, destination.conversation, null)) {
+            is CoreResult.Failure -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN))
+            is CoreResult.Success -> when {
+                delivery.value.state == "submitted" && !delivery.value.partial -> ClientResult.Ready(SendReceipt(delivery.value.messageId))
+                delivery.value.state == "failed" -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.NONE))
+                else -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN))
+            }
+        }
+
+    /**
+     * Determinate upload progress of one send from its prepares' snapshots, weighted by plaintext size. A paused snapshot
+     * of a send the person did not pause is the SDK's own (a lock drained the upload and the replay started paused): it
+     * is resumed at once and shown as uploading, unless the account is locked.
+     */
+    private suspend fun watchUpload(account: String, key: String, handle: UploadHandle, progress: (TransferState) -> Unit) {
         val prepares = synchronized(handle) { handle.prepares.toList() }
         val byId = prepares.associateBy { it.id }
         val weight = prepares.sumOf { it.size }.coerceAtLeast(1L)
         val meters = HashMap<String, Pair<Long, Float>>()
-        val paused = HashSet<String>()
         val overall = TransferMeter()
         events(account).collect { event ->
             if (!event.upload) return@collect
             val prepared = byId[event.prepareId] ?: return@collect
-            event.messageId?.let { handle.messageId = it }
             if (event.total > 0) meters[prepared.id] = event.generation to (event.done.toFloat() / event.total).coerceIn(0f, 1f)
-            if (event.phase == "paused") paused += prepared.id else paused -= prepared.id
             val done = prepares.sumOf { ((meters[it.id]?.second ?: 0f) * it.size).toLong() }
             val generations = meters.values.sumOf { it.first }
             val fraction = overall.update(generations, done, weight)
+            val held = synchronized(userPaused) { key in userPaused }
             when (event.phase) {
-                "uploading", "uploaded" -> progress(if (paused.isEmpty()) TransferState.Uploading(fraction) else TransferState.Paused(fraction))
-                "paused" -> progress(TransferState.Paused(fraction))
+                "uploading", "uploaded" -> progress(if (held) TransferState.Paused(fraction) else TransferState.Uploading(fraction))
+                "paused" -> if (held) {
+                    progress(TransferState.Paused(fraction))
+                } else if (isOpen(account)) {
+                    resumeSystemPause(account, key, listOf(prepared.id))
+                    progress(TransferState.Uploading(fraction))
+                }
             }
+        }
+    }
+
+    /**
+     * A few looks at `attachment.transfer.list` after the send started, in case the one paused snapshot of an upload the
+     * SDK started paused was missed. Nothing for a locked account or a send the person paused.
+     */
+    private suspend fun checkPauses(account: String, key: String, handle: UploadHandle) {
+        val mine = synchronized(handle) { handle.prepares.mapTo(HashSet()) { it.id } }
+        for (wait in checkWaits) {
+            pause(wait)
+            if (!isOpen(account)) return
+            if (synchronized(userPaused) { key in userPaused }) continue
+            val listed = when (val reply = attachments.transferList(RepositoryContext(account), buildJsonObject { put("limit", 128) })) {
+                is CoreResult.Failure -> continue
+                is CoreResult.Success -> reply.value["body"] as? JsonObject ?: continue
+            }
+            val paused = (listed["transfers"] as? JsonArray).orEmpty().mapNotNull { row ->
+                val item = row as? JsonObject ?: return@mapNotNull null
+                item.text("prepare_id")?.takeIf { it in mine && item.flag("paused") == true }
+            }
+            resumeSystemPause(account, key, paused)
+        }
+    }
+
+    private suspend fun resumeSystemPause(account: String, key: String, prepares: List<String>) {
+        for (prepare in prepares) {
+            // The person may have paused, or the account locked, while the previous call ran.
+            if (!isOpen(account) || synchronized(userPaused) { key in userPaused }) return
+            attachments.transferResume(RepositoryContext(account), buildJsonObject { put("prepare_id", prepare) })
         }
     }
 
@@ -423,7 +489,7 @@ class DefaultMediaRepository(
         }
     }
 
-    /** The finish body with the metadata of common rule 4.4; it holds no secret, so it is plain JSON. */
+    /** The finish body with the sent metadata (pixel size, length, animation, thumbnail); it holds no secret, so it is plain JSON. */
     private fun finishBody(prepared: Prepared, digestHex: String, item: StagedMedia, withThumbnail: Boolean): SecretBody {
         val json = buildJsonObject {
             put("prepare_id", prepared.id)
@@ -457,8 +523,12 @@ class DefaultMediaRepository(
         width in 1..THUMBNAIL_EDGE && height in 1..THUMBNAIL_EDGE && bytes.isNotEmpty() && bytes.size <= THUMBNAIL_BYTES
 
     override suspend fun pauseUpload(account: String, operationId: String, paused: Boolean): ClientResult<Unit> {
-        val handle = synchronized(uploads) { uploads["$account|$operationId"] }
+        val key = "$account|$operationId"
+        val handle = synchronized(uploads) { uploads[key] }
             ?: return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "not_ready"))
+        // Recorded before the call, so the paused snapshot it causes is known as the person's own.
+        synchronized(userPaused) { if (paused) userPaused += key else userPaused -= key }
+        if (!isOpen(account)) return ClientResult.Failed(LOCKED)
         val prepares = synchronized(handle) { handle.prepares.toList() }
         for (prepared in prepares) {
             val body = buildJsonObject { put("prepare_id", prepared.id) }
@@ -468,26 +538,68 @@ class DefaultMediaRepository(
         return ClientResult.Ready(Unit)
     }
 
-    override suspend fun cancelUpload(account: String, operationId: String): String? {
-        val handle = synchronized(uploads) { uploads["$account|$operationId"] } ?: return null
+    override suspend fun stopUpload(account: String, operationId: String): Boolean {
+        val handle = synchronized(uploads) { uploads["$account|$operationId"] } ?: return false
         val prepares = synchronized(handle) { handle.prepares.toList() }
-        for (prepared in prepares) {
-            call(
-                attachments.prepareCancel(
-                    RepositoryContext(account),
-                    SecretBody.fields {
-                        publicText("prepare_id", prepared.id)
-                        publicUnsigned("generation", prepared.generation.toULong())
-                    },
-                ),
-            )
-        }
-        return handle.messageId
+        for (prepared in prepares) cancelPrepare(account, prepared.id, prepared.generation)
+        return true
     }
+
+    override suspend fun resolveDelete(
+        account: String,
+        destination: MediaDestination,
+        caption: String,
+        prepares: List<String>,
+        operationId: String,
+        knownNotSent: Boolean,
+    ): DeleteResolution {
+        if (!isOpen(account)) return DeleteResolution.Undecided
+        // A send that never got all its prepares never reached `conversation.send`: nothing left the device.
+        if (prepares.isEmpty()) return DeleteResolution.NeverSent
+        val states = ArrayList<PrepareState>()
+        for (prepare in prepares) {
+            val status = call(attachments.prepareStatus(RepositoryContext(account), buildJsonObject { put("prepare_id", prepare) }))
+            val body = (status as? Reply.Body)?.json ?: return DeleteResolution.Undecided
+            val state = body.text("state") ?: return DeleteResolution.Undecided
+            states += PrepareState(prepare, state, body.number("generation") ?: 1L)
+        }
+        return when (val step = DeleteRule.decide(states.map { it.state }, knownNotSent)) {
+            DeleteRule.Step.REPLAY -> {
+                // Every prepare is admitted: the SDK answers the same key with the message it already delivered.
+                when (val replay = conversations.conversationSend(RepositoryContext(account, operationId), sendBody(destination, caption, prepares))) {
+                    is CoreResult.Failure -> DeleteResolution.Undecided
+                    is CoreResult.Success -> when (val receipt = receipt(replay.value, destination)) {
+                        is ClientResult.Ready -> DeleteResolution.Sent(receipt.value.messageId)
+                        else -> DeleteResolution.Undecided
+                    }
+                }
+            }
+            DeleteRule.Step.NEVER_SENT, DeleteRule.Step.UNDECIDED -> {
+                // Cancelling retires any grant a committed prepare registered, so nothing stays fetchable.
+                states.filter { it.state !in DeleteRule.CANCELLED }.forEach { cancelPrepare(account, it.id, it.generation) }
+                if (step == DeleteRule.Step.NEVER_SENT) DeleteResolution.NeverSent else DeleteResolution.Undecided
+            }
+        }
+    }
+
+    private suspend fun cancelPrepare(account: String, prepare: String, generation: Long) {
+        call(
+            attachments.prepareCancel(
+                RepositoryContext(account),
+                SecretBody.fields {
+                    publicText("prepare_id", prepare)
+                    publicUnsigned("generation", generation.toULong())
+                },
+            ),
+        )
+    }
+
+    private class PrepareState(val id: String, val state: String, val generation: Long)
 
     override suspend fun pauseDownload(account: String, attachment: MediaAttachment, paused: Boolean): ClientResult<Unit> {
         readPending(account, attachment)?.let { writePending(account, it.copy(paused = paused)) }
         val handle = synchronized(imports) { imports[handleKey(account, attachment)] } ?: return ClientResult.Ready(Unit)
+        if (!isOpen(account)) return ClientResult.Failed(LOCKED)
         handle.paused = paused
         val body = importBody(handle)
         val result = if (paused) attachments.transferPause(RepositoryContext(account), body) else attachments.transferResume(RepositoryContext(account), body)
@@ -549,11 +661,11 @@ class DefaultMediaRepository(
     }
 
     override suspend fun pendingDownloads(account: String): List<PendingDownload> {
-        if (!usable(account)) return emptyList()
+        if (!usable(account) || !isOpen(account)) return emptyList()
         val markers = withContext(Dispatchers.IO) {
             folder(account)?.listFiles()?.filter { it.isDirectory }?.flatMap { conversation ->
                 conversation.listFiles()?.filter { it.isFile && it.name.endsWith(PENDING) }.orEmpty()
-            }.orEmpty().mapNotNull { decodePending(it) }
+            }.orEmpty().mapNotNull { decodePending(account, it) }
         }
         if (markers.isEmpty()) return emptyList()
         val fractions = transferFractions(account)
@@ -562,7 +674,7 @@ class DefaultMediaRepository(
         }
     }
 
-    /** Download fractions by import id from `attachment.transfer.list`, following its cursor (common rule 4.2 step 1). */
+    /** Download fractions by import id from `attachment.transfer.list`, following its cursor. */
     private suspend fun transferFractions(account: String): Map<String, Float> {
         val found = HashMap<String, Float>()
         var cursor: String? = null
@@ -617,7 +729,7 @@ class DefaultMediaRepository(
     override suspend fun storage(account: String): MediaStorage = withContext(Dispatchers.IO) {
         if (!usable(account)) return@withContext MediaStorage(0, 0, emptyList())
         val conversations = folder(account)?.listFiles()?.filter { it.isDirectory }?.mapNotNull { folder ->
-            val id = File(folder, MARKER).takeIf { it.isFile }?.readText(Charsets.UTF_8)?.takeIf { usable(it) } ?: return@mapNotNull null
+            val id = readMarker(account, folder)?.takeIf { usable(it) } ?: return@mapNotNull null
             ConversationUsage(id, folder.walkTopDown().filter { it.isFile && it.counted() }.sumOf { it.length() })
         }.orEmpty().filter { it.bytes > 0 }.sortedByDescending { it.bytes }
         val outbox = outbox(account)?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
@@ -629,12 +741,73 @@ class DefaultMediaRepository(
         stale.sumOf { file -> file.length().also { if (!file.delete()) return@sumOf 0L } }
     }
 
-    override suspend fun purgeAccount(account: String) {
-        withContext(Dispatchers.IO) {
-            if (!usable(account)) return@withContext
-            File(root, ROOT + "/" + hash(account)).deleteRecursively()
+    override fun seal(account: String) {
+        synchronized(sealedAccounts) { sealedAccounts += account }
+    }
+
+    override fun admit(account: String) {
+        synchronized(sealedAccounts) {
+            sealedAccounts -= account
+            purging -= account
         }
+    }
+
+    private fun isOpen(account: String) = synchronized(sealedAccounts) { account !in sealedAccounts }
+
+    private fun isPurging(account: String) = synchronized(sealedAccounts) { account in purging }
+
+    /**
+     * Sign-out and removal. Every download of the account the SDK still holds is cancelled (live handles, download markers
+     * and what `attachment.transfer.list` reports), then the account's media folder (store, markers, outbox) is erased.
+     * Until the account is admitted again nothing recreates a folder of it, so a download that finishes during the purge
+     * cannot write the account back.
+     */
+    override suspend fun purgeAccount(account: String) {
+        if (!usable(account)) return
+        synchronized(sealedAccounts) {
+            sealedAccounts += account
+            purging += account
+        }
+        val importIds = LinkedHashSet<String>()
+        synchronized(imports) {
+            imports.entries.filter { it.key.startsWith("$account|") }.forEach { importIds += it.value.id }
+        }
+        withContext(Dispatchers.IO) {
+            folder(account)?.listFiles()?.filter { it.isDirectory }?.forEach { conversation ->
+                conversation.listFiles()?.filter { it.isFile && it.name.endsWith(PENDING) }?.forEach { marker ->
+                    decodePending(account, marker)?.importId?.let { importIds += it }
+                }
+            }
+        }
+        importIds += listedDownloads(account)
+        for (importId in importIds) {
+            call(attachments.importCancel(RepositoryContext(account), SecretBody.fields { publicText("import_id", importId) }))
+        }
+        withContext(Dispatchers.IO) { File(root, ROOT + "/" + hash(account)).deleteRecursively() }
         synchronized(limitCache) { limitCache.remove(account) }
+        synchronized(enabled) { enabled -= account }
+    }
+
+    /** Import ids of the account's downloads `attachment.transfer.list` reports, following its cursor. */
+    private suspend fun listedDownloads(account: String): List<String> {
+        val found = ArrayList<String>()
+        var cursor: String? = null
+        repeat(LIST_PAGES) {
+            val body = buildJsonObject {
+                put("limit", 128)
+                cursor?.let { put("cursor", it) }
+            }
+            val page = when (val reply = attachments.transferList(RepositoryContext(account), body)) {
+                is CoreResult.Failure -> return found
+                is CoreResult.Success -> reply.value["body"] as? JsonObject ?: return found
+            }
+            (page["transfers"] as? JsonArray)?.forEach { row ->
+                val item = row as? JsonObject ?: return@forEach
+                if (item.text("direction") == "download") item.text("import_id")?.let { found += it }
+            }
+            cursor = page.text("next_cursor")?.takeIf { it.length <= 8192 } ?: return found
+        }
+        return found
     }
 
     override suspend fun usage(account: String): Long = withContext(Dispatchers.IO) {
@@ -643,7 +816,7 @@ class DefaultMediaRepository(
     }
 
     override fun outbox(account: String): File? =
-        if (!usable(account)) null else File(root, ROOT + "/" + hash(account) + "/outbox").apply { mkdirs() }
+        if (!usable(account) || isPurging(account)) null else File(root, ROOT + "/" + hash(account) + "/outbox").apply { mkdirs() }
 
     override suspend fun copyToOutbox(account: String, source: File, fileName: String, mime: String): StagedMedia? =
         withContext(Dispatchers.IO) {
@@ -674,7 +847,7 @@ class DefaultMediaRepository(
     }
 
     /** Transfer snapshots of [account]; the shared event hub keeps one native subscription for every collector. */
-    private fun events(account: String): Flow<TransferEvent> =
+    private fun events(account: String): Flow<TransferEvent> = transferEvents?.invoke(account) ?:
         attachments.updates(SubscriptionFilter(account, buildJsonObject { put("topics", buildJsonArray { add(JsonPrimitive(TransferEvent.TOPIC)) }) }))
             .mapNotNull { update -> (update as? CoreUpdate.Events)?.let { parseEvent(it.body) } }
 
@@ -704,16 +877,15 @@ class DefaultMediaRepository(
         stored(account, attachment)?.let { File(it.parentFile, it.name + PENDING) }
 
     private suspend fun readPending(account: String, attachment: MediaAttachment): Pending? = withContext(Dispatchers.IO) {
-        pendingFile(account, attachment)?.takeIf { it.isFile }?.let { decodePending(it) }
+        pendingFile(account, attachment)?.takeIf { it.isFile }?.let { decodePending(account, it) }
     }
 
     private suspend fun writePending(account: String, pending: Pending) {
         withContext(Dispatchers.IO) {
             val file = pendingFile(account, pending.attachment) ?: return@withContext
-            file.parentFile?.mkdirs()
-            mark(file.parentFile, pending.attachment.conversation)
+            if (!prepareFolder(account, file.parentFile, pending.attachment.conversation)) return@withContext
             val a = pending.attachment
-            val text = buildJsonObject {
+            val plain = buildJsonObject {
                 put("message_id", a.messageId)
                 put("index", a.index)
                 put("conversation", a.conversation)
@@ -725,11 +897,15 @@ class DefaultMediaRepository(
                 a.durationMs?.let { put("duration_ms", it) }
                 pending.importId?.let { put("import_id", it) }
                 put("paused", pending.paused)
-                put("attempt", pending.attempt)
-            }.toString()
-            val staging = File(file.parentFile, file.name + ".tmp")
-            staging.writeText(text, Charsets.UTF_8)
-            if (!staging.renameTo(file)) staging.delete()
+                put("attempt", pending.attempt.coerceIn(0, MAX_ATTEMPTS))
+            }.toString().toByteArray(Charsets.UTF_8)
+            try {
+                writeSealed(file, cipher.seal(plain, associated(PENDING_PURPOSE, account)))
+            } catch (_: Exception) {
+                // A marker that cannot be sealed is not written; the download still runs, it only does not resume.
+            } finally {
+                plain.fill(0)
+            }
         }
     }
 
@@ -737,20 +913,76 @@ class DefaultMediaRepository(
         withContext(Dispatchers.IO) { pendingFile(account, attachment)?.delete() }
     }
 
-    private fun decodePending(file: File): Pending? = try {
-        val row = json.parseToJsonElement(file.readText(Charsets.UTF_8)) as JsonObject
-        val message = requireNotNull(row.text("message_id")).takeIf { usable(it) } ?: return null
-        val index = requireNotNull(row.number("index")).toInt().takeIf { it in 0 until MediaAttachment.MAX_PER_MESSAGE } ?: return null
-        val mime = row.text("mime").orEmpty()
-        val attachment = MediaAttachment(
-            message, index, MediaAttachment.kindOf(mime), mime, "", row.number("size") ?: 0L,
-            availableUntil = row.number("expires_at"), conversation = row.text("conversation").orEmpty(),
-            width = row.number("width")?.toInt(), height = row.number("height")?.toInt(), durationMs = row.number("duration_ms"),
-        )
-        Pending(attachment, row.text("import_id"), row.flag("paused") == true, row.number("attempt")?.toInt()?.coerceIn(0, MAX_ATTEMPTS) ?: 0)
-    } catch (_: Exception) {
-        null
+    /** A marker that no longer opens (key replaced, file damaged) is removed, never guessed at. */
+    private fun decodePending(account: String, file: File): Pending? {
+        val plain = try {
+            cipher.open(file.readBytes(), associated(PENDING_PURPOSE, account))
+        } catch (_: Exception) {
+            file.delete()
+            return null
+        }
+        return try {
+            val row = json.parseToJsonElement(String(plain, Charsets.UTF_8)) as JsonObject
+            val message = requireNotNull(row.text("message_id")).takeIf { usable(it) } ?: return null
+            val index = requireNotNull(row.number("index")).toInt().takeIf { it in 0 until MediaAttachment.MAX_PER_MESSAGE } ?: return null
+            val mime = row.text("mime").orEmpty()
+            val attachment = MediaAttachment(
+                message, index, MediaAttachment.kindOf(mime), mime, "", row.number("size") ?: 0L,
+                availableUntil = row.number("expires_at"), conversation = row.text("conversation").orEmpty(),
+                width = row.number("width")?.toInt(), height = row.number("height")?.toInt(), durationMs = row.number("duration_ms"),
+            )
+            Pending(attachment, row.text("import_id"), row.flag("paused") == true, row.number("attempt")?.toInt()?.coerceIn(0, MAX_ATTEMPTS) ?: 0)
+        } catch (_: Exception) {
+            null
+        } finally {
+            plain.fill(0)
+        }
     }
+
+    /** Creates the folder of a conversation with its sealed marker; false while the account is being erased. */
+    private fun prepareFolder(account: String, folder: File?, conversation: String): Boolean {
+        folder ?: return false
+        if (isPurging(account)) return false
+        folder.mkdirs()
+        mark(account, folder, conversation)
+        return !isPurging(account)
+    }
+
+    /** Records which conversation a folder belongs to, sealed, for the storage screen. */
+    private fun mark(account: String, folder: File, conversation: String) {
+        val marker = File(folder, MARKER)
+        if (marker.isFile || !usable(conversation)) return
+        val plain = conversation.toByteArray(Charsets.UTF_8)
+        try {
+            writeSealed(marker, cipher.seal(plain, associated(MARKER_PURPOSE, account)))
+        } catch (_: Exception) {
+            // Without a marker the folder only does not appear by name on the storage screen.
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    private fun readMarker(account: String, folder: File): String? {
+        val marker = File(folder, MARKER).takeIf { it.isFile } ?: return null
+        val plain = try {
+            cipher.open(marker.readBytes(), associated(MARKER_PURPOSE, account))
+        } catch (_: Exception) {
+            return null
+        }
+        return try {
+            String(plain, Charsets.UTF_8)
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    private fun writeSealed(file: File, sealed: ByteArray) {
+        val staging = File(file.parentFile, file.name + ".tmp")
+        staging.writeBytes(sealed)
+        if (!staging.renameTo(file)) staging.delete()
+    }
+
+    private fun associated(purpose: String, account: String) = (purpose + "\u0000" + account).toByteArray(Charsets.UTF_8)
 
     private fun File.counted() = name != MARKER && !name.endsWith(PENDING)
 
@@ -764,13 +996,6 @@ class DefaultMediaRepository(
         if (!usable(message) || attachment.index !in 0 until MediaAttachment.MAX_PER_MESSAGE) return null
         val conversation = attachment.conversation.takeIf { usable(it) } ?: UNSORTED
         return folder(account)?.let { File(File(it, hash(conversation)), hash(message) + "-" + attachment.index).absoluteFile }
-    }
-
-    /** Records which conversation a folder belongs to, inside protected storage, for the storage screen. */
-    private fun mark(folder: File?, conversation: String) {
-        folder ?: return
-        val marker = File(folder, MARKER)
-        if (!marker.isFile && usable(conversation)) marker.writeText(conversation, Charsets.UTF_8)
     }
 
     /** `import:<message hash>:<index>`, then `:<n>` for each fresh start after a lease expiry or a failed record. */
@@ -818,6 +1043,8 @@ class DefaultMediaRepository(
         const val ROOT = "media"
         const val MARKER = ".conversation"
         const val PENDING = ".pending"
+        const val PENDING_PURPOSE = "media-pending"
+        const val MARKER_PURPOSE = "media-conversation"
         const val UNSORTED = "unsorted"
         const val EXPORT = "attachment.import.export"
         const val LIMITS = "attachment.limits"
@@ -830,6 +1057,9 @@ class DefaultMediaRepository(
         /** Codes an import record keeps once it failed; the same operation would answer them again. */
         val RECORD_FAILED = setOf("seal_failed", "layout_invalid", "disk_full", "integrity_failed", "digest_mismatch")
         val json = Json { ignoreUnknownKeys = true }
+
+        /** A locked or leaving account: the call waits for the next unlock. */
+        val LOCKED = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked")
     }
 }
 

@@ -131,7 +131,7 @@ data class MediaLimits(val maxDevices: Int, val encodedCeiling: Long?) {
     }
 }
 
-/** Thumbnail budget of one message (common rule 4.4): the fixed budget applies before `attachment.limits` exists. */
+/** Thumbnail budget of one message: the fixed budget applies before `attachment.limits` exists. */
 object ThumbnailBudget {
     const val FIXED = 96L * 1024
     const val PER_ITEM = 1_024L
@@ -190,7 +190,7 @@ object MediaPolicy {
     fun showThumbnail(trust: MediaTrust): Boolean = trust != MediaTrust.UNTRUSTED
 }
 
-/** Stable refusal codes from the SDK mapped to download states (common rule table 4.3). */
+/** Stable refusal codes from the SDK mapped to download states. */
 object MediaRefusals {
     fun code(problem: ClientProblem): String? = problem.statusName ?: problem.check
 
@@ -261,5 +261,45 @@ data class TransferEvent(
 
         private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullText(): String? =
             if (this is kotlinx.serialization.json.JsonNull) null else content
+    }
+}
+
+/** What a delete for everyone of a send that started uploading found out about its message. */
+sealed interface DeleteResolution {
+    /** The message never reached anyone: its prepares are cancelled and the row can go. */
+    data object NeverSent : DeleteResolution
+
+    /** The message was delivered as [messageId]; it is deleted for everyone next. */
+    data class Sent(val messageId: String) : DeleteResolution {
+        override fun toString() = "Sent(<redacted>)"
+    }
+
+    /** It cannot be decided now (no answer, a refusal, or a state the client cannot read); the delete is tried again. */
+    data object Undecided : DeleteResolution
+}
+
+/**
+ * Which step a delete for everyone takes from the prepare states the SDK reports. Grants are registered only after every
+ * upload committed, and the message is delivered only after that, so a prepare still before `granted` means nothing was
+ * delivered. Only when every prepare is `admitted` does the SDK answer a send replayed with its key with the stored
+ * message; in any other state a replay would run the send again and deliver it. `granted` is either "not delivered" or
+ * "delivered, admission not recorded yet", and a cancelled prepare tells nothing by itself: both stay undecided unless
+ * the send's own result said it was not sent.
+ */
+object DeleteRule {
+    enum class Step { REPLAY, NEVER_SENT, UNDECIDED }
+
+    /** Prepare states before grants exist. */
+    val OPEN = setOf("accepting", "accepted", "reserved", "sealing", "bound", "uploading", "committed")
+
+    /** Prepare states after a cancel. */
+    val CANCELLED = setOf("cleaning", "fenced")
+
+    fun decide(states: List<String>, knownNotSent: Boolean): Step = when {
+        states.isEmpty() -> Step.NEVER_SENT
+        states.all { it == "admitted" } -> Step.REPLAY
+        states.any { it in OPEN } -> Step.NEVER_SENT
+        knownNotSent && states.all { it in CANCELLED || it == "granted" } -> Step.NEVER_SENT
+        else -> Step.UNDECIDED
     }
 }

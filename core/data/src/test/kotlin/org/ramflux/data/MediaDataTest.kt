@@ -7,6 +7,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -15,6 +16,8 @@ import org.junit.Test
 import org.ramflux.sdk.*
 
 class MediaDataTest {
+    private val key = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    private val cipher = AesGcmDraftCipher { key }
     private val digest = {
         object : PlaintextDigest {
             var total = 0
@@ -43,7 +46,7 @@ class MediaDataTest {
         }
         val client = open(abi, "/test/media-send")
         try {
-            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, pause = {})
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {})
             val staged = java.io.File(repo.outbox("a"), "IMG_1.jpg").apply { writeBytes(ByteArray(600_000) { 7 }) }
             val states = mutableListOf<TransferState>()
             val thumbnail = MediaThumbnail("image/jpeg", 320, 180, ByteArray(100) { (it % 7).toByte() })
@@ -52,8 +55,11 @@ class MediaDataTest {
                 states += it
             }
             assertEquals("m", (sent as ClientResult.Ready).value.messageId)
-            // The transfer-event subscription opens beside the calls; only the attachment calls are ordered.
-            val calls = abi.submitted.filter { it["method"]?.jsonPrimitive?.content?.startsWith("bus.") != true }
+            // The transfer-event subscription and the checks for an upload the SDK started paused run beside the calls.
+            val calls = abi.submitted.filter {
+                val method = it["method"]?.jsonPrimitive?.content
+                method?.startsWith("bus.") != true && method != "attachment.transfer.list"
+            }
             val methods = calls.map { it["method"]?.jsonPrimitive?.content }
             assertEquals(
                 listOf(
@@ -110,7 +116,7 @@ class MediaDataTest {
         }
         val client = open(abi, "/test/media-group")
         try {
-            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, pause = {})
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {})
             val staged = java.io.File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
             // A group made on desktop or the CLI: the conversation id is not the group id.
             repo.send("a", MediaDestination("conv-x", "group-y"), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op")
@@ -157,7 +163,7 @@ class MediaDataTest {
         }
         val client = open(abi, "/test/media-import")
         try {
-            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, pause = {})
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {})
             val attachment = MediaAttachment("m", 0, MediaKind.FILE, "application/pdf", "report.pdf", 700_000, conversation = "c")
             assertNull(repo.localFile("a", attachment))
             val state = repo.download("a", attachment)
@@ -197,7 +203,7 @@ class MediaDataTest {
             repo.purgeAccount("a")
             assertEquals(0L, repo.usage("a"))
             // A pin without export reads the file out instead.
-            val older = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, pause = {}, hasMethod = { false })
+            val older = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {}, hasMethod = { false })
             polls = 0
             assertArrayEquals(plain, (older.download("a", attachment) as TransferState.Ready).file.readBytes())
             assertTrue(abi.submitted.any { it["method"]?.jsonPrimitive?.content == "attachment.import.read" })
@@ -223,7 +229,7 @@ class MediaDataTest {
         try {
             // The first begin answers `expired`: the one-hour handle lease, while the attachment itself is still valid.
             val transport = Refusing(SdkRepositoryTransport { client }) { method, count -> "expired".takeIf { method == "attachment.import.begin" && count == 1 } }
-            val repo = DefaultMediaRepository(transport, root, digest, pause = {}, now = { 1_000L })
+            val repo = DefaultMediaRepository(transport, root, digest, cipher, pause = {}, now = { 1_000L })
             val open = MediaAttachment("m", 2, MediaKind.FILE, "application/pdf", "", 3, availableUntil = 5_000L, conversation = "c")
             assertTrue(repo.download("a", open) is TransferState.Ready)
             val begins = abi.submitted.filter { it["method"]?.jsonPrimitive?.content == "attachment.import.begin" }
@@ -232,7 +238,7 @@ class MediaDataTest {
             // Past the attachment's own expiry the same refusal is final: "no longer available".
             val late = Refusing(SdkRepositoryTransport { client }) { method, _ -> "expired".takeIf { method == "attachment.import.begin" } }
             val gone = MediaAttachment("n", 0, MediaKind.FILE, "application/pdf", "", 3, availableUntil = 500L, conversation = "c")
-            assertEquals(TransferState.Expired, DefaultMediaRepository(late, root, digest, pause = {}, now = { 1_000L }).download("a", gone))
+            assertEquals(TransferState.Expired, DefaultMediaRepository(late, root, digest, cipher, pause = {}, now = { 1_000L }).download("a", gone))
             assertEquals(1, late.counts["attachment.import.begin"])
         } finally {
             client.close()
@@ -257,8 +263,8 @@ class MediaDataTest {
         val client = open(abi, "/test/media-resume")
         try {
             val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
-            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, pause = { gate.await() })
-            val video = MediaAttachment("m", 0, MediaKind.VIDEO, "video/mp4", "", 9, conversation = "c", durationMs = 30_000)
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = { gate.await() })
+            val video = MediaAttachment("message-secret", 0, MediaKind.VIDEO, "video/mp4", "", 9, conversation = "conversation-secret", durationMs = 30_000)
             val states = mutableListOf<TransferState>()
             val job = backgroundScope.launch { repo.download("a", video) { states += it } }
             while (abi.submitted.none { it["method"]?.jsonPrimitive?.content == "attachment.import.status" } && states.isEmpty()) kotlinx.coroutines.yield()
@@ -268,8 +274,16 @@ class MediaDataTest {
             job.cancel()
             job.join()
             assertTrue(abi.submitted.none { it["method"]?.jsonPrimitive?.content == "attachment.import.cancel" })
+            // The download marker is sealed: no message or conversation id is on disk in clear.
+            val markers = root.walkTopDown().filter { it.isFile && (it.name.endsWith(".pending") || it.name == ".conversation") }.toList()
+            assertEquals(2, markers.size)
+            markers.forEach { marker ->
+                val bytes = String(marker.readBytes(), Charsets.ISO_8859_1)
+                assertFalse(bytes.contains("message-secret") || bytes.contains("conversation-secret"))
+            }
             val pending = repo.pendingDownloads("a").single()
-            assertEquals("m", pending.attachment.messageId)
+            assertEquals("message-secret", pending.attachment.messageId)
+            assertEquals("conversation-secret", pending.attachment.conversation)
             assertEquals(30_000L, pending.attachment.durationMs)
             assertEquals(.25f, pending.fraction)
             assertFalse(pending.paused)
@@ -335,6 +349,259 @@ class MediaDataTest {
         assertFalse(MediaPolicy.autoDownload(image, MediaTrust.CONTACT, calm.copy(roaming = true)))
         assertEquals(MediaKind.ANIMATED, MediaAttachment.kindOf("image/gif"))
         assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("video/mp4"))
+    }
+
+    @Test fun aDeleteReplaysTheSendOnlyWhenEveryPrepareIsAdmitted() = runTest(timeout = 10.seconds) {
+        val root = Files.createTempDirectory("media").toFile()
+        val states = HashMap<String, String>()
+        var deliveries = 0
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                val body = frame["body"]?.jsonObject
+                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "attachment.prepare.status" -> {
+                        val id = body!!["prepare_id"]!!.jsonPrimitive.content
+                        json("""{"prepare_id":"$id","generation":2,"state":"${states.getValue(id)}"}""")
+                    }
+                    "conversation.send" -> {
+                        // Like core: only a key whose prepares are all admitted answers with its stored message; in any
+                        // other state the whole send runs again and delivers it.
+                        val prepares = body!!["prepares"]!!.jsonArray.map { it.jsonObject["prepare_id"]!!.jsonPrimitive.content }
+                        if (prepares.any { states[it] != "admitted" }) deliveries++
+                        json("""{"message_id":"delivered","conversation_id":"c","delivery_state":"submitted"}""")
+                    }
+                    else -> json("{}")
+                }
+            }
+        }
+        val client = open(abi, "/test/media-delete")
+        try {
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {}, checkWaits = emptyList())
+            val to = MediaDestination("c", null)
+            fun calls(method: String) = abi.submitted.filter { it["method"]?.jsonPrimitive?.content == method }
+
+            states.putAll(mapOf("p1" to "admitted", "p2" to "admitted"))
+            assertEquals(DeleteResolution.Sent("delivered"), repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = false))
+            val replay = calls("conversation.send").single()
+            assertEquals("op", replay["operation_id"]?.jsonPrimitive?.content)
+            assertEquals("cap", replay["body"]!!.jsonObject["text"]?.jsonPrimitive?.content)
+            assertTrue(calls("attachment.prepare.cancel").isEmpty())
+
+            // Uploaded but not granted: nothing was delivered. The prepares are cancelled; no replay, nothing to delete.
+            states.putAll(mapOf("p1" to "committed", "p2" to "uploading"))
+            assertEquals(DeleteResolution.NeverSent, repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = false))
+            assertEquals(listOf("p1", "p2"), calls("attachment.prepare.cancel").map { it["body"]!!.jsonObject["prepare_id"]?.jsonPrimitive?.content })
+            assertEquals(2L, calls("attachment.prepare.cancel").first()["body"]!!.jsonObject["generation"]?.jsonPrimitive?.long)
+
+            // Granted: maybe delivered. The grants are retired by the cancel, but the delete is not claimed.
+            states.putAll(mapOf("p1" to "granted", "p2" to "granted"))
+            assertEquals(DeleteResolution.Undecided, repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = false))
+            assertEquals(4, calls("attachment.prepare.cancel").size)
+
+            // Cancelled already: never sent only when the send's own answer said so; cleaning prepares are not cancelled again.
+            states.putAll(mapOf("p1" to "cleaning", "p2" to "cleaning"))
+            assertEquals(DeleteResolution.Undecided, repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = false))
+            assertEquals(DeleteResolution.NeverSent, repo.resolveDelete("a", to, "cap", listOf("p1", "p2"), "op", knownNotSent = true))
+            assertEquals(4, calls("attachment.prepare.cancel").size)
+            assertEquals(DeleteResolution.NeverSent, repo.resolveDelete("a", to, "cap", emptyList(), "op", knownNotSent = false))
+
+            // A locked account decides nothing and calls nothing.
+            val before = abi.submitted.size
+            repo.seal("a")
+            assertEquals(DeleteResolution.Undecided, repo.resolveDelete("a", to, "cap", listOf("p1"), "op", knownNotSent = false))
+            assertEquals(before, abi.submitted.size)
+            assertEquals(1, calls("conversation.send").size)
+            assertEquals("no delete path may deliver the message", 0, deliveries)
+        } finally {
+            client.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun anUploadTheSdkStartedPausedIsResumedButNeverForAPersonsPauseOrALockedAccount() = runTest(timeout = 10.seconds) {
+        val root = Files.createTempDirectory("media").toFile()
+        // The calls arrive on the SDK's threads; they are recorded in a list that is safe to read meanwhile.
+        val methods = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                methods += frame["method"]?.jsonPrimitive?.content.orEmpty()
+                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "attachment.prepare.begin" -> json("""{"prepare_id":"p1","generation":1,"state":"accepting"}""")
+                    "attachment.transfer.list" -> json("""{"transfers":[{"direction":"upload","prepare_id":"p1","paused":true}]}""")
+                    "conversation.send" -> json("""{"message_id":"m","conversation_id":"c","delivery_state":"submitted"}""")
+                    else -> json("""{"state":"accepted"}""")
+                }
+            }
+        }
+        val client = open(abi, "/test/media-system-pause")
+        try {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val transport = Gated(SdkRepositoryTransport { client }, "conversation.send", entered, gate)
+            val events = kotlinx.coroutines.flow.MutableSharedFlow<TransferEvent>(extraBufferCapacity = 8)
+            val checks = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val repo = DefaultMediaRepository(
+                transport, root, digest, cipher, pause = { checks.await() }, transferEvents = { events }, checkWaits = listOf(1L),
+            )
+            val staged = File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
+            val prepared = mutableListOf<List<String>>()
+            val states = mutableListOf<TransferState>()
+            val send = backgroundScope.launch {
+                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { prepared += it }) { states += it }
+            }
+            entered.await()
+            while (events.subscriptionCount.value == 0) kotlinx.coroutines.yield()
+            assertEquals(listOf(listOf("p1")), prepared)
+            fun count(method: String) = methods.count { it == method }
+            fun paused() = TransferEvent(true, "p1", null, null, "paused", 1, 3, 10, null, true)
+
+            // The replay after a lock drain starts paused: it is resumed at once and shown as uploading.
+            events.emit(paused())
+            while (states.last() != TransferState.Uploading(.3f)) kotlinx.coroutines.yield()
+            assertEquals(1, count("attachment.transfer.resume"))
+
+            // The person's own pause holds.
+            assertTrue(repo.pauseUpload("a", "op", true) is ClientResult.Ready)
+            events.emit(paused())
+            kotlinx.coroutines.yield()
+            assertEquals(1, count("attachment.transfer.resume"))
+            assertEquals(TransferState.Paused(.3f), states.last())
+            assertTrue(repo.pauseUpload("a", "op", false) is ClientResult.Ready)
+            assertEquals(2, count("attachment.transfer.resume"))
+
+            // Locked: the drain's paused snapshot is not resumed and nothing is listed for the account any more.
+            repo.seal("a")
+            events.emit(paused())
+            checks.complete(Unit)
+            repeat(20) { kotlinx.coroutines.yield() }
+            assertEquals(2, count("attachment.transfer.resume"))
+            assertEquals(0, count("attachment.transfer.list"))
+            assertTrue(repo.pauseUpload("a", "op", true) is ClientResult.Failed)
+            assertEquals(1, count("attachment.transfer.pause"))
+            gate.complete(Unit)
+            send.join()
+        } finally {
+            client.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun aMissedPausedSnapshotIsFoundInTheTransferList() = runTest(timeout = 10.seconds) {
+        val root = Files.createTempDirectory("media").toFile()
+        val resumed = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                if (frame["method"]?.jsonPrimitive?.content == "attachment.transfer.resume") {
+                    resumed += frame["body"]!!.jsonObject["prepare_id"]?.jsonPrimitive?.content.orEmpty()
+                }
+                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "attachment.prepare.begin" -> json("""{"prepare_id":"p1","generation":1,"state":"accepting"}""")
+                    "attachment.transfer.list" -> json(
+                        """{"transfers":[{"direction":"upload","prepare_id":"p1","paused":true},{"direction":"upload","prepare_id":"other","paused":true}]}""",
+                    )
+                    "conversation.send" -> json("""{"message_id":"m","conversation_id":"c","delivery_state":"submitted"}""")
+                    else -> json("""{"state":"accepted"}""")
+                }
+            }
+        }
+        val client = open(abi, "/test/media-list-check")
+        try {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val transport = Gated(SdkRepositoryTransport { client }, "conversation.send", entered, gate)
+            val repo = DefaultMediaRepository(
+                transport, root, digest, cipher, pause = {}, transferEvents = { kotlinx.coroutines.flow.emptyFlow() }, checkWaits = listOf(1L),
+            )
+            val staged = File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
+            val send = backgroundScope.launch {
+                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op")
+            }
+            entered.await()
+            while (resumed.isEmpty()) kotlinx.coroutines.yield()
+            // Only this send's prepare is resumed, not another send's.
+            assertEquals(listOf("p1"), resumed.toList())
+            gate.complete(Unit)
+            send.join()
+        } finally {
+            client.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun signOutCancelsTheAccountsDownloadsAndAFinishingDownloadDoesNotWriteItBack() = runTest(timeout = 10.seconds) {
+        val root = Files.createTempDirectory("media").toFile()
+        var ready = false
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                val body = frame["body"]?.jsonObject
+                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "attachment.import.begin" -> json("""{"import_id":"i9","generation":1,"state":"pending","plaintext_length":3}""")
+                    "attachment.import.status" -> json(if (ready) """{"state":"ready"}""" else """{"state":"pending"}""")
+                    "attachment.transfer.list" -> json("""{"transfers":[{"direction":"download","import_id":"i-listed"}],"next_cursor":null}""")
+                    "attachment.import.export" -> json("{}").also { File(body!!["path"]!!.jsonPrimitive.content).apply { parentFile?.mkdirs() }.writeBytes(byteArrayOf(1, 2, 3)) }
+                    else -> json("""{"enabled":true}""")
+                }
+            }
+        }
+        val client = open(abi, "/test/media-purge")
+        try {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val polling = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {
+                polling.complete(Unit)
+                gate.await()
+            })
+            val file = MediaAttachment("m", 0, MediaKind.FILE, "application/pdf", "", 3, conversation = "c")
+            val download = backgroundScope.async { repo.download("a", file) }
+            polling.await()
+            val accountRoot = root.listFiles()!!.single().listFiles()!!.single()
+            assertTrue(accountRoot.exists())
+            repo.purgeAccount("a")
+            val cancelled = abi.submitted.filter { it["method"]?.jsonPrimitive?.content == "attachment.import.cancel" }
+                .map { it["body"]!!.jsonObject["import_id"]?.jsonPrimitive?.content }
+            assertEquals(setOf("i9", "i-listed"), cancelled.toSet())
+            assertFalse(accountRoot.exists())
+            // The import becomes ready while the account is gone: nothing of it is written back.
+            ready = true
+            gate.complete(Unit)
+            assertFalse(download.await() is TransferState.Ready)
+            assertFalse(accountRoot.exists())
+            assertNull(repo.outbox("a"))
+            assertTrue(abi.submitted.none { it["method"]?.jsonPrimitive?.content == "attachment.import.export" })
+            // A later sign-in admits the account again.
+            repo.admit("a")
+            assertNotNull(repo.outbox("a"))
+        } finally {
+            client.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun deleteRuleDecidesFromThePrepareStates() {
+        assertEquals(DeleteRule.Step.REPLAY, DeleteRule.decide(listOf("admitted", "admitted"), false))
+        assertEquals(DeleteRule.Step.NEVER_SENT, DeleteRule.decide(listOf("committed", "granted"), false))
+        assertEquals(DeleteRule.Step.NEVER_SENT, DeleteRule.decide(listOf("uploading"), false))
+        assertEquals(DeleteRule.Step.UNDECIDED, DeleteRule.decide(listOf("granted"), false))
+        assertEquals(DeleteRule.Step.UNDECIDED, DeleteRule.decide(listOf("admitted", "granted"), false))
+        assertEquals(DeleteRule.Step.UNDECIDED, DeleteRule.decide(listOf("cleaning", "fenced"), false))
+        assertEquals(DeleteRule.Step.NEVER_SENT, DeleteRule.decide(listOf("cleaning", "fenced"), true))
+        assertEquals(DeleteRule.Step.UNDECIDED, DeleteRule.decide(listOf("something-new"), true))
+    }
+
+    /** Holds every call of [method] until [gate] opens, after telling [entered]; the rest go through. */
+    private class Gated(
+        private val inner: RepositoryTransport,
+        private val method: String,
+        private val entered: kotlinx.coroutines.CompletableDeferred<Unit>,
+        private val gate: kotlinx.coroutines.CompletableDeferred<Unit>,
+    ) : RepositoryTransport by inner {
+        override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
+            if (request.method == method) {
+                entered.complete(Unit)
+                gate.await()
+            }
+            return inner.executeSecret(request)
+        }
     }
 
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject

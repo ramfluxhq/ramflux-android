@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.ramflux.data.AccountScopedStore
+import org.ramflux.data.AesGcmDraftCipher
 import org.ramflux.data.AttachmentHost
 import org.ramflux.data.ChatDraftRepository
 import org.ramflux.data.ChatOutboxRepository
@@ -51,15 +52,33 @@ object ChatDataModule {
     @Provides @Singleton @IntoSet
     fun outboxStore(outbox: ChatOutboxRepository): AccountScopedStore = AccountScopedStore { outbox.clearAccount(it) }
 
-    /** Media files decrypted for an account are erased before the account leaves this device. */
+    /**
+     * Before an account leaves this device its running transfers are stopped and waited for, the SDK's downloads of it
+     * are cancelled and its media files are erased, together with the transient hand-over and camera copies. A lock stops
+     * the account's transfers before the SDK drains them; unlock admits it again.
+     */
     @Provides @Singleton @IntoSet
-    fun mediaStore(media: MediaRepository): AccountScopedStore = AccountScopedStore { media.purgeAccount(it) }
+    fun mediaStore(@ApplicationContext context: Context, transfers: MediaTransfers): AccountScopedStore = object : AccountScopedStore {
+        override suspend fun purgeAccount(account: String) {
+            transfers.purgeAccount(account)
+            ChatFileHandover.purge(context.applicationContext)
+        }
+
+        override fun seal(account: String) = transfers.seal(account)
+
+        override fun admit(account: String) = transfers.admit(account)
+    }
 
     /** Media shares the message repository's SDK transport; without it media is the typed unavailable state. */
     @Provides @Singleton
     fun media(@ApplicationContext context: Context, history: MessageHistoryRepository): MediaRepository =
         (history as? AttachmentHost)?.let {
-            DefaultMediaRepository(it.repositoryTransport(), context.applicationContext.noBackupFilesDir, { Blake3PlaintextDigest() })
+            DefaultMediaRepository(
+                it.repositoryTransport(),
+                context.applicationContext.noBackupFilesDir,
+                { Blake3PlaintextDigest() },
+                AesGcmDraftCipher.keystore(MEDIA_MARKER_KEY)
+            )
         } ?: UnavailableMediaRepository()
 
     /** One queue per process; its downloads end with the unlocked session (see [MediaTransfers]). */
@@ -71,4 +90,6 @@ object ChatDataModule {
 
     @Provides @Singleton
     fun stager(@ApplicationContext context: Context, media: MediaRepository): MediaStager = AndroidMediaStager(context, media)
+
+    private const val MEDIA_MARKER_KEY = "org.ramflux.media.markers.v1"
 }

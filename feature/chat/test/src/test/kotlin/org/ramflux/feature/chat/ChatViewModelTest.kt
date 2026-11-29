@@ -607,11 +607,202 @@ class ChatViewModelTest {
         vm.onAction(ChatAction.ConfirmCancelSend)
         runCurrent()
         assertNull(vm.state.value.cancelSend)
+        // The running send is stopped and its own answer (a definite refusal) says it was never sent: nothing to delete.
         assertEquals(listOf(operation), media.cancels)
-        assertEquals(listOf("sent-message" to MessageDeleteScope.EVERYONE), history.deleted)
-        assertTrue(media.purged.contains("sent-message"))
+        assertEquals(listOf(Triple(operation, listOf("p-$operation"), true)), media.resolved)
+        assertTrue(history.deleted.isEmpty())
         assertTrue(vm.state.value.rows.isEmpty())
         assertTrue(outbox.stored["a/c"].isNullOrEmpty())
+    }
+
+    private fun TestScope.mediaChat(
+        media: FakeChatMedia,
+        session: FakeChatSession = FakeChatSession(),
+        outbox: FakeChatOutbox = FakeChatOutbox(),
+        history: FakeChatHistory = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
+    ) = ChatViewModel(
+        history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+        MediaTransfers(media, session, backgroundScope), FakeChatCards(), outbox
+    )
+
+    private fun ChatViewModel.only() = (state.value.rows.single() as MessageItem).attachments.single()
+
+    @Test fun aSendThatCoreReplaysPausedAfterALockIsResumedByTheSdkCall() = runTest(timeout = 5.seconds) {
+        // A lock drain pauses the upload in core; the replay after unlock starts paused although the person never paused it.
+        val media = FakeChatMedia().apply {
+            sendGate = CompletableDeferred()
+            sendProgress = TransferState.Paused(.3f)
+        }
+        val vm = mediaChat(media)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        assertEquals(AttachmentStatus.PAUSED, vm.only().status)
+        vm.onAction(ChatAction.ResumeTransfer(vm.only().key))
+        runCurrent()
+        assertTrue("resume must reach the SDK, got ${media.pauses}", media.pauses.any { !it.second })
+    }
+
+    @Test fun aDeleteOfASendDeliveredJustBeforeTheCancelDeletesItForEveryone() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
+        val media = FakeChatMedia().apply {
+            sendGate = CompletableDeferred()
+            stopResult = ClientResult.Ready(SendReceipt("delivered"))
+        }
+        val vm = mediaChat(media, history = history)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        // The id comes from the send's own completion, never from an upload snapshot.
+        assertEquals(listOf("delivered" to MessageDeleteScope.EVERYONE), history.deleted)
+        assertEquals(listOf("delivered"), media.revoked)
+        assertTrue(media.purged.contains("delivered"))
+        assertTrue(media.resolved.isEmpty())
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
+
+    private fun restored(paused: Boolean, deleting: Boolean = false, prepares: List<String> = listOf("p1", "p2")): QueuedSend {
+        val staged = java.io.File.createTempFile("staged", ".jpg").apply { deleteOnExit() }
+        return QueuedSend(
+            "local:op-r", "op-r", "caption", 10, media = listOf(QueuedMedia(staged.path, "IMG_1.jpg", "image/jpeg")),
+            paused = paused, fraction = .4f, prepares = prepares, deleting = deleting
+        )
+    }
+
+    @Test fun aPausedSendAfterARestartIsDeletedFromItsPrepares() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
+        val media = FakeChatMedia().apply { resolution = DeleteResolution.Sent("admitted-message") }
+        val outbox = FakeChatOutbox().apply { stored["a/c"] = listOf(restored(paused = true)) }
+        val vm = mediaChat(media, outbox = outbox, history = history)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        assertEquals(AttachmentStatus.PAUSED, vm.only().status)
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        assertEquals("local:op-r", vm.state.value.cancelSend)
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        // Not running here: the stored prepares decide; the send's own result is not known.
+        assertEquals(listOf(Triple("op-r", listOf("p1", "p2"), false)), media.resolved)
+        assertEquals(listOf("admitted-message" to MessageDeleteScope.EVERYONE), history.deleted)
+        assertTrue(media.sent.isEmpty())
+        assertTrue(vm.state.value.rows.isEmpty())
+        assertTrue(outbox.stored["a/c"].isNullOrEmpty())
+    }
+
+    @Test fun aSendThatNeverCommittedIsOnlyStoppedAfterARestart() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
+        val media = FakeChatMedia().apply { resolution = DeleteResolution.NeverSent }
+        val outbox = FakeChatOutbox().apply { stored["a/c"] = listOf(restored(paused = true)) }
+        val vm = mediaChat(media, outbox = outbox, history = history)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        assertEquals(1, media.resolved.size)
+        assertTrue(history.deleted.isEmpty())
+        assertTrue(media.sent.isEmpty())
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
+
+    @Test fun aDeleteInterruptedByARestartFinishesWhenTheChatOpens() = runTest(timeout = 5.seconds) {
+        val media = FakeChatMedia().apply { resolution = DeleteResolution.NeverSent }
+        val outbox = FakeChatOutbox().apply { stored["a/c"] = listOf(restored(paused = false, deleting = true)) }
+        val vm = mediaChat(media, outbox = outbox)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        // Never sent again: the sealed mark finishes the delete instead.
+        assertTrue(media.sent.isEmpty())
+        assertEquals(listOf(Triple("op-r", listOf("p1", "p2"), false)), media.resolved)
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
+
+    @Test fun aDeleteConfirmedWhileLockedWaitsAndFinishesAtUnlock() = runTest(timeout = 5.seconds) {
+        val session = FakeChatSession()
+        val media = FakeChatMedia().apply { resolution = DeleteResolution.NeverSent }
+        val outbox = FakeChatOutbox().apply { stored["a/c"] = listOf(restored(paused = true)) }
+        val vm = mediaChat(media, session = session, outbox = outbox)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        session.status.value = session.status.value.copy(appLock = AppLockPhase.LOCKED)
+        runCurrent()
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        // Nothing acts for a locked account: the choice is sealed and the row says the delete is running.
+        assertTrue(media.resolved.isEmpty())
+        assertTrue(outbox.stored["a/c"].orEmpty().single().deleting)
+        assertEquals(AttachmentStatus.DELETING, vm.only().status)
+        session.status.value = session.status.value.copy(appLock = AppLockPhase.OPEN)
+        runCurrent()
+        assertEquals(1, media.resolved.size)
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
+
+    @Test fun aDeleteThatCannotBeDecidedShowsNotDeletedWithRetry() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
+        val media = FakeChatMedia().apply { resolution = DeleteResolution.Undecided }
+        val outbox = FakeChatOutbox().apply { stored["a/c"] = listOf(restored(paused = true)) }
+        val vm = mediaChat(media, outbox = outbox, history = history)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        val row = vm.state.value.rows.single() as MessageItem
+        assertEquals(AttachmentStatus.DELETE_FAILED, row.attachments.single().status)
+        assertEquals(LocalDelivery.FAILED, row.delivery)
+        assertEquals(uiText(R.string.chat_delete_everyone_failed), row.failure)
+        assertTrue(outbox.stored["a/c"].orEmpty().single().deleting)
+        assertTrue(history.deleted.isEmpty())
+        // Retry tries the delete again, never the send.
+        media.resolution = DeleteResolution.Sent("m-late")
+        vm.onAction(ChatAction.Retry(row.id))
+        runCurrent()
+        assertEquals(2, media.resolved.size)
+        assertTrue(media.sent.isEmpty())
+        assertEquals(listOf("m-late" to MessageDeleteScope.EVERYONE), history.deleted)
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
+
+    @Test fun authorityUnavailableWaitsAndShowsTheCardHintOnlyAfterASecondRefusal() = runTest(timeout = 5.seconds) {
+        val media = FakeChatMedia().apply {
+            val refusal = ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "authority_unavailable")
+            sendResult = ClientResult.Failed(refusal)
+        }
+        val vm = mediaChat(media)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        // The common case is a connection lost in the background: it waits and goes again by itself.
+        assertEquals(LocalDelivery.QUEUED, (vm.state.value.rows.single() as MessageItem).delivery)
+        assertNull(vm.state.value.problem)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(2, media.sent.size)
+        val row = vm.state.value.rows.single() as MessageItem
+        assertEquals(LocalDelivery.FAILED, row.delivery)
+        assertEquals(uiText(R.string.chat_send_needs_card), vm.state.value.problem)
+        assertEquals(media.operations[0], media.operations[1])
     }
 
     @Test fun aDownloadShowsItsPercentPausesResumesCancelsAndAVideoPlaysWhileItDownloads() = runTest(timeout = 5.seconds) {

@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -96,7 +97,7 @@ internal fun Attachments(items: List<AttachmentItem>, own: Boolean, time: String
     items.filter { it.kind == AttachmentKind.FILE }.forEach { FileAttachment(it, time, cap, onAction) }
 }
 
-/** A whole percent, floor, Western digits (common rule 4.1); null while the transfer has no byte count yet. */
+/** A whole percent, floor; null while the transfer has no byte count yet. */
 private fun percent(progress: Float?): Int? = progress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
 
 @Composable
@@ -122,19 +123,22 @@ private fun statusText(item: AttachmentItem): String? {
             ?: stringResource(R.string.chat_media_paused)
         AttachmentStatus.CANCELLED -> stringResource(R.string.chat_media_cancelled)
         AttachmentStatus.WAITING -> stringResource(R.string.chat_media_waiting)
+        AttachmentStatus.DELETING -> stringResource(R.string.chat_media_deleting)
+        AttachmentStatus.DELETE_FAILED -> stringResource(R.string.chat_delete_everyone_failed)
     }
 }
 
 private fun statusIcon(item: AttachmentItem): String? = when (item.status) {
     AttachmentStatus.HIDDEN -> "eye"
     AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED -> if (item.kind == AttachmentKind.FILE) "download" else "image-down"
-    AttachmentStatus.LOADING, AttachmentStatus.SENDING, AttachmentStatus.PREPARING -> "loader-circle"
+    AttachmentStatus.LOADING, AttachmentStatus.SENDING, AttachmentStatus.PREPARING, AttachmentStatus.DELETING -> "loader-circle"
     AttachmentStatus.PAUSED -> "pause"
     AttachmentStatus.QUEUED, AttachmentStatus.WAITING -> "clock-3"
-    AttachmentStatus.UNSENT -> "circle-alert"
+    AttachmentStatus.UNSENT, AttachmentStatus.DELETE_FAILED -> "circle-alert"
     AttachmentStatus.CANCELLED -> "circle-x"
     AttachmentStatus.EXPIRED -> "timer-off"
-    AttachmentStatus.REVOKED, AttachmentStatus.NOT_ON_DEVICE -> "ban"
+    AttachmentStatus.REVOKED -> "trash-2"
+    AttachmentStatus.NOT_ON_DEVICE -> "ban"
     AttachmentStatus.READY -> null
 }
 
@@ -145,7 +149,10 @@ private val AttachmentItem.outgoing: Boolean get() = messageId.startsWith("local
 private val AttachmentItem.decodable: String?
     get() = localPath?.takeIf { status == AttachmentStatus.READY || outgoing }
 
-/** States that show the transfer ring over the media (common rule table 4.1, S1-S3 and D2-D5). */
+/** File-row states whose own text already says how far they are ("Sending 12%", "Paused · 45%"). */
+private val SELF_DESCRIBED = setOf(AttachmentStatus.PAUSED, AttachmentStatus.SENDING, AttachmentStatus.PREPARING)
+
+/** States that show the transfer ring over the media: preparing, sending, paused, downloading and waiting. */
 private val TRANSFERRING = setOf(
     AttachmentStatus.PREPARING,
     AttachmentStatus.SENDING,
@@ -186,11 +193,12 @@ private fun BoxScope.TransferOverlay(
     compact: Boolean,
     onAction: (ChatAction) -> Unit,
     edge: Dp = Dp.Infinity,
-    height: Dp = Dp.Infinity
+    height: Dp = Dp.Infinity,
+    controls: Boolean = true
 ) {
     val ring = ringAction(item)
     val gap = LocalRFTheme.current.gap
-    val roomy = !compact || edge >= (gap * COMPACT_CONTROLS_GAPS).dp
+    val roomy = controls && (!compact || edge >= (gap * COMPACT_CONTROLS_GAPS).dp)
     // The text lines under the ring must stay clear of the time chip at the bottom, also at large text sizes.
     val scale = LocalDensity.current.fontScale
     val lines = (2 downTo 1).firstOrNull { count ->
@@ -249,18 +257,24 @@ private fun description(item: AttachmentItem) = stringResource(
 private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onAction: (ChatAction) -> Unit) {
     val status = statusText(item)
     val size = android.text.format.Formatter.formatShortFileSize(LocalContext.current, item.size)
-    // A running download says how far it is with its size line alone, so the meta line stays short.
-    // A refusal reason goes on its own line under the row, where it may wrap without crowding the time.
-    val short = when (item.status) {
-        AttachmentStatus.UNSENT -> stringResource(R.string.chat_media_unsent)
-        AttachmentStatus.FAILED -> if (item.note != null) stringResource(R.string.chat_media_failed) else status
-        else -> status
-    }
+    val transferring = item.status in TRANSFERRING
+    // A refusal reason goes on its own line under the row, where it may wrap; the row keeps the size only.
     val meta = when {
-        item.status == AttachmentStatus.LOADING -> sizeLine(item) ?: short
-        item.status == AttachmentStatus.PAUSED -> short
-        short == null -> size
-        else -> stringResource(R.string.chat_file_meta, size, short)
+        item.status == AttachmentStatus.UNSENT || item.status == AttachmentStatus.DELETE_FAILED -> size
+        item.status == AttachmentStatus.FAILED && item.note != null -> stringResource(
+            R.string.chat_file_meta,
+            size,
+            stringResource(R.string.chat_media_failed)
+        )
+        item.status == AttachmentStatus.LOADING -> {
+            // A running download says how far it is: "12% · 36 MB of 300 MB".
+            val percent = percent(item.progress)
+            val line = sizeLine(item)
+            if (percent != null && line != null) stringResource(R.string.chat_media_percent_size, percent, line) else status
+        }
+        item.status in SELF_DESCRIBED -> status
+        status == null -> size
+        else -> stringResource(R.string.chat_file_meta, size, status)
     }
     Column(horizontalAlignment = Alignment.End) {
         KitBubble(
@@ -271,13 +285,15 @@ private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onActio
             fileName = item.fileName.ifEmpty { stringResource(R.string.chat_attach_file) },
             fileMeta = meta,
             fileIcon = statusIcon(item) ?: "file-text",
+            // A known fraction is drawn as a determinate ring in the icon box, frozen while paused.
+            fileProgress = item.progress?.takeIf { transferring },
             maxWidth = cap
         )
         item.note?.let { note ->
             val gap = LocalRFTheme.current.gap
             KitMeta(note.render(), Modifier.widthIn(max = cap).padding(top = (gap * .125f).dp).testTag("attachment-note-" + item.key))
         }
-        if (item.status in TRANSFERRING) {
+        if (transferring) {
             // A file row has no picture to draw over: the transfer controls sit under it.
             val ring = ringAction(item)
             Row {
@@ -349,37 +365,121 @@ private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap:
     val extra = items.size - ALBUM_TILES
     var share by remember { mutableFloatStateOf(0f) }
     val autoplay = rememberAutoplayAllowed()
-    KitAlbumGrid(
-        items.size,
-        own,
-        Modifier.semantics { contentDescription = label }.onGloballyPositioned { share = visibleShare(it) },
-        maxWidth = cap,
-        more = if (extra > 0) stringResource(R.string.chat_media_more, extra) else null,
-        time = time,
-        tag = "album-" + items.first().messageId
-    ) { index, modifier ->
-        val item = items[index]
-        AlbumTile(item, modifier, cap / 2, autoplay && share >= MediaMotion.VISIBLE_SHARE, onAction)
+    val gap = LocalRFTheme.current.gap
+    val edge = cap / 2
+    // One send moves its album as a whole, so its controls sit in one status row under the grid. A received album
+    // keeps per-tile controls while the tiles have room for them, and falls back to the same row when they do not.
+    val outgoing = items.first().outgoing
+    val roomy = edge >= (gap * COMPACT_CONTROLS_GAPS).dp
+    val moving = items.filter { it.status in TRANSFERRING }
+    Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
+        KitAlbumGrid(
+            items.size,
+            own,
+            Modifier.semantics { contentDescription = label }.onGloballyPositioned { share = visibleShare(it) },
+            maxWidth = cap,
+            more = if (extra > 0) stringResource(R.string.chat_media_more, extra) else null,
+            time = time,
+            tag = "album-" + items.first().messageId
+        ) { index, modifier ->
+            val item = items[index]
+            AlbumTile(item, modifier, edge, autoplay && share >= MediaMotion.VISIBLE_SHARE, onAction, controls = roomy && !outgoing)
+        }
+        if (moving.isNotEmpty() && (outgoing || !roomy)) AlbumStatus(moving, outgoing, cap, onAction)
     }
 }
 
+/**
+ * The status row of an album in transfer: "Sending 60%", "Paused · 45%" or "Downloading 40%" for the album as a whole,
+ * with Pause or Resume and Cancel. A send pauses and cancels as one; downloads act on every moving tile.
+ */
 @Composable
-private fun AlbumTile(item: AttachmentItem, modifier: Modifier, edge: Dp, play: Boolean, onAction: (ChatAction) -> Unit) {
+private fun AlbumStatus(moving: List<AttachmentItem>, outgoing: Boolean, cap: Dp, onAction: (ChatAction) -> Unit) {
+    val paused = moving.all { it.status == AttachmentStatus.PAUSED }
+    val fractions = moving.map { it.progress }
+    val fraction = if (fractions.any { it == null }) null else fractions.filterNotNull().average().toFloat()
+    val lead = moving.first().let { first ->
+        when {
+            paused -> first.copy(status = AttachmentStatus.PAUSED, progress = fraction)
+            moving.any { it.status == AttachmentStatus.PREPARING } -> first.copy(status = AttachmentStatus.PREPARING, progress = fraction)
+            else -> first.copy(progress = fraction)
+        }
+    }
+    val targets = if (outgoing) listOf(moving.first()) else moving
+    val ring = ringAction(lead)
+    Row(
+        Modifier.widthIn(max = cap).testTag("album-status-" + lead.messageId),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        KitMeta(statusText(lead).orEmpty(), Modifier.weight(1f, fill = false))
+        KitIconButton(ring.glyph, stringResource(ring.label), {
+            targets.forEach { onAction(ring.action(it.key)) }
+        }, tag = "album-transfer-" + lead.messageId)
+        if (lead.status != AttachmentStatus.PREPARING && lead.status != AttachmentStatus.WAITING) {
+            KitIconButton(
+                "x",
+                stringResource(R.string.chat_transfer_cancel),
+                { targets.forEach { onAction(ChatAction.CancelTransfer(it.key)) } },
+                tag = "album-cancel-" + lead.messageId
+            )
+        }
+    }
+}
+
+/** States of an album tile that can no longer be opened; the tile names them in words where it has room. */
+private val TERMINAL = setOf(AttachmentStatus.EXPIRED, AttachmentStatus.REVOKED, AttachmentStatus.NOT_ON_DEVICE, AttachmentStatus.FAILED)
+
+@Composable
+private fun AlbumTile(
+    item: AttachmentItem,
+    modifier: Modifier,
+    edge: Dp,
+    play: Boolean,
+    onAction: (ChatAction) -> Unit,
+    controls: Boolean = true
+) {
     val theme = LocalRFTheme.current
     val target = with(LocalDensity.current) { edge.roundToPx() }
     val path = item.decodable
     val video = item.kind == AttachmentKind.VIDEO
-    val label = description(item)
+    val kind = description(item)
+    val state = if (item.status in TERMINAL) statusText(item) else null
+    val label = state?.let { stringResource(R.string.chat_media_tile_state, kind, it) } ?: kind
+    val cancelLabel = stringResource(R.string.chat_transfer_cancel)
+    val transferring = item.status in TRANSFERRING
     Box(
         modifier
             .clickable { onAction(ChatAction.OpenAttachment(item.key)) }
-            .semantics { contentDescription = label }
+            .semantics {
+                contentDescription = label
+                // Cancel of one tile stays reachable with TalkBack when the tile has no room for its own control.
+                if (transferring && item.status != AttachmentStatus.PREPARING && item.status != AttachmentStatus.WAITING) {
+                    customActions = listOf(
+                        androidx.compose.ui.semantics.CustomAccessibilityAction(cancelLabel) {
+                            onAction(ChatAction.CancelTransfer(item.key))
+                            true
+                        }
+                    )
+                }
+            }
             .testTag("attachment-" + item.key),
         contentAlignment = Alignment.Center
     ) {
-        val transferring = item.status in TRANSFERRING
         when {
-            path == null -> if (!transferring) statusIcon(item)?.let { KitMediaGlyph(it) }
+            path == null -> if (!transferring) {
+                statusIcon(item)?.let { glyph ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp)
+                    ) {
+                        KitMediaGlyph(glyph)
+                        // Words under the glyph when the tile is large enough for them.
+                        if (state != null && edge >= (theme.gap * COMPACT_LABEL_GAPS).dp) {
+                            KitMeta(state, Modifier.padding(horizontal = (theme.gap * .5f).dp), centered = true)
+                        }
+                    }
+                }
+            }
             item.animated && !video -> MediaAnimatedImage(path, item.key, target, play, Modifier.fillMaxSize())
             else -> {
                 val image = if (video) rememberVideoPoster(path, target) else rememberMediaImage(path, target)
@@ -392,7 +492,14 @@ private fun AlbumTile(item: AttachmentItem, modifier: Modifier, edge: Dp, play: 
         }
         if (transferring) {
             BoxWithConstraints(Modifier.matchParentSize()) {
-                TransferOverlay(item, compact = true, onAction = onAction, edge = minOf(maxWidth, maxHeight), height = maxHeight)
+                TransferOverlay(
+                    item,
+                    compact = true,
+                    onAction = onAction,
+                    edge = minOf(maxWidth, maxHeight),
+                    height = maxHeight,
+                    controls = controls
+                )
             }
         }
     }
@@ -516,7 +623,7 @@ private fun VideoPane(path: String, resumeAt: LongArray, modifier: Modifier) {
     PlayerPane(player, modifier)
 }
 
-/** Plays a video while it downloads (common rule D4); seeking past the verified part buffers until it arrives. */
+/** Plays a video while it downloads; seeking past the verified part buffers until it arrives. */
 @Composable
 private fun StreamPane(key: String, stream: org.ramflux.data.ImportReader, resumeAt: LongArray, modifier: Modifier) {
     val player = org.ramflux.media.rememberRangeVideoPlayer(key, stream)
@@ -527,6 +634,8 @@ private fun StreamPane(key: String, stream: org.ramflux.data.ImportReader, resum
 @Composable
 private fun PlayerPane(player: org.ramflux.media.LocalVideoPlayer, modifier: Modifier) {
     val theme = LocalRFTheme.current
+    // Nothing plays behind the lock cover: leaving the foreground stops the player; the person starts it again.
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { player.pause() }
     Box(modifier) {
         if (player.failed) {
             KitTipBar(
@@ -649,7 +758,7 @@ internal fun BoxScope.Gallery(sheet: GallerySheet, onAction: (ChatAction) -> Uni
 private fun GalleryTile(item: AttachmentItem, onAction: (ChatAction) -> Unit) {
     val theme = LocalRFTheme.current
     BoxWithConstraints(Modifier.aspectRatio(1f).padding((theme.gap * .125f).dp).background(theme.surface)) {
-        AlbumTile(item, Modifier.fillMaxSize(), maxWidth, play = false, onAction)
+        AlbumTile(item, Modifier.fillMaxSize(), maxWidth, play = false, onAction = onAction)
     }
 }
 

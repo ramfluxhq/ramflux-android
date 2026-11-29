@@ -11,9 +11,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.ramflux.sdk.*
 
-/** [clock] gives Unix seconds; the pairing lease starts now. */
+/** [stores] stop an account's media work before Lock now; [clock] gives Unix seconds; the pairing lease starts now. */
 internal class DefaultAccountSecurityRepository(
     private val transport: RepositoryTransport,
+    private val stores: AccountScopedStores = AccountScopedStores(),
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : AccountSecurityRepository {
     private val devices = DefaultDevicesRepository(transport)
@@ -136,8 +137,13 @@ internal class DefaultAccountSecurityRepository(
 
     override suspend fun lockApp(account: String): ClientResult<Unit> {
         if (!valid(account)) return invalid()
+        // Media work of the account stops before the SDK fences it; the app unlock admits it again.
+        stores.seal(account)
         return when (val reply = transport.unattended(account) { accounts.accountApp_lockLock(RepositoryContext(account, UUID.randomUUID().toString()), JsonObject(emptyMap())) }) {
-            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Failure -> {
+                stores.admit(account)
+                ClientResult.Failed(reply.appProblem())
+            }
             is CoreResult.Success -> ClientResult.Ready(Unit)
         }
     }

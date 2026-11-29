@@ -107,7 +107,8 @@ fun MediaStorageScreen(
             stringResource(R.string.storage_clear),
             stringResource(R.string.ui_cancel),
             onConfirm = { onAction(MediaStorageAction.ConfirmClear) },
-            onDismiss = { onAction(MediaStorageAction.Dismiss) }
+            onDismiss = { onAction(MediaStorageAction.Dismiss) },
+            destructive = true
         )
     }
 }

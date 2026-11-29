@@ -146,7 +146,7 @@
     <!-- Shown when a compressed video is still larger than the 200 MB cap. -->
     <string name="chat_media_video_too_large">This video is still larger than 200 MB after compression. Send it as a file instead.</string>
     <!-- Shown when the recipient's devices are too old to receive encrypted media. -->
-    <string name="chat_media_peer_upgrade">The recipient needs to update Ramflux to receive media.</string>
+    <string name="chat_media_peer_upgrade">The other person needs to update Ramflux to receive media.</string>
     <!-- Title of the send preview for picked photos and videos. -->
     <string name="chat_preview_title">Send media</string>
     <!-- Button that sends the previewed photos and videos as one message. -->
@@ -329,4 +329,16 @@
     <string name="chat_viewer_buffering">Loading…</string>
     <!-- Accessibility label of the video position slider. -->
     <string name="chat_viewer_scrubber">Playback position</string>
+    <!-- Send refusal naming the other person (%1$s, their display name) whose app is too old for media. -->
+    <string name="chat_media_peer_upgrade_named">%1$s needs to update Ramflux to receive media.</string>
+    <!-- Row text while a send the person cancelled is being deleted for everyone. -->
+    <string name="chat_media_deleting">Deleting for everyone</string>
+    <!-- Failure line of a send whose delete for everyone did not go through; Retry follows it. -->
+    <string name="chat_delete_everyone_failed">Not deleted for everyone.</string>
+    <!-- Shown when an animated image could not be cleaned of its metadata, so it was not sent. -->
+    <string name="chat_media_metadata_not_removed">This image was not sent. Its location and other details could not be removed.</string>
+    <!-- File row of a running download: percent, then "{done} of {total}". -->
+    <string name="chat_media_percent_size">%1$d%% · %2$s</string>
+    <!-- Accessibility label of an album tile with its state, as in "Image, removed by sender". -->
+    <string name="chat_media_tile_state">%1$s, %2$s</string>
 </resources>

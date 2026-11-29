@@ -154,7 +154,7 @@ fun ChatScreen(
             }
             state.viewer?.let { Viewer(it, state.viewerPosition, onAction, state.viewerStream) }
             if (state.cancelSend != null) {
-                // Cancelling a send the SDK is already uploading deletes it for everyone (common rule 4.1).
+                // Cancelling a send the SDK is already uploading deletes it for everyone.
                 org.ramflux.designsystem.kit.KitConfirmDialog(
                     stringResource(R.string.chat_cancel_send_title),
                     stringResource(R.string.chat_cancel_send_body),
@@ -162,7 +162,8 @@ fun ChatScreen(
                     stringResource(R.string.chat_cancel_send_keep),
                     { onAction(ChatAction.ConfirmCancelSend) },
                     { onAction(ChatAction.DismissCancelSend) },
-                    tag = "cancel-send"
+                    tag = "cancel-send",
+                    destructive = true
                 )
             }
             if (chatMenu) ChatMenu(showDetails, showStorage, onAction) { chatMenu = false }
@@ -408,7 +409,7 @@ private fun Message(
         Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (row.delivery == LocalDelivery.FAILED) {
-                    KitFailedMark(stringResource(R.string.chat_not_sent))
+                    KitFailedMark(row.failure?.render() ?: stringResource(R.string.chat_not_sent))
                     Spacer(Modifier.width((LocalRFTheme.current.gap * .5f).dp))
                 }
                 val press = Modifier.onGloballyPositioned { bubble[0] = it }.then(
@@ -439,7 +440,7 @@ private fun Message(
                 }
             }
             if (row.reactions.isNotEmpty()) Reactions(row.reactions)
-            if (row.delivery == LocalDelivery.FAILED) FailedLine(row.id, onAction)
+            if (row.delivery == LocalDelivery.FAILED) FailedLine(row.id, row.failure?.render(), onAction)
         }
     }
 }
@@ -461,14 +462,14 @@ private fun Reactions(reactions: List<ReactionCount>) {
 }
 
 @Composable
-private fun FailedLine(id: String, onAction: (ChatAction) -> Unit) {
+private fun FailedLine(id: String, failure: String?, onAction: (ChatAction) -> Unit) {
     val theme = LocalRFTheme.current
     Row(
         Modifier.padding(top = (theme.gap * .25f).dp),
         horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        KitMeta(stringResource(R.string.chat_not_sent), tone = theme.danger)
+        KitMeta(failure ?: stringResource(R.string.chat_not_sent), Modifier.weight(1f, fill = false), tone = theme.danger)
         KitMeta(stringResource(R.string.chat_meta_separator), tone = theme.danger)
         KitMeta(
             stringResource(R.string.chat_retry),

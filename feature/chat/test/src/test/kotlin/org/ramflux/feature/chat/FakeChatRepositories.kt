@@ -179,6 +179,19 @@ class FakeChatMedia : MediaRepository {
     var downloadProgress: TransferState = TransferState.Playable(.4f)
     val pauses = mutableListOf<Pair<String, Boolean>>()
     val cancels = mutableListOf<String>()
+
+    /** Prepare ids a send reports once prepared; empty for a send that never reaches `conversation.send`. */
+    var prepareIds: (String) -> List<String> = { listOf("p-$it") }
+
+    /** What a send stopped by a delete answers: like core, a definite `cancelled` unless set otherwise. */
+    var stopResult: ClientResult<SendReceipt> = ClientResult.Failed(
+        ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "cancelled")
+    )
+    private var stopped: ClientResult<SendReceipt>? = null
+
+    /** What a delete finds out about a send not running here; the real decision is tested in the data layer. */
+    var resolution: DeleteResolution = DeleteResolution.NeverSent
+    val resolved = mutableListOf<Triple<String, List<String>, Boolean>>()
     val stream = object : ImportReader {
         override val length = 10L
         override suspend fun read(offset: Long, max: Int) = ByteArray(0)
@@ -201,9 +214,23 @@ class FakeChatMedia : MediaRepository {
         pauses += attachment.messageId to paused
         return ClientResult.Ready(Unit)
     }
-    override suspend fun cancelUpload(account: String, operationId: String): String? {
+    override suspend fun stopUpload(account: String, operationId: String): Boolean {
         cancels += operationId
-        return "sent-message"
+        val gate = sendGate ?: return false
+        stopped = stopResult
+        gate.complete(Unit)
+        return true
+    }
+    override suspend fun resolveDelete(
+        account: String,
+        destination: MediaDestination,
+        caption: String,
+        prepares: List<String>,
+        operationId: String,
+        knownNotSent: Boolean
+    ): DeleteResolution {
+        resolved += Triple(operationId, prepares, knownNotSent)
+        return resolution
     }
     override suspend fun cancelDownload(account: String, attachment: MediaAttachment) {
         cancels += attachment.messageId
@@ -215,17 +242,25 @@ class FakeChatMedia : MediaRepository {
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
+        prepared: suspend (List<String>) -> Unit,
         progress: (TransferState) -> Unit
     ): ClientResult<SendReceipt> {
         sent.add(items)
         destinations.add(destination)
         captions.add(caption)
+        operations.add(operationId)
+        prepared(prepareIds(operationId))
         sendGate?.let {
             progress(sendProgress)
             it.await()
         }
+        stopped?.let {
+            stopped = null
+            return it
+        }
         return sendResult
     }
+    val operations = mutableListOf<String>()
     override suspend fun revoke(account: String, message: String): ClientResult<Unit> {
         revoked.add(message)
         return ClientResult.Ready(Unit)

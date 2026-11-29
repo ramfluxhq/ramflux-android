@@ -96,7 +96,8 @@ object MessageHistoryMetadataReader {
     private const val MAX_CURSOR = 8192
     const val MAX_ATTACHMENTS = 16
     private const val MAX_DIMENSION = 32_768L
-    private const val MAX_DURATION_MS = 9_007_199_254_740_991L
+    /** A declared length beyond a day is not a real clip; the chip is hidden instead of drawing a giant clock. */
+    private const val MAX_DURATION_MS = 24L * 60 * 60 * 1000
 
     /** Generation-1 read model only. An unknown kind is a placeholder and never fails the page. */
     fun read(reply: SecretReply): CoreResult<List<TimelineMetadata>> = when (val page = page(reply)) {

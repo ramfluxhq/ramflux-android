@@ -16,7 +16,7 @@ import kotlinx.coroutines.runBlocking
 import org.ramflux.data.ImportReader
 
 /**
- * Serves a player from `attachment.import.read` spans while the download runs (common rule 4.5, design `RangeReader`).
+ * Serves a player from `attachment.import.read` spans while the download runs.
  * Each read asks for at most [SPAN] bytes at the player's position; a span the SDK has not downloaded yet is fetched
  * and verified first, so a seek past the verified part buffers until that segment arrives. Bytes live only in this
  * object's buffer: there is no cache data source and no file, and the buffer is wiped on close.

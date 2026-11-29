@@ -113,7 +113,7 @@ fun KitMediaBubble(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(dp(RfMetrics.bubblePadV))
-                        .background(theme.scrim, shapeOf(theme.radius_chip))
+                        .background(MediaScrim, shapeOf(theme.radius_chip))
                         .padding(horizontal = dp(RfMetrics.chipPadH)),
                     horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)),
                     verticalAlignment = Alignment.CenterVertically
@@ -141,7 +141,7 @@ fun KitMediaBubble(
 fun KitMediaGlyph(glyph: String, modifier: Modifier = Modifier) {
     val theme = LocalRFTheme.current
     Box(
-        modifier.size(dp(RfMetrics.hit)).background(theme.scrim, CircleShape),
+        modifier.size(dp(RfMetrics.hit)).background(MediaScrim, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         KitIcon(glyph, RfMetrics.fileGlyph, theme.onScrim)
@@ -149,7 +149,7 @@ fun KitMediaGlyph(glyph: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * Transfer progress over media (common rule 4.1): a disc with a ring that fills with [fraction] (a spinning mark while
+ * Transfer progress over media: a disc with a ring that fills with [fraction] (a spinning mark while
  * it is null), the action [glyph] in the middle, and [label] (and [detail], the size line) under it. Tapping the disc
  * runs [onClick]. Percent text uses Western digits and never mirrors.
  */
@@ -174,7 +174,7 @@ fun KitTransferRing(
             Modifier
                 .size(dp(RfMetrics.hit))
                 .clip(CircleShape)
-                .background(theme.scrim)
+                .background(MediaScrim)
                 .clickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = actionLabel }
                 .kitTag(tag),
@@ -205,7 +205,7 @@ fun KitTransferRing(
         val lines = listOfNotNull(label, detail).filter { it.isNotEmpty() }
         if (lines.isNotEmpty()) {
             Column(
-                Modifier.background(theme.scrim, shapeOf(theme.radius_chip)).padding(horizontal = dp(RfMetrics.chipPadH)),
+                Modifier.background(MediaScrim, shapeOf(theme.radius_chip)).padding(horizontal = dp(RfMetrics.chipPadH)),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 lines.forEach {
@@ -221,6 +221,22 @@ fun KitTransferRing(
     }
 }
 
+/** A determinate ring of [size] that fills with [fraction], on a faint track; no glyph and no tap of its own. */
+@Composable
+fun KitProgressArc(fraction: Float, size: Float, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(dp(size)).drawBehind {
+            val stroke = RING_STROKE.dp.toPx()
+            val inset = stroke / 2
+            val arc = androidx.compose.ui.geometry.Size(this.size.width - stroke, this.size.height - stroke)
+            val origin = Offset(inset, inset)
+            val style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawArc(color.copy(alpha = RING_TRACK_ALPHA), 0f, 360f, false, origin, arc, style = style)
+            drawArc(color, -90f, 360f * fraction.coerceIn(0f, 1f), false, origin, arc, style = style)
+        }
+    )
+}
+
 /** A small control over media (cancel, play while downloading): a scrim disc with a white mark, a full touch target. */
 @Composable
 fun KitMediaControl(icon: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tag: String? = null) {
@@ -233,7 +249,7 @@ fun KitMediaControl(icon: String, label: String, onClick: () -> Unit, modifier: 
             .kitTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(dp(RfMetrics.hit - RING_INSET * 2)).background(theme.scrim, CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(dp(RfMetrics.hit - RING_INSET * 2)).background(MediaScrim, CircleShape), contentAlignment = Alignment.Center) {
             KitIcon(icon, RfMetrics.fileGlyph * GLYPH_SCALE, theme.onScrim)
         }
     }
@@ -310,6 +326,12 @@ fun KitMediaScrubber(
 private val org.ramflux.generated.RFTheme.onScrim: androidx.compose.ui.graphics.Color
     get() = if (text.luminance() > surface_white.luminance()) text else surface_white
 
+/**
+ * The backing of marks drawn over pictures (rings, chips, controls, the time chip): black at 60 % in both themes, so
+ * white labels keep their contrast over light pictures and the light placeholder. The theme's general scrim stays lighter.
+ */
+private val MediaScrim = androidx.compose.ui.graphics.Color.Black.copy(alpha = .6f)
+
 private const val RING_INSET = 8f
 private const val RING_STROKE = 3f
 private const val RING_TRACK_ALPHA = .3f
@@ -376,7 +398,7 @@ fun KitAlbumGrid(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(dp(RfMetrics.bubblePadV))
-                        .background(theme.scrim, shapeOf(theme.radius_chip))
+                        .background(MediaScrim, shapeOf(theme.radius_chip))
                         .padding(horizontal = dp(RfMetrics.chipPadH)),
                     style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, theme.onScrim, RfMetrics.lineTitle, RfFonts.latin)
                 )
@@ -388,7 +410,7 @@ fun KitAlbumGrid(
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.AlbumMore(more: String) {
     val theme = LocalRFTheme.current
-    Box(Modifier.matchParentSize().background(theme.scrim), contentAlignment = Alignment.Center) {
+    Box(Modifier.matchParentSize().background(MediaScrim), contentAlignment = Alignment.Center) {
         KitText(more, style = kitStyle(theme.size_title, FontWeight.SemiBold, theme.onScrim, RfMetrics.lineTitle))
     }
 }
@@ -439,10 +461,12 @@ fun KitConfirmDialog(
     dismiss: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    tag: String? = null
+    tag: String? = null,
+    /** The confirm action cannot be undone (delete, erase): it takes the destructive style. */
+    destructive: Boolean = false
 ) {
     org.ramflux.designsystem.HostConfirmationDialog(onDismissRequest = onDismiss) {
-        KitConfirmPanel(title, body, confirm, dismiss, onConfirm, onDismiss, tag)
+        KitConfirmPanel(title, body, confirm, dismiss, onConfirm, onDismiss, tag, destructive)
     }
 }
 
@@ -455,7 +479,8 @@ internal fun KitConfirmPanel(
     dismiss: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    tag: String? = null
+    tag: String? = null,
+    destructive: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     Column(
@@ -470,7 +495,13 @@ internal fun KitConfirmPanel(
         KitText(body, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
         ConfirmButtons(dp(theme.gap), listOf(dismiss, confirm)) {
             KitButton(dismiss, onDismiss, kind = KitButtonKind.Text, size = KitButtonSize.Compact, tag = tag?.let { "$it-dismiss" })
-            KitButton(confirm, onConfirm, size = KitButtonSize.Compact, tag = tag?.let { "$it-confirm" })
+            KitButton(
+                confirm,
+                onConfirm,
+                kind = if (destructive) KitButtonKind.Destructive else KitButtonKind.Primary,
+                size = KitButtonSize.Compact,
+                tag = tag?.let { "$it-confirm" }
+            )
         }
     }
 }
