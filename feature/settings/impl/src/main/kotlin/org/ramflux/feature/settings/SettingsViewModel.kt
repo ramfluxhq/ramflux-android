@@ -51,6 +51,7 @@ class SettingsViewModel @Inject constructor(
         } else {
             screen.copy(
                 accountLabel = null,
+                accountShortId = null,
                 devices = persistentListOf(),
                 devicesLoaded = false,
                 status = null,
@@ -96,7 +97,7 @@ class SettingsViewModel @Inject constructor(
             ticket++
             local.update {
                 it.copy(
-                    accountId = null, accountLabel = null, avatar = SettingsAvatar(),
+                    accountId = null, accountLabel = null, accountShortId = null, avatar = SettingsAvatar(),
                     devices = persistentListOf(), devicesLoaded = false, status = null,
                     deviceProblem = null, statusProblem = null, accountRequired = false, loading = false, problem = null,
                     unavailable = null, networkingRecovery = false, confirmNetworkingRecovery = false
@@ -949,7 +950,7 @@ class SettingsViewModel @Inject constructor(
         activeAccount = null
         local.update {
             it.copy(
-                accountLabel = null, devices = persistentListOf(), devicesLoaded = false, status = null,
+                accountLabel = null, accountShortId = null, devices = persistentListOf(), devicesLoaded = false, status = null,
                 statusProblem = null, deviceProblem = null, problem = problem, unavailable = unavailable, accountRequired = required,
                 networkingRecovery = false, confirmNetworkingRecovery = false
             )
@@ -992,9 +993,11 @@ class SettingsViewModel @Inject constructor(
                 if (local.value.page == SettingsPage.APP_LOCK) readAppLock()
                 local.update {
                     it.copy(
-                        // An account without a display name shows as Unknown; an id is never a user-facing name.
+                        // An account without a display name shows the neutral "Account" and its short id; an id is never a
+                        // user-facing name.
                         accountId = confirmed.id,
                         accountLabel = confirmed.label.orEmpty(),
+                        accountShortId = shortAccountId(confirmed.id),
                         avatar = when (ownAvatar) {
                             is ClientResult.Ready -> SettingsAvatar(
                                 localPath = ownAvatar.value.localPath,

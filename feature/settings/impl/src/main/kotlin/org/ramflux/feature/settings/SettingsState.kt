@@ -124,6 +124,8 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
     val accountId: String? = null,
     val accountLabel: String? = null,
     val avatar: SettingsAvatar = SettingsAvatar(),
+    /** The open account's short id line (never the full id), shown under its name; null while no account is open. */
+    val accountShortId: String? = null,
     /** This account's username, or why the directory cannot say (`username.status`); null until read. */
     val username: UiText? = null,
     val usernameClaim: SettingsUsernameClaim = SettingsUsernameClaim(),

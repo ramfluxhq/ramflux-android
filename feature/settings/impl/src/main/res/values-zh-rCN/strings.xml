@@ -223,7 +223,7 @@
     <!-- Explains signing out: drafts and cached media are erased, the account data stays and the six-digit code opens it again. -->
     <string name="settings_sign_out_help">关闭账户并清除草稿和缓存的媒体。用六位账户码可再次打开。</string>
     <!-- Title of the confirmation before signing out. -->
-    <string name="settings_sign_out_confirm_title">要在本设备上退出 %1$s 吗？</string>
+    <string name="settings_sign_out_title">要在本设备上退出此账户吗？</string>
     <!-- Consequence of signing out. -->
     <string name="settings_sign_out_confirm_body">此账户在本机未发送的草稿、排队的消息和缓存的媒体将被清除。账户仍保留在本机，可用账户码再次打开。</string>
     <!-- Settings row that removes the account and its data from this phone. -->
@@ -290,8 +290,7 @@
     <string name="settings_app_lock_busy">另一项应用锁更改正在进行中。</string>
     <string name="settings_code_repeat">再次输入新账户码</string>
     <string name="settings_code_mismatch">两次输入的账户码不一致。</string>
-    <string name="settings_lock_now">立即锁定</string>
-    <string name="settings_account_unknown">未知</string>
+    <string name="settings_lock_now">现在锁定</string>
     <string name="settings_requests_auto_switch">自动接受联系人请求</string>
     <string name="settings_remove_understand">我已了解</string>
     <string name="settings_remove_dialog_body">未备份的本地记录将丢失，且无法撤销。之后可以用备份和恢复短语恢复此账户。</string>

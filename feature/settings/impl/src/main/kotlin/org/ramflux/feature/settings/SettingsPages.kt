@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import java.util.Locale
@@ -149,8 +148,11 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                 stringResource(R.string.settings_account_security),
                 { onAction(SettingsAction.Page(SettingsPage.ACCOUNT)) },
                 icon = "user-round",
-                value = state.accountLabel?.let { it.ifEmpty { stringResource(R.string.settings_account_unknown) } }
+                // The open account's name, or the neutral "Account" when it has none, with its short id line.
+                value = state.accountLabel?.let { it.ifEmpty { stringResource(R.string.settings_account_name_fallback) } }
                     ?: stringResource(R.string.settings_account_needed_short),
+                detail = state.accountShortId.takeIf { state.accountLabel != null },
+                detailMono = true,
                 enabled = state.accountLabel != null,
                 testTag = "account-security"
             )
@@ -315,43 +317,6 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                 divider = false,
                 testTag = "remove-account"
             )
-        }
-    }
-    state.confirmExit?.let { exit ->
-        val signOut = exit == SettingsAccountExit.SIGN_OUT
-        item("confirm-exit") {
-            Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
-                // D-2: the confirmation names the account it acts on.
-                // The name is the one fixed when the confirmation opened, never the label of a later read.
-                val name = state.exitAccountName.orEmpty()
-                    .ifEmpty { stringResource(if (signOut) R.string.settings_account_unknown else R.string.settings_account_name_fallback) }
-                if (signOut) {
-                    KitSecurityWarning(
-                        stringResource(R.string.settings_sign_out_confirm_title, name),
-                        stringResource(R.string.settings_sign_out_confirm_body),
-                        KitWarningTone.Warning
-                    )
-                } else {
-                    RemoveConfirmation(name, state.exitAccountName, state.exitAccountId, state.exitUnderstood, onAction)
-                }
-                // The same confirmation as the lock page's, with the button "Remove" and the focus on Cancel.
-                val cancelFocus = remember(exit) { FocusRequester() }
-                if (!signOut) LaunchedEffect(exit) { cancelFocus.requestInitialFocus() }
-                KitButton(
-                    stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_confirm),
-                    { onAction(SettingsAction.ConfirmAccountExit) },
-                    kind = KitButtonKind.Destructive,
-                    enabled = signOut || state.exitUnderstood,
-                    tag = "confirm-exit"
-                )
-                KitButton(
-                    stringResource(R.string.settings_cancel),
-                    { onAction(SettingsAction.CancelAccountExit) },
-                    Modifier.initialFocus(cancelFocus),
-                    kind = KitButtonKind.Secondary,
-                    tag = "cancel-exit"
-                )
-            }
         }
     }
 }
@@ -1071,49 +1036,65 @@ internal fun sasGlyph(index: Int): String {
     return if (index in SAS_PRESENTATION) glyph + Char(0xFE0F) else glyph
 }
 
-/** The removal confirmation, laid out like the lock page's remove dialog: account row, short id, body, "I understand". */
+/**
+ * The confirmation of "Sign out" and "Remove from this device", the lock page's dialog ([KitAccountDialog]): the title, the
+ * account (avatar, name or "Account", short id), the consequence, and for the removal the "I understand" box that enables
+ * Remove. Both erase this account's data on this phone (sign-out erases its drafts, queued messages and cached media before
+ * it closes the account), so both confirm with the destructive style. Focus starts on Cancel. The account is the one fixed
+ * when the confirmation opened, never the account of a later read.
+ */
 @Composable
-private fun RemoveConfirmation(
-    name: String,
-    knownName: String?,
-    accountId: String?,
-    understood: Boolean,
-    onAction: (SettingsAction) -> Unit
-) {
+internal fun AccountExitDialog(state: SettingsState, onAction: (SettingsAction) -> Unit) {
+    val exit = state.confirmExit ?: return
     val theme = LocalRFTheme.current
-    Text(stringResource(R.string.settings_remove_account_confirm_title), style = MaterialTheme.typography.titleMedium)
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(theme.gap.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val signOut = exit == SettingsAccountExit.SIGN_OUT
+    val known = state.exitAccountName?.takeIf { it.isNotBlank() }
+    KitAccountDialog(
+        title = stringResource(if (signOut) R.string.settings_sign_out_title else R.string.settings_remove_account_confirm_title),
+        confirmLabel = stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_confirm),
+        cancelLabel = stringResource(R.string.settings_cancel),
+        onConfirm = { onAction(SettingsAction.ConfirmAccountExit) },
+        onDismiss = { onAction(SettingsAction.CancelAccountExit) },
+        confirmEnabled = signOut || state.exitUnderstood,
+        tag = "exit-dialog",
+        confirmTag = "confirm-exit",
+        cancelTag = "cancel-exit"
     ) {
-        // The lock page's avatar: the tone from the account id, the person glyph when the name is not known.
-        KitAccountAvatar(knownName, accountId, 48f)
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.testTag("remove-dialog-name"))
-            accountId?.let {
+        KitAccountIdentity(
+            known ?: stringResource(R.string.settings_account_name_fallback),
+            known,
+            state.exitAccountId,
+            state.exitAccountId?.let(::shortAccountId),
+            nameTag = if (signOut) "sign-out-dialog-name" else "remove-dialog-name",
+            large = false
+        )
+        Text(
+            stringResource(if (signOut) R.string.settings_sign_out_confirm_body else R.string.settings_remove_dialog_body),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (!signOut) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = MIN_TOUCH.dp)
+                    .toggleable(
+                        value = state.exitUnderstood,
+                        role = Role.Checkbox,
+                        onValueChange = { onAction(SettingsAction.ExitUnderstood(it)) }
+                    )
+                    .testTag("remove-understand"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = state.exitUnderstood, onCheckedChange = null)
                 Text(
-                    shortAccountId(it),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = theme.size_secondary.sp),
-                    color = theme.secondary,
-                    modifier = Modifier.testTag("remove-dialog-name-short-id")
+                    stringResource(R.string.settings_remove_understand),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = theme.gap.dp)
                 )
             }
         }
     }
-    Text(stringResource(R.string.settings_remove_dialog_body), style = MaterialTheme.typography.bodyMedium)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .toggleable(value = understood, role = Role.Checkbox, onValueChange = { onAction(SettingsAction.ExitUnderstood(it)) })
-            .testTag("remove-understand"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Checkbox(checked = understood, onCheckedChange = null)
-        Text(
-            stringResource(R.string.settings_remove_understand),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(start = theme.gap.dp)
-        )
-    }
 }
+
+/** The acknowledgement row's least height: a 48 dp touch target. */
+private const val MIN_TOUCH = 48

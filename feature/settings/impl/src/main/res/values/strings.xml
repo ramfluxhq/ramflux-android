@@ -227,7 +227,7 @@
     <!-- Explains signing out: drafts and cached media are erased, the account data stays and the six-digit code opens it again. -->
     <string name="settings_sign_out_help">Closes the account and erases drafts and cached media. Your six-digit account code opens it again.</string>
     <!-- Title of the confirmation before signing out. -->
-    <string name="settings_sign_out_confirm_title">Sign out of %1$s on this device?</string>
+    <string name="settings_sign_out_title">Sign out of this account on this device?</string>
     <!-- Consequence of signing out. -->
     <string name="settings_sign_out_confirm_body">Unsent drafts, queued messages and cached media of this account are erased from this phone. The account stays on this phone and opens again with its account code.</string>
     <!-- Settings row that removes the account and its data from this phone. -->
@@ -295,7 +295,6 @@
     <string name="settings_code_repeat">Repeat new account code</string>
     <string name="settings_code_mismatch">The codes do not match.</string>
     <string name="settings_lock_now">Lock now</string>
-    <string name="settings_account_unknown">Unknown</string>
     <string name="settings_requests_auto_switch">Accept contact requests automatically</string>
     <string name="settings_remove_understand">I understand</string>
     <string name="settings_remove_dialog_body">Local history that is not in a backup is lost. This cannot be undone. You can restore the account later from a backup and its recovery phrase.</string>

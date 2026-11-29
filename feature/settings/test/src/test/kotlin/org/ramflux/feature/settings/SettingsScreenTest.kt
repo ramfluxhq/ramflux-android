@@ -34,7 +34,7 @@ class SettingsScreenTest {
             mode = androidx.compose.ui.platform.LocalInputModeManager.current.inputMode
             RamfluxTheme { SettingsScreen(state, {}) }
         }
-        compose.onNode(hasScrollToKeyAction()).performScrollToKey("confirm-exit")
+        // The confirmation is a dialog window: it opens with focus on Cancel without scrolling anything.
         compose.waitForIdle()
         assertEquals(androidx.compose.ui.input.InputMode.Touch, mode)
         compose.onNodeWithTag("cancel-exit").assertIsFocused()
