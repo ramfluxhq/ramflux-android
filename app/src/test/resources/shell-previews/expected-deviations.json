@@ -2149,8 +2149,8 @@
       ]
     },
     "MOB-B02.dark--zh-CN": {
-      "percent": 24.84,
-      "reason": "dark proof DK01: same deviations as MOB-B02 light",
+      "percent": 24.89,
+      "reason": "dark proof DK01: same deviations as MOB-B02 light The composer outline (2026-11-29): the field outline token is 3:1 against the page (#858585 light, #707070 dark, WCAG 1.4.11); the board still draws the old 1.28:1 outline.",
       "regions": [
         {
           "kind": "different",
@@ -2313,12 +2313,21 @@
           "h": 3,
           "dx": 0,
           "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 55,
+          "y": 766,
+          "w": 331,
+          "h": 49,
+          "dx": 0,
+          "dy": -5
         }
       ]
     },
     "MOB-B02.light--zh-CN": {
-      "percent": 25.01,
-      "reason": "chat on the Kit screen (feature/chat), re-reviewed at the beta integration: the header shows the call and more actions as the board does; the board's file bubble is not in the fixture's message read model, so the bottom-anchored timeline sits one file bubble lower; the composer band reaches the home indicator (the shell hands the bottom inset to the chat), its field 4 dp higher because the board's band overlaps 4 dp of the 34 dp indicator area while the chat pads the full inset; placeholder ellipsis glyph differs (platform font)",
+      "percent": 25.06,
+      "reason": "chat on the Kit screen (feature/chat), re-reviewed at the beta integration: the header shows the call and more actions as the board does; the board's file bubble is not in the fixture's message read model, so the bottom-anchored timeline sits one file bubble lower; the composer band reaches the home indicator (the shell hands the bottom inset to the chat), its field 4 dp higher because the board's band overlaps 4 dp of the 34 dp indicator area while the chat pads the full inset; placeholder ellipsis glyph differs (platform font) The composer outline (2026-11-29): the field outline token is 3:1 against the page (#858585 light, #707070 dark, WCAG 1.4.11); the board still draws the old 1.28:1 outline.",
       "regions": [
         {
           "kind": "different",
@@ -2472,12 +2481,21 @@
           "h": 4,
           "dx": 0,
           "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 55,
+          "y": 766,
+          "w": 331,
+          "h": 49,
+          "dx": 0,
+          "dy": -5
         }
       ]
     },
     "MOB-B02E.light--zh-CN": {
-      "percent": 2.21,
-      "reason": "chat empty state on the Kit screen: empty-thread title, body copy and icon style differ from the board (the board says the conversation has no messages yet and invites a first message, with a plain bubble icon); header with the call and more actions and composer 4 dp higher, as MOB-B02",
+      "percent": 2.27,
+      "reason": "chat empty state on the Kit screen: empty-thread title, body copy and icon style differ from the board (the board says the conversation has no messages yet and invites a first message, with a plain bubble icon); header with the call and more actions and composer 4 dp higher, as MOB-B02 The composer outline (2026-11-29): the field outline token is 3:1 against the page (#858585 light, #707070 dark, WCAG 1.4.11); the board still draws the old 1.28:1 outline.",
       "regions": [
         {
           "kind": "different",
@@ -2613,6 +2631,15 @@
           "h": 4,
           "dx": 0,
           "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 55,
+          "y": 766,
+          "w": 331,
+          "h": 49,
+          "dx": 0,
+          "dy": -5
         }
       ]
     },
@@ -6190,8 +6217,8 @@
       ]
     },
     "MOB-N01.light--zh-CN": {
-      "percent": 1.42,
-      "reason": "create account display name (pass 6): grouped page tone, header without rule, field and node card at the board positions; residuals are 1-2 dp text rendering differences of the Kit field and row",
+      "percent": 1.87,
+      "reason": "create account display name (pass 6): grouped page tone, header without rule, field and node card at the board positions; residuals are 1-2 dp text rendering differences of the Kit field and row The display name field outline (2026-11-29): the field outline token is 3:1 against the page (#858585 light, #707070 dark, WCAG 1.4.11); the board still draws the old 1.28:1 outline.",
       "regions": [
         {
           "kind": "different",
@@ -6406,6 +6433,15 @@
           "y": 304,
           "w": 3,
           "h": 3,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 15,
+          "y": 159,
+          "w": 363,
+          "h": 50,
           "dx": 0,
           "dy": 0
         }

@@ -11,9 +11,14 @@ import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.Locales
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -31,6 +36,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.ramflux.data.AccountCatalog
+import org.ramflux.data.AccountCodeRefusal
 import org.ramflux.data.AccountSecurityRepository
 import org.ramflux.data.AccountSummary
 import org.ramflux.data.AppLockPhase
@@ -73,10 +79,11 @@ class LockFamilyScreenshotTest(
 
     companion object {
         private val CASES = listOf(
-            "cover", "cover-wrong", "cover-exhausted", "cover-remove", "page", "page-unnamed", "page-exhausted", "page-wait", "list",
-            "list-row", "list-row-named", "list-row-wait", "recovery", "recovery-details", "recovery-onboarding",
-            "recovery-onboarding-refused", "recovery-onboarding-320", "recovery-cover", "recovery-refused", "recovery-long-phrase",
-            "backup-passphrase"
+            "cover", "cover-wrong", "cover-exhausted", "cover-exhausted-wrong", "cover-remove", "cover-remove-ack", "page",
+            "page-unnamed", "page-exhausted", "page-wait", "list", "list-row", "list-row-named", "list-row-wait",
+            "list-row-wrong-attempts", "recovery", "recovery-details", "recovery-onboarding", "recovery-onboarding-refused",
+            "recovery-onboarding-320", "recovery-onboarding-refused-320", "recovery-cover", "recovery-refused",
+            "recovery-long-phrase", "backup-passphrase"
         )
 
         /**
@@ -85,9 +92,10 @@ class LockFamilyScreenshotTest(
          * scrolled to its end above the pinned Recover.
          */
         private val SCALED = listOf(
-            "list", "list-row", "page", "page-wait", "page-exhausted", "cover", "cover-wrong", "cover-exhausted", "cover-remove",
-            "recovery", "recovery-cover", "recovery-onboarding", "recovery-onboarding-refused", "recovery-onboarding-320",
-            "recovery-scrolled"
+            "list", "list-row", "list-row-wait", "page", "page-wait", "page-exhausted", "cover", "cover-wrong", "cover-exhausted",
+            "cover-exhausted-wrong", "cover-remove", "recovery", "recovery-cover", "recovery-onboarding",
+            "recovery-onboarding-refused", "recovery-onboarding-320", "recovery-onboarding-refused-320", "recovery-scrolled",
+            "recovery-long-phrase"
         )
 
         /** A fixture phrase as long as a 24-word phrase (not a real recovery phrase). */
@@ -131,7 +139,7 @@ class LockFamilyScreenshotTest(
         }
     }
     private val session = FakeOnboardingSession()
-    private val exhausted = case.endsWith("-exhausted")
+    private val exhausted = case.contains("-exhausted")
 
     /** Only the app-lock state is read by the cover; it is on and locked, with no wait, attempts left or used up. */
     private val security = Proxy.newProxyInstance(
@@ -161,7 +169,7 @@ class LockFamilyScreenshotTest(
         if (landscape) RuntimeEnvironment.setQualifiers("+land")
         if (dark) RuntimeEnvironment.setQualifiers("+night")
         // The cover's remove dialog is drawn in a window of the page's own size, so its width is the phone's.
-        if (case == "cover-remove") RuntimeEnvironment.setQualifiers(if (landscape) "+w800dp-h400dp" else "+w400dp-h800dp")
+        if (case.startsWith("cover-remove")) RuntimeEnvironment.setQualifiers(if (landscape) "+w800dp-h400dp" else "+w400dp-h800dp")
         // The dialog window takes its font scale from the configuration as well.
         if (scale != 1f) RuntimeEnvironment.setFontScale(scale)
         val covered = case.startsWith("cover") || case.startsWith("page")
@@ -173,12 +181,26 @@ class LockFamilyScreenshotTest(
             appLockPage = case.startsWith("page")
         )
         val lock = AppLockViewModel(accounts, security, session)
+        if (case == "cover-exhausted-wrong") {
+            // The one further try after an accepted phrase was a wrong code: the line sits directly above Recover.
+            lock.startRecovery()
+            lock.recoveryRefused(AccountCodeRefusal.WRONG_CODE)
+        }
         val rows = persistentListOf(
             AccountItem(ID_A, "Work", uiText(R.string.ui_locked), false),
             AccountItem(ID_B, "", uiText(R.string.ui_locked), false)
         )
         val onboarding = OnboardingState(sessionReady = true, accountsLoaded = true, nodesLoaded = true, accounts = rows)
         val recovering = onboarding.copy(page = OnboardingPage.RECOVER, recovery = RecoveryFacts(ID_A, "f".repeat(64)))
+        // The chooser after a refused phrase: the view model names the refused account and its short id.
+        val refused = onboarding.copy(
+            page = OnboardingPage.RECOVER,
+            notice = OnboardingNotice(
+                uiText(R.string.ui_recover_phrase_mismatch_named, UiText.Untrusted("Work"), UiText.Code(shortAccountId(ID_A))),
+                accountId = ID_A
+            )
+        )
+        val rowPage = onboarding.copy(page = OnboardingPage.LOCAL_UNLOCK, unlockAccountId = ID_A, unlockFromList = true)
         val entry = RecoveryEntry()
         if (case == "recovery-long-phrase") {
             entry.phrase.replace(LONG_PHRASE.toCharArray())
@@ -187,7 +209,14 @@ class LockFamilyScreenshotTest(
         compose.setContent {
             Frame {
                 when (case) {
-                    "cover", "cover-wrong", "cover-exhausted", "cover-remove" -> AppLockCover(lock)
+                    "cover", "cover-wrong", "cover-exhausted", "cover-exhausted-wrong", "cover-remove", "cover-remove-ack" ->
+                        AppLockCover(lock)
+                    // A row's page during the throttle wait, and after a wrong code when core reports the attempts left.
+                    "list-row-wait" -> OnboardingScreen(rowPage.copy(unlockWaitSecs = WAIT_SECS, unlockWaitStarts = 1), {})
+                    "list-row-wrong-attempts" -> OnboardingScreen(
+                        rowPage.copy(notice = OnboardingNotice(UiText.Quantity(R.plurals.app_lock_code_wrong_attempts, 3uL))),
+                        {}
+                    )
                     "page", "page-unnamed", "page-exhausted", "page-wait" -> AppLockCover(lock, asPage = true)
                     "list" -> OnboardingScreen(onboarding, {})
                     "list-row", "list-row-named", "list-row-wait" -> OnboardingScreen(
@@ -205,10 +234,7 @@ class LockFamilyScreenshotTest(
                     // Onboarding's recovery chooser: each account row with a compact Recover.
                     "recovery-onboarding", "recovery-onboarding-320" -> OnboardingScreen(onboarding.copy(page = OnboardingPage.RECOVER), {})
                     // Onboarding's recovery after a refused phrase: core ended the ceremony, the accounts are offered again.
-                    "recovery-onboarding-refused" -> OnboardingScreen(
-                        onboarding.copy(page = OnboardingPage.RECOVER, notice = OnboardingNotice(uiText(R.string.app_lock_phrase_wrong))),
-                        {}
-                    )
+                    "recovery-onboarding-refused", "recovery-onboarding-refused-320" -> OnboardingScreen(refused, {})
                     // The backup passphrase uses the same outlined secret field.
                     "backup-passphrase" -> BackupScreen(BackupState(ready = true, step = BackupStep.CREATE), {})
                     // The cover's recovery: the form, and after a refused phrase the form again with the status line under it.
@@ -228,16 +254,25 @@ class LockFamilyScreenshotTest(
         val name = "build/outputs/roborazzi/lock-family-$case-${if (dark) "dark" else "light"}-$localeTag-" +
             "${if (landscape) "landscape" else "portrait"}-${(scale * 100).toInt()}.png"
         when (case) {
-            "cover-remove" -> {
+            "cover-remove", "cover-remove-ack" -> {
                 lock.requestRemove()
                 compose.waitForIdle()
-                // The confirmation opens with focus on Cancel, in touch mode.
+                // The confirmation opens with focus on Cancel, in touch mode, and the title in view;
+                // Remove stays disabled until "I understand".
                 compose.onNodeWithTag("remove-cancel").assertIsFocused()
+                compose.onNodeWithTag("remove-dialog-title").assertIsDisplayed()
+                compose.onNodeWithTag("remove-confirm").assertIsNotEnabled()
+                if (case == "cover-remove-ack") {
+                    compose.onNodeWithTag("remove-understand").performScrollTo().performClick()
+                    compose.waitForIdle()
+                    compose.onNodeWithTag("remove-confirm").assertIsEnabled()
+                }
                 captureScreenRoboImage(name)
                 if (scale != 1f) {
-                    // At the largest text the dialog scrolls, so Cancel is reached in a short window.
-                    compose.onNodeWithTag("remove-cancel").performScrollTo()
+                    // At the largest text the body scrolls between the pinned title and the pinned actions.
+                    compose.onNodeWithTag("remove-understand").performScrollTo()
                     compose.waitForIdle()
+                    compose.onNodeWithTag("remove-dialog-title").assertIsDisplayed()
                     captureScreenRoboImage(name.replace("cover-remove", "cover-remove-scrolled"))
                 }
                 return
@@ -245,22 +280,28 @@ class LockFamilyScreenshotTest(
             "cover-wrong" -> {
                 lock.unlock(ErasableBuffer().apply { replace("482915".toCharArray()) })
                 compose.waitForIdle()
-                compose.onNodeWithTag("app-lock-notice").assertExists()
+                // The refusal is brought into view, also at the largest text in landscape.
+                compose.onNodeWithTag("app-lock-notice").assertIsDisplayed()
             }
+            "cover-exhausted-wrong" -> compose.onNodeWithTag("app-lock-notice").assertExists()
+            "list-row-wait" -> compose.onNodeWithTag("unlock-wait").assertExists()
             "recovery-details" -> {
                 compose.onNodeWithTag("recovery-details-toggle-hit", useUnmergedTree = true).performScrollTo().performClick()
                 compose.waitForIdle()
                 compose.onNodeWithTag("recovery-details").performScrollTo()
             }
             "recovery-refused" -> compose.onNodeWithTag("app-lock-notice").performScrollTo().assertExists()
-            "recovery-onboarding", "recovery-onboarding-320", "recovery-onboarding-refused" -> {
+            "recovery-onboarding", "recovery-onboarding-320", "recovery-onboarding-refused", "recovery-onboarding-refused-320" -> {
                 // Every row keeps a readable name column and its short id next to the compact Recover.
                 for (id in listOf(ID_A, ID_B)) {
                     compose.onNodeWithTag("recover-$id", useUnmergedTree = true).assertExists()
-                    compose.onNodeWithText(shortAccountId(id), substring = true, useUnmergedTree = true).assertExists()
+                    // The row's short id line (a refusal under the row names it too).
+                    compose.onAllNodesWithText(shortAccountId(id), substring = true, useUnmergedTree = true).onFirst().assertExists()
                 }
                 compose.onNodeWithText("Work", useUnmergedTree = true).assertWidthIsAtLeast(MIN_NAME_WIDTH)
-                if (case == "recovery-onboarding-refused") compose.onNodeWithTag("recovery-notice").performScrollTo().assertExists()
+                if (case.startsWith("recovery-onboarding-refused")) {
+                    compose.onNodeWithTag("recovery-notice").performScrollTo().assertExists()
+                }
             }
             "recovery-scrolled" -> compose.onNodeWithTag("recovery-details-toggle-hit", useUnmergedTree = true).performScrollTo()
             "page-wait" -> compose.onNodeWithTag("app-lock-wait").assertExists()
