@@ -24,6 +24,9 @@ internal fun CoreError.appProblem(): ClientProblem = ClientProblem(
     check = reasonCode,
 )
 
-/** As [CoreError.appProblem], plus the public retry wait the SDK attached to the refusal. */
+/** As [CoreError.appProblem], plus the public retry wait and account-code attempts left the SDK attached to the refusal. */
 internal fun CoreResult.Failure.appProblem(): ClientProblem =
-    error.appProblem().copy(retryAfterSecs = (details?.get("retry_after_secs") as? JsonPrimitive)?.longOrNull)
+    error.appProblem().copy(
+        retryAfterSecs = (details?.get("retry_after_secs") as? JsonPrimitive)?.longOrNull,
+        codeAttemptsLeft = (details?.get("code_attempts_left") as? JsonPrimitive)?.longOrNull,
+    )

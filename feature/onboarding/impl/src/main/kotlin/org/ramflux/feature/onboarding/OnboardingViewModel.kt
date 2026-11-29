@@ -236,8 +236,8 @@ class OnboardingViewModel @Inject constructor(
             it.copy(
                 accounts = accountRows?.accounts?.map { row ->
                     AccountItem(
-                        // Core leaves the name out of an app-locked account's row: the name this process last
-                        // read stands in, else the screen shows "Account" (never the id).
+                        // The list reads an app-locked account's name from core; without one the name this
+                        // process last read stands in, else the screen shows "Account" (never the id).
                         row.id, row.label ?: accounts.knownLabel(row.id).orEmpty(),
                         when (row.state) {
                             "unlocked" -> uiText(R.string.ui_unlocked)
@@ -768,7 +768,9 @@ private fun ClientResult<*>.notice(unlock: Boolean = false): OnboardingNotice? =
     )
     // The recovery refusals are named by the recovery confirmation itself: a creation ceremony reports the same statuses.
     is ClientResult.Failed -> problem.accountCodeRefusal()?.takeUnless { it.recoveryOnly() }?.let { refusal ->
-        OnboardingNotice(codeText(refusal, problem.retryAfterSecs))
+        // A wrong code with core's attempts left reads as the lock pages' line with the count.
+        val left = problem.codeAttemptsLeft?.takeIf { unlock && refusal == AccountCodeRefusal.WRONG_CODE && it > 0L }
+        OnboardingNotice(if (left != null) wrongCodeText(left) else codeText(refusal, problem.retryAfterSecs))
     } ?: run {
         val name = problem.statusName
         val check = problem.check

@@ -254,9 +254,9 @@ class AppLockViewModel @Inject constructor(
 
     /**
      * Reads the display name of the locked account from the account list. Only the row whose id is [account] is used, and
-     * the result is stored with that id, so a lock that moved to another account meanwhile never shows this name. Core
-     * leaves the name out of an app-locked account's row (and the list can fail while the lock changes), so the name
-     * this process last listed for that same id stands in; after a fresh start with no such read the name stays unknown.
+     * the result is stored with that id, so a lock that moved to another account meanwhile never shows this name. The list
+     * asks core for the app-locked row's own name; when the list fails while the lock changes, the name this process last
+     * listed for that same id stands in.
      */
     private suspend fun readName(account: String) {
         val listed = (accounts.list() as? ClientResult.Ready)?.value?.accounts?.firstOrNull { it.id == account }?.label
@@ -409,8 +409,9 @@ class AppLockViewModel @Inject constructor(
         clientDebugEvent("app_lock.unlock.failed:$refusal")
         when (refusal) {
             AccountCodeRefusal.WRONG_CODE -> {
-                // One text for an ordinary wrong code and for the granted try (D-4).
-                local.update { it.copy(notice = uiText(R.string.app_lock_code_wrong)) }
+                // One text for an ordinary wrong code and for the granted try (D-4), with the attempts left when core
+                // reports them on the refusal.
+                local.update { it.copy(notice = wrongCodeText(problem.codeAttemptsLeft)) }
                 readThrottle(account)
                 // The wrong code that spent the last of the ten tries shows the plain exhausted page (no stale line from the
                 // code form). The granted try after the accepted phrase is the recovery's code check: its wrong code shows the
@@ -464,6 +465,11 @@ class AppLockViewModel @Inject constructor(
         }
     }
 }
+
+/** The wrong-code line; with [attemptsLeft] (core's count before exhaustion, above zero) it says how many tries remain. */
+internal fun wrongCodeText(attemptsLeft: Long?): UiText =
+    attemptsLeft?.takeIf { it > 0L }?.let { UiText.Quantity(R.plurals.app_lock_code_wrong_attempts, it.toULong()) }
+        ?: uiText(R.string.app_lock_code_wrong)
 
 private fun ClientSnapshot.coverPhase(): AppLockPhase = when {
     phase == ClientPhase.OPEN -> appLock

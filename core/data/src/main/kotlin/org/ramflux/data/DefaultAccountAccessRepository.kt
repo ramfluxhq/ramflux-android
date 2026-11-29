@@ -39,20 +39,34 @@ internal class DefaultAccountAccessRepository(
     /** Display names [list] has read in this process, by account id (see [knownLabel]). Memory only, never logged. */
     private val labels = ConcurrentHashMap<String, String>()
 
-    /** Every account on this device, locked ones included, with its display name (`account.list`). */
-    override suspend fun list(): ClientResult<AccountCatalog> = when (val result = accounts.accountList(RepositoryContext(null), JsonObject(emptyMap()))) {
-        is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
-        is CoreResult.Success -> when (val decoded = AccountListMetadataReader.read(result.value)) {
-            is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
-            is CoreResult.Success -> {
-                val rows = decoded.value.accounts
-                remember(rows)
-                ClientResult.Ready(AccountCatalog(rows.map {
-                    AccountSummary(it.id, it.label, it.state == "unlocked", it.state)
-                }, decoded.value.activeAccountId))
+    /**
+     * Every account on this device, locked ones included, with its display name (`account.list`). Core strips an app-locked
+     * account's row to its id and lock state unless the request names that account, so a locked row without a name this
+     * process has read is listed once more with its own id in the header ([lockedName]). A name read before is not
+     * copied into the row; callers take it from [knownLabel].
+     */
+    override suspend fun list(): ClientResult<AccountCatalog> = when (val listed = listed(null)) {
+        is CoreResult.Failure -> ClientResult.Failed(listed.error.appProblem())
+        is CoreResult.Success -> {
+            val rows = listed.value.accounts.map { row ->
+                if (row.label != null || labels.containsKey(row.id)) row else row.copy(label = lockedName(row.id))
             }
+            remember(rows)
+            ClientResult.Ready(AccountCatalog(rows.map {
+                AccountSummary(it.id, it.label, it.state == "unlocked", it.state)
+            }, listed.value.activeAccountId))
         }
     }
+
+    private suspend fun listed(header: String?): CoreResult<AccountListMetadata> =
+        when (val result = accounts.accountList(RepositoryContext(header), JsonObject(emptyMap()))) {
+            is CoreResult.Failure -> result
+            is CoreResult.Success -> AccountListMetadataReader.read(result.value)
+        }
+
+    /** The name core keeps on the app-locked row of [id] when the request header names that account; null when none. */
+    private suspend fun lockedName(id: String): String? =
+        (listed(id) as? CoreResult.Success)?.value?.accounts?.firstOrNull { it.id == id }?.label
 
     override fun knownLabel(id: String): String? = labels[id]
 
