@@ -37,17 +37,32 @@ class MediaTransferService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // First thing, for every start: a `startForegroundService` must be answered by `startForeground`.
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this), type)
         } catch (_: IllegalStateException) {
             // ForegroundServiceStartNotAllowedException (API 31+): the transfer keeps running in-process.
+            MediaTransferForeground.refused()
             stopSelf()
+            return START_NOT_STICKY
         } catch (_: SecurityException) {
+            MediaTransferForeground.refused()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (MediaTransferForeground.inForeground()) {
+            // The queue went idle before this start reached the service; the controller held its stop.
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
         // Restarting after process death would find no unlocked session and nothing to transfer.
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        MediaTransferForeground.destroyed()
+        super.onDestroy()
     }
 
     companion object {
@@ -68,15 +83,99 @@ class MediaTransferService : Service() {
 }
 
 /**
+ * The process-local handshake between [MediaTransferServiceController] and [MediaTransferService].
+ * Android kills the app ("startForegroundService() did not then call startForeground()") when a
+ * service started with `startForegroundService` is stopped before its `onStartCommand` called
+ * `startForeground`. So a stop for a start still on its way is not sent: it is remembered, and the
+ * service stops itself right after `startForeground` ([inForeground] answers true). A stop is sent
+ * with `stopService` only once the service reported it is in the foreground.
+ */
+class ForegroundGate {
+    private enum class State { IDLE, STARTING, STARTING_THEN_STOP, FOREGROUND }
+
+    private val lock = Any()
+    private var state = State.IDLE
+
+    /** Controller: true when a start must be issued; a pending stop of a start on its way is dropped. */
+    fun requestStart(): Boolean = synchronized(lock) {
+        when (state) {
+            State.IDLE -> {
+                state = State.STARTING
+                true
+            }
+            State.STARTING_THEN_STOP -> {
+                state = State.STARTING
+                false
+            }
+            State.STARTING, State.FOREGROUND -> false
+        }
+    }
+
+    /** Controller: true when `stopService` may be sent now. */
+    fun requestStop(): Boolean = synchronized(lock) {
+        when (state) {
+            State.FOREGROUND -> {
+                state = State.IDLE
+                true
+            }
+            State.STARTING -> {
+                state = State.STARTING_THEN_STOP
+                false
+            }
+            State.IDLE, State.STARTING_THEN_STOP -> false
+        }
+    }
+
+    /** Controller or service: the start was refused, so no service is running for it. */
+    fun refused() = synchronized(lock) { state = State.IDLE }
+
+    /** Service, right after `startForeground`: true when it must stop itself now. */
+    fun inForeground(): Boolean = synchronized(lock) {
+        when (state) {
+            State.STARTING_THEN_STOP -> {
+                state = State.IDLE
+                true
+            }
+            State.IDLE -> true
+            State.STARTING, State.FOREGROUND -> {
+                state = State.FOREGROUND
+                false
+            }
+        }
+    }
+
+    /** Service: destroyed (for example stopped by the person); a start on its way is left alone. */
+    fun destroyed() = synchronized(lock) {
+        if (state == State.FOREGROUND) state = State.IDLE
+    }
+}
+
+/** The one gate of this process, shared by the controller and the service. */
+object MediaTransferForeground {
+    internal val gate = ForegroundGate()
+
+    fun refused() = gate.refused()
+
+    fun inForeground(): Boolean = gate.inForeground()
+
+    fun destroyed() = gate.destroyed()
+}
+
+/**
  * Starts [MediaTransferService] when [active] turns true (imports and uploads) and stops it when the
  * queue is idle again. The idle state at app start sends nothing: a stop is only ever a `stopService`
- * for a service this controller started, never a `startService`, which Android 8+ refuses (and throws)
- * while the app is in the background. A start the platform refuses
- * (`ForegroundServiceStartNotAllowedException`, `BackgroundServiceStartNotAllowedException`, both
- * [IllegalStateException]s, or a [SecurityException]) is dropped: the transfer keeps running in this
- * process without the notification. Without the manifest declaration this is a no-op.
+ * for a service this controller started and that reported it is in the foreground ([ForegroundGate]),
+ * never a `startService`, which Android 8+ refuses (and throws) while the app is in the background.
+ * A start the platform refuses (`ForegroundServiceStartNotAllowedException`,
+ * `BackgroundServiceStartNotAllowedException`, both [IllegalStateException]s, or a [SecurityException])
+ * is dropped: the transfer keeps running in this process without the notification. Without the
+ * manifest declaration this is a no-op.
  */
-class MediaTransferServiceController(private val active: Flow<Boolean>, private val host: Host) {
+class MediaTransferServiceController(
+    private val active: Flow<Boolean>,
+    private val host: Host,
+    private val gate: ForegroundGate = MediaTransferForeground.gate
+) {
     constructor(context: Context, transfers: MediaTransfers) : this(transfers.active, AndroidHost(context))
 
     /** The platform side, a seam for tests. */
@@ -89,25 +188,24 @@ class MediaTransferServiceController(private val active: Flow<Boolean>, private 
     fun start(scope: CoroutineScope) {
         if (!host.declared()) return
         scope.launch {
-            var started = false
             active.collect { running ->
-                if (running && !started) {
-                    started = startRefusable()
-                } else if (!running && started) {
-                    started = false
+                if (running) {
+                    if (gate.requestStart()) startRefusable()
+                } else if (gate.requestStop()) {
                     host.stop()
                 }
             }
         }
     }
 
-    private fun startRefusable(): Boolean = try {
-        host.startForeground()
-        true
-    } catch (_: IllegalStateException) {
-        false
-    } catch (_: SecurityException) {
-        false
+    private fun startRefusable() {
+        try {
+            host.startForeground()
+        } catch (_: IllegalStateException) {
+            gate.refused()
+        } catch (_: SecurityException) {
+            gate.refused()
+        }
     }
 
     private class AndroidHost(private val context: Context) : Host {
