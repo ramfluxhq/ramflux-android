@@ -6,6 +6,7 @@ package org.ramflux.android.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -28,7 +29,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -354,17 +357,39 @@ private fun InfoRow(icon: String, title: Int, detail: Int, divider: Boolean) {
 @Composable
 private fun KeyValueRow(key: String, value: String, tag: String? = null) {
     val theme = LocalRFTheme.current
-    Row(
+    val measurer = rememberTextMeasurer()
+    val titleStyle = rowTitle()
+    val valueStyle = titleStyle.copy(color = theme.secondary, textAlign = TextAlign.End)
+    BoxWithConstraints(
         Modifier.fillMaxWidth().heightIn(min = dimensionResource(R.dimen.startup_key_row)).padding(horizontal = theme.gap.dp)
             .then(if (tag == null) Modifier else Modifier.testTag(tag)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        contentAlignment = Alignment.CenterStart
     ) {
-        // Key and value share the width, so a long or enlarged value wraps in its half instead of squeezing the key.
-        Text(key, Modifier.weight(1f), style = rowTitle())
-        Text(value, Modifier.weight(1f), style = rowTitle().copy(color = theme.secondary, textAlign = TextAlign.End))
+        // Key and value share the width, so a long or enlarged value wraps in its half instead of squeezing the key. From a
+        // 150 % font scale, or when the value would take more than two lines in its half, the key sits above the value.
+        val half = with(LocalDensity.current) { ((maxWidth - theme.gap.dp) / 2).roundToPx().coerceAtLeast(1) }
+        val lines = measurer.measure(value, valueStyle, constraints = Constraints(maxWidth = half)).lineCount
+        val stacked = LocalDensity.current.fontScale >= STACK_SCALE || lines > 2
+        if (stacked) {
+            Column(Modifier.fillMaxWidth().padding(vertical = (theme.gap / 2).dp)) {
+                Text(key, style = titleStyle)
+                Text(value, style = valueStyle.copy(textAlign = TextAlign.Start))
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+            ) {
+                Text(key, Modifier.weight(1f), style = titleStyle)
+                Text(value, Modifier.weight(1f), style = valueStyle)
+            }
+        }
     }
 }
+
+/** From this font scale a key and its value are stacked instead of sharing the row. */
+private const val STACK_SCALE = 1.5f
 
 /** The wordmark, the flux line, the tagline and the purpose line of S02 and S18. */
 @Composable
