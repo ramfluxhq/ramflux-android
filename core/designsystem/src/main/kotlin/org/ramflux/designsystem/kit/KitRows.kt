@@ -18,12 +18,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -31,6 +35,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
@@ -92,10 +98,20 @@ fun KitInfoButton(
     }
 }
 
+/** A row's own trailing action (for example "Recover" in an account picker): a compact text button sized to its label. */
+data class KitRowAction(val label: String, val onClick: () -> Unit, val enabled: Boolean = true, val tag: String? = null)
+
 /**
  * A settings or action row. Label and value wrap instead of clipping; the row grows from its 58 dp frame.
  * With [peer], the label is peer-supplied (a contact or group name): it is neutralised and laid out in its
  * own content direction, so it cannot reorder the row. The value stays host text.
+ *
+ * The text column always takes the width left after the leading slot and the end items, and the end items (the tag, the
+ * trailing slot or chevron, the [action]) are measured at their own width, capped at half of the row: a full-width child
+ * placed in [trailingContent] cannot squeeze the label to a few letters. An [action] is drawn beside the text while the text
+ * column keeps at least the action's width and 40 % of the row after the leading slot; otherwise (large text, a narrow
+ * window) it drops under the row content as a full-width button. With [singleLineLabel] the label keeps one line (two from a 130 % font scale) and ends
+ * with an ellipsis.
  */
 @Composable
 fun KitRow(
@@ -113,7 +129,9 @@ fun KitRow(
     trailingContent: (@Composable () -> Unit)? = null,
     peer: Boolean = false,
     testTag: String? = null,
-    ai: Boolean = false
+    ai: Boolean = false,
+    action: KitRowAction? = null,
+    singleLineLabel: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val interaction = remember { MutableInteractionSource() }
@@ -121,7 +139,8 @@ fun KitRow(
     val tappable = enabled && !locked
     val shownLabel = if (peer) untrustedDisplay(label, UntrustedKind.Name) else label
     val direction = if (peer) TextDirection.Content else TextDirection.Unspecified
-    Row(
+    val labelLines = if (!singleLineLabel) Int.MAX_VALUE else if (LocalDensity.current.fontScale >= LABEL_TWO_LINE_SCALE) 2 else 1
+    KitRowLayout(
         modifier
             .fillMaxWidth()
             .heightIn(min = dp(RfMetrics.row))
@@ -134,64 +153,172 @@ fun KitRow(
             .then(if (trailing == KitRowTrailing.Check) Modifier.semantics { selected = true } else Modifier)
             .clickableNoRipple(interaction, tappable, onClick)
             .padding(horizontal = dp(RfMetrics.gutter), vertical = dp(RfMetrics.rowPadV)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.rowGap))
-    ) {
-        if (leading != null) {
-            leading()
-        } else if (icon != null) {
-            KitIconTile(icon)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap))) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))) {
-                KitText(
-                    shownLabel,
-                    modifier = Modifier.weight(1f, fill = false),
-                    designLine = true,
-                    style = kitStyle(
-                        theme.size_mobile_body,
-                        FontWeight.Normal,
-                        theme.text,
-                        RfMetrics.lineTitle
-                    ).copy(textDirection = direction)
-                )
-                if (ai) KitAiMarker()
+        leading = {
+            if (leading != null) {
+                leading()
+            } else if (icon != null) {
+                KitIconTile(icon)
             }
-            if (!value.isNullOrEmpty()) {
-                KitText(
-                    value,
-                    designLine = true,
-                    style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary)
-                )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap))) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))) {
+                    KitText(
+                        shownLabel,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = labelLines,
+                        overflow = if (singleLineLabel) TextOverflow.Ellipsis else TextOverflow.Clip,
+                        designLine = true,
+                        style = kitStyle(
+                            theme.size_mobile_body,
+                            FontWeight.Normal,
+                            theme.text,
+                            RfMetrics.lineTitle
+                        ).copy(textDirection = direction)
+                    )
+                    if (ai) KitAiMarker()
+                }
+                if (!value.isNullOrEmpty()) {
+                    KitText(
+                        value,
+                        designLine = true,
+                        style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary)
+                    )
+                }
             }
-        }
-        if (!tagLabel.isNullOrEmpty()) {
-            Box(
-                Modifier.background(
-                    theme.warning_bg,
-                    shapeOf(theme.radius_chip)
-                ).padding(horizontal = dp(RfMetrics.tagPadH), vertical = dp(RfMetrics.tagPadV))
-            ) {
-                KitText(tagLabel, style = kitStyle(theme.size_meta, FontWeight.SemiBold, theme.warning, RfMetrics.lineMetaRow()))
+        },
+        end = {
+            if (!tagLabel.isNullOrEmpty()) {
+                Box(
+                    Modifier.background(
+                        theme.warning_bg,
+                        shapeOf(theme.radius_chip)
+                    ).padding(horizontal = dp(RfMetrics.tagPadH), vertical = dp(RfMetrics.tagPadV))
+                ) {
+                    KitText(tagLabel, style = kitStyle(theme.size_meta, FontWeight.SemiBold, theme.warning, RfMetrics.lineMetaRow()))
+                }
             }
-        }
-        if (trailingContent != null) {
-            trailingContent()
-        } else {
-            when (trailing) {
-                KitRowTrailing.Chevron -> if (locked) {
-                    Box(Modifier.alpha(RfMetrics.disabledAlpha)) {
+            if (trailingContent != null) {
+                // One slot for whatever the caller emits, so its children stay in a row and share the capped width.
+                Row(verticalAlignment = Alignment.CenterVertically) { trailingContent() }
+            } else if (action == null) {
+                when (trailing) {
+                    KitRowTrailing.Chevron -> if (locked) {
+                        Box(Modifier.alpha(RfMetrics.disabledAlpha)) {
+                            KitIcon("chevron-right", RfMetrics.chevron, theme.control)
+                        }
+                    } else {
                         KitIcon("chevron-right", RfMetrics.chevron, theme.control)
                     }
-                } else {
-                    KitIcon("chevron-right", RfMetrics.chevron, theme.control)
+                    KitRowTrailing.Check -> KitIcon("circle-check", RfMetrics.chevron, theme.text)
+                    KitRowTrailing.None -> Unit
                 }
-                KitRowTrailing.Check -> KitIcon("circle-check", RfMetrics.chevron, theme.text)
-                KitRowTrailing.None -> Unit
             }
+        },
+        action = { if (action != null) KitRowActionButton(action) }
+    )
+}
+
+/** The row's compact text action: sized to its label, at least 48 dp each way, announced once as a button. */
+@Composable
+private fun KitRowActionButton(action: KitRowAction) {
+    val theme = LocalRFTheme.current
+    Box(
+        Modifier
+            .widthIn(min = dp(RfMetrics.hit))
+            .heightIn(min = dp(RfMetrics.hit))
+            .alpha(if (action.enabled) 1f else RfMetrics.disabledAlpha)
+            .clickableNoRipple(action.enabled, action.onClick)
+            .kitTag(action.tag)
+            .padding(horizontal = dp(RfMetrics.headerGap)),
+        contentAlignment = Alignment.Center
+    ) {
+        KitText(action.label, style = kitStyle(theme.size_mobile_body, FontWeight.Medium, theme.text, RfMetrics.lineTitle))
+    }
+}
+
+/**
+ * Places the row's slots: the leading slot at its own width, the end items and the action at their own width (each capped
+ * at half of the width after the leading slot), and the text column in all the width left. Gaps sit only between slots that
+ * draw something. When the text column would end up narrower than the action or than 40 % of that width, the action goes
+ * under the content at the full row width.
+ */
+@Composable
+private fun KitRowLayout(
+    modifier: Modifier,
+    leading: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    end: @Composable () -> Unit,
+    action: @Composable () -> Unit
+) {
+    Layout(contents = listOf(leading, text, end, action), modifier = modifier) { slots, constraints ->
+        val (leadSlot, textSlot, endSlot, actionSlot) = slots
+        val gap = dp(RfMetrics.rowGap).roundToPx()
+        // In an unbounded parent (a horizontal scroll) the row is as wide as its slots side by side.
+        val width = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
+        } else {
+            slots.sumOf { slot -> slot.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) } } + gap * (slots.size - 1)
+        }
+        val stackGap = dp(RfMetrics.rowPadV).roundToPx()
+
+        /** The width of items laid side by side, with a gap between the ones that draw something. */
+        fun span(items: List<Placeable>): Int {
+            val drawn = items.filter { it.width > 0 }
+            return drawn.sumOf { it.width } + gap * (drawn.size - 1).coerceAtLeast(0)
+        }
+        val leads = leadSlot.map { it.measure(Constraints(maxWidth = width, maxHeight = constraints.maxHeight)) }
+        val leadWidth = span(leads)
+        val free = (width - leadWidth - if (leadWidth > 0) gap else 0).coerceAtLeast(0)
+        val capped = Constraints(maxWidth = free / 2, maxHeight = constraints.maxHeight)
+        val ends = endSlot.map { it.measure(capped) }
+        val endWidth = span(ends)
+        val endSpace = if (endWidth > 0) endWidth + gap else 0
+        // The action is measured once, so its place is decided from its natural width first.
+        val actionWidth = actionSlot.sumOf { it.maxIntrinsicWidth(constraints.maxHeight) }.coerceAtMost(free / 2)
+        val besideWidth = free - endSpace - if (actionWidth > 0) actionWidth + gap else 0
+        val stacked = actionWidth > 0 && besideWidth < maxOf(actionWidth, (free * TEXT_SHARE_BESIDE_ACTION).toInt())
+        val textWidth = (if (stacked) free - endSpace else besideWidth).coerceAtLeast(0)
+        val texts = textSlot.map {
+            it.measure(Constraints(minWidth = textWidth, maxWidth = textWidth, maxHeight = constraints.maxHeight))
+        }
+        val actions = actionSlot.map { it.measure(if (stacked) Constraints.fixedWidth(width) else capped) }
+        val beside = if (stacked) emptyList() else actions
+        val under = if (stacked) actions else emptyList()
+        val top = (leads + texts + ends + beside).maxOfOrNull { it.height } ?: 0
+        val underHeight = under.sumOf { it.height }
+        val content = top + if (underHeight > 0) stackGap + underHeight else 0
+        val height = content.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val topY = ((height - content) / 2f).roundToInt()
+
+        // Centred like a Row's CenterVertically (rounded the same way), within the top line when the action is under it.
+        fun y(item: Placeable): Int = if (under.isEmpty()) {
+            ((height - item.height) / 2f).roundToInt()
+        } else {
+            topY + ((top - item.height) / 2f).roundToInt()
+        }
+        layout(width, height) {
+            var x = 0
+            fun place(items: List<Placeable>) {
+                items.forEach { item ->
+                    item.placeRelative(x, y(item))
+                    if (item.width > 0) x += item.width + gap
+                }
+            }
+            place(leads)
+            place(texts)
+            place(ends)
+            place(beside)
+            under.forEach { it.placeRelative(0, topY + top + stackGap) }
         }
     }
 }
+
+/** The least share of the width after the leading slot that the text column keeps beside an action. */
+private const val TEXT_SHARE_BESIDE_ACTION = 0.4f
+
+/** From this font scale a single-line row label may take a second line. */
+private const val LABEL_TWO_LINE_SCALE = 1.3f
 
 @Composable
 fun KitConversationRow(
