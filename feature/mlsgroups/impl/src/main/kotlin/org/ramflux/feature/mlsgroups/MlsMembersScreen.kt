@@ -64,8 +64,8 @@ private fun entries(rows: List<MlsMemberUi>): List<Entry> {
 
 /**
  * The member list: virtualized, role headers over the loaded rows, the AI marker from the SDK flag, "You", "Unnamed person"
- * for a missing name (never the anchor), the device count, search over the loaded rows and the error row with "Try again". A
- * member who was removed or banned sees that notice at the top and no member action.
+ * for a missing name (never the anchor), the device count, search over the loaded rows and the error row with "Try again". An
+ * account that is out of the group sees only that notice: no rows, no search, no further page.
  */
 @Composable
 fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, modifier: Modifier = Modifier) {
@@ -95,6 +95,16 @@ fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, 
                 tag = "mls-members-header"
             )
             state.removal?.let { MlsRemovalNotice(it, Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp)) }
+            if (state.pendingExpired) {
+                KitTipBar(
+                    stringResource(R.string.group_member_sent_not_shown),
+                    "info",
+                    Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
+                    action = stringResource(R.string.group_join_close),
+                    onAction = { onAction(MlsMembersAction.DismissSent) },
+                    tag = "mls-member-sent-not-shown"
+                )
+            }
             state.done?.let { done ->
                 KitTipBar(
                     doneText(done),
@@ -105,64 +115,77 @@ fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, 
                     tag = "mls-member-done"
                 )
             }
-            KitSearchField(
-                state.query,
-                { onAction(MlsMembersAction.Search(it)) },
-                stringResource(R.string.group_members_search),
-                Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
-                tag = "mls-members-search"
-            )
-            state.actionFailure?.let {
-                KitMeta(
-                    failureText(it, adminAction = true),
-                    Modifier.padding(horizontal = theme.gap.dp),
-                    tone = theme.danger,
-                    tag = "mls-member-action-error"
-                )
-            }
-            state.searchProgress?.let { (loaded, total) ->
-                KitMeta(
-                    stringResource(R.string.group_members_loading_all, loaded, total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()),
-                    Modifier.padding(horizontal = theme.gap.dp),
-                    tag = "mls-members-progress"
-                )
-            }
-            when {
-                !state.loaded && state.loading -> KitMeta(
-                    stringResource(R.string.group_members_loading),
-                    Modifier.fillMaxWidth().padding(theme.gap.dp),
-                    centered = true
-                )
-                !state.loaded && state.failure != null -> ErrorRow(state, onAction)
-                state.loaded && state.rows.isEmpty() && state.query.isNotBlank() -> KitMeta(
-                    stringResource(R.string.group_members_no_results),
-                    Modifier.fillMaxWidth().padding(theme.gap.dp),
-                    centered = true,
-                    tag = "mls-members-empty"
-                )
-                else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("mls-members-list"), state = listState) {
-                    items(listed, key = { it.key }, contentType = { if (it is Entry.Header) "header" else "member" }) { entry ->
-                        when (entry) {
-                            is Entry.Header -> KitMeta(
-                                when (entry.role) {
-                                    MlsGroupRole.OWNER -> stringResource(R.string.group_members_section_owner)
-                                    MlsGroupRole.ADMIN -> stringResource(R.string.group_members_section_admins)
-                                    else -> stringResource(R.string.group_members_section_members)
-                                },
-                                Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp)
-                            )
-                            is Entry.Member -> MemberRow(entry.row, indexOf[entry.row.anchor] ?: 0, onAction)
-                        }
-                    }
-                    if (state.failure != null) item(key = "error") { ErrorRow(state, onAction) }
-                    state.details?.let { details -> item(key = "details") { TechnicalDetails(details) } }
-                }
-            }
+            if (state.removal == null) MembersBody(state, listed, listState, indexOf, onAction)
         }
         state.menuAnchor?.let { anchor ->
             state.rows.firstOrNull { it.anchor == anchor }?.let { MlsMemberMenu(it, state, onAction) }
         }
         state.confirm?.let { MlsMemberConfirm(it, state.groupName, onAction) }
+    }
+}
+
+/** The search, the action refusal and the list of a member of the group. */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.MembersBody(
+    state: MlsMembersUi,
+    listed: List<Entry>,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    indexOf: Map<String, Int>,
+    onAction: (MlsMembersAction) -> Unit
+) {
+    val theme = LocalRFTheme.current
+    KitSearchField(
+        state.query,
+        { onAction(MlsMembersAction.Search(it)) },
+        stringResource(R.string.group_members_search),
+        Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
+        tag = "mls-members-search"
+    )
+    state.actionFailure?.let {
+        KitMeta(
+            failureText(it, adminAction = true),
+            Modifier.padding(horizontal = theme.gap.dp),
+            tone = theme.danger,
+            tag = "mls-member-action-error"
+        )
+    }
+    state.searchProgress?.let { (loaded, total) ->
+        KitMeta(
+            stringResource(R.string.group_members_loading_all, loaded, total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()),
+            Modifier.padding(horizontal = theme.gap.dp),
+            tag = "mls-members-progress"
+        )
+    }
+    when {
+        !state.loaded && state.loading -> KitMeta(
+            stringResource(R.string.group_members_loading),
+            Modifier.fillMaxWidth().padding(theme.gap.dp),
+            centered = true
+        )
+        !state.loaded && state.failure != null -> ErrorRow(state, onAction)
+        state.loaded && state.rows.isEmpty() && state.query.isNotBlank() -> KitMeta(
+            stringResource(R.string.group_members_no_results),
+            Modifier.fillMaxWidth().padding(theme.gap.dp),
+            centered = true,
+            tag = "mls-members-empty"
+        )
+        else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("mls-members-list"), state = listState) {
+            items(listed, key = { it.key }, contentType = { if (it is Entry.Header) "header" else "member" }) { entry ->
+                when (entry) {
+                    is Entry.Header -> KitMeta(
+                        when (entry.role) {
+                            MlsGroupRole.OWNER -> stringResource(R.string.group_members_section_owner)
+                            MlsGroupRole.ADMIN -> stringResource(R.string.group_members_section_admins)
+                            else -> stringResource(R.string.group_members_section_members)
+                        },
+                        Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp)
+                    )
+                    is Entry.Member -> MemberRow(entry.row, indexOf[entry.row.anchor] ?: 0, onAction)
+                }
+            }
+            if (state.failure != null) item(key = "error") { ErrorRow(state, onAction) }
+            state.details?.let { details -> item(key = "details") { TechnicalDetails(details) } }
+        }
     }
 }
 

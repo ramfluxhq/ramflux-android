@@ -25,14 +25,40 @@ data class MlsAdminAction(
     override fun toString() = "MlsAdminAction(kind=$kind)"
 }
 
-/** The committed reply came; the event at [logSeq] (or a re-read that shows the result) has not. */
-data class MlsAdminPending(val action: MlsAdminAction, val logSeq: Long) {
+/**
+ * The committed reply came; the event at [logSeq] (or a re-read that shows the result) has not. At [deadline] the wait ends as
+ * expired, with no call.
+ */
+data class MlsAdminPending(val action: MlsAdminAction, val logSeq: Long, val deadline: Long) {
     override fun toString() = "MlsAdminPending(kind=${action.kind})"
 }
 
-/** The typed refusal of the last admin call of the group, for the screen that started it. */
-data class MlsAdminFailure(val kind: MlsAdminKind, val target: String, val failure: MlsFailure) {
+/** The typed refusal of the last admin call of the group, for the screen that started it ([actionId] is that action's id). */
+data class MlsAdminFailure(val kind: MlsAdminKind, val target: String, val failure: MlsFailure, val actionId: String) {
     override fun toString() = "MlsAdminFailure(kind=$kind, failure=$failure)"
+}
+
+/** How a confirmed admin action ended. */
+enum class MlsAdminResult {
+    /** The session refused it before any call (the state moved after the confirmation). */
+    NOT_STARTED,
+
+    /** The call was refused. */
+    REFUSED,
+
+    /** The change was applied: its event, or a read that shows it. */
+    APPLIED,
+
+    /** The reply said committed, but nothing showed the change within the bound. */
+    EXPIRED,
+
+    /** This account left the group, or was removed, banned or refused as a non-member, while the action was in flight. */
+    EXITED,
+}
+
+/** The end of the admin action [actionId]; one slot per group is enough, because one commit runs at a time. */
+data class MlsAdminOutcome(val actionId: String, val kind: MlsAdminKind, val target: String, val result: MlsAdminResult) {
+    override fun toString() = "MlsAdminOutcome(kind=$kind, result=$result)"
 }
 
 enum class MlsRequestPhase { IDLE, APPROVING, ADDING, DECLINING }
@@ -101,6 +127,8 @@ data class MlsAdminState(
     val pacedUntil: Long? = null,
     val requests: MlsRequestsState = MlsRequestsState(),
     val lastFailure: MlsAdminFailure? = null,
+    /** How the last confirmed admin action ended, by its action id. */
+    val outcome: MlsAdminOutcome? = null,
     val pushSaving: MlsGroupPush? = null,
     val pushFailure: MlsFailure? = null,
     val catchUp: MlsCatchUpRecord = MlsCatchUpRecord(),
@@ -123,6 +151,9 @@ object MlsAdminRules {
     const val APPLIED_KEEP = 64
     const val REQUEST_LIMIT = 200
     const val REQUESTS_MAX = 2000
+
+    /** How long a committed admin action waits for its event or a read that shows it. Shared verbatim with iOS and desktop. */
+    const val PENDING_BOUND_MS = 30_000L
 
     fun isAdmin(role: MlsGroupRole) = role == MlsGroupRole.OWNER || role == MlsGroupRole.ADMIN
 

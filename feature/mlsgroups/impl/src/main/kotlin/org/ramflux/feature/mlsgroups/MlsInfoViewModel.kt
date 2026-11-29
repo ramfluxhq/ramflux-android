@@ -106,8 +106,20 @@ class MlsInfoViewModel(private val session: MlsGroupSession) : ViewModel() {
     }
 
     private fun map(info: MlsInfoState, timeline: MlsTimelineState, admin: MlsAdminState): MlsInfoUi {
-        val group = info.group
         val readOnly = timeline.readOnly != null
+        // Out of the group: the name and the notice only; nothing that describes the group or acts on it.
+        if (readOnly) {
+            return MlsInfoUi(
+                known = info.group != null,
+                name = info.group?.name,
+                loading = info.loading,
+                left = timeline.readOnly == MlsReadOnly.LEFT,
+                readOnly = true,
+                removal = timeline.readOnly,
+                ownerTransfer = session.ownerTransfer
+            )
+        }
+        val group = info.group
         val isAdmin = group != null && !readOnly && MlsAdminRules.isAdmin(group.myRole)
         val requests: MlsRequestsState = admin.requests
         val warnings = if (readOnly) emptyList<MlsGroupWarning>() else MlsAdminRules.visibleWarnings(admin.warnings, group?.myRole)
@@ -127,7 +139,7 @@ class MlsInfoViewModel(private val session: MlsGroupSession) : ViewModel() {
             left = timeline.readOnly == MlsReadOnly.LEFT,
             readOnly = readOnly,
             owner = group?.myRole == MlsGroupRole.OWNER,
-            removal = timeline.readOnly?.takeIf { it == MlsReadOnly.REMOVED || it == MlsReadOnly.BANNED },
+            removal = null,
             ownerTransfer = session.ownerTransfer,
             admin = MlsInfoAdminUi(
                 // No requests, no entry: the count is never "0 join requests".

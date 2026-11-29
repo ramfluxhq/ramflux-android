@@ -18,6 +18,7 @@ import org.ramflux.feature.mlsgroups.MlsCreateViewModel
 import org.ramflux.feature.mlsgroups.MlsGroupsAction
 import org.ramflux.feature.mlsgroups.MlsGroupsViewModel
 import org.ramflux.feature.mlsgroups.MlsInfoAction
+import org.ramflux.feature.mlsgroups.MlsInfoAdminUi
 import org.ramflux.feature.mlsgroups.MlsInfoEvent
 import org.ramflux.feature.mlsgroups.MlsInfoViewModel
 import org.ramflux.feature.mlsgroups.MlsInviteAction
@@ -485,18 +486,32 @@ class GroupsViewModelTest {
         var leaves = 0
         var infoReads = 0
         var memberReads = 0
+        var removes = 0
+        var approves = 0
+        var inviteReads = 0
         var myRole = role
+        var notMember = false
+        var infoGate: CompletableDeferred<Unit>? = null
+        var requestExpiry: Long? = null
         var remove: ClientResult<MlsGroupCommit> = ClientResult.Ready(MlsGroupCommit(10))
         var name: ClientResult<MlsGroupCommit> = ClientResult.Ready(MlsGroupCommit(11))
         override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> {
             infoReads += 1
+            infoGate?.let { g -> infoGate = null; g.await() }
+            if (notMember) return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "not_member"))
             return ClientResult.Ready(
                 MlsGroup(
-                    groupId, "Design", 2, 0, true, myRole, null, false, MlsGroupPush.ALL, MlsGroupCatchUp.IDLE, 0, 0, false, null, null,
-                    null, 9, null, 0, 0, 0, null
+                    groupId, "Design", 2, 0, true, myRole, "node.example", true, MlsGroupPush.ALL, MlsGroupCatchUp.IDLE, 0, 0, false, null,
+                    null, null, 9, null, 0, 0, 0, null, warnings = listOf(MlsGroupWarning.HostUnusual(MlsGroupHostUnusual.LATE_ROLL))
                 )
             )
         }
+        override suspend fun invites(account: String, groupId: String): ClientResult<List<MlsGroupInvite>> {
+            inviteReads += 1
+            return ClientResult.Ready(emptyList())
+        }
+        override suspend fun join(account: String, link: String): ClientResult<MlsGroupJoin> = ClientResult.Ready(MlsGroupJoin.Joined("g"))
+        override suspend fun pendingJoins(account: String): ClientResult<List<MlsGroupPending>> = ClientResult.Ready(emptyList())
         override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> {
             memberReads += 1
             return ClientResult.Ready(
@@ -509,15 +524,21 @@ class GroupsViewModelTest {
                 )
             )
         }
-        override suspend fun removeMember(account: String, groupId: String, anchor: String) = remove
+        override suspend fun removeMember(account: String, groupId: String, anchor: String): ClientResult<MlsGroupCommit> {
+            removes += 1
+            return remove
+        }
         override suspend fun requests(
             account: String,
             groupId: String,
             cursor: String?,
             limit: Int
         ): ClientResult<MlsGroupPage<MlsJoinRequest>> =
-            ClientResult.Ready(MlsGroupPage(listOf(MlsJoinRequest("rq-1", "a-req", "Dana", false, 1L, null)), null))
-        override suspend fun approveRequest(account: String, groupId: String, requestId: String) = approve
+            ClientResult.Ready(MlsGroupPage(listOf(MlsJoinRequest("rq-1", "a-req", "Dana", false, 1L, requestExpiry)), null))
+        override suspend fun approveRequest(account: String, groupId: String, requestId: String): ClientResult<MlsGroupCommit> {
+            approves += 1
+            return approve
+        }
         override suspend fun setName(account: String, groupId: String, name: String) = this.name
         override suspend fun leave(account: String, groupId: String): ClientResult<Unit> {
             leaves += 1
@@ -526,13 +547,14 @@ class GroupsViewModelTest {
         override fun events(account: String): Flow<MlsGroupSignal> = bus
     }
 
-    private fun membership(seq: Long, change: MlsGroupChangeKind, anchor: String, me: Boolean = false) = MlsGroupSignal.Service(
-        "g",
-        MlsGroupPost(
-            seq, "p$seq", null, 1L, MlsGroupPostKind.MEMBERSHIP, null, null, emptyList(), MlsGroupPostState.Sent(seq),
-            listOf(MlsGroupChange(change, anchor, null, false, null, me)), null, null, null
+    private fun membership(seq: Long, change: MlsGroupChangeKind, anchor: String, me: Boolean = false, role: MlsGroupRole? = null) =
+        MlsGroupSignal.Service(
+            "g",
+            MlsGroupPost(
+                seq, "p$seq", null, 1L, MlsGroupPostKind.MEMBERSHIP, null, null, emptyList(), MlsGroupPostState.Sent(seq),
+                listOf(MlsGroupChange(change, anchor, null, false, role, me)), null, null, null
+            )
         )
-    )
 
     @Test fun mlsMembersConfirmACompletedRemovalAndShowTheNoticeWhenThisAccountIsRemoved() = runTest(timeout = 5.seconds) {
         val repo = AdminRepo()
@@ -584,20 +606,7 @@ class GroupsViewModelTest {
         runCurrent()
         assertEquals(MlsReadOnly.REMOVED, vm.state.value.removal)
         assertNull("no line for a removal that did not happen", vm.state.value.done)
-        assertTrue("Dana is still listed", vm.state.value.rows.any { it.anchor == "a-dana" })
-    }
-
-    @Test fun mlsMembersConfirmARemovalOnlyOnceTheTargetsEventArrives() = runTest(timeout = 5.seconds) {
-        val repo = AdminRepo()
-        val vm = removingDana(repo)
-        // The commit's position arrives with no change to Dana: nothing is confirmed yet.
-        repo.bus.emit(membership(10, MlsGroupChangeKind.JOINED, "a-new"))
-        runCurrent()
-        assertNull(vm.state.value.done)
-        assertTrue(vm.state.value.rows.any { it.anchor == "a-dana" })
-        repo.bus.emit(membership(11, MlsGroupChangeKind.REMOVED, "a-dana"))
-        runCurrent()
-        assertEquals(MlsMemberDoneUi(MlsMemberActionKind.REMOVE, "Dana"), vm.state.value.done)
+        assertTrue("no rows are listed", vm.state.value.rows.isEmpty())
     }
 
     @Test fun mlsMembersShowTheRefusalOfAnActionAndNoCompletionLine() = runTest(timeout = 5.seconds) {
@@ -703,5 +712,185 @@ class GroupsViewModelTest {
         assertEquals(true, vm.state.value.failure?.unavailable)
         assertFalse(vm.state.value.canEdit)
         assertFalse(vm.state.value.canSave)
+    }
+
+    // ---- MLS screens: the action id from Confirm to the outcome, the bound, the roster after an exit, re-entry --------------
+
+    private fun TestScope.membersOf(session: MlsGroupSession): MlsMembersViewModel {
+        val vm = MlsMembersViewModel(session)
+        taking(vm.state)
+        vm.onAction(MlsMembersAction.Open("a", "g"))
+        runCurrent()
+        return vm
+    }
+
+    @Test fun confirmReChecksWhatTheMenuChecked() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo(role = MlsGroupRole.ADMIN)
+        val session = MlsGroupSession(repo, backgroundScope)
+        val vm = membersOf(session)
+        vm.onAction(MlsMembersAction.OpenMenu("a-dana"))
+        vm.onAction(MlsMembersAction.Choose(MlsMemberActionKind.REMOVE))
+        runCurrent()
+        assertNotNull(vm.state.value.confirm)
+        // The owner makes Dana an admin while the confirmation is open: an admin may not remove an admin any more.
+        repo.bus.emit(membership(9, MlsGroupChangeKind.ROLE_CHANGED, "a-dana", role = MlsGroupRole.ADMIN))
+        runCurrent()
+        vm.onAction(MlsMembersAction.Confirm)
+        runCurrent()
+        assertEquals("nothing is called", 0, repo.removes)
+        assertNull("the session was not asked either: no wait started", session.admin("a", "g").first().outcome)
+        assertNull(vm.state.value.confirm)
+        // Someone else removes Dana later: that is not this user's change.
+        repo.bus.emit(membership(10, MlsGroupChangeKind.REMOVED, "a-dana"))
+        runCurrent()
+        assertNull(vm.state.value.done)
+    }
+
+    @Test fun noLineForAChangeSomeoneElseMade() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo().apply { remove = refusal("owner_protected") }
+        val vm = removingDana(repo)
+        assertEquals("owner_protected", vm.state.value.actionFailure?.code)
+        repo.bus.emit(membership(11, MlsGroupChangeKind.REMOVED, "a-dana"))
+        runCurrent()
+        assertFalse(vm.state.value.rows.any { it.anchor == "a-dana" })
+        assertNull("another admin's removal is not this user's", vm.state.value.done)
+    }
+
+    @Test fun aLineOnlyOnceTheListShowsTheChange() = runTest(timeout = 5.seconds) {
+        // The commit at the reply's position applies, but its row shows no change for Dana: the wait ends with no line, and
+        // Dana's removal afterwards is someone else's change.
+        val repo = AdminRepo()
+        val vm = removingDana(repo)
+        repo.bus.emit(membership(10, MlsGroupChangeKind.JOINED, "a-new"))
+        runCurrent()
+        assertTrue(vm.state.value.rows.any { it.anchor == "a-dana" })
+        assertNull(vm.state.value.done)
+        repo.bus.emit(membership(11, MlsGroupChangeKind.REMOVED, "a-dana"))
+        runCurrent()
+        assertNull(vm.state.value.done)
+        // The normal path: the line comes in the same state as the row leaving.
+        val other = AdminRepo()
+        val seen = mutableListOf<MlsMembersUi>()
+        val vm2 = removingDana(other)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm2.state.collect { seen += it } }
+        other.bus.emit(membership(10, MlsGroupChangeKind.REMOVED, "a-dana"))
+        runCurrent()
+        val first = seen.first { it.done != null }
+        assertEquals(MlsMemberDoneUi(MlsMemberActionKind.REMOVE, "Dana"), first.done)
+        assertFalse("the row left in the same frame", first.rows.any { it.anchor == "a-dana" })
+        assertTrue("no frame shows the row gone without the line", seen.none { it.done == null && it.rows.none { r -> r.anchor == "a-dana" } && it.loaded })
+    }
+
+    @Test fun anExpiredWaitShowsTheSentNoticeAndNoBusyRow() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo()
+        val vm = removingDana(repo)
+        assertTrue(vm.state.value.rows.first { it.anchor == "a-dana" }.updating)
+        advanceTimeBy(MlsAdminRules.PENDING_BOUND_MS + 1)
+        runCurrent()
+        val state = vm.state.value
+        assertTrue(state.pendingExpired)
+        assertTrue(state.rows.none { it.updating })
+        assertFalse(state.busy)
+        assertNull(state.done)
+        vm.onAction(MlsMembersAction.OpenMenu("a-dana"))
+        runCurrent()
+        assertFalse(vm.state.value.pendingExpired)
+    }
+
+    @Test fun anOwnRemovalEmptiesTheRosterOnAnOpenMembersScreen() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo()
+        val vm = membersOf(MlsGroupSession(repo, backgroundScope))
+        assertEquals(2, vm.state.value.rows.size)
+        repo.bus.emit(membership(12, MlsGroupChangeKind.REMOVED, "a-me", me = true))
+        runCurrent()
+        assertTrue(vm.state.value.rows.isEmpty())
+        assertEquals(MlsReadOnly.REMOVED, vm.state.value.removal)
+    }
+
+    @Test fun aReEntryWhileTheMembersScreenIsOpenReadsTheListAgain() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo()
+        val session = MlsGroupSession(repo, backgroundScope)
+        val vm = membersOf(session)
+        repo.bus.emit(membership(12, MlsGroupChangeKind.REMOVED, "a-me", me = true))
+        runCurrent()
+        assertTrue(vm.state.value.rows.isEmpty())
+        val reads = repo.memberReads
+        session.submitJoin("a", "rfinv-again")
+        runCurrent()
+        assertEquals(reads + 1, repo.memberReads)
+        assertEquals(2, vm.state.value.rows.size)
+        assertNull(vm.state.value.removal)
+    }
+
+    @Test fun aMembersScreenRestoredAfterAClearForAGroupThisAccountLeftSendsNoMemberRead() = runTest(timeout = 5.seconds) {
+        val gate = CompletableDeferred<Unit>()
+        val repo = AdminRepo().apply { notMember = true; infoGate = gate }
+        val vm = membersOf(MlsGroupSession(repo, backgroundScope))
+        vm.onAction(MlsMembersAction.Search("da"))
+        vm.onAction(MlsMembersAction.LoadMore)
+        runCurrent()
+        assertTrue("the loading row shows while the info read is out", vm.state.value.loading)
+        assertEquals("one info read and the member read waits for it", 1 to 0, repo.infoReads to repo.memberReads)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(0, repo.memberReads)
+        assertEquals(1, repo.infoReads)
+        assertEquals(MlsReadOnly.NOT_MEMBER, vm.state.value.removal)
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
+
+    @Test fun anInviteScreenRestoredForANonMemberSendsNoInviteList() = runTest(timeout = 5.seconds) {
+        val gate = CompletableDeferred<Unit>()
+        val repo = AdminRepo().apply { notMember = true; infoGate = gate }
+        val vm = MlsInviteViewModel(MlsGroupSession(repo, backgroundScope), InMemoryMlsGroupNotices())
+        taking(vm.state)
+        vm.onAction(MlsInviteAction.Open("a", "g", fromCreate = false))
+        runCurrent()
+        assertEquals("the invite list waits for the info read", 0, repo.inviteReads)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(0, repo.inviteReads)
+        assertEquals(1, repo.infoReads)
+    }
+
+    @Test fun aRemovedMembersInfoShowsTheNameAndTheNoticeOnly() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo()
+        val vm = MlsInfoViewModel(MlsGroupSession(repo, backgroundScope))
+        taking(vm.state)
+        vm.onAction(MlsInfoAction.Open("a", "g"))
+        runCurrent()
+        val before = vm.state.value
+        assertTrue(before.members > 0 && before.hostIpVisible && before.admin.warnings.isNotEmpty() && before.admin.settingsEntry)
+        repo.bus.emit(membership(12, MlsGroupChangeKind.REMOVED, "a-me", me = true))
+        runCurrent()
+        val state = vm.state.value
+        assertEquals("Design", state.name)
+        assertEquals(MlsReadOnly.REMOVED, state.removal)
+        assertEquals(0L, state.members)
+        assertEquals(0L, state.agents)
+        assertFalse(state.approval)
+        assertFalse(state.hostIpVisible)
+        assertNull(state.hostNode)
+        assertNull(state.failure)
+        assertEquals(MlsInfoAdminUi(), state.admin)
+        assertTrue("no invite entry", state.readOnly)
+    }
+
+    @Test fun requestsConfirmReChecksTheRow() = runTest(timeout = 5.seconds) {
+        var now = 1_000L
+        val repo = AdminRepo().apply { requestExpiry = 5_000L }
+        // The session's clock still sees the request as open: only the screen's check at the tap can stop the call.
+        val vm = MlsRequestsViewModel(MlsGroupSession(repo, backgroundScope, clock = { 1_000L }), clock = { now })
+        taking(vm.state)
+        vm.onAction(MlsRequestsAction.Open("a", "g"))
+        runCurrent()
+        vm.onAction(MlsRequestsAction.AskApprove("rq-1"))
+        runCurrent()
+        assertNotNull(vm.state.value.confirm)
+        // The request expires while the confirmation is open.
+        now = 6_000L
+        vm.onAction(MlsRequestsAction.Confirm)
+        runCurrent()
+        assertEquals(0, repo.approves)
     }
 }

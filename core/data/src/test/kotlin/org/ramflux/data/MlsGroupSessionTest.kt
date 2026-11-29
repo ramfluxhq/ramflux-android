@@ -46,9 +46,12 @@ class MlsGroupSessionTest {
         }
 
         fun count(name: String) = calls[name] ?: 0
+
+        /** The groups `group.list` lists: a listed group is a member without an info read. */
+        var listRows: List<MlsGroup> = emptyList()
         override suspend fun list(account: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroup>> {
             hit("list")
-            return ClientResult.Ready(MlsGroupPage(emptyList(), null))
+            return ClientResult.Ready(MlsGroupPage(listRows, null))
         }
 
         override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> {
@@ -674,7 +677,9 @@ class MlsGroupSessionTest {
     @Test fun theAiMarkerSurvivesARejoinWithAiFlagFalseInTheMembers() = runTest {
         val fake = Fake()
         fake.memberRows = listOf(MlsGroupMember("bot", "Scout", MlsGroupRole.MEMBER, true, 1, false))
+        fake.listRows = listOf(testGroup(group))
         val s = MlsGroupSession(fake, scope(this))
+        s.loadGroups(account)
         s.watch(account)
         s.openGroup(account, group)
         s.loadMembers(account, group)
@@ -964,7 +969,8 @@ class MlsGroupSessionTest {
     @Test fun aClearCancelsTheDelayedInfoReadAndTheMemberSearch() = runTest {
         val fake = Fake()
         val s = MlsGroupSession(fake, scope(this), clock = { 0L })
-        s.groups(account)
+        fake.listRows = listOf(testGroup(group))
+        s.loadGroups(account)
         // The info was read at time 0, so the next read waits for the one-second gap.
         s.scheduleInfo(account, 0L, group)
         val infos = fake.count("info")
@@ -1239,4 +1245,580 @@ class MlsGroupSessionTest {
         }
         assertEquals(4 * 5040 + 12 + 12 * 12 + 12 * 12 * 12, walked)
     }
+
+    // ---- own membership: the read gate, re-entry, refusals as a non-member, the pending action ---------------------------
+
+    /** A repository whose answers the test sets, with gates for the calls a test holds; each method counts its calls. */
+    private class Member : MlsGroupRepository by UnavailableMlsGroups {
+        val calls = mutableMapOf<String, Int>()
+        val events = MutableSharedFlow<MlsGroupSignal>(extraBufferCapacity = 64)
+        var listRows: List<MlsGroup> = emptyList()
+        var info: ClientResult<MlsGroup> = ClientResult.Ready(testGroup("g1"))
+        var infoGate: CompletableDeferred<ClientResult<MlsGroup>>? = null
+        var memberRows = listOf(
+            MlsGroupMember("a-me", "Sam", MlsGroupRole.OWNER, false, 1, true),
+            MlsGroupMember("a-dana", "Dana", MlsGroupRole.MEMBER, false, 1, false),
+        )
+        var members: (String?) -> ClientResult<MlsGroupPage<MlsGroupMember>> = { ClientResult.Ready(MlsGroupPage(memberRows, null)) }
+        var membersGate: CompletableDeferred<ClientResult<MlsGroupPage<MlsGroupMember>>>? = null
+        var invites: ClientResult<List<MlsGroupInvite>> = ClientResult.Ready(listOf(MlsGroupInvite("i1", "rfinv-1", 10, null, null, false)))
+        var history: ClientResult<MlsGroupHistory> = ClientResult.Ready(MlsGroupHistory(emptyList(), 1, 0, false))
+        var send: ClientResult<MlsGroupSend> = ClientResult.Ready(MlsGroupSend("p-1", MlsGroupPostState.Sent(1)))
+        var join: ClientResult<MlsGroupJoin> = ClientResult.Ready(MlsGroupJoin.Joined("g1"))
+        var commit: ClientResult<MlsGroupCommit> = ClientResult.Ready(MlsGroupCommit(10))
+        var commitGate: CompletableDeferred<ClientResult<MlsGroupCommit>>? = null
+        var requestRows = listOf(MlsJoinRequest("rq-1", "a-req", "Ivy", false, 1L, null))
+
+        private fun hit(name: String) {
+            calls[name] = (calls[name] ?: 0) + 1
+        }
+
+        fun count(name: String) = calls[name] ?: 0
+        private suspend fun committed(name: String): ClientResult<MlsGroupCommit> {
+            hit(name)
+            return commitGate?.let { g -> commitGate = null; g.await() } ?: commit
+        }
+
+        override fun events(account: String) = events
+        override suspend fun list(account: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroup>> {
+            hit("list")
+            return ClientResult.Ready(MlsGroupPage(listRows, null))
+        }
+        override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> {
+            hit("info")
+            return infoGate?.let { g -> infoGate = null; g.await() } ?: info
+        }
+        override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> {
+            hit("members")
+            return membersGate?.let { g -> membersGate = null; g.await() } ?: members(cursor)
+        }
+        override suspend fun invites(account: String, groupId: String): ClientResult<List<MlsGroupInvite>> {
+            hit("invites")
+            return invites
+        }
+        override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int): ClientResult<MlsGroupHistory> {
+            hit("history")
+            return history
+        }
+        override suspend fun send(account: String, groupId: String, text: String, replyTo: String?, mentions: List<String>): ClientResult<MlsGroupSend> {
+            hit("send")
+            return send
+        }
+        override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> {
+            hit("refresh")
+            return ClientResult.Ready(Unit)
+        }
+        override suspend fun markRead(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupRead> {
+            hit("markRead")
+            return ClientResult.Ready(MlsGroupRead(logSeq, 0, 0))
+        }
+        override suspend fun join(account: String, link: String): ClientResult<MlsGroupJoin> {
+            hit("join")
+            return join
+        }
+        override suspend fun pendingJoins(account: String): ClientResult<List<MlsGroupPending>> = ClientResult.Ready(emptyList())
+        override suspend fun leave(account: String, groupId: String): ClientResult<Unit> {
+            hit("leave")
+            return ClientResult.Ready(Unit)
+        }
+        override suspend fun requests(account: String, groupId: String, cursor: String?, limit: Int): ClientResult<MlsGroupPage<MlsJoinRequest>> {
+            hit("requests")
+            return ClientResult.Ready(MlsGroupPage(requestRows, null))
+        }
+        override suspend fun removeMember(account: String, groupId: String, anchor: String) = committed("remove")
+        override suspend fun banMember(account: String, groupId: String, anchor: String) = committed("ban")
+        override suspend fun setRole(account: String, groupId: String, anchor: String, role: MlsGroupRole) = committed("role")
+        override suspend fun approveRequest(account: String, groupId: String, requestId: String) = committed("approve")
+        override suspend fun setName(account: String, groupId: String, name: String) = committed("name")
+    }
+
+    private fun notMember() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "not_member"))
+    private fun refusedWith(code: String, detail: Long? = null) =
+        ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = code, detail = detail))
+
+    private fun own(seq: Long, change: MlsGroupChangeKind) = MlsGroupSignal.Service(group, membershipRow(seq, change, "a-me", me = true))
+
+    private fun MlsGroupSession.groupNow(): MlsGroupData = data.value.accounts[account]?.groups?.get(group) ?: MlsGroupData()
+
+    /** A session whose group is a member (its info read), with the member list loaded and the event watcher running. */
+    private fun TestScope.memberSession(fake: Member): MlsGroupSession {
+        val s = MlsGroupSession(fake, scope(this), { testScheduler.currentTime })
+        s.watch(account)
+        s.loadInfo(account, group)
+        s.loadMembers(account, group)
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        return s
+    }
+
+    /** Every group-scoped entry of the session is called once; the counters of [fake] must not move. */
+    private fun TestScope.callEveryGroupScopedEntry(s: MlsGroupSession) {
+        s.loadInfo(account, group)
+        s.loadMembers(account, group)
+        s.loadMoreMembers(account, group)
+        s.loadAllMembers(account, group)
+        s.loadInvites(account, group)
+        s.loadRequests(account, group)
+        s.openGroup(account, group)
+        s.loadOlder(account, group)
+        s.fillGap(account, group, force = true)
+        s.markRead(account, group, 99)
+        s.send(account, group, "hi", null, emptyList())
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+    }
+
+    private fun assertNoGroupCall(fake: Member, before: Map<String, Int>) {
+        for (name in listOf("info", "members", "invites", "requests", "history", "markRead", "send", "refresh")) {
+            assertEquals("$name calls", before[name] ?: 0, fake.count(name))
+        }
+    }
+
+    /** The member group with the chat open on a window that has older rows, the requests and invites loaded. */
+    private fun TestScope.loadedSession(fake: Member): MlsGroupSession {
+        fake.history = page(post(5), post(6), more = true)
+        val s = memberSession(fake)
+        s.openGroup(account, group)
+        s.loadInvites(account, group)
+        s.loadRequests(account, group)
+        runCurrent()
+        return s
+    }
+
+    @Test fun aRemovedMemberSendsNoGroupScopedCall() = runTest {
+        val fake = Member()
+        val s = loadedSession(fake)
+        // A removal is in flight when the own removal arrives; its late not_admin answer must not re-read the member list.
+        val gate = CompletableDeferred<ClientResult<MlsGroupCommit>>()
+        fake.commitGate = gate
+        s.removeMember(account, group, "a-dana", "x1")
+        fake.events.tryEmit(own(20, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        assertEquals(MlsMembership.REMOVED, s.membershipNow(account, group))
+        val before = fake.calls.toMap()
+        gate.complete(refusedWith("not_admin"))
+        callEveryGroupScopedEntry(s)
+        assertNoGroupCall(fake, before)
+    }
+
+    @Test fun aLeftGroupSendsNoGroupScopedCall() = runTest {
+        val fake = Member()
+        fake.info = ClientResult.Ready(testGroup(group, role = MlsGroupRole.MEMBER))
+        val s = loadedSession(fake)
+        s.leaveGroup(account, group)
+        runCurrent()
+        assertEquals(MlsMembership.LEFT, s.membershipNow(account, group))
+        assertEquals(MlsReadOnly.LEFT, s.timelineNow().readOnly)
+        val before = fake.calls.toMap()
+        callEveryGroupScopedEntry(s)
+        assertNoGroupCall(fake, before)
+    }
+
+    @Test fun aJoinedReplyLiftsTheBlockAndReadsTheGroupAgain() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        val infos = fake.count("info")
+        val members = fake.count("members")
+        fake.join = ClientResult.Ready(MlsGroupJoin.Joined(group))
+        s.submitJoin(account, "rfinv-again")
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        assertNull(s.timelineNow().readOnly)
+        assertEquals("exactly one more info read", infos + 1, fake.count("info"))
+        s.loadMembers(account, group)
+        runCurrent()
+        assertEquals(members + 1, fake.count("members"))
+    }
+
+    @Test fun aJoinResultEventLiftsTheBlock() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        fake.join = ClientResult.Ready(MlsGroupJoin.Pending("req-9", group, MlsGroupPendingReason.AWAITING_ADMIN, null))
+        s.submitJoin(account, "rfinv-ask")
+        runCurrent()
+        val infos = fake.count("info")
+        val members = fake.count("members")
+        fake.events.tryEmit(MlsGroupSignal.JoinResult(group, "req-9", joined = true, refusal = null))
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        assertNull(s.timelineNow().readOnly)
+        assertEquals(infos + 1, fake.count("info"))
+        s.loadMembers(account, group)
+        runCurrent()
+        assertEquals(members + 1, fake.count("members"))
+    }
+
+    @Test fun anOwnJoinedEventLiftsTheBlock() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        val infos = fake.count("info")
+        val members = fake.count("members")
+        fake.events.tryEmit(own(13, MlsGroupChangeKind.JOINED))
+        runCurrent()
+        advanceTimeBy(MlsGroupSession.INFO_MIN_GAP + 1)
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        assertNull(s.timelineNow().readOnly)
+        assertEquals(infos + 1, fake.count("info"))
+        s.loadMembers(account, group)
+        runCurrent()
+        assertEquals(members + 1, fake.count("members"))
+    }
+
+    @Test fun anAlreadyMemberRefusalMarksTheGroupAsMember() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        fake.join = ClientResult.Ready(MlsGroupJoin.Refused(MlsGroupRefusal.ALREADY_MEMBER, groupId = group))
+        s.submitJoin(account, "rfinv-mine")
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        assertNull(s.timelineNow().readOnly)
+    }
+
+    @Test fun reEntryResetsTheRosterTheSlotAndThePending() = runTest {
+        val fake = Member()
+        val s = loadedSession(fake)
+        fake.commit = refusedWith("owner_protected")
+        s.removeMember(account, group, "a-dana", "x1")
+        runCurrent()
+        assertEquals("x1", s.groupNow().admin.lastFailure?.actionId)
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        fake.join = ClientResult.Ready(MlsGroupJoin.Joined(group))
+        fake.membersGate = CompletableDeferred()
+        s.submitJoin(account, "rfinv-again")
+        runCurrent()
+        val g = s.groupNow()
+        assertEquals(MlsMembersState(), g.members)
+        assertTrue(g.invites.invites.isEmpty())
+        assertTrue(g.admin.requests.rows.isEmpty())
+        assertNull(g.admin.slot)
+        assertNull(g.admin.pending)
+        assertNull(g.admin.outcome)
+        assertNull(g.admin.lastFailure)
+    }
+
+    @Test fun aNotMemberRefusalOnInfoBlocksEveryMemberScopedRead() = runTest {
+        val fake = Member()
+        fake.info = notMember()
+        val s = MlsGroupSession(fake, scope(this), { testScheduler.currentTime })
+        s.loadInfo(account, group)
+        runCurrent()
+        assertEquals(MlsMembership.NOT_MEMBER, s.membershipNow(account, group))
+        assertEquals(MlsReadOnly.NOT_MEMBER, s.timelineNow().readOnly)
+        assertTrue(s.info(account, group).first().notMember)
+        assertNull("the notice replaces the error line", s.info(account, group).first().failure)
+        s.loadMembers(account, group)
+        s.loadInvites(account, group)
+        s.loadAllMembers(account, group)
+        s.loadInfo(account, group)
+        runCurrent()
+        assertEquals(0, fake.count("members"))
+        assertEquals(0, fake.count("invites"))
+        assertEquals(1, fake.count("info"))
+    }
+
+    @Test fun aNotMemberRefusalOnAMemberPageBlocksTheRest() = runTest {
+        val fake = Member()
+        fake.members = { cursor -> if (cursor == null) ClientResult.Ready(MlsGroupPage(fake.memberRows, "c2")) else notMember() }
+        val s = memberSession(fake)
+        s.loadMoreMembers(account, group)
+        runCurrent()
+        assertEquals(MlsMembership.NOT_MEMBER, s.membershipNow(account, group))
+        assertNull(s.members(account, group).first().failure)
+        s.loadMoreMembers(account, group)
+        s.loadAllMembers(account, group)
+        s.loadMembers(account, group)
+        runCurrent()
+        assertEquals("page 1 and the refused page 2 only", 2, fake.count("members"))
+    }
+
+    @Test fun aNotMemberRefusalOnASendOrHistoryMovesTheState() = runTest {
+        val sender = Member().apply { send = notMember() }
+        val s1 = MlsGroupSession(sender, scope(this), { testScheduler.currentTime })
+        s1.send(account, group, "hi", null, emptyList())
+        runCurrent()
+        assertEquals(MlsMembership.NOT_MEMBER, s1.membershipNow(account, group))
+        val reader = Member().apply { history = notMember(); info = ClientResult.Unavailable(ClientFeature.GROUPS) }
+        val s2 = MlsGroupSession(reader, scope(this), { testScheduler.currentTime })
+        s2.openGroup(account, group)
+        runCurrent()
+        assertEquals(MlsMembership.NOT_MEMBER, s2.membershipNow(account, group))
+        assertNull(s2.timelineNow().failure)
+    }
+
+    @Test fun aRefusalIssuedBeforeAnOwnJoinedEventIsIgnored() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        val gate = CompletableDeferred<ClientResult<MlsGroup>>()
+        fake.infoGate = gate
+        s.loadInfo(account, group)
+        fake.events.tryEmit(own(5, MlsGroupChangeKind.JOINED))
+        runCurrent()
+        gate.complete(notMember())
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        assertNull(s.timelineNow().readOnly)
+    }
+
+    @Test fun anInfoReadyIssuedBeforeAnOwnRemovalLandsNothing() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        val gate = CompletableDeferred<ClientResult<MlsGroup>>()
+        fake.infoGate = gate
+        s.loadInfo(account, group)
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        gate.complete(ClientResult.Ready(testGroup(group).copy(name = "Renamed", members = 40)))
+        runCurrent()
+        assertEquals(MlsMembership.REMOVED, s.membershipNow(account, group))
+        assertEquals("Design", s.info(account, group).first().group?.name)
+        assertFalse(s.info(account, group).first().loading)
+    }
+
+    @Test fun aStaleMemberPageAfterTheRemovalBringsNoRowBack() = runTest {
+        val fake = Member()
+        val s = MlsGroupSession(fake, scope(this), { testScheduler.currentTime })
+        s.watch(account)
+        s.loadInfo(account, group)
+        runCurrent()
+        val gate = CompletableDeferred<ClientResult<MlsGroupPage<MlsGroupMember>>>()
+        fake.membersGate = gate
+        s.loadMembers(account, group)
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        gate.complete(ClientResult.Ready(MlsGroupPage(fake.memberRows, null)))
+        runCurrent()
+        assertTrue(s.members(account, group).first().rows.isEmpty())
+    }
+
+    @Test fun afterAClearMemberReadsWaitForTheInfoProbe() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.clearAccount(account)
+        s.admit(account)
+        assertEquals(MlsMembership.UNKNOWN, s.membershipNow(account, group))
+        val infos = fake.count("info")
+        val members = fake.count("members")
+        val gate = CompletableDeferred<ClientResult<MlsGroup>>()
+        fake.infoGate = gate
+        // The members screen's order: info first, then members.
+        s.loadInfo(account, group)
+        s.loadMembers(account, group)
+        runCurrent()
+        assertEquals("one info probe", infos + 1, fake.count("info"))
+        assertEquals("no member read before it answers", members, fake.count("members"))
+        gate.complete(ClientResult.Ready(testGroup(group)))
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        assertEquals(members + 1, fake.count("members"))
+        assertEquals(infos + 1, fake.count("info"))
+    }
+
+    @Test fun afterAClearANotMemberProbeDropsTheDeferredReads() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.clearAccount(account)
+        s.admit(account)
+        val members = fake.count("members")
+        val gate = CompletableDeferred<ClientResult<MlsGroup>>()
+        fake.infoGate = gate
+        s.loadInfo(account, group)
+        s.loadMembers(account, group)
+        s.loadInvites(account, group)
+        runCurrent()
+        gate.complete(notMember())
+        runCurrent()
+        assertEquals(MlsMembership.NOT_MEMBER, s.membershipNow(account, group))
+        assertTrue(s.groupNow().wanted.isEmpty())
+        assertEquals(members, fake.count("members"))
+        assertEquals(0, fake.count("invites"))
+    }
+
+    @Test fun aGroupInTheListIsAMemberWithoutAProbe() = runTest {
+        val fake = Member()
+        fake.listRows = listOf(testGroup(group))
+        val s = MlsGroupSession(fake, scope(this), { testScheduler.currentTime })
+        s.loadGroups(account)
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        s.loadMembers(account, group)
+        runCurrent()
+        assertEquals(1, fake.count("members"))
+        assertEquals(0, fake.count("info"))
+    }
+
+    @Test fun anOwnRemovalDropsOtherMembersInvitesAndRequests() = runTest {
+        val fake = Member()
+        fake.history = page(post(5, anchor = "bot", ai = true), post(6))
+        val s = memberSession(fake)
+        s.openGroup(account, group)
+        s.loadInvites(account, group)
+        s.loadRequests(account, group)
+        runCurrent()
+        val before = s.groupNow()
+        assertTrue(before.members.rows.size == 2 && before.invites.invites.isNotEmpty() && before.admin.requests.rows.isNotEmpty())
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        val after = s.groupNow()
+        assertTrue(after.members.rows.isEmpty())
+        assertTrue(after.invites.invites.isEmpty())
+        assertTrue(after.admin.requests.rows.isEmpty())
+        assertEquals("the history window stays", listOf(5L, 6L, 12L), after.timeline.window.posts.mapNotNull { it.logSeq })
+        assertTrue("the AI marker set stays", "bot" in after.aiAnchors)
+    }
+
+    @Test fun aNotAdminRefusalReadsTheFirstMemberPageAndInfoOnce() = runTest {
+        val fake = Member()
+        fake.commit = refusedWith("not_admin")
+        val s = memberSession(fake)
+        val infos = fake.count("info")
+        val members = fake.count("members")
+        s.removeMember(account, group, "a-dana", "x1")
+        runCurrent()
+        advanceTimeBy(MlsGroupSession.INFO_MIN_GAP + 1)
+        runCurrent()
+        assertEquals(members + 1, fake.count("members"))
+        assertEquals(infos + 1, fake.count("info"))
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(members + 1, fake.count("members"))
+        assertEquals(infos + 1, fake.count("info"))
+    }
+
+    @Test fun aNotOwnerRefusalReadsAgainToo() = runTest {
+        val fake = Member()
+        fake.commit = refusedWith("not_owner")
+        val s = memberSession(fake)
+        val infos = fake.count("info")
+        val members = fake.count("members")
+        s.setRole(account, group, "a-dana", MlsGroupRole.ADMIN, "x1")
+        runCurrent()
+        advanceTimeBy(MlsGroupSession.INFO_MIN_GAP + 1)
+        runCurrent()
+        assertEquals(members + 1, fake.count("members"))
+        assertEquals(infos + 1, fake.count("info"))
+    }
+
+    @Test fun noReReadWhenTheListWasNeverLoaded() = runTest {
+        val fake = Member()
+        fake.commit = refusedWith("not_admin")
+        val s = MlsGroupSession(fake, scope(this), { testScheduler.currentTime })
+        s.loadInfo(account, group)
+        runCurrent()
+        s.setName(account, group, "Another name")
+        runCurrent()
+        assertEquals(1, fake.count("name"))
+        assertEquals(0, fake.count("members"))
+    }
+
+    @Test fun aCommitTheSessionRefusesRecordsNotStarted() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        fake.commit = refusedWith("paced", testScheduler.currentTime + 60_000)
+        s.setName(account, group, "Another name")
+        runCurrent()
+        assertTrue(s.groupNow().admin.pacedUntil != null)
+        s.removeMember(account, group, "a-dana", "x1")
+        runCurrent()
+        assertEquals(MlsAdminOutcome("x1", MlsAdminKind.REMOVE, "a-dana", MlsAdminResult.NOT_STARTED), s.groupNow().admin.outcome)
+        assertEquals(0, fake.count("remove"))
+    }
+
+    @Test fun aRefusalRecordsRefusedForItsActionId() = runTest {
+        val fake = Member()
+        fake.commit = refusedWith("owner_protected")
+        val s = memberSession(fake)
+        s.removeMember(account, group, "a-dana", "x1")
+        runCurrent()
+        val admin = s.groupNow().admin
+        assertEquals("x1", admin.lastFailure?.actionId)
+        assertEquals("x1", admin.outcome?.actionId)
+        assertEquals(MlsAdminResult.REFUSED, admin.outcome?.result)
+    }
+
+    @Test fun theEventAtTheReplysLogSeqRecordsApplied() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.removeMember(account, group, "a-dana", "x1")
+        runCurrent()
+        assertEquals(10L, s.groupNow().admin.pending?.logSeq)
+        assertNull(s.groupNow().admin.outcome)
+        fake.events.tryEmit(MlsGroupSignal.Service(group, membershipRow(10, MlsGroupChangeKind.REMOVED, "a-dana")))
+        runCurrent()
+        assertEquals(MlsAdminOutcome("x1", MlsAdminKind.REMOVE, "a-dana", MlsAdminResult.APPLIED), s.groupNow().admin.outcome)
+    }
+
+    @Test fun aCompleteMemberReadShowingTheChangeRecordsApplied() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.removeMember(account, group, "a-dana", "x1")
+        runCurrent()
+        assertTrue(s.groupNow().admin.pending != null)
+        fake.memberRows = fake.memberRows.filterNot { it.anchor == "a-dana" }
+        s.loadMembers(account, group)
+        runCurrent()
+        assertNull(s.groupNow().admin.pending)
+        assertEquals(MlsAdminResult.APPLIED, s.groupNow().admin.outcome?.result)
+        assertEquals("x1", s.groupNow().admin.outcome?.actionId)
+    }
+
+    @Test fun aPendingActionExpiresAtTheBoundWithoutACall() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.removeMember(account, group, "a-dana", "x1")
+        runCurrent()
+        // The coalesced info read after the reply goes first; nothing may follow it.
+        advanceTimeBy(MlsGroupSession.INFO_MIN_GAP + 1)
+        runCurrent()
+        assertTrue(s.groupNow().admin.busy)
+        val calls = fake.calls.toMap()
+        advanceTimeBy(MlsAdminRules.PENDING_BOUND_MS)
+        runCurrent()
+        val admin = s.groupNow().admin
+        assertNull(admin.pending)
+        assertFalse(admin.busy)
+        assertEquals(MlsAdminOutcome("x1", MlsAdminKind.REMOVE, "a-dana", MlsAdminResult.EXPIRED), admin.outcome)
+        assertEquals("no call at the expiry", calls, fake.calls.toMap())
+    }
+
+    @Test fun anExpiredApprovalLeavesTheRequests() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.loadRequests(account, group)
+        runCurrent()
+        s.approveRequest(account, group, "rq-1", "x1")
+        runCurrent()
+        assertEquals(MlsRequestPhase.ADDING, s.groupNow().admin.requests.rows.single().phase)
+        advanceTimeBy(MlsAdminRules.PENDING_BOUND_MS + 1)
+        runCurrent()
+        assertTrue(s.groupNow().admin.requests.rows.isEmpty())
+        assertEquals(MlsAdminResult.EXPIRED, s.groupNow().admin.outcome?.result)
+    }
+
+    @Test fun anOwnRemovalDuringAnActionRecordsExited() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        fake.commitGate = CompletableDeferred()
+        s.removeMember(account, group, "a-dana", "x1")
+        fake.events.tryEmit(own(12, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        assertEquals(MlsAdminOutcome("x1", MlsAdminKind.REMOVE, "a-dana", MlsAdminResult.EXITED), s.groupNow().admin.outcome)
+        assertFalse(s.groupNow().admin.busy)
+    }
 }
+
+/** A group row of [id]: an owner of an approval group unless told otherwise. */
+internal fun testGroup(id: String, role: MlsGroupRole = MlsGroupRole.OWNER, approval: Boolean = true) = MlsGroup(
+    id, "Design", 5, 0, approval, role, null, false, MlsGroupPush.MENTIONS_REPLIES, MlsGroupCatchUp.IDLE, 0, 0, false, null, null, null,
+    1, 1, 0, 0, 0, null,
+)

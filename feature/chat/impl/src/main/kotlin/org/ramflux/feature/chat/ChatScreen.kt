@@ -188,6 +188,7 @@ fun ChatScreen(
                                 GroupReadOnly.LEFT -> R.string.group_state_left
                                 GroupReadOnly.REMOVED -> R.string.group_state_removed
                                 GroupReadOnly.BANNED -> R.string.group_state_banned
+                                GroupReadOnly.NOT_MEMBER -> R.string.group_chat_error_not_member
                             }
                         ),
                         "info",

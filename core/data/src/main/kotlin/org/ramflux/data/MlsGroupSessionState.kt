@@ -84,6 +84,7 @@ data class MlsInfoState(
     val group: MlsGroup? = null,
     val loading: Boolean = false,
     val failure: MlsFailure? = null,
+    /** Mirrors a NOT_MEMBER membership for the screens that read it; written with the membership only. */
     val notMember: Boolean = false,
     /** `group.leave` is running; the group is read-only only after it answers `committed` (S6). */
     val leaving: Boolean = false,
@@ -151,6 +152,14 @@ internal data class MlsGroupData(
     val infoRefreshQueued: Boolean = false,
     /** The M3 admin owner of this group: the slot, the requests, the catch-up record and the warning set. */
     val admin: MlsAdminState = MlsAdminState(),
+    /** This account's own membership of the group; written only by `withMembership`, never stored as PENDING. */
+    val membership: MlsMembership = MlsMembership.UNKNOWN,
+    /** Bumped by every membership transition: a call result moves the state only when it is unchanged since the call went out. */
+    val membershipVersion: Long = 0,
+    /** The `log_seq` of the last applied own membership change: an own change at or below it is a replay and is ignored. */
+    val ownLogSeq: Long? = null,
+    /** Reads that wait for the info read that settles an UNKNOWN state. */
+    val wanted: Set<MlsDeferredRead> = emptySet(),
 )
 
 internal data class MlsAccountData(

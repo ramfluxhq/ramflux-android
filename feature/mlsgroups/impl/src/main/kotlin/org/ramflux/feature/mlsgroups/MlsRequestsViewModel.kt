@@ -25,13 +25,17 @@ import org.ramflux.data.requests
 /**
  * The join requests screen. Opening it (or the info of an owner or admin of an approval group) reads page 1; later pages load
  * near the end of the list; a failed page loads again only on "Try again". Approve and Decline each open a confirmation and
- * only its confirm button calls the session (A1). The state lives in the session; closing the screen loses nothing (A8).
- * W: a `@HiltViewModel` constructor.
+ * only its confirm button calls the session (A1), after checking the row again at the tap. The state lives in the session;
+ * closing the screen loses nothing (A8). W: a `@HiltViewModel` constructor.
  */
-class MlsRequestsViewModel(private val session: MlsGroupSession) : ViewModel() {
+class MlsRequestsViewModel(
+    private val session: MlsGroupSession,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val newActionId: () -> String = { java.util.UUID.randomUUID().toString() }
+) : ViewModel() {
     private class Ids(val account: String, val group: String)
 
-    private val clock: () -> Long = System::currentTimeMillis
+    private var eligible = false
     private var current: Ids? = null
     private var requestedFirst = false
     private var lastGone = 0
@@ -83,8 +87,15 @@ class MlsRequestsViewModel(private val session: MlsGroupSession) : ViewModel() {
         // The "no longer pending" notice belongs to the action it reported: the next action clears it.
         noticeSeen.value = lastGone
         if (ids == null) return
+        // What the entry checked must still hold at the tap: the row is there, idle and not expired, the requests are still this
+        // account's to answer, and an approval waits for neither another commit nor the pace. Otherwise nothing is called.
+        val now = shown.value
+        val row = now.rows.firstOrNull { it.requestId == pending.second }
+        val open = row != null && row.phase == MlsRequestPhase.IDLE && row.expiresAt?.let { it <= clock() } != true && eligible
+        val free = pending.first != MlsRequestConfirmKind.APPROVE || (!now.busy && !now.paced)
+        if (!open || !free) return
         when (pending.first) {
-            MlsRequestConfirmKind.APPROVE -> session.approveRequest(ids.account, ids.group, pending.second)
+            MlsRequestConfirmKind.APPROVE -> session.approveRequest(ids.account, ids.group, pending.second, newActionId())
             MlsRequestConfirmKind.DECLINE -> session.declineRequest(ids.account, ids.group, pending.second)
         }
     }
@@ -126,6 +137,7 @@ class MlsRequestsViewModel(private val session: MlsGroupSession) : ViewModel() {
                 val timeline = parts[3] as org.ramflux.data.MlsTimelineState
                 val shownGroup = info.group
                 val eligible = MlsAdminRules.requestsEligible(shownGroup, timeline.readOnly)
+                this@MlsRequestsViewModel.eligible = eligible
                 lastGone = requests.goneTicks
                 if (eligible && !requestedFirst && !requests.loaded && !requests.loading && requests.loadFailure == null) {
                     requestedFirst = true

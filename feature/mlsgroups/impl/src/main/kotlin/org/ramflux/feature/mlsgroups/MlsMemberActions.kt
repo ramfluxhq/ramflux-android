@@ -97,11 +97,21 @@ internal fun BoxScope.MlsMemberMenu(row: MlsMemberUi, state: MlsMembersUi, onAct
     }
 }
 
-/** The state line of a member who was removed from the group or banned (members and info screens, same text as the chat). */
+/**
+ * The state line of an account that is out of the group: left, removed, banned or refused as a non-member (members and info
+ * screens, same text as the chat).
+ */
 @Composable
 internal fun MlsRemovalNotice(removal: MlsReadOnly, modifier: Modifier = Modifier) {
     KitTipBar(
-        stringResource(if (removal == MlsReadOnly.BANNED) R.string.group_info_banned else R.string.group_info_removed),
+        stringResource(
+            when (removal) {
+                MlsReadOnly.LEFT -> R.string.group_leave_done
+                MlsReadOnly.REMOVED -> R.string.group_info_removed
+                MlsReadOnly.BANNED -> R.string.group_info_banned
+                MlsReadOnly.NOT_MEMBER -> R.string.group_error_not_member
+            }
+        ),
         "circle-alert",
         modifier,
         tag = "mls-removal-notice"

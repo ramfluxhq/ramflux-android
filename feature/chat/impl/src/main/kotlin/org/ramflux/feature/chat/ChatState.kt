@@ -206,8 +206,8 @@ enum class GroupReason {
     override fun toString() = "MentionSheet(<redacted>)"
 }
 
-/** Why an MLS group is read-only: no composer is shown and nothing is sent (S13). */
-enum class GroupReadOnly { LEFT, REMOVED, BANNED }
+/** Why an MLS group is read-only: no composer is shown and nothing is sent. [NOT_MEMBER]: a call was refused as a non-member. */
+enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER }
 
 /** The catch-up banner of an MLS group (D-M3-2). */
 @Immutable sealed interface MlsCatchUpUi {

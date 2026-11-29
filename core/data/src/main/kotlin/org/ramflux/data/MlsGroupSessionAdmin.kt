@@ -43,7 +43,7 @@ fun MlsGroupSession.requests(account: String, group: String): Flow<MlsRequestsSt
 fun MlsGroupSession.loadRequests(account: String, group: String) = launchFor(account) { epoch ->
     val gen = txn(account, epoch) { a ->
         val g = a.groups[group] ?: MlsGroupData()
-        if (!MlsAdminRules.requestsEligible(g.info.group, g.timeline.readOnly) || g.admin.requests.loading) {
+        if (!MlsAdminRules.requestsEligible(g.info.group, g.timeline.readOnly) || a.gate(group, MlsGroupCall.REQUESTS) != MlsGate.ALLOW || g.admin.requests.loading) {
             a to null
         } else {
             val next = g.admin.requests.pageGen + 1
@@ -85,7 +85,8 @@ fun MlsGroupSession.loadMoreRequests(account: String, group: String) = launchFor
     val start = txn(account, epoch) { a ->
         val g = a.groups[group] ?: MlsGroupData()
         val r = g.admin.requests
-        if (!MlsAdminRules.requestsEligible(g.info.group, g.timeline.readOnly) || r.cursor == null || r.loading || r.loadingMore) {
+        val allowed = MlsAdminRules.requestsEligible(g.info.group, g.timeline.readOnly) && a.gate(group, MlsGroupCall.REQUESTS) == MlsGate.ALLOW
+        if (!allowed || r.cursor == null || r.loading || r.loadingMore) {
             a to null
         } else {
             a.withGroup(group) { it.copy(admin = it.admin.copy(requests = r.copy(loadingMore = true, pageFailure = null))) } to (r.cursor to r.pageGen)
@@ -116,10 +117,13 @@ private fun ordered(rows: List<MlsRequestRow>): List<MlsRequestRow> {
     return rows.filter { seen.add(it.request.requestId) }.sortedBy { it.request.requestedAt ?: Long.MAX_VALUE }.take(MlsAdminRules.REQUESTS_MAX)
 }
 
-/** One tap on the confirmed "Approve". An admin commit: the row is "Adding" until the `membership` event. */
-fun MlsGroupSession.approveRequest(account: String, group: String, requestId: String) = launchFor(account) { epoch ->
+/**
+ * One tap on the confirmed "Approve". An admin commit: the row is "Adding" until the `membership` event. [actionId] ties the
+ * outcome to the confirmation that started it.
+ */
+fun MlsGroupSession.approveRequest(account: String, group: String, requestId: String, actionId: String = newId()) = launchFor(account) { epoch ->
     runCommit(
-        account, epoch, group, MlsAdminKind.APPROVE, requestId, null,
+        account, epoch, group, MlsAdminKind.APPROVE, requestId, null, actionId,
         allowed = { g ->
             val row = g.admin.requests.rows.firstOrNull { it.request.requestId == requestId }
             MlsAdminRules.requestsEligible(g.info.group, g.timeline.readOnly) && row != null && row.phase == MlsRequestPhase.IDLE &&
@@ -131,20 +135,22 @@ fun MlsGroupSession.approveRequest(account: String, group: String, requestId: St
 
 /** One tap on the confirmed "Decline". Nothing is committed: its own in-flight mark is the row. */
 fun MlsGroupSession.declineRequest(account: String, group: String, requestId: String) = launchFor(account) { epoch ->
-    val go = txn(account, epoch) { a ->
+    val issued = txn(account, epoch) { a ->
         val g = a.groups[group] ?: MlsGroupData()
         val row = g.admin.requests.rows.firstOrNull { it.request.requestId == requestId }
-        if (!MlsAdminRules.requestsEligible(g.info.group, g.timeline.readOnly) || row == null || row.phase != MlsRequestPhase.IDLE) {
-            a to false
+        val allowed = MlsAdminRules.requestsEligible(g.info.group, g.timeline.readOnly) && a.gate(group, MlsGroupCall.COMMIT) == MlsGate.ALLOW
+        if (!allowed || row == null || row.phase != MlsRequestPhase.IDLE) {
+            a to null
         } else {
-            a.withGroup(group) { it.withRow(requestId) { r -> r.copy(phase = MlsRequestPhase.DECLINING, failure = null) } } to true
+            a.withGroup(group) { it.withRow(requestId) { r -> r.copy(phase = MlsRequestPhase.DECLINING, failure = null) } } to g.membershipVersion
         }
     } ?: return@launchFor
-    if (!go) return@launchFor
     val result = repository.declineRequest(account, group, requestId)
+    val moves = mutableListOf<MlsMembershipMove>()
     withContext(NonCancellable) {
         update(account, epoch) { a ->
-            a.withGroup(group) { g ->
+            val moved = if (result.isNotMember()) a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued) else a
+            moved.withGroup(group) { g ->
                 val row = g.admin.requests.rows.firstOrNull { it.request.requestId == requestId } ?: return@withGroup g
                 if (g.info.group == null || g.timeline.readOnly != null) return@withGroup g.withRow(requestId) { it.copy(phase = MlsRequestPhase.IDLE) }
                 when {
@@ -155,30 +161,31 @@ fun MlsGroupSession.declineRequest(account: String, group: String, requestId: St
             }
         }
     }
+    afterMembership(account, epoch, moves)
     if (result.codeOf() == "not_admin" || result.codeOf() == "not_owner") scheduleInfo(account, epoch, group)
 }
 
 // ---- member actions, settings, void ------------------------------------------------------------------------------------
 
 /** One tap on the confirmed role change; the owner only, to ADMIN or MEMBER. */
-fun MlsGroupSession.setRole(account: String, group: String, anchor: String, role: MlsGroupRole) = launchFor(account) { epoch ->
+fun MlsGroupSession.setRole(account: String, group: String, anchor: String, role: MlsGroupRole, actionId: String = newId()) = launchFor(account) { epoch ->
     if (role != MlsGroupRole.ADMIN && role != MlsGroupRole.MEMBER) return@launchFor
     runCommit(
-        account, epoch, group, MlsAdminKind.ROLE, anchor, role.name,
+        account, epoch, group, MlsAdminKind.ROLE, anchor, role.name, actionId,
         allowed = { g -> g.info.group?.myRole == MlsGroupRole.OWNER && targetOk(g, anchor) },
     ) { repository.setRole(account, group, anchor, role) }
 }
 
 /** One tap on the confirmed "Remove from group". */
-fun MlsGroupSession.removeMember(account: String, group: String, anchor: String) = launchFor(account) { epoch ->
-    runCommit(account, epoch, group, MlsAdminKind.REMOVE, anchor, null, allowed = { g -> memberActionOk(g, anchor) }) {
+fun MlsGroupSession.removeMember(account: String, group: String, anchor: String, actionId: String = newId()) = launchFor(account) { epoch ->
+    runCommit(account, epoch, group, MlsAdminKind.REMOVE, anchor, null, actionId, allowed = { g -> memberActionOk(g, anchor) }) {
         repository.removeMember(account, group, anchor)
     }
 }
 
 /** One tap on the confirmed "Ban from group". */
-fun MlsGroupSession.banMember(account: String, group: String, anchor: String) = launchFor(account) { epoch ->
-    runCommit(account, epoch, group, MlsAdminKind.BAN, anchor, null, allowed = { g -> memberActionOk(g, anchor) }) {
+fun MlsGroupSession.banMember(account: String, group: String, anchor: String, actionId: String = newId()) = launchFor(account) { epoch ->
+    runCommit(account, epoch, group, MlsAdminKind.BAN, anchor, null, actionId, allowed = { g -> memberActionOk(g, anchor) }) {
         repository.banMember(account, group, anchor)
     }
 }
@@ -188,7 +195,7 @@ fun MlsGroupSession.setName(account: String, group: String, name: String) = laun
     val trimmed = name.trim()
     if (trimmed.isEmpty() || MlsGroupSession.graphemes(trimmed) > MlsGroupSession.NAME_MAX) return@launchFor
     runCommit(
-        account, epoch, group, MlsAdminKind.SETTINGS, "name", trimmed,
+        account, epoch, group, MlsAdminKind.SETTINGS, "name", trimmed, newId(),
         allowed = { g -> g.info.group?.let { MlsAdminRules.isAdmin(it.myRole) && it.name != trimmed } == true },
     ) { repository.setName(account, group, trimmed) }
 }
@@ -196,7 +203,7 @@ fun MlsGroupSession.setName(account: String, group: String, name: String) = laun
 /** The approval switch: off after its confirmation, on at once. A switch to the value info already shows makes no call. */
 fun MlsGroupSession.setApproval(account: String, group: String, approval: Boolean) = launchFor(account) { epoch ->
     runCommit(
-        account, epoch, group, MlsAdminKind.SETTINGS, "approval", approval.toString(),
+        account, epoch, group, MlsAdminKind.SETTINGS, "approval", approval.toString(), newId(),
         allowed = { g -> g.info.group?.let { MlsAdminRules.isAdmin(it.myRole) && it.approval != approval } == true },
     ) { repository.setApproval(account, group, approval) }
 }
@@ -204,7 +211,7 @@ fun MlsGroupSession.setApproval(account: String, group: String, approval: Boolea
 /** One tap on the confirmed "Undo this change" for the commit at [logSeq] that was the head when the tap happened. */
 fun MlsGroupSession.voidCommit(account: String, group: String, logSeq: Long) = launchFor(account) { epoch ->
     runCommit(
-        account, epoch, group, MlsAdminKind.VOID, logSeq.toString(), null,
+        account, epoch, group, MlsAdminKind.VOID, logSeq.toString(), null, newId(),
         // The head-commit rule picks the row that offers "Undo this change" (the caller applies it when the tap happens); the SDK is
         // the authority on whether the commit is still the head, and answers `void_not_head{head_log_seq}` when it moved (2.6).
         allowed = { g -> g.info.group?.let { MlsAdminRules.isAdmin(it.myRole) } == true },
@@ -228,8 +235,9 @@ private fun memberActionOk(g: MlsGroupData, anchor: String): Boolean {
 }
 
 /**
- * The one commit-producing action of the group: refused while the slot is busy, while `paced` holds, or when [allowed] says no.
- * The reply moves the action to [MlsAdminPending]; the matching event resolves it.
+ * The one commit-producing action of the group: refused while the group is not a member, while the slot is busy, while `paced`
+ * holds, or when [allowed] says no; a refusal here records NOT_STARTED for [actionId]. The reply moves the action to
+ * [MlsAdminPending]; the matching event resolves it.
  */
 private suspend fun MlsGroupSession.runCommit(
     account: String,
@@ -238,6 +246,7 @@ private suspend fun MlsGroupSession.runCommit(
     kind: MlsAdminKind,
     target: String,
     expect: String?,
+    actionId: String,
     allowed: (MlsGroupData) -> Boolean,
     mark: (MlsGroupData) -> MlsGroupData = { it },
     call: suspend () -> ClientResult<MlsGroupCommit>,
@@ -246,20 +255,29 @@ private suspend fun MlsGroupSession.runCommit(
         val g = a.groups[group] ?: MlsGroupData()
         val now = clock()
         val held = g.admin.pacedUntil?.let { it > now } == true
-        if (g.info.group == null || g.timeline.readOnly != null || g.admin.busy || held || !allowed(g)) {
-            a to null
+        if (g.info.group == null || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW || g.admin.busy || held || !allowed(g)) {
+            a.withGroup(group) { it.copy(admin = it.admin.copy(outcome = MlsAdminOutcome(actionId, kind, target, MlsAdminResult.NOT_STARTED))) } to null
         } else {
-            val action = MlsAdminAction(newId(), kind, target, epoch, now)
+            val action = MlsAdminAction(actionId, kind, target, epoch, now)
             a.withGroup(group) {
                 val marked = mark(it)
                 marked.copy(admin = marked.admin.copy(slot = action, lastFailure = null, expect = expect))
-            } to action
+            } to (action to g.membershipVersion)
         }
     } ?: return
+    val (action, issued) = started
     val result = call()
+    val moves = mutableListOf<MlsMembershipMove>()
     withContext(NonCancellable) {
-        update(account, epoch) { a -> a.withGroup(group) { finishCommit(it, started, result) } }
+        update(account, epoch) { a ->
+            // A refusal as a non-member, while nothing moved the membership since the call went out, ends the membership (and
+            // with it this action).
+            val mine = a.groups[group]?.admin?.slot?.actionId == action.actionId
+            val moved = if (mine && result.isNotMember()) a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued) else a
+            if (moves.isNotEmpty()) moved else moved.withGroup(group) { finishCommit(it, action, result) }
+        }
     }
+    afterMembership(account, epoch, moves)
     // After each own admin reply the info is read again, coalesced (2.8). A refusal that says the role moved reads it too.
     when (val code = result.codeOf()) {
         null -> scheduleInfo(account, epoch, group)
@@ -290,8 +308,9 @@ private fun MlsGroupSession.finishCommit(g: MlsGroupData, action: MlsAdminAction
             val withPending = g.copy(
                 admin = g.admin.copy(
                     slot = null,
-                    pending = if (early) null else MlsAdminPending(action, logSeq),
+                    pending = if (early) null else MlsAdminPending(action, logSeq, clock() + MlsAdminRules.PENDING_BOUND_MS),
                     applied = MlsAdminRules.withApplied(g.admin.applied, logSeq),
+                    outcome = if (early) action.outcome(MlsAdminResult.APPLIED) else g.admin.outcome,
                 ),
             )
             when {
@@ -307,7 +326,14 @@ private fun MlsGroupSession.finishCommit(g: MlsGroupData, action: MlsAdminAction
                 f.code == "rate_limited" && f.retryAfterSecs != null -> clock() + f.retryAfterSecs * MILLIS
                 else -> null
             }
-            var next = g.copy(admin = g.admin.copy(slot = null, lastFailure = MlsAdminFailure(action.kind, action.target, f), pacedUntil = until ?: g.admin.pacedUntil))
+            var next = g.copy(
+                admin = g.admin.copy(
+                    slot = null,
+                    lastFailure = MlsAdminFailure(action.kind, action.target, f, action.actionId),
+                    outcome = action.outcome(MlsAdminResult.REFUSED),
+                    pacedUntil = until ?: g.admin.pacedUntil,
+                ),
+            )
             if (action.kind == MlsAdminKind.APPROVE) {
                 next = if (f.code == "request_not_found") next.withoutRow(action.target).withGone() else next.withRow(action.target) { it.copy(phase = MlsRequestPhase.IDLE, failure = f) }
             }
@@ -315,6 +341,8 @@ private fun MlsGroupSession.finishCommit(g: MlsGroupData, action: MlsAdminAction
         }
     }
 }
+
+private fun MlsAdminAction.outcome(result: MlsAdminResult) = MlsAdminOutcome(actionId, kind, target, result)
 
 /** Forgets the last admin failure once its screen showed it. */
 fun MlsGroupSession.clearAdminFailure(account: String, group: String) = launchFor(account) { epoch ->
@@ -326,16 +354,17 @@ fun MlsGroupSession.clearAdminFailure(account: String, group: String) = launchFo
 /** The push picker: this device only, one call at a time, shown only on the reply (3.4). */
 fun MlsGroupSession.setPush(account: String, group: String, push: MlsGroupPush) = launchFor(account) { epoch ->
     if (push == MlsGroupPush.UNKNOWN) return@launchFor
-    val go = txn(account, epoch) { a ->
+    val issued = txn(account, epoch) { a ->
         val g = a.groups[group] ?: MlsGroupData()
-        if (g.info.group == null || g.timeline.readOnly != null || g.admin.pushSaving != null) a to false
-        else a.withGroup(group) { it.copy(admin = it.admin.copy(pushSaving = push, pushFailure = null)) } to true
+        if (g.info.group == null || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW || g.admin.pushSaving != null) a to null
+        else a.withGroup(group) { it.copy(admin = it.admin.copy(pushSaving = push, pushFailure = null)) } to g.membershipVersion
     } ?: return@launchFor
-    if (!go) return@launchFor
     val result = repository.setPush(account, group, push)
+    val moves = mutableListOf<MlsMembershipMove>()
     withContext(NonCancellable) {
         update(account, epoch) { a ->
-            a.withGroup(group) { g ->
+            val moved = if (result.isNotMember()) a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued) else a
+            moved.withGroup(group) { g ->
                 val cleared = g.admin.copy(pushSaving = null)
                 if (g.info.group == null || g.timeline.readOnly != null) return@withGroup g.copy(admin = cleared)
                 when (result) {
@@ -348,23 +377,28 @@ fun MlsGroupSession.setPush(account: String, group: String, push: MlsGroupPush) 
             }
         }
     }
+    afterMembership(account, epoch, moves)
 }
 
 /** The skip dialog's confirm: the only path to `skip: true` (A3). Applies only if nothing newer was recorded meanwhile. */
 fun MlsGroupSession.skipCatchUp(account: String, group: String) = launchFor(account) { epoch ->
-    val from = txn(account, epoch) { a ->
+    val issued = txn(account, epoch) { a ->
         val g = a.groups[group] ?: MlsGroupData()
         val record = g.admin.catchUp
-        if (g.info.group == null || g.timeline.readOnly != null || record.state != MlsGroupCatchUp.RUNNING || record.skipping) {
+        if (g.info.group == null || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW || record.state != MlsGroupCatchUp.RUNNING || record.skipping) {
             a to null
         } else {
-            a.withGroup(group) { it.copy(admin = it.admin.copy(catchUp = record.copy(skipping = true, skipFromVersion = record.version, skipFailure = null))) } to record.version
+            a.withGroup(group) { it.copy(admin = it.admin.copy(catchUp = record.copy(skipping = true, skipFromVersion = record.version, skipFailure = null))) } to
+                (record.version to g.membershipVersion)
         }
     } ?: return@launchFor
+    val from = issued.first
     val result = repository.skipCatchUp(account, group)
+    val moves = mutableListOf<MlsMembershipMove>()
     withContext(NonCancellable) {
         update(account, epoch) { a ->
-            a.withGroup(group) { g ->
+            val moved = if (result.isNotMember()) a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued.second) else a
+            moved.withGroup(group) { g ->
                 val record = g.admin.catchUp
                 val cleared = record.copy(skipping = false)
                 // A newer catch_up event or info state was applied while the call ran: the late result changes nothing (3.5).
@@ -380,6 +414,7 @@ fun MlsGroupSession.skipCatchUp(account: String, group: String) = launchFor(acco
             }
         }
     }
+    afterMembership(account, epoch, moves)
 }
 
 /** Hides a warning banner for this session (memory only, cleared on lock). Critical codes cannot be hidden (3.7). */
@@ -433,7 +468,7 @@ internal fun adminReadInfo(g: MlsGroupData, info: MlsGroup, issuedCounter: Long,
     val pending = admin.pending
     if (pending != null && pending.action.kind == MlsAdminKind.SETTINGS) {
         val shown = if (pending.action.target == "name") info.name == admin.expect else info.approval.toString() == admin.expect
-        if (shown) admin = admin.copy(pending = null)
+        if (shown) admin = admin.copy(pending = null, outcome = pending.action.outcome(MlsAdminResult.APPLIED))
     }
     return g.copy(admin = admin) to rejoined
 }
@@ -448,25 +483,23 @@ internal fun adminReadMembers(g: MlsGroupData): MlsGroupData {
         MlsAdminKind.REMOVE, MlsAdminKind.BAN -> row == null
         else -> false
     }
-    return if (shown) g.copy(admin = g.admin.copy(pending = null)) else g
+    return if (shown) g.copy(admin = g.admin.copy(pending = null, outcome = pending.action.outcome(MlsAdminResult.APPLIED))) else g
 }
 
 /**
  * A `membership`, `settings` or `void` row arrived. The commit position is recorded, a pending action at it is resolved, the
- * rows of people who joined or were removed leave the requests, the requests close when approval turns off, a void marks its
- * target, and an own removal, ban or leave clears the slot (3.1 rule 7).
+ * rows of people who joined or were removed leave the requests, the requests close when approval turns off, and a void marks its
+ * target. An own removal, ban or leave has already ended the membership, which clears the slot.
  */
 internal fun adminService(g: MlsGroupData, post: MlsGroupPost): MlsGroupData {
     var admin = g.admin
     val seq = post.logSeq
     admin = admin.copy(applied = MlsAdminRules.withApplied(admin.applied, seq))
-    if (seq != null && admin.pending?.logSeq == seq) admin = admin.copy(pending = null)
+    val pending = admin.pending
+    if (seq != null && pending?.logSeq == seq) admin = admin.copy(pending = null, outcome = pending.action.outcome(MlsAdminResult.APPLIED))
     val anchors = post.changes.filter { it.change in LEAVES_REQUESTS }.map { it.anchor }.toSet()
     if (anchors.isNotEmpty()) {
         admin = admin.copy(requests = admin.requests.copy(rows = admin.requests.requestsWithout(anchors)))
-    }
-    if (post.changes.any { it.isMe && it.change in OWN_EXIT }) {
-        admin = admin.copy(slot = null, pending = null, requests = admin.requests.closed(), pushSaving = null)
     }
     if (post.kind == MlsGroupPostKind.VOID) post.voidedLogSeq?.let { admin = admin.copy(voided = admin.voided + it) }
     if (post.kind == MlsGroupPostKind.SETTINGS) {
@@ -481,7 +514,6 @@ internal fun adminService(g: MlsGroupData, post: MlsGroupPost): MlsGroupData {
 }
 
 private val LEAVES_REQUESTS = setOf(MlsGroupChangeKind.JOINED, MlsGroupChangeKind.REMOVED, MlsGroupChangeKind.BANNED)
-private val OWN_EXIT = setOf(MlsGroupChangeKind.LEFT, MlsGroupChangeKind.REMOVED, MlsGroupChangeKind.BANNED)
 
 private fun MlsRequestsState.requestsWithout(anchors: Set<String>) = rows.filterNot { it.request.anchor in anchors }
 
@@ -507,8 +539,11 @@ internal fun adminCatchUp(g: MlsGroupData, signal: MlsGroupSignal.CatchUp): Pair
     return g.copy(admin = g.admin.copy(catchUp = next)) to (record.state == MlsGroupCatchUp.REJOINING && signal.state == MlsGroupCatchUp.IDLE)
 }
 
-/** A rejoin ended: the newest history page is read again (the floor moved) and the info is read again. Nothing else. */
-internal suspend fun MlsGroupSession.reloadAfterRejoin(account: String, epoch: Long, group: String) {
+/**
+ * A rejoin ended (or the account is a member again after an exit): the newest history page is read again (the floor moved) and,
+ * when [readInfo], the info is read again. Nothing else.
+ */
+internal suspend fun MlsGroupSession.reloadAfterRejoin(account: String, epoch: Long, group: String, readInfo: Boolean = true) {
     val gen = txn(account, epoch) { a ->
         if (group !in a.opened) {
             a to null
@@ -519,12 +554,13 @@ internal suspend fun MlsGroupSession.reloadAfterRejoin(account: String, epoch: L
         }
     } ?: return
     loadNewest(account, epoch, group, gen)
-    scheduleInfo(account, epoch, group)
+    if (readInfo) scheduleInfo(account, epoch, group)
 }
 
 /**
- * One wake per `(account, group)`, armed for the earliest of `pacedUntil` and the next request expiry. It bumps a tick so the
- * screens render again and lifts an elapsed pace; it never calls.
+ * One wake per `(account, group)`, armed for the earliest of `pacedUntil`, the next request expiry and the deadline of the pending
+ * action. It bumps a tick so the screens render again, lifts an elapsed pace and ends a pending action whose deadline passed as
+ * expired (an expired approval leaves the requests: the server committed it); it never calls.
  */
 internal suspend fun MlsGroupSession.armAdminTimer(account: String, epoch: Long, group: String) {
     val key = account + MlsGroupSession.TIMER_SEPARATOR + group
@@ -534,7 +570,8 @@ internal suspend fun MlsGroupSession.armAdminTimer(account: String, epoch: Long,
         val admin = now.accounts[account]?.groups?.get(group)?.admin
         val clockNow = clock()
         val times = listOfNotNull(admin?.pacedUntil) + (admin?.requests?.rows?.mapNotNull { it.request.expiresAt }.orEmpty())
-        val next = times.filter { it > clockNow }.minOrNull()
+        // A deadline that already passed still arms a wake at once: the pending action must end.
+        val next = (times.filter { it > clockNow } + listOfNotNull(admin?.pending?.deadline)).minOrNull()
         val armed = adminTimers[key]
         if (next == null) {
             armed?.second?.cancel()
@@ -548,7 +585,17 @@ internal suspend fun MlsGroupSession.armAdminTimer(account: String, epoch: Long,
             update(account, epoch) { a ->
                 a.withGroup(group) { g ->
                     val lifted = if (g.admin.pacedUntil?.let { it <= clock() } == true) null else g.admin.pacedUntil
-                    g.copy(admin = g.admin.copy(pacedUntil = lifted, tick = g.admin.tick + 1))
+                    // The wake was armed for [next], so a deadline at or before it has passed even if the wall clock lags.
+                    val due = g.admin.pending?.takeIf { it.deadline <= maxOf(clock(), next) }
+                    val woken = g.copy(
+                        admin = g.admin.copy(
+                            pacedUntil = lifted,
+                            tick = g.admin.tick + 1,
+                            pending = if (due != null) null else g.admin.pending,
+                            outcome = due?.action?.outcome(MlsAdminResult.EXPIRED) ?: g.admin.outcome,
+                        ),
+                    )
+                    if (due?.action?.kind == MlsAdminKind.APPROVE) woken.withoutRow(due.action.target) else woken
                 }
             }
             guard.withLock { if (adminTimers[key]?.first == next) adminTimers.remove(key) }

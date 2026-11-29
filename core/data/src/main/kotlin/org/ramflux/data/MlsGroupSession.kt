@@ -219,10 +219,11 @@ class MlsGroupSession(
             a.copy(list = a.list.copy(ticket = next, loading = true, loadingMore = false, failure = null)) to next
         } ?: return@launchFor
         val result = repository.list(account, null)
+        val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
             if (a.list.ticket != ticket) return@update a
             when (result) {
-                is ClientResult.Ready -> a.copy(
+                is ClientResult.Ready -> a.listed(result.value.items, moves).copy(
                     list = a.list.copy(
                         rows = mergeRows(a.list.rows, result.value.items, replace = true),
                         cursor = result.value.cursor,
@@ -233,6 +234,7 @@ class MlsGroupSession(
                 else -> a.copy(list = a.list.copy(loading = false, loaded = true, failure = failure(result)))
             }
         }
+        afterMembership(account, epoch, moves)
         rebuildPending(account, epoch)
     }
 
@@ -248,10 +250,11 @@ class MlsGroupSession(
         } ?: return@launchFor
         val (cursor, ticket) = started ?: return@launchFor
         val result = repository.list(account, cursor)
+        val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
             if (a.list.ticket != ticket) return@update a
             when (result) {
-                is ClientResult.Ready -> a.copy(
+                is ClientResult.Ready -> a.listed(result.value.items, moves).copy(
                     list = a.list.copy(
                         rows = mergeRows(a.list.rows, result.value.items, replace = false),
                         cursor = result.value.cursor,
@@ -261,6 +264,7 @@ class MlsGroupSession(
                 else -> a.copy(list = a.list.copy(loadingMore = false, failure = failure(result)))
             }
         }
+        afterMembership(account, epoch, moves)
     }
 
     // ---- join owner ------------------------------------------------------------------------------------------------
@@ -294,6 +298,7 @@ class MlsGroupSession(
             throw cancelled
         }
         var joined: String? = null
+        val moves = mutableListOf<MlsMembershipMove>()
         withContext(NonCancellable) {
             update(account, epoch) { a ->
                 val current = a.join.attempt == attempt
@@ -302,12 +307,13 @@ class MlsGroupSession(
                     is ClientResult.Ready -> when (val value = result.value) {
                         is MlsGroupJoin.Joined -> {
                             joined = value.groupId
+                            // The group is a member again before its info read is launched below (a re-entry lifts the read block).
                             a.copy(
                                 join = join.copy(
                                     outcome = if (current) MlsJoinOutcome.Joined(value.groupId) else join.outcome,
                                     pending = join.pending.filterNot { it.groupId == value.groupId },
                                 )
-                            )
+                            ).moveMembership(value.groupId, MlsMembershipInput.JOIN_REPLY, moves)
                         }
                         is MlsGroupJoin.Pending -> {
                             val record = MlsPendingJoinRecord(value.requestId, value.groupId, value.reason, value.expiresAt, attempt)
@@ -318,18 +324,28 @@ class MlsGroupSession(
                                 )
                             )
                         }
-                        is MlsGroupJoin.Refused ->
-                            a.copy(join = join.copy(outcome = if (current) MlsJoinOutcome.Refused(value) else join.outcome))
+                        is MlsGroupJoin.Refused -> {
+                            val next = a.copy(join = join.copy(outcome = if (current) MlsJoinOutcome.Refused(value) else join.outcome))
+                            val id = value.groupId
+                            if (value.reason == MlsGroupRefusal.ALREADY_MEMBER && id != null) {
+                                next.moveMembership(id, MlsMembershipInput.ALREADY_MEMBER, moves)
+                            } else {
+                                next
+                            }
+                        }
                     }
                     else -> a.copy(join = join.copy(outcome = if (current) MlsJoinOutcome.Failed(failure(result)) else join.outcome))
                 }
             }
         }
+        afterMembership(account, epoch, moves)
         // The joined group is read through the list and its info; this is not a join call.
         joined?.let {
             loadGroups(account)
             loadInfo(account, it)
         }
+        // An already-member refusal that ended an exit state reads the group again.
+        moves.filter { it.reentered && it.group != joined }.forEach { loadInfo(account, it.group) }
     }
 
     /**
@@ -378,7 +394,8 @@ class MlsGroupSession(
                 when (result) {
                     is ClientResult.Ready -> {
                         created = result.value.groupId
-                        val seeded = a.withGroup(result.value.groupId) { it.copy(invites = it.invites.copy(fresh = result.value.invite, loaded = false)) }
+                        val member = a.moveMembership(result.value.groupId, MlsMembershipInput.CREATED, mutableListOf())
+                        val seeded = member.withGroup(result.value.groupId) { it.copy(invites = it.invites.copy(fresh = result.value.invite, loaded = false)) }
                         seeded.copy(create = MlsCreateState(created = result.value, attempt = attempt))
                     }
                     else -> a.copy(create = MlsCreateState(failure = failure(result), attempt = attempt))
@@ -396,29 +413,40 @@ class MlsGroupSession(
         update(account, epoch) { a -> a.copy(create = MlsCreateState(attempt = a.create.attempt)) }
     }
 
-    /** `group.info`. */
+    /** `group.info`: also the probe that settles an UNKNOWN membership. */
     fun loadInfo(account: String, group: String) = launchFor(account) { epoch ->
-        // The warning counter and the catch-up version when the read is issued: the info only replaces what no event touched since (2.7, 3.5).
+        // The warning counter, the catch-up version and the membership version when the read is issued: the info only replaces
+        // what no event touched since, and moves the membership only when nothing moved it since.
         val issued = txn(account, epoch) { a ->
-            val mark = a.groups[group]?.admin?.let { it.warnings.counter to it.catchUp.version } ?: (0L to 0L)
-            // A group this account was removed or banned from is not read again: it is no longer a member.
-            if (a.outOf(group)) a to null else a.withGroup(group) { it.copy(info = it.info.copy(loading = true)) } to mark
+            val g = a.groups[group] ?: MlsGroupData()
+            val mark = Triple(g.admin.warnings.counter, g.admin.catchUp.version, g.membershipVersion)
+            // A group this account is not a member of is not read again.
+            if (a.gate(group, MlsGroupCall.INFO) != MlsGate.ALLOW) a to null else a.withGroup(group) { it.copy(info = it.info.copy(loading = true)) } to mark
         } ?: return@launchFor
         val result = repository.info(account, group)
         var rejoined = false
+        val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
-            when (result) {
-                is ClientResult.Ready -> a.withGroup(group) {
-                    val read = adminReadInfo(it, result.value, issued.first, issued.second)
-                    rejoined = read.second
-                    read.first.copy(info = it.info.copy(group = result.value, loading = false, failure = null, notMember = false))
-                }.withListRow(result.value)
-                else -> {
-                    val gone = (result as? ClientResult.Failed)?.problem?.let { (it.statusName ?: it.check) == "not_member" } == true
-                    a.withGroup(group) { it.copy(info = it.info.copy(loading = false, failure = failure(result), notMember = gone)) }
+            when {
+                result is ClientResult.Ready -> {
+                    val promoted = a.moveMembership(group, MlsMembershipInput.INFO_READY, moves, issuedVersion = issued.third)
+                    // A read that answers in an exit state lands nothing: it neither writes data nor moves the state.
+                    if (promoted.groups[group]?.membership != MlsMembership.MEMBER) {
+                        return@update promoted.withGroup(group) { it.copy(info = it.info.copy(loading = false)) }
+                    }
+                    promoted.withGroup(group) {
+                        val read = adminReadInfo(it, result.value, issued.first, issued.second)
+                        rejoined = read.second
+                        read.first.copy(info = it.info.copy(group = result.value, loading = false, failure = null))
+                    }.withListRow(result.value)
                 }
+                // A refusal as a non-member is not an error line: the not-member notice replaces it.
+                result.isNotMember() -> a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued.third)
+                    .withGroup(group) { it.copy(info = it.info.copy(loading = false)) }
+                else -> a.withGroup(group) { it.copy(info = it.info.copy(loading = false, failure = failure(result))) }
             }
         }
+        afterMembership(account, epoch, moves)
         if (rejoined) reloadAfterRejoin(account, epoch, group)
         armAdminTimer(account, epoch, group)
     }
@@ -448,25 +476,40 @@ class MlsGroupSession(
         }
     }
 
-    /** `group.invite.list`. */
+    /** `group.invite.list`. While the membership is UNKNOWN it waits for the info read. */
     fun loadInvites(account: String, group: String) = launchFor(account) { epoch ->
-        update(account, epoch) { a -> a.withGroup(group) { it.copy(invites = it.invites.copy(loading = true, failure = null)) } }
-        val result = repository.invites(account, group)
-        update(account, epoch) { a ->
-            a.withGroup(group) {
-                when (result) {
-                    is ClientResult.Ready -> it.copy(invites = it.invites.copy(invites = result.value, loaded = true, loading = false))
-                    else -> it.copy(invites = it.invites.copy(loading = false, failure = failure(result)))
-                }
+        var probe = false
+        val issued = txn(account, epoch) { a ->
+            when (a.gate(group, MlsGroupCall.INVITES)) {
+                MlsGate.ALLOW -> a.withGroup(group) { it.copy(invites = it.invites.copy(loading = true, failure = null)) } to a.versionOf(group)
+                MlsGate.DEFER -> a.defer(group, MlsDeferredRead.INVITES).let { (next, start) -> probe = start; next to null }
+                MlsGate.DENY -> a to null
             }
         }
+        if (issued == null) {
+            if (probe) loadInfo(account, group)
+            return@launchFor
+        }
+        val result = repository.invites(account, group)
+        val moves = mutableListOf<MlsMembershipMove>()
+        update(account, epoch) { a ->
+            when {
+                result is ClientResult.Ready && a.current(group, issued) ->
+                    a.withGroup(group) { it.copy(invites = it.invites.copy(invites = result.value, loaded = true, loading = false)) }
+                result is ClientResult.Ready -> a.withGroup(group) { it.copy(invites = it.invites.copy(loading = false)) }
+                result.isNotMember() -> a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued)
+                    .withGroup(group) { it.copy(invites = it.invites.copy(loading = false)) }
+                else -> a.withGroup(group) { it.copy(invites = it.invites.copy(loading = false, failure = failure(result))) }
+            }
+        }
+        afterMembership(account, epoch, moves)
     }
 
     /** One tap on "New link". */
     fun createInvite(account: String, group: String, maxUses: Int, ttlSecs: Long) = launchFor(account) { epoch ->
         val go = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (g.invites.creating) a to false
+            if (g.invites.creating || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW) a to false
             else a.withGroup(group) { it.copy(invites = it.invites.copy(creating = true, failure = null)) } to true
         } ?: return@launchFor
         if (!go) return@launchFor
@@ -493,7 +536,7 @@ class MlsGroupSession(
     fun revokeInvite(account: String, group: String, inviteId: String) = launchFor(account) { epoch ->
         val go = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (inviteId in g.invites.revoking) a to false
+            if (inviteId in g.invites.revoking || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW) a to false
             else a.withGroup(group) { it.copy(invites = it.invites.copy(revoking = it.invites.revoking + inviteId, failure = null)) } to true
         } ?: return@launchFor
         if (!go) return@launchFor
@@ -520,14 +563,18 @@ class MlsGroupSession(
 
     // ---- members ---------------------------------------------------------------------------------------------------
 
-    /** The first page of members (200 rows). */
+    /** The first page of members (200 rows). While the membership is UNKNOWN it waits for the info read. */
     fun loadMembers(account: String, group: String) = launchFor(account) { epoch ->
-        val go = txn(account, epoch) { a ->
+        var probe = false
+        val issued = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (g.members.loading || a.outOf(group)) a to false
-            else a.withGroup(group) { it.copy(members = MlsMembersState(loading = true)) } to true
-        } ?: return@launchFor
-        if (go) membersPage(account, epoch, group, null, replace = true)
+            when (a.gate(group, MlsGroupCall.MEMBERS)) {
+                MlsGate.ALLOW -> if (g.members.loading) a to null else a.withGroup(group) { it.copy(members = MlsMembersState(loading = true)) } to g.membershipVersion
+                MlsGate.DEFER -> a.defer(group, MlsDeferredRead.MEMBERS).let { (next, start) -> probe = start; next to null }
+                MlsGate.DENY -> a to null
+            }
+        }
+        if (issued != null) membersPage(account, epoch, group, null, replace = true, issued) else if (probe) loadInfo(account, group)
     }
 
     /**
@@ -535,43 +582,55 @@ class MlsGroupSession(
      * this account's role moved, its own row must leave the old section.
      */
     internal suspend fun rereadMembers(account: String, epoch: Long, group: String) {
-        val go = txn(account, epoch) { a ->
+        val issued = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (!g.members.loaded || g.members.loading || a.outOf(group)) a to false
-            else a.withGroup(group) { it.copy(members = it.members.copy(loading = true, failure = null)) } to true
+            if (!g.members.loaded || g.members.loading || a.gate(group, MlsGroupCall.MEMBERS) != MlsGate.ALLOW) a to null
+            else a.withGroup(group) { it.copy(members = it.members.copy(loading = true, failure = null)) } to g.membershipVersion
         } ?: return
-        if (go) membersPage(account, epoch, group, null, replace = true)
+        membersPage(account, epoch, group, null, replace = true, issued)
     }
 
     /** The next page, or the retry of a failed one (an explicit tap). One page at a time. */
     fun loadMoreMembers(account: String, group: String) = launchFor(account) { epoch ->
-        val cursor = membersStart(account, epoch, group) ?: return@launchFor
-        membersPage(account, epoch, group, cursor, replace = false)
+        val (cursor, issued) = membersStart(account, epoch, group) ?: return@launchFor
+        membersPage(account, epoch, group, cursor, replace = false, issued)
     }
 
     /** A search started: the remaining pages load, at most [SEARCH_PAGES], one at a time. */
     fun loadAllMembers(account: String, group: String) = launchRepeating(account) { epoch ->
         var pages = 0
         while (pages < SEARCH_PAGES) {
-            val cursor = membersStart(account, epoch, group) ?: return@launchRepeating
-            val ok = membersPage(account, epoch, group, cursor, replace = false)
+            val (cursor, issued) = membersStart(account, epoch, group) ?: return@launchRepeating
+            val ok = membersPage(account, epoch, group, cursor, replace = false, issued)
             if (!ok) return@launchRepeating
             pages += 1
             if (!update(account, epoch) { a -> a.withGroup(group) { it.copy(members = it.members.copy(searchPages = pages)) } }) return@launchRepeating
         }
     }
 
-    private suspend fun membersStart(account: String, epoch: Long, group: String): String? = txn(account, epoch) { a ->
+    /** The cursor of the next page and the membership version, when a next page may be read now. */
+    private suspend fun membersStart(account: String, epoch: Long, group: String): Pair<String, Long>? = txn(account, epoch) { a ->
         val g = a.groups[group] ?: MlsGroupData()
         val cursor = g.members.cursor
-        if (cursor == null || g.members.loading || a.outOf(group)) a to null
-        else a.withGroup(group) { it.copy(members = it.members.copy(loading = true, failure = null)) } to cursor
+        if (cursor == null || g.members.loading || a.gate(group, MlsGroupCall.MEMBERS) != MlsGate.ALLOW) a to null
+        else a.withGroup(group) { it.copy(members = it.members.copy(loading = true, failure = null)) } to (cursor to g.membershipVersion)
     }
 
-    /** One page; true when it was read and landed (false also when the account was cleared or its epoch moved meanwhile). */
-    private suspend fun membersPage(account: String, epoch: Long, group: String, cursor: String?, replace: Boolean): Boolean {
+    /**
+     * One page; true when it was read and landed (false also when the account was cleared or its epoch moved meanwhile). A page
+     * that answers once this account is out of the group brings no row back, and a `not_member` refusal ends the membership.
+     */
+    private suspend fun membersPage(account: String, epoch: Long, group: String, cursor: String?, replace: Boolean, issued: Long): Boolean {
         val result = repository.members(account, group, cursor)
+        var current = false
+        val moves = mutableListOf<MlsMembershipMove>()
         val landed = update(account, epoch) { a ->
+            current = a.current(group, issued)
+            if (result.isNotMember()) {
+                return@update a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued)
+                    .withGroup(group) { it.copy(members = it.members.copy(loading = false)) }
+            }
+            if (result is ClientResult.Ready && !current) return@update a.withGroup(group) { it.copy(members = it.members.copy(loading = false)) }
             a.withGroup(group) { g ->
                 when (result) {
                     is ClientResult.Ready -> {
@@ -596,7 +655,8 @@ class MlsGroupSession(
                 }
             }
         }
-        return landed && result is ClientResult.Ready
+        afterMembership(account, epoch, moves)
+        return landed && result is ClientResult.Ready && current
     }
 
     // ---- timeline, send owner --------------------------------------------------------------------------------------
@@ -614,7 +674,10 @@ class MlsGroupSession(
                 next = next.withGroup(id) { it.copy(timeline = it.timeline.copy(window = it.timeline.window.reset(), loaded = false, loading = false)) }
             }
             val t = (a.groups[group] ?: MlsGroupData()).timeline
-            if (t.loaded && !t.window.trimmedNewest) {
+            if (a.gate(group, MlsGroupCall.HISTORY) != MlsGate.ALLOW) {
+                // Not a member: the window already in memory stays on screen and nothing is asked for.
+                next to null
+            } else if (t.loaded && !t.window.trimmedNewest) {
                 next to false
             } else {
                 // A window that lost its newest rows is reloaded from the newest page when the chat opens again.
@@ -622,7 +685,8 @@ class MlsGroupSession(
                     it.copy(timeline = it.timeline.copy(window = t.window.reset(), loaded = false, loading = true, failure = null))
                 } to true
             }
-        } ?: return@launchFor
+        }
+        if (first == null) return@launchFor
         if (first) loadNewest(account, epoch, group) else fillGap(account, group, force = true)
         refreshNow(account, epoch, group)
         loadInfo(account, group)
@@ -630,9 +694,14 @@ class MlsGroupSession(
 
     /** A reload of the newest page (the "Refresh" action when the window was trimmed or loading failed). */
     fun reloadGroup(account: String, group: String) = launchFor(account) { epoch ->
-        update(account, epoch) { a ->
-            a.withGroup(group) { it.copy(timeline = it.timeline.copy(window = it.timeline.window.reset(), loaded = false, loading = true, failure = null)) }
-        }
+        val go = txn(account, epoch) { a ->
+            if (a.gate(group, MlsGroupCall.HISTORY) != MlsGate.ALLOW) {
+                a to false
+            } else {
+                a.withGroup(group) { it.copy(timeline = it.timeline.copy(window = it.timeline.window.reset(), loaded = false, loading = true, failure = null)) } to true
+            }
+        } ?: return@launchFor
+        if (!go) return@launchFor
         loadNewest(account, epoch, group)
         refreshNow(account, epoch, group)
     }
@@ -643,8 +712,20 @@ class MlsGroupSession(
         group: String,
         started: Long? = data.value.accounts[account]?.groups?.get(group)?.timeline?.window?.gen,
     ) {
+        val issued = txn(account, epoch) { a ->
+            if (a.gate(group, MlsGroupCall.HISTORY) != MlsGate.ALLOW) {
+                a.withGroup(group) { it.copy(timeline = it.timeline.copy(loading = false)) } to null
+            } else {
+                a to a.versionOf(group)
+            }
+        } ?: return
         val result = repository.history(account, group, null, null, PAGE)
+        val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
+            if (result.isNotMember()) {
+                return@update a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued)
+                    .withGroup(group) { it.copy(timeline = it.timeline.copy(loading = false)) }
+            }
             // A group that was evicted, or a window that was reset again, while the page was read takes no rows (S14).
             if (group !in a.opened) return@update a.withGroup(group) { it.copy(timeline = it.timeline.copy(loading = false)) }
             if (a.groups[group]?.timeline?.window?.gen != started) return@update a
@@ -658,6 +739,7 @@ class MlsGroupSession(
                 }
             }
         }
+        afterMembership(account, epoch, moves)
     }
 
     /** The timeline reached its oldest loaded row. */
@@ -665,12 +747,16 @@ class MlsGroupSession(
         val before = txn(account, epoch) { a ->
             val t = (a.groups[group] ?: MlsGroupData()).timeline
             val oldest = t.window.oldest
-            if (!t.loaded || t.loadingOlder || !t.window.hasOlder || oldest == null) a to null
-            else a.withGroup(group) { it.copy(timeline = it.timeline.copy(loadingOlder = true)) } to (oldest to t.window.gen)
+            if (!t.loaded || t.loadingOlder || !t.window.hasOlder || oldest == null || a.gate(group, MlsGroupCall.HISTORY) != MlsGate.ALLOW) a to null
+            else a.withGroup(group) { it.copy(timeline = it.timeline.copy(loadingOlder = true)) } to Triple(oldest, t.window.gen, a.versionOf(group))
         } ?: return@launchFor
-        if (before == null) return@launchFor
         val result = repository.history(account, group, null, before.first, PAGE)
+        val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
+            if (result.isNotMember()) {
+                return@update a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = before.third)
+                    .withGroup(group) { it.copy(timeline = it.timeline.copy(loadingOlder = false)) }
+            }
             a.withGroup(group) { g ->
                 // The window was reset, restarted or evicted while the page was read: its rows would leave a hole.
                 if (group !in a.opened || g.timeline.window.gen != before.second) return@withGroup g.copy(timeline = g.timeline.copy(loadingOlder = false))
@@ -687,6 +773,7 @@ class MlsGroupSession(
                 }
             }
         }
+        afterMembership(account, epoch, moves)
     }
 
     /** The app returned to the foreground with [group] open: fill the gap and pull from the host. */
@@ -725,7 +812,7 @@ class MlsGroupSession(
         val go = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
             val now = clock()
-            if (g.timeline.readOnly != null || now - g.lastRefreshAt < REFRESH_MIN_GAP) a to false
+            if (a.gate(group, MlsGroupCall.REFRESH) != MlsGate.ALLOW || now - g.lastRefreshAt < REFRESH_MIN_GAP) a to false
             else a.withGroup(group) { it.copy(lastRefreshAt = now) } to true
         } ?: return
         if (go) repository.refresh(account, group)
@@ -735,19 +822,21 @@ class MlsGroupSession(
     fun markRead(account: String, group: String, logSeq: Long) = launchFor(account) { epoch ->
         // The newest row of a trimmed window is on screen: posts of others were held out below it, so the window reloads.
         reloadIfTrimmed(account, epoch, group, minNewest = logSeq)
-        val go = txn(account, epoch) { a ->
+        val issued = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (logSeq <= g.lastMarkedRead || g.markingRead || g.timeline.readOnly != null) a to false
-            else a.withGroup(group) { it.copy(markingRead = true) } to true
+            if (logSeq <= g.lastMarkedRead || g.markingRead || a.gate(group, MlsGroupCall.MARK_READ) != MlsGate.ALLOW) a to null
+            else a.withGroup(group) { it.copy(markingRead = true) } to g.membershipVersion
         } ?: return@launchFor
-        if (!go) return@launchFor
         val result = repository.markRead(account, group, logSeq)
+        val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
-            val next = a.withGroup(group) {
+            val moved = if (result.isNotMember()) a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued) else a
+            val next = moved.withGroup(group) {
                 it.copy(markingRead = false, lastMarkedRead = if (result is ClientResult.Ready) maxOf(logSeq, result.value.readLogSeq) else it.lastMarkedRead)
             }
             if (result is ClientResult.Ready) next.withRead(group, result.value) else next
         }
+        afterMembership(account, epoch, moves)
     }
 
     /**
@@ -760,8 +849,10 @@ class MlsGroupSession(
             val t = g.timeline
             when {
                 !t.loaded || t.window.trimmedNewest || (t.window.gapAfter == null && !force) -> a to null
+                a.gate(group, MlsGroupCall.HISTORY) != MlsGate.ALLOW -> a to null
                 g.gapRunning -> a.withGroup(group) { it.copy(gapQueued = true) } to null
-                else -> a.withGroup(group) { it.copy(gapRunning = true, gapQueued = false) } to ((t.window.gapAfter ?: t.window.newest) to t.window.gen)
+                else -> a.withGroup(group) { it.copy(gapRunning = true, gapQueued = false) } to
+                    Triple(t.window.gapAfter ?: t.window.newest, t.window.gen, g.membershipVersion)
             }
         } ?: return@launchRepeating
         if (start == null) return@launchRepeating
@@ -771,6 +862,11 @@ class MlsGroupSession(
         try {
             while (true) {
                 val result = repository.history(account, group, after, null, GAP_PAGE)
+                if (result.isNotMember()) {
+                    val moves = mutableListOf<MlsMembershipMove>()
+                    update(account, epoch) { a -> a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = start.third) }
+                    afterMembership(account, epoch, moves)
+                }
                 if (result !is ClientResult.Ready) break
                 val rows = result.value
                 var stale = false
@@ -819,7 +915,7 @@ class MlsGroupSession(
             val timeline = (a.groups[group] ?: MlsGroupData()).timeline
             val old = timeline.locals.firstOrNull { it.localId == localId && it.phase == MlsLocalPhase.NOT_SENT }
             // A locked composer (daily limit) or a read-only group keeps the bubble and sends nothing.
-            val locked = timeline.readOnly != null || timeline.limitedUntil?.let { it > clock() } == true
+            val locked = a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || timeline.limitedUntil?.let { it > clock() } == true
             if (old == null || locked) a to null
             else a.withGroup(group) { it.copy(timeline = it.timeline.copy(locals = it.timeline.locals.filterNot { l -> l.localId == localId })) } to
                 old.copy(localId = newId(), postId = null, phase = MlsLocalPhase.SUBMITTING, queuedReason = null, sendAfter = null, failure = null, createdAt = clock())
@@ -835,17 +931,21 @@ class MlsGroupSession(
     }
 
     private suspend fun submit(account: String, epoch: Long, group: String, local: MlsLocalSend) {
-        val go = txn(account, epoch) { a ->
+        val issued = txn(account, epoch) { a ->
             val t = (a.groups[group] ?: MlsGroupData()).timeline
             val limited = t.limitedUntil?.let { it > clock() } == true
-            if (t.readOnly != null || limited) a to false
-            else a.withGroup(group) { it.copy(timeline = it.timeline.copy(locals = it.timeline.locals + local)) } to true
+            if (a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || limited) a to null
+            else a.withGroup(group) { it.copy(timeline = it.timeline.copy(locals = it.timeline.locals + local)) } to a.versionOf(group)
         } ?: return
-        if (!go) return
         val result = repository.send(account, group, local.text, local.replyTo, local.mentions)
+        val moves = mutableListOf<MlsMembershipMove>()
         withContext(NonCancellable) {
-            update(account, epoch) { a -> a.withGroup(group) { applySend(it, local.localId, result) } }
+            update(account, epoch) { a ->
+                val moved = if (result.isNotMember()) a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued) else a
+                moved.withGroup(group) { applySend(it, local.localId, result) }
+            }
         }
+        afterMembership(account, epoch, moves)
         if (data.value.accounts[account]?.groups?.get(group)?.timeline?.window?.gapAfter != null) fillGap(account, group)
         armLimitTimer(account, epoch, group)
     }
@@ -931,7 +1031,7 @@ class MlsGroupSession(
         val go = txn(account, epoch) { a ->
             val t = (a.groups[group] ?: MlsGroupData()).timeline
             val row = t.window.posts.firstOrNull { it.postId == postId }
-            if (t.readOnly != null || postId in t.deleting || row?.logSeq == null || row.author?.isMe != true || row.state == MlsGroupPostState.Deleted) {
+            if (a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || postId in t.deleting || row?.logSeq == null || row.author?.isMe != true || row.state == MlsGroupPostState.Deleted) {
                 a to false
             } else {
                 a.withGroup(group) { it.copy(timeline = it.timeline.copy(deleting = it.timeline.deleting + postId, deleteFailure = null)) } to true
@@ -962,29 +1062,29 @@ class MlsGroupSession(
         update(account, epoch) { a -> a.withGroup(group) { it.copy(timeline = it.timeline.copy(deleteFailure = null)) } }
     }
 
-    /** One tap on the confirmed "Leave". The group is read-only only after `committed` (S6). */
+    /**
+     * One tap on the confirmed "Leave". The group is read-only only after `committed`; nothing of it is read afterwards (it would
+     * only be refused).
+     */
     fun leaveGroup(account: String, group: String) = launchFor(account) { epoch ->
-        val go = txn(account, epoch) { a ->
+        val issued = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (g.info.leaving) a to false
-            else a.withGroup(group) { it.copy(info = it.info.copy(leaving = true, leaveFailure = null)) } to true
+            if (g.info.leaving || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW) a to null
+            else a.withGroup(group) { it.copy(info = it.info.copy(leaving = true, leaveFailure = null)) } to g.membershipVersion
         } ?: return@launchFor
-        if (!go) return@launchFor
         val result = repository.leave(account, group)
+        val moves = mutableListOf<MlsMembershipMove>()
         withContext(NonCancellable) {
             update(account, epoch) { a ->
-                a.withGroup(group) {
-                    when (result) {
-                        is ClientResult.Ready -> it.copy(
-                            info = it.info.copy(leaving = false),
-                            timeline = it.timeline.copy(readOnly = MlsReadOnly.LEFT),
-                        )
-                        else -> it.copy(info = it.info.copy(leaving = false, leaveFailure = failure(result)))
-                    }
+                val done = a.withGroup(group) { it.copy(info = it.info.copy(leaving = false)) }
+                when {
+                    result is ClientResult.Ready -> done.moveMembership(group, MlsMembershipInput.LEFT, moves)
+                    result.isNotMember() -> done.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued)
+                    else -> done.withGroup(group) { it.copy(info = it.info.copy(leaveFailure = failure(result))) }
                 }
             }
         }
-        if (result is ClientResult.Ready) loadInfo(account, group)
+        afterMembership(account, epoch, moves)
     }
 
     // ---- events ----------------------------------------------------------------------------------------------------
@@ -1003,6 +1103,7 @@ class MlsGroupSession(
         var resync = false
         var voidFor: String? = null
         var rejoined = false
+        val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
             // Only the most recently opened groups hold a window; the others keep what the list row needs (S14).
             val live = group != null && group in a.opened
@@ -1028,16 +1129,16 @@ class MlsGroupSession(
                 is MlsGroupSignal.Service -> {
                     val id = group ?: return@update a
                     infoFor = id
-                    var next = a.withGroup(id) { g ->
-                        adminService(applyMembership(ingest(g, listOf(signal.post), event = true, live = live), signal.post), signal.post)
+                    // The roster follows the row first; then the own changes move the membership (an exit drops the roster, the
+                    // invites, the requests and the list row, and ends an action in flight); then the commit position resolves.
+                    var next = a.withGroup(id) { g -> applyRoster(ingest(g, listOf(signal.post), event = true, live = live), signal.post) }
+                    signal.post.changes.filter { it.isMe }.forEach { change ->
+                        MlsMembershipRules.inputOf(change.change)?.let { input -> next = next.ownChange(id, input, signal.post.logSeq, moves) }
                     }
+                    next = next.withGroup(id) { g -> adminService(g, signal.post) }
                     if (signal.post.kind == MlsGroupPostKind.VOID) voidFor = id
                     next = next.bumpList(id, signal.post)
-                    val mine = signal.post.changes.filter { it.isMe }
-                    if (mine.any { it.change == MlsGroupChangeKind.LEFT || it.change == MlsGroupChangeKind.REMOVED || it.change == MlsGroupChangeKind.BANNED }) {
-                        next = next.copy(list = next.list.copy(rows = next.list.rows.filterNot { it.groupId == id }))
-                        infoFor = null
-                    }
+                    if (next.groups[id]?.membership?.let(MlsMembershipRules::isExit) == true) infoFor = null
                     next
                 }
                 is MlsGroupSignal.JoinResult -> {
@@ -1054,7 +1155,9 @@ class MlsGroupSession(
                             signal.joined -> (signal.groupId ?: record.groupId)?.let { MlsJoinOutcome.Joined(it) } ?: a.join.outcome
                             else -> signal.refusal?.let { MlsJoinOutcome.Refused(it) } ?: a.join.outcome
                         }
-                        a.copy(join = a.join.copy(pending = rest, outcome = outcome))
+                        val next = a.copy(join = a.join.copy(pending = rest, outcome = outcome))
+                        // A member again before the info read below is launched.
+                        joined?.let { next.moveMembership(it, MlsMembershipInput.JOIN_RESULT, moves) } ?: next
                     }
                 }
                 is MlsGroupSignal.Read -> {
@@ -1083,6 +1186,7 @@ class MlsGroupSession(
                 }
             }
         }
+        afterMembership(account, epoch, moves)
         if (unknownGroup || joined != null) loadGroups(account)
         joined?.let { loadInfo(account, it) }
         if (resync) {
@@ -1130,8 +1234,8 @@ class MlsGroupSession(
         return next
     }
 
-    /** A membership row: the member list of the group follows it, and an own removal or ban makes the group read-only. */
-    private fun applyMembership(g: MlsGroupData, post: MlsGroupPost): MlsGroupData {
+    /** A membership row: the member list of the group follows it. The own membership moves separately ([ownChange]). */
+    private fun applyRoster(g: MlsGroupData, post: MlsGroupPost): MlsGroupData {
         var next = g
         post.changes.forEach { change ->
             next = when (change.change) {
@@ -1146,15 +1250,6 @@ class MlsGroupSession(
                     members = next.members.copy(rows = next.members.rows.map { if (it.anchor == change.anchor) it.copy(role = change.role ?: it.role) else it })
                 )
                 else -> next
-            }
-            if (change.isMe) {
-                val reason = when (change.change) {
-                    MlsGroupChangeKind.LEFT -> MlsReadOnly.LEFT
-                    MlsGroupChangeKind.REMOVED -> MlsReadOnly.REMOVED
-                    MlsGroupChangeKind.BANNED -> MlsReadOnly.BANNED
-                    else -> null
-                }
-                if (reason != null) next = next.copy(timeline = next.timeline.copy(readOnly = reason))
             }
         }
         return next
@@ -1241,9 +1336,124 @@ class MlsGroupSession(
         true
     }
 
-    /** This account was removed or banned from [group]: nothing of the group is requested again (it is no longer a member). */
-    internal fun MlsAccountData.outOf(group: String): Boolean =
-        groups[group]?.timeline?.readOnly.let { it == MlsReadOnly.REMOVED || it == MlsReadOnly.BANNED }
+    // ---- own membership ----------------------------------------------------------------------------------------------
+
+    /** The membership of [group] the read gate and the screens see: PENDING while a join request names a group this is not a member of. */
+    internal fun MlsAccountData.membershipOf(group: String): MlsMembership =
+        MlsMembershipRules.effective(groups[group]?.membership ?: MlsMembership.UNKNOWN, join.pending.any { it.groupId == group })
+
+    /** The read gate for [call] on [group]. */
+    internal fun MlsAccountData.gate(group: String, call: MlsGroupCall): MlsGate = MlsMembershipRules.allows(membershipOf(group), call)
+
+    internal fun MlsAccountData.versionOf(group: String): Long = groups[group]?.membershipVersion ?: 0L
+
+    /** A member-scoped result issued at version [issued] lands now: the group is a member, or still UNKNOWN with nothing moved. */
+    internal fun MlsAccountData.current(group: String, issued: Long): Boolean {
+        val g = groups[group] ?: MlsGroupData()
+        return g.membership == MlsMembership.MEMBER || (g.membership == MlsMembership.UNKNOWN && g.membershipVersion == issued)
+    }
+
+    /** Records [read] as waiting for the info read; the second value is true when no info read is in flight, so one must start. */
+    internal fun MlsAccountData.defer(group: String, read: MlsDeferredRead): Pair<MlsAccountData, Boolean> {
+        val g = groups[group] ?: MlsGroupData()
+        return withGroup(group) { it.copy(wanted = it.wanted + read) } to !g.info.loading
+    }
+
+    /** Every group of a list page that was UNKNOWN is a member; a list row never ends an exit state. */
+    private fun MlsAccountData.listed(rows: List<MlsGroup>, moves: MutableList<MlsMembershipMove>): MlsAccountData =
+        rows.fold(this) { a, row ->
+            if ((a.groups[row.groupId]?.membership ?: MlsMembership.UNKNOWN) == MlsMembership.UNKNOWN) {
+                a.moveMembership(row.groupId, MlsMembershipInput.LISTED, moves)
+            } else {
+                a
+            }
+        }
+
+    /** An own membership change at [logSeq]: one at or below the last applied own change is a replay and changes nothing. */
+    private fun MlsAccountData.ownChange(group: String, input: MlsMembershipInput, logSeq: Long?, moves: MutableList<MlsMembershipMove>): MlsAccountData {
+        if (MlsMembershipRules.replayed(logSeq, groups[group]?.ownLogSeq)) return this
+        return moveMembership(group, input, moves, ownLogSeq = logSeq)
+    }
+
+    /**
+     * Applies [input] to the membership of [group], when the transition table allows it from the current state and, for a call
+     * result, when nothing moved the membership since the call was issued at [issuedVersion]. The only path to [withMembership]. An
+     * exit also drops the list row. The effects that call (the deferred reads, the window of a re-entry) go to [moves].
+     */
+    internal fun MlsAccountData.moveMembership(
+        group: String,
+        input: MlsMembershipInput,
+        moves: MutableList<MlsMembershipMove>,
+        issuedVersion: Long? = null,
+        ownLogSeq: Long? = null,
+    ): MlsAccountData {
+        val g = groups[group] ?: MlsGroupData()
+        if (issuedVersion != null && issuedVersion != g.membershipVersion) return this
+        val to = MlsMembershipRules.transition(g.membership, input) ?: return this
+        moves += MlsMembershipMove(group, g.membership, to, if (to == MlsMembership.MEMBER) g.wanted else emptySet())
+        val next = copy(groups = groups + (group to withMembership(g, to, ownLogSeq)))
+        return if (MlsMembershipRules.isExit(to)) next.copy(list = next.list.copy(rows = next.list.rows.filterNot { it.groupId == group })) else next
+    }
+
+    /**
+     * The one writer of the membership, its version, the read-only reason and the not-member mirror. Entering an exit state drops
+     * other members' rows, the invites, the requests, the admin slot and pending action (recorded as ended by the exit) and the
+     * deferred reads; the history window, the AI marker set and the group name stay. Entering MEMBER from an exit state (a
+     * re-entry) starts the roster, invites, requests and admin state afresh.
+     */
+    private fun withMembership(g: MlsGroupData, to: MlsMembership, ownLogSeq: Long?): MlsGroupData {
+        val from = g.membership
+        val base = g.copy(
+            membership = to,
+            membershipVersion = g.membershipVersion + 1,
+            ownLogSeq = ownLogSeq ?: g.ownLogSeq,
+            timeline = g.timeline.copy(readOnly = MlsMembershipRules.readOnlyOf(to)),
+            info = g.info.copy(notMember = to == MlsMembership.NOT_MEMBER),
+            wanted = emptySet(),
+        )
+        return when {
+            MlsMembershipRules.isExit(to) -> {
+                val running = base.admin.slot ?: base.admin.pending?.action
+                base.copy(
+                    members = MlsMembersState(),
+                    invites = MlsInvitesState(),
+                    admin = base.admin.copy(
+                        slot = null,
+                        pending = null,
+                        expect = null,
+                        pushSaving = null,
+                        requests = MlsRequestsState(pageGen = base.admin.requests.pageGen + 1, goneTicks = base.admin.requests.goneTicks),
+                        outcome = running?.let { MlsAdminOutcome(it.actionId, it.kind, it.target, MlsAdminResult.EXITED) } ?: base.admin.outcome,
+                    ),
+                )
+            }
+            to == MlsMembership.MEMBER && MlsMembershipRules.isExit(from) -> base.copy(
+                members = MlsMembersState(),
+                invites = MlsInvitesState(),
+                admin = base.admin.copy(
+                    slot = null,
+                    pending = null,
+                    expect = null,
+                    lastFailure = null,
+                    outcome = null,
+                    requests = MlsRequestsState(pageGen = base.admin.requests.pageGen + 1, goneTicks = base.admin.requests.goneTicks),
+                ),
+            )
+            else -> base
+        }
+    }
+
+    /** The calls a membership transition needs once its update landed: the deferred reads of a new member, the window of a re-entry. */
+    internal suspend fun afterMembership(account: String, epoch: Long, moves: List<MlsMembershipMove>) {
+        moves.forEach { move ->
+            if (move.to == MlsMembership.MEMBER) {
+                if (MlsDeferredRead.MEMBERS in move.wanted) loadMembers(account, move.group)
+                if (MlsDeferredRead.INVITES in move.wanted) loadInvites(account, move.group)
+            }
+            // A re-entry with the chat open reads the newest page again; the info read is the caller's.
+            if (move.reentered) reloadAfterRejoin(account, epoch, move.group, readInfo = false)
+        }
+    }
 
     internal fun MlsAccountData.withGroup(id: String, change: (MlsGroupData) -> MlsGroupData): MlsAccountData =
         copy(groups = groups + (id to change(groups[id] ?: MlsGroupData())))
@@ -1268,6 +1478,9 @@ class MlsGroupSession(
         return withGroup(id) { g -> g.copy(info = g.info.copy(group = g.info.group?.copy(unread = read.unread, unreadMentions = read.unreadMentions, readLogSeq = read.readLogSeq))) }
             .copy(list = list.copy(rows = rows))
     }
+
+    internal fun ClientResult<*>.isNotMember(): Boolean =
+        (this as? ClientResult.Failed)?.problem?.let { (it.statusName ?: it.check) == "not_member" } == true
 
     internal fun failure(result: ClientResult<*>): MlsFailure = when (result) {
         is ClientResult.Failed -> MlsFailure.of(result.problem)
@@ -1316,4 +1529,10 @@ class MlsGroupSession(
             return sortRows(merged.values)
         }
     }
+}
+
+/** One membership transition, for the calls that follow its update. */
+internal class MlsMembershipMove(val group: String, val from: MlsMembership, val to: MlsMembership, val wanted: Set<MlsDeferredRead>) {
+    /** MEMBER again after an exit state. */
+    val reentered: Boolean get() = to == MlsMembership.MEMBER && MlsMembershipRules.isExit(from)
 }

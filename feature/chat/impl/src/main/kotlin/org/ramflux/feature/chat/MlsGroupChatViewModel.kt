@@ -118,6 +118,7 @@ class MlsGroupChatViewModel(
             MlsReadOnly.LEFT -> GroupReadOnly.LEFT
             MlsReadOnly.REMOVED -> GroupReadOnly.REMOVED
             MlsReadOnly.BANNED -> GroupReadOnly.BANNED
+            MlsReadOnly.NOT_MEMBER -> GroupReadOnly.NOT_MEMBER
             null -> null
         }
         val failure = t.failure
@@ -139,7 +140,8 @@ class MlsGroupChatViewModel(
             composer = local.composer,
             actionTarget = local.actionTarget,
             selectedId = local.selectedId,
-            deliveryNotice = if (local.noticePending && remote.info.group != null) {
+            // A read-only group shows its state line only, not the server note of a group it is no longer in.
+            deliveryNotice = if (local.noticePending && remote.info.group != null && readOnly == null) {
                 uiText(
                     R.string.group_chat_notice_host_ip,
                     remote.info.group?.hostNode?.let { UiText.Data(it) } ?: UiText.Resource(R.string.group_chat_host_unknown)

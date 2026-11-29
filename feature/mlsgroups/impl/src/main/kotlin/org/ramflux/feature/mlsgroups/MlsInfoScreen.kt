@@ -54,8 +54,9 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                     KitMeta(stringResource(R.string.group_info_loading), title)
                 }
                 state.removal?.let { MlsRemovalNotice(it, title) }
-                // Until the group is read nothing about it is shown: never "Approval is off" for a group with approval on.
-                if (state.known) {
+                // Until the group is read nothing about it is shown: never "Approval is off" for a group with approval on. Out of
+                // the group, nothing about it is shown either.
+                if (state.known && state.removal == null) {
                     Column(
                         Modifier.padding(horizontal = theme.gap.dp),
                         verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)

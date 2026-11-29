@@ -12,9 +12,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.ramflux.data.MlsAdminKind
+import org.ramflux.data.MlsAdminResult
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSession
-import org.ramflux.data.MlsReadOnly
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.admin
 import org.ramflux.data.banMember
@@ -28,9 +28,14 @@ import org.ramflux.data.setRole
  * SDK's `ai_flag` merged in the session (S8); a missing display name is never replaced by the anchor. The row menu follows the
  * role of the latest info (3.3): the owner changes roles and removes or bans; an admin removes or bans plain members; nobody
  * acts on the owner row, the own row or a read-only group. Each action opens a confirmation naming the member, and only its
- * confirm button calls the session (A1). W: a `@HiltViewModel` constructor.
+ * confirm button calls the session (A1), after checking again everything the menu checked. The confirmed action carries an id to
+ * the session, and only the outcome for that id ends its wait: a change someone else made never produces a line. Once this account
+ * is out of the group no row is listed. W: a `@HiltViewModel` constructor.
  */
-class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
+class MlsMembersViewModel(
+    private val session: MlsGroupSession,
+    private val newActionId: () -> String = { java.util.UUID.randomUUID().toString() }
+) : ViewModel() {
     private var account: String? = null
     private var group: String? = null
     private var collector: Job? = null
@@ -39,20 +44,15 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
     private val menu = MutableStateFlow<String?>(null)
     private val ask = MutableStateFlow<Pair<MlsMemberActionKind, String>?>(null)
 
-    /**
-     * A confirmed action waiting for the membership event that applies it: its kind, target and name, and the refusal that was
-     * already on screen when it was confirmed (a refusal only ends the wait when it is a new one).
-     */
-    private class Awaited(
-        val kind: MlsMemberActionKind,
-        val anchor: String,
-        val display: String?,
-        val staleFailure: org.ramflux.data.MlsAdminFailure?
-    )
+    /** A confirmed action waiting for its outcome: its kind, target, name and the id the session reports the outcome under. */
+    private class Awaited(val kind: MlsMemberActionKind, val anchor: String, val display: String?, val actionId: String)
 
     private var awaited: Awaited? = null
-    private var lastFailure: org.ramflux.data.MlsAdminFailure? = null
     private val done = MutableStateFlow<MlsMemberDoneUi?>(null)
+
+    /** The awaited action expired: its target and that person's row when it did (any change to the row clears the notice). */
+    private val expired = MutableStateFlow<Pair<String, org.ramflux.data.MlsGroupMember?>?>(null)
+    private var wasOut = false
     private val clock: () -> Long = System::currentTimeMillis
     private val channel = MlsScreenEvents<MlsMembersEvent>()
     val events = channel.flow
@@ -76,9 +76,11 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
             is MlsMembersAction.OpenMenu -> {
                 if (a != null && g != null) session.clearAdminFailure(a, g)
                 done.value = null
+                expired.value = null
                 menu.value = action.anchor
             }
             MlsMembersAction.DismissDone -> done.value = null
+            MlsMembersAction.DismissSent -> expired.value = null
             MlsMembersAction.CloseMenu -> menu.value = null
             is MlsMembersAction.Choose -> {
                 val anchor = menu.value
@@ -94,14 +96,20 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                 val pending = ask.value
                 ask.value = null
                 done.value = null
-                if (pending != null && a != null && g != null) {
-                    val display = shown.value.rows.firstOrNull { it.anchor == pending.second }?.display
-                    awaited = Awaited(pending.first, pending.second, display, lastFailure)
+                val now = shown.value
+                val row = pending?.let { p -> now.rows.firstOrNull { it.anchor == p.second } }
+                // Everything the menu checked must still hold at the tap: otherwise nothing is called and no wait starts (the
+                // screen already shows why: the row moved, the busy row or the pacing notice).
+                val still = row != null && pending.first in row.actions && !now.busy && !now.paced && now.removal == null
+                if (still && a != null && g != null) {
+                    val id = newActionId()
+                    expired.value = null
+                    awaited = Awaited(pending.first, pending.second, row.display, id)
                     when (pending.first) {
-                        MlsMemberActionKind.MAKE_ADMIN -> session.setRole(a, g, pending.second, MlsGroupRole.ADMIN)
-                        MlsMemberActionKind.MAKE_MEMBER -> session.setRole(a, g, pending.second, MlsGroupRole.MEMBER)
-                        MlsMemberActionKind.REMOVE -> session.removeMember(a, g, pending.second)
-                        MlsMemberActionKind.BAN -> session.banMember(a, g, pending.second)
+                        MlsMemberActionKind.MAKE_ADMIN -> session.setRole(a, g, pending.second, MlsGroupRole.ADMIN, id)
+                        MlsMemberActionKind.MAKE_MEMBER -> session.setRole(a, g, pending.second, MlsGroupRole.MEMBER, id)
+                        MlsMemberActionKind.REMOVE -> session.removeMember(a, g, pending.second, id)
+                        MlsMemberActionKind.BAN -> session.banMember(a, g, pending.second, id)
                     }
                 }
             }
@@ -119,33 +127,31 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     /**
-     * The awaited action completed only when the member list shows its change for the target (the row left, or moved to the new
-     * role; the list follows the membership event and the complete re-read), with nothing of it still running and no new refusal.
-     * A refusal ends the wait silently (the refusal line says why). Once this account is removed, banned or has left, the wait is
-     * dropped without a line: the removal notice explains the state, and the change may never have happened.
+     * Ends the wait only on the session's outcome for the awaited action id. APPLIED gives the completion line when the member
+     * list shows the change for that person (the row left, or has the new role), in the same frame; otherwise no line. REFUSED,
+     * NOT_STARTED and EXITED end it silently (the refusal line or the notice says why). EXPIRED shows the sent notice. An outcome
+     * for another id, or a list change with no outcome for this id, changes nothing.
      */
-    private fun settle(
-        admin: org.ramflux.data.MlsAdminState,
-        timeline: org.ramflux.data.MlsTimelineState,
-        members: org.ramflux.data.MlsMembersState
-    ): MlsMemberDoneUi? {
-        lastFailure = admin.lastFailure
+    private fun settle(admin: org.ramflux.data.MlsAdminState, members: org.ramflux.data.MlsMembersState): MlsMemberDoneUi? {
         val wait = awaited ?: return null
-        val refused = admin.lastFailure?.let { it !== wait.staleFailure && it.target == wait.anchor } == true
-        if (refused || timeline.readOnly != null) {
-            awaited = null
-            return null
-        }
-        if (admin.slot != null || admin.pending != null) return null
-        val row = members.rows.firstOrNull { it.anchor == wait.anchor }
-        val applied = when (wait.kind) {
-            MlsMemberActionKind.REMOVE, MlsMemberActionKind.BAN -> members.loaded && row == null
-            MlsMemberActionKind.MAKE_ADMIN -> row?.role == MlsGroupRole.ADMIN
-            MlsMemberActionKind.MAKE_MEMBER -> row?.role == MlsGroupRole.MEMBER
-        }
-        if (!applied) return null
+        val outcome = admin.outcome?.takeIf { it.actionId == wait.actionId } ?: return null
         awaited = null
-        return MlsMemberDoneUi(wait.kind, wait.display).also { done.value = it }
+        val row = members.rows.firstOrNull { it.anchor == wait.anchor }
+        return when (outcome.result) {
+            MlsAdminResult.APPLIED -> {
+                val shows = when (wait.kind) {
+                    MlsMemberActionKind.REMOVE, MlsMemberActionKind.BAN -> members.loaded && row == null
+                    MlsMemberActionKind.MAKE_ADMIN -> row?.role == MlsGroupRole.ADMIN
+                    MlsMemberActionKind.MAKE_MEMBER -> row?.role == MlsGroupRole.MEMBER
+                }
+                if (shows) MlsMemberDoneUi(wait.kind, wait.display).also { done.value = it } else null
+            }
+            MlsAdminResult.EXPIRED -> {
+                expired.value = wait.anchor to row
+                null
+            }
+            else -> null
+        }
     }
 
     private fun actionsFor(myRole: MlsGroupRole?, readOnly: Boolean, row: org.ramflux.data.MlsGroupMember): List<MlsMemberActionKind> =
@@ -165,9 +171,11 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
         this.account = account
         this.group = group
         channel.reopened()
+        wasOut = false
         session.watch(account)
-        session.loadMembers(account, group)
+        // Info first: while the membership is unknown it is the one read that goes out, and the member read waits for it.
         session.loadInfo(account, group)
+        session.loadMembers(account, group)
         lockWatch?.cancel()
         lockWatch = dropOnLock(session, account) {
             // The action menu, the confirmation and the search close and are dropped; the page closes.
@@ -176,6 +184,7 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
             ask.value = null
             awaited = null
             done.value = null
+            expired.value = null
             query.value = ""
             shown.value = MlsMembersUi()
             this.account = null
@@ -185,9 +194,12 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
         collector?.cancel()
         collector = viewModelScope.launch {
             combine(
-                combine(session.members(account, group), session.info(account, group), query, done) { m, i, q, d -> Quad(m, i, q, d) },
+                combine(session.members(account, group), session.info(account, group), query, done, expired) { m, i, q, d, e ->
+                    Quad(m, i, q, d to e)
+                },
                 combine(session.admin(account, group), session.timeline(account, group), menu, ask) { a, t, m, k -> Inputs(a, t, m, k) }
-            ) { (members, info, text, doneLine), rest ->
+            ) { (members, info, text, lines), rest ->
+                val (doneLine, expiredFor) = lines
                 val admin = rest.admin
                 val timeline = rest.timeline
                 val menuAnchor = rest.menu
@@ -199,8 +211,19 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                 val busyTarget = (admin.slot ?: admin.pending?.action)?.takeIf {
                     it.kind == MlsAdminKind.ROLE || it.kind == MlsAdminKind.REMOVE || it.kind == MlsAdminKind.BAN
                 }?.target
-                val finished = settle(admin, timeline, members)
-                val rows = members.rows.filter { needle.isEmpty() || it.display?.lowercase()?.contains(needle) == true }
+                // Out of the group (left, removed, banned or refused as a non-member): no member row is listed.
+                val removal = timeline.readOnly
+                if (wasOut && removal == null) {
+                    // A member again while the screen is open: the list is read once more.
+                    session.loadMembers(account, group)
+                }
+                wasOut = removal != null
+                val finished = settle(admin, members)
+                // The sent notice goes with any change to that person's row.
+                val sentNotice = expiredFor?.takeIf { (anchor, row) -> members.rows.firstOrNull { it.anchor == anchor } == row }
+                if (expiredFor != null && sentNotice == null) expired.value = null
+                val listed = if (removal != null) emptyList() else members.rows
+                val rows = listed.filter { needle.isEmpty() || it.display?.lowercase()?.contains(needle) == true }
                     .map {
                         MlsMemberUi(
                             it.anchor,
@@ -216,7 +239,8 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                 val target = asked?.let { k -> members.rows.firstOrNull { it.anchor == k.second } }
                 MlsMembersUi(
                     rows = rows.toImmutableList(),
-                    loading = members.loading,
+                    // While the membership is unknown the member read waits for the info read: the loading row shows meanwhile.
+                    loading = members.loading || (removal == null && !members.loaded && info.group == null && info.loading),
                     loaded = members.loaded,
                     hasMore = members.cursor != null,
                     failure = members.failure,
@@ -236,9 +260,10 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                         it.kind == MlsAdminKind.ROLE || it.kind == MlsAdminKind.REMOVE || it.kind == MlsAdminKind.BAN
                     }?.failure,
                     details = info.group?.let { MlsDetailsUi(it.hostNode, it.tier, it.lastLogSeq) },
-                    removal = timeline.readOnly?.takeIf { it == MlsReadOnly.REMOVED || it == MlsReadOnly.BANNED },
+                    removal = removal,
                     // A member who is no longer in the group is told that, never that an action of theirs completed.
-                    done = if (readOnly) null else finished ?: doneLine
+                    done = if (readOnly) null else finished ?: doneLine,
+                    pendingExpired = removal == null && sentNotice != null
                 )
             }.collect { shown.value = it }
         }

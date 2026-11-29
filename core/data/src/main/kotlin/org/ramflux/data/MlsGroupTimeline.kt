@@ -9,8 +9,11 @@ package org.ramflux.data
  * instance to its mutex.
  */
 
-/** Why a group is read-only for this member: no composer, no `group.send`, no `group.refresh` (S13). */
-enum class MlsReadOnly { LEFT, REMOVED, BANNED }
+/**
+ * Why a group is read-only for this member: no composer, no `group.send`, no `group.refresh`. [NOT_MEMBER] is a call
+ * refused with `not_member` while no event said why.
+ */
+enum class MlsReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER }
 
 /** The phase of an own post that is not in the log yet. */
 enum class MlsLocalPhase { SUBMITTING, QUEUED, DELAYED, NOT_SENT }
