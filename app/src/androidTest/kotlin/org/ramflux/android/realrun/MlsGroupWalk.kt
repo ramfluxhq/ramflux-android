@@ -205,9 +205,11 @@ internal class MlsGroupWalk(private val ui: Ui, private val control: PeerControl
         tap("mls-request-approve-0")
         tap("mls-confirm-primary")
         appears("mls-request-error-0", FLIGHT_WAIT)
-        absent("mls-requests-paced")
+        // Dana's row says why; the page line says why every other Approve is greyed too.
+        appears("mls-requests-paced")
         shot("w3-01", "j-paced")
         gone("mls-request-error-0", EVENT_WAIT)
+        absent("mls-requests-paced")
         shot("w3-01", "k-paced-over")
         // Eve: the reply takes three seconds, every other Approve is disabled meanwhile.
         tap("mls-request-approve-1")

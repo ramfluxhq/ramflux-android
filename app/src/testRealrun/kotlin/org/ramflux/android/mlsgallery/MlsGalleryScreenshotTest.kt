@@ -380,10 +380,12 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         tap("mls-request-approve-0")
         tap("mls-confirm-primary")
         appears("mls-request-error-0", FLIGHT_WAIT)
-        absent("mls-requests-paced")
+        // Dana's row says why; the page line says why every other Approve is greyed too.
+        appears("mls-requests-paced")
         shot("w3-01", "j-paced")
         realWait(PACED_WAIT)
         gone("mls-request-error-0", EVENT_WAIT)
+        absent("mls-requests-paced")
         shot("w3-01", "k-paced-over")
         tap("mls-request-approve-1")
         tap("mls-confirm-primary")
