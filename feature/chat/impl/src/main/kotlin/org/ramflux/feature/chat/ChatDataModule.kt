@@ -56,24 +56,21 @@ object ChatDataModule {
      * SDK drains them; unlock admits it again.
      */
     @Provides @Singleton @IntoSet
-    fun mediaStore(
-        @ApplicationContext context: Context,
-        transfers: MediaTransfers,
-        outbox: ChatOutboxRepository
-    ): AccountScopedStore = object : AccountScopedStore {
-        override suspend fun purgeAccount(account: String) {
-            try {
-                transfers.purgeAccount(account)
-                ChatFileHandover.purge(context.applicationContext)
-            } finally {
-                outbox.clearAccount(account)
+    fun mediaStore(@ApplicationContext context: Context, transfers: MediaTransfers, outbox: ChatOutboxRepository): AccountScopedStore =
+        object : AccountScopedStore {
+            override suspend fun purgeAccount(account: String) {
+                try {
+                    transfers.purgeAccount(account)
+                    ChatFileHandover.purge(context.applicationContext)
+                } finally {
+                    outbox.clearAccount(account)
+                }
             }
+
+            override fun seal(account: String) = transfers.seal(account)
+
+            override fun admit(account: String) = transfers.admit(account)
         }
-
-        override fun seal(account: String) = transfers.seal(account)
-
-        override fun admit(account: String) = transfers.admit(account)
-    }
 
     /** Media shares the message repository's SDK transport; without it media is the typed unavailable state. */
     @Provides @Singleton

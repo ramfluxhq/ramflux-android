@@ -838,7 +838,8 @@ class ChatViewModel @Inject constructor(
         // Nothing goes while the account cannot act; a send the person paused stays paused until they resume it.
         if (!workable()) return
         outbox.entries.filter {
-            it.value.delivery == LocalDelivery.QUEUED && !it.value.paused && !it.value.deleting && !it.value.cancelled && !it.value.mediaLost
+            val send = it.value
+            send.delivery == LocalDelivery.QUEUED && !send.paused && !send.deleting && !send.cancelled && !send.mediaLost
         }.forEach {
             retry(
                 it.key
@@ -896,7 +897,11 @@ class ChatViewModel @Inject constructor(
                 when {
                     it !== entry -> it
                     decision == NewKey.ALLOWED -> it.copy(
-                        operation = next, prepares = emptyList(), generations = emptyList(), body = null, cancelled = false
+                        operation = next,
+                        prepares = emptyList(),
+                        generations = emptyList(),
+                        body = null,
+                        cancelled = false
                     )
                     else -> it.copy(stopped = true)
                 }
@@ -1022,7 +1027,8 @@ class ChatViewModel @Inject constructor(
             val minted = try {
                 queue.restartCancelled(currentTarget.account, old) {
                     val written = outboxStore.edit(currentTarget.account, currentTarget.conversation) { list ->
-                        val entry = list.singleOrNull { it.id == id && it.operation == old && it.cancelled && !it.issued } ?: return@edit null
+                        val entry = list.singleOrNull { it.id == id && it.operation == old && it.cancelled && !it.issued }
+                            ?: return@edit null
                         list.map {
                             if (it === entry) {
                                 it.copy(operation = next, cancelled = false, prepares = emptyList(), generations = emptyList(), body = null)
@@ -2653,9 +2659,12 @@ private const val DRAFT_DEBOUNCE_MS = 400L
 /** The outbox of a host without sealed storage: in memory, for this view model only; nothing outlives the process. */
 private class MemoryChatOutbox : ChatOutboxRepository {
     private val sends = HashMap<String, List<QueuedSend>>()
-    override suspend fun load(account: String, conversation: String): List<QueuedSend> = synchronized(sends) { sends["$account/$conversation"].orEmpty() }
+    override suspend fun load(account: String, conversation: String): List<QueuedSend> =
+        synchronized(sends) { sends["$account/$conversation"].orEmpty() }
     override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
-        synchronized(this.sends) { if (sends.isEmpty()) this.sends.remove("$account/$conversation") else this.sends["$account/$conversation"] = sends }
+        synchronized(this.sends) {
+            if (sends.isEmpty()) this.sends.remove("$account/$conversation") else this.sends["$account/$conversation"] = sends
+        }
         return ClientResult.Ready(Unit)
     }
     override suspend fun clearAccount(account: String) {

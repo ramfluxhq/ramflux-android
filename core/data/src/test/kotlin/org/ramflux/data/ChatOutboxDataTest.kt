@@ -54,7 +54,7 @@ class ChatOutboxDataTest {
     }
 
     @Test fun unreadableStoreIsNeverOverwritten() = runTest {
-        // D49: a file that does not decrypt (a Keystore glitch, a replaced key) reads as empty, but nothing is written
+        // A file that does not decrypt (a Keystore glitch, a replaced key) reads as empty, but nothing is written
         // over it and it is never deleted: a later update fails and leaves the same bytes.
         val root = Files.createTempDirectory("outbox").toFile()
         try {
@@ -93,7 +93,7 @@ class ChatOutboxDataTest {
     }
 
     @Test fun wholeListWritesKeepMonotonicFields() = runTest {
-        // D50: an off-screen commit stores the body; a stale whole-list save of a reopened chat (without it) runs later.
+        // An off-screen commit stores the body; a stale whole-list save of a reopened chat (without it) runs later.
         val root = Files.createTempDirectory("outbox").toFile()
         try {
             val outbox = EncryptedChatOutboxRepository(root, AesGcmDraftCipher { key })
@@ -122,7 +122,7 @@ class ChatOutboxDataTest {
     }
 
     @Test fun storeCapRefusesInsteadOfDropping() = runTest {
-        // D52: 64 pending deletes for everyone and a full outbox; one more is refused with a typed failure, nothing dropped.
+        // 64 pending deletes for everyone and a full outbox; one more is refused with a typed failure, nothing dropped.
         val root = Files.createTempDirectory("outbox").toFile()
         try {
             val outbox = EncryptedChatOutboxRepository(root, AesGcmDraftCipher { key })

@@ -406,7 +406,10 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
         },
         status = when {
             transferring -> null
-            lost -> org.ramflux.designsystem.Bidi.sanitize(item.fileName, org.ramflux.designsystem.UntrustedKind.FileName).ifEmpty { description(item) }
+            lost -> org.ramflux.designsystem.Bidi.sanitize(
+                item.fileName,
+                org.ramflux.designsystem.UntrustedKind.FileName
+            ).ifEmpty { description(item) }
             else -> statusText(item)
         },
         time = time,
@@ -418,7 +421,15 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
         glyph = if (video) "play" else null,
         content = if (path != null && item.animated && !video) {
             // A dimmed own animation holds its first frame.
-            { MediaAnimatedImage(path, item.key, target, !dimmed && autoplay && share >= MediaMotion.VISIBLE_SHARE, Modifier.fillMaxSize()) }
+            {
+                MediaAnimatedImage(
+                    path,
+                    item.key,
+                    target,
+                    !dimmed && autoplay && share >= MediaMotion.VISIBLE_SHARE,
+                    Modifier.fillMaxSize()
+                )
+            }
         } else {
             null
         },
@@ -465,7 +476,9 @@ private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap:
         if (deleting && moving.isEmpty()) {
             KitMeta(
                 stringResource(R.string.chat_media_deleting),
-                Modifier.widthIn(max = cap).padding(vertical = (LocalRFTheme.current.gap * .25f).dp).testTag("album-status-" + items.first().messageId)
+                Modifier.widthIn(
+                    max = cap
+                ).padding(vertical = (LocalRFTheme.current.gap * .25f).dp).testTag("album-status-" + items.first().messageId)
             )
         }
     }

@@ -92,4 +92,9 @@ fun rememberMediaImage(path: String?, targetPx: Int): ImageBitmap? {
  * How [rememberMediaImage] decodes a file: [MediaImages.file] everywhere in the app. Only previews and screenshot tests
  * provide another source (the platform decoder is not available on the test JVM).
  */
-val LocalMediaImageSource = staticCompositionLocalOf<suspend (File, Int) -> ImageBitmap?> { { file, target -> MediaImages.file(file, target) } }
+val LocalMediaImageSource = staticCompositionLocalOf<
+    suspend (
+        File,
+        Int
+    ) -> ImageBitmap?
+    > { { file, target -> MediaImages.file(file, target) } }

@@ -337,12 +337,12 @@ class MediaTransfersTest {
     }
 
     @Test fun everyCancelSequencePairIsSerialised() {
-        // D44: the local cancel, the commit point, the new-key decision, the delete, its continuation at an opening and
+        // The local cancel, the commit point, the new-key decision, the delete, its continuation at an opening and
         // Remove, two at a time on one send: the second starts only after the first ended.
         val kinds = listOf("cancel", "commit", "newKey", "delete", "continuation", "remove")
         for (first in kinds) for (second in kinds) {
             // The continuation is the pass of an opening: it can only come first here (a second opening would close
-            // the account and cancel the first sequence, which L22 covers).
+            // the account and cancel the first sequence, which the seal test covers).
             if (first == second || (first in DELETES && second in DELETES) || second == "continuation") continue
             runTest(timeout = 5.seconds) {
                 val log = java.util.concurrent.CopyOnWriteArrayList<String>()

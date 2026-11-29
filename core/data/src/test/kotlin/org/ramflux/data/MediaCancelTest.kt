@@ -157,7 +157,7 @@ class MediaCancelTest {
     private val chunk = 524_288
 
     @Test fun cancelDuringFirstUploadThenUploadCompletesNeverSends() = engine { scope ->
-        // D36: two items; the third chunk of item 0 is held when the person taps Cancel.
+        // Two items; the third chunk of item 0 is held when the person taps Cancel.
         val (entered, release) = held.hold("attachment.prepare.chunk", 3)
         val log = CopyOnWriteArrayList<String>()
         val send = scope.backgroundScope.async {
@@ -191,7 +191,7 @@ class MediaCancelTest {
     }
 
     @Test fun cancelWhileBeginInFlightCancelsTheLateId() = engine { scope ->
-        // D37: the begin's answer is held when the person taps Cancel; it answers with id P afterwards.
+        // The begin's answer is held when the person taps Cancel; it answers with id P afterwards.
         val (entered, release) = held.hold("attachment.prepare.begin")
         val send = scope.backgroundScope.async { queue.upload("a", dest, "", listOf(staged("f0", 10)), "op") { ClientResult.Ready(Unit) } }
         entered.await()
@@ -206,7 +206,7 @@ class MediaCancelTest {
     }
 
     @Test fun cancelRacingTheCommitPointFindsTheRowIssued() = engine { scope ->
-        // D42 at the queue: the commit holds the lock while it stores; the cancel waits, then reads the entry issued.
+        // At the queue: the commit holds the lock while it stores; the cancel waits, then reads the entry issued.
         val storing = CompletableDeferred<Unit>()
         val stored = CompletableDeferred<Unit>()
         var issued = false
@@ -230,7 +230,7 @@ class MediaCancelTest {
     }
 
     @Test fun newKeyAndDeleteRunOneAtATime() = engine { scope ->
-        // D43: an issued row refused `expired`, rows granted, the journal pending (one device has it). K starts; the
+        // An issued row refused `expired`, rows granted, the journal pending (one device has it). K starts; the
         // delete is confirmed while K's read is held.
         mock.devices += "peer-2"
         mock.rows["p1"] = CoreMock.Row("granted")
@@ -254,7 +254,7 @@ class MediaCancelTest {
     }
 
     @Test fun secondRequesterReadsBeforeItCancels() = engine { scope ->
-        // D45: the first holder's cancel turns the row `cleaning` while a delete waits for the lock.
+        // The first holder's cancel turns the row `cleaning` while a delete waits for the lock.
         mock.rows["p1"] = CoreMock.Row("committed")
         mock.journal["op"] = CoreMock.Journal(CoreMock.fingerprint(Json.parseToJsonElement(body("p1"))))
         val (entered, release) = held.hold("attachment.prepare.cancel")
@@ -274,7 +274,7 @@ class MediaCancelTest {
     }
 
     @Test fun restartContinuationNeverCancelsAgain() = engine {
-        // D46: the delete journal reads WORKING and the dead process's cancel already applied (`cleaning`).
+        // The delete journal reads WORKING and the dead process's cancel already applied (`cleaning`).
         queue.closeAccount("a")
         memory.saveDeletes("a", listOf(job("p1")))
         mock.rows["p1"] = CoreMock.Row("cleaning")
@@ -291,7 +291,7 @@ class MediaCancelTest {
     }
 
     @Test fun entryLockIsReleasedWhenTheAccountSeals() = engine { scope ->
-        // L22: a holder blocked in a gated call and a waiter queued; the account seals.
+        // A holder blocked in a gated call and a waiter queued; the account seals.
         mock.rows["p1"] = CoreMock.Row("granted")
         val (entered, release) = held.hold("attachment.prepare.status")
         val holder = scope.backgroundScope.async { queue.retireForNewKey("a", "op", { listOf("p1") }) {} }
@@ -328,7 +328,7 @@ class MediaCancelTest {
     }
 
     @Test fun failingCommitWriteSendsNothingAndASameKeyRetryReusesThePrepares() = engine {
-        // D47 in the repository: the commit point could not store; no request goes and no prepare is cancelled.
+        // In the repository: the commit point could not store; no request goes and no prepare is cancelled.
         val file = staged("f0", chunk + 1)
         val refused = queue.upload("a", dest, "", listOf(file), "op") {
             ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
@@ -359,7 +359,7 @@ class MediaCancelTest {
     }
 
     @Test fun refusedDeleteJournalMakesNoCoreCall() {
-        // D51: the journal refuses the record written before any SDK call.
+        // The journal refuses the record written before any SDK call.
         val refusing = object : MediaDeleteJournal by MemoryDeleteJournal() {
             override suspend fun updateDeletes(account: String, change: (List<DeleteJob>) -> List<DeleteJob>): ClientResult<Unit> =
                 ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))

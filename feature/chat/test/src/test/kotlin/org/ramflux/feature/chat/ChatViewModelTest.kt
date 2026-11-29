@@ -669,7 +669,7 @@ class ChatViewModelTest {
     }
 
     @Test fun cancelledIsStoredBeforeTheRowSaysSo() = runTest(timeout = 5.seconds) {
-        // D36 (row side): the tap, then the stored mark, then "Cancelled"; nothing is sent and the prepare is cancelled.
+        // On the row: the tap, then the stored mark, then "Cancelled"; nothing is sent and the prepare is cancelled.
         val outbox = FakeChatOutbox()
         val hold = CompletableDeferred<Unit>()
         // Edit 1 stores the entry before its upload; edit 2 is the cancel's mark.
@@ -687,7 +687,7 @@ class ChatViewModelTest {
     }
 
     @Test fun cancelledRowSurvivesProcessDeath() = runTest(timeout = 5.seconds) {
-        // D38: a new view model and queue over the same store, the account opened again.
+        // A new view model and queue over the same store, the account opened again.
         val outbox = FakeChatOutbox()
         cancelledWhilePreparing(outbox)
         val (vm, media) = relaunched(outbox)
@@ -698,7 +698,7 @@ class ChatViewModelTest {
     }
 
     @Test fun cancelledRowIsNotResentOnReopenOrUnlock() {
-        // D39: leave and reopen the chat; the app lock and unlock (a new session generation); a chat reset.
+        // Leave and reopen the chat; the app lock and unlock (a new session generation); a chat reset.
         for (step in listOf("reopen", "unlock", "reset")) runTest(timeout = 5.seconds) {
             val session = FakeChatSession()
             val (vm, media) = cancelledWhilePreparing(session = session)
@@ -726,7 +726,7 @@ class ChatViewModelTest {
     }
 
     @Test fun cancelledIsShownOnlyAfterTheMarkIsStored() = runTest(timeout = 5.seconds) {
-        // D40: the store refuses the mark. No "Send again", the staged files go, nothing is sent here, and after a restart
+        // The store refuses the mark. No "Send again", the staged files go, nothing is sent here, and after a restart
         // the inert entry is dropped with no SDK call.
         val outbox = FakeChatOutbox().apply { refuseWhen = { list -> list.any { it.cancelled } } }
         val (vm, media) = cancelledWhilePreparing(outbox)
@@ -751,7 +751,7 @@ class ChatViewModelTest {
     }
 
     @Test fun sendAgainOnAPendingCancelledRowMintsANewKey() = runTest(timeout = 5.seconds) {
-        // D41: one store write gives the entry a new key and clears "cancelled"; it is delivered once under the new key.
+        // One store write gives the entry a new key and clears "cancelled"; it is delivered once under the new key.
         val outbox = FakeChatOutbox()
         val (vm, media) = cancelledWhilePreparing(outbox)
         val old = media.operations.single()
@@ -767,7 +767,7 @@ class ChatViewModelTest {
     }
 
     @Test fun cancelRacingTheCommitPointBecomesDelete() = runTest(timeout = 5.seconds) {
-        // D42: the commit's store write is held (it holds the send's lock); Cancel waits, reads the row issued and offers
+        // The commit's store write is held (it holds the send's lock); Cancel waits, reads the row issued and offers
         // the delete for everyone. No "cancelled" mark is stored.
         val outbox = FakeChatOutbox()
         val hold = CompletableDeferred<Unit>()
@@ -794,7 +794,7 @@ class ChatViewModelTest {
     }
 
     @Test fun failingCommitWriteSendsNothing() {
-        // D47: the store refuses the commit's write; on screen, with the chat closed, and before the restore finished.
+        // The store refuses the commit's write; on screen, with the chat closed, and before the restore finished.
         for (variant in listOf("screen", "closed", "restoring")) runTest(timeout = 5.seconds) {
             val outbox = FakeChatOutbox().apply { refuseWhen = { list -> list.any { it.issued } } }
             val restoring = CompletableDeferred<Unit>()
@@ -831,7 +831,7 @@ class ChatViewModelTest {
     }
 
     @Test fun commitToAMissingEntryFails() = runTest(timeout = 5.seconds) {
-        // D48: the entry left the store (a cancel or a delete) before the commit wrote.
+        // The entry left the store (a cancel or a delete) before the commit wrote.
         val outbox = FakeChatOutbox()
         outbox.beforeEdit = { n -> if (n == 2) outbox.stored.remove("a/c") }
         val media = FakeChatMedia()
@@ -846,7 +846,7 @@ class ChatViewModelTest {
     }
 
     @Test fun aRestoredEntryWhoseDeleteIsInTheJournalIsNeverSent() = runTest(timeout = 5.seconds) {
-        // F1: a process death between the journal write and the outbox removal; the queue owns the delete.
+        // A process death between the journal write and the outbox removal; the queue owns the delete.
         val media = FakeChatMedia().apply { deleteEnd = { DeleteEnd.UNDECIDED } }
         val outbox = FakeChatOutbox().apply {
             stored["a/c"] = listOf(restored(paused = false))
@@ -864,7 +864,7 @@ class ChatViewModelTest {
     }
 
     @Test fun aDeliveredSendLeavesTheStoreAlsoWhenItsChatClosed() = runTest(timeout = 5.seconds) {
-        // F3: the answer arrives after the person left the chat; the stored entry goes all the same.
+        // The answer arrives after the person left the chat; the stored entry goes all the same.
         val outbox = FakeChatOutbox()
         val media = FakeChatMedia().apply { sendGate = CompletableDeferred() }
         val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
@@ -980,7 +980,7 @@ class ChatViewModelTest {
     }
 
     @Test fun theDecodedOutboxLeavesMemoryWhileLockedAndComesBackAtUnlock() = runTest(timeout = 5.seconds) {
-        // F2: at the app lock the decoded outbox (captions, file names, requests) leaves memory; a confirm still open then
+        // At the app lock the decoded outbox (captions, file names, requests) leaves memory; a confirm still open then
         // finds nothing to act on. At the unlock it is read back from the sealed store and the delete can be confirmed.
         val session = FakeChatSession()
         val media = FakeChatMedia()
