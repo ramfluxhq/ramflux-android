@@ -191,8 +191,8 @@
     "dark": "#1C1C1C"
    },
    "rf-input-border": {
-    "light": "#E0E0E0",
-    "dark": "#2C2C2C"
+    "light": "#858585",
+    "dark": "#707070"
    },
    "rf-line-nav": {
     "light": "#E2E2E1",
