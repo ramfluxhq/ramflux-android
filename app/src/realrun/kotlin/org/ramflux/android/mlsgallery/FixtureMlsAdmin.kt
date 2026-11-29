@@ -206,8 +206,17 @@ internal class FixtureMlsAdmin(
     private fun rowsOf(group: String): MutableList<MlsJoinRequest> = requestRows.getOrPut(group) {
         when (group) {
             G_QUEUE -> queueRequests().toMutableList()
-            // Dana's request expires 30 s after the list is first read.
-            G_DESIGN -> f31Requests().map { if (it.requestId == "rq-dana") it.copy(expiresAt = now() + 30 * SEC) else it }.toMutableList()
+            // Dana's request expires three minutes after the list is first read: well after her five-second pace, so the end of the
+            // pace shows a request that can be approved again.
+            G_DESIGN -> f31Requests().map {
+                if (it.requestId == "rq-dana") {
+                    it.copy(
+                        expiresAt = now() + DANA_EXPIRY
+                    )
+                } else {
+                    it
+                }
+            }.toMutableList()
             else -> mutableListOf()
         }
     }
@@ -336,6 +345,8 @@ internal class FixtureMlsAdmin(
         // F3-4: the role changed elsewhere. The refusal is typed, and the info read after it says "member".
         if (fixtureId == "F3-4" && group == G_BOOK) {
             roles[group] = MlsGroupRole.MEMBER
+            // The roster says so too, so this member no longer appears under "Admins".
+            roster(group)?.replaceAll { if (it.isMe) it.copy(role = MlsGroupRole.MEMBER) else it }
             return fail("not_admin")
         }
         val target = roster(group)?.firstOrNull { it.anchor == anchor }
@@ -344,7 +355,12 @@ internal class FixtureMlsAdmin(
             // This member is removed one second in; the reply comes after three.
             later(
                 SEC
-            ) { emit(group, adminMembership(nextSeq(), now(), commitChange(MlsGroupChangeKind.REMOVED, "a-me", "Sam", me = true))) }
+            ) {
+                emit(
+                    group,
+                    adminMembership(nextSeq(), now(), commitChange(MlsGroupChangeKind.REMOVED, "a-me", "Sam", me = true), by = ANA_A)
+                )
+            }
             delay(3 * SEC)
             return ClientResult.Ready(MlsGroupCommit(nextSeq()))
         }
@@ -404,6 +420,8 @@ internal class FixtureMlsAdmin(
             later(SEC) { sendCatchUp(group, MlsGroupCatchUp.IDLE) }
         }
         if (late || fixtureId == "F3-12") delay(3 * SEC)
+        // The SDK answers a skip after a moment, so "Skipping…" shows before the rejoin starts.
+        if (!late && fixtureId != "F3-12") delay(SKIP_REPLY)
         if (!late) {
             catchStates[group] = Triple(MlsGroupCatchUp.REJOINING, 0L, 0L)
             later(5 * SEC) {
@@ -425,7 +443,7 @@ internal class FixtureMlsAdmin(
         if (unavailable) return off()
         if (group == G_STALE) {
             // The head moved: a membership row lands at 252 and the SDK says so.
-            emit(group, adminMembership(STALE_HEAD, now(), commitChange(MlsGroupChangeKind.JOINED, "a-late-2", "Latest joiner")))
+            emit(group, adminMembership(STALE_HEAD, now(), commitChange(MlsGroupChangeKind.JOINED, "a-late-2", "Rosa")))
             return fail("void_not_head", STALE_HEAD)
         }
         val seq = nextSeq()
@@ -499,3 +517,6 @@ internal class FixtureMlsAdmin(
         const val STALE_HEAD = 252L
     }
 }
+
+private const val DANA_EXPIRY = 3 * 60_000L
+private const val SKIP_REPLY = 1_500L

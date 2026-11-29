@@ -5,6 +5,7 @@ package org.ramflux.android.mlsgallery
 
 import org.ramflux.android.R
 import org.ramflux.data.MlsGroup
+import org.ramflux.data.MlsGroupAuthor
 import org.ramflux.data.MlsGroupChange
 import org.ramflux.data.MlsGroupChangeKind
 import org.ramflux.data.MlsGroupMember
@@ -126,11 +127,11 @@ internal fun settingsPost(seq: Long, at: Long, name: String?, approval: Boolean?
     seq, "p$seq", null, at, MlsGroupPostKind.SETTINGS, null, null, emptyList(), MlsGroupPostState.Sent(seq), emptyList(), name, approval, ME
 )
 
-/** A membership row of the fixture events, by this member. */
-internal fun adminMembership(seq: Long, at: Long, change: MlsGroupChange) = MlsGroupPost(
+/** A membership row of the fixture events, by this member unless [by] names another actor. */
+internal fun adminMembership(seq: Long, at: Long, change: MlsGroupChange, by: MlsGroupAuthor = ME) = MlsGroupPost(
     seq, "p$seq", null, at, MlsGroupPostKind.MEMBERSHIP, null, null, emptyList(),
     MlsGroupPostState.Sent(
         seq
     ),
-    listOf(change), null, null, ME
+    listOf(change), null, null, by
 )

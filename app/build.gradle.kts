@@ -50,6 +50,12 @@ android {
     // The test-only card runtime binding (scripts/build-native.sh with RAMFLUX_CARD_FIXTURE=1). Realrun builds only.
     sourceSets.getByName("realrun").jniLibs.srcDir(rootProject.file("core/sdk/build/generated/native/card-fixture"))
 }
+// MlsGalleryScreenshotTest (realrun unit tests) records the MLS gallery states for UI review. It is an evidence tool, not a check:
+// it runs only when asked for with -Pramflux.mlsGalleryShots=true, never in an aggregate `test` task and never because CI=true.
+val mlsGalleryShots = providers.gradleProperty("ramflux.mlsGalleryShots").orNull == "true"
+tasks.withType<Test>().configureEach {
+    if (!mlsGalleryShots) exclude("**/MlsGalleryScreenshotTest*")
+}
 // The edition selects the push modules the app links (push/README.md); only `international` exists so far.
 val edition = providers.gradleProperty("ramflux.edition").orElse("international").get()
 dependencies {

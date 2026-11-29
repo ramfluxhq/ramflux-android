@@ -42,7 +42,11 @@ internal val GROUP_FIXTURES: List<MlsGroupFixture> = listOf(
     MlsGroupFixture("F2-11", R.string.mls_group_f2_11, G_DESIGN)
 )
 
-internal const val NOW_BASE = 1_800_000_000_000L
+/**
+ * The fixture clock: the start of the current minute when the process started. History, requests, invites and the privacy delay
+ * all count from it, so a request is asked before it expires and an expired invite lies in the past.
+ */
+internal val NOW_BASE: Long = System.currentTimeMillis() / 60_000L * 60_000L
 private const val MINUTE = 60_000L
 
 internal fun author(anchor: String, display: String?, ai: Boolean = false, me: Boolean = false) = MlsGroupAuthor(anchor, display, ai, me)

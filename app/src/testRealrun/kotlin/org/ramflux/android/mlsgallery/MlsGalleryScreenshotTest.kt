@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 Span Brain
+// Evidence tool for UI review, not a check: records the MLS gallery states; runs only with -Pramflux.mlsGalleryShots=true.
 
 package org.ramflux.android.mlsgallery
 
@@ -43,11 +44,12 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The MLS M3 states (common walk list W3-1 to W3-15) captured on the JVM: the same steps as the phone walk (`MlsGroupWalk`) over
+ * The MLS admin states (common walk list W3-1 to W3-15) captured on the JVM: the same steps as the phone walk (`MlsGroupWalk`) over
  * the realrun MLS gallery, with time advanced by the test instead of waited for. One capture per state, named
  * `<walk>-<state>-<theme>-<locale>.png` under `build/outputs/roborazzi/mls-m3/`, and one line per capture in `checks.txt` listing
- * clipped texts and texts laid out one character per line, for review. Realrun build only (`:app:recordRoborazziRealrun`); CI's
- * unit-test line does not run it.
+ * clipped texts and texts laid out one character per line, for review. Realrun build only, and excluded from every test task
+ * unless the property is set: `CI=true ./gradlew :app:testRealrunUnitTest -Pramflux.mlsGalleryShots=true
+ * --tests '*MlsGalleryScreenshotTest*'`. It holds real sleeps (the paced walk), so it never joins an aggregate run.
  */
 @OptIn(ExperimentalTestApi::class, ExperimentalRoborazziApi::class)
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -78,6 +80,9 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         const val EVENT_WAIT = 15_000L
         const val SETTLE = 600L
         const val FLIGHT = 400L
+
+        // A save shows "Saving…" until its reply or event, one second in: the capture is taken well before that.
+        const val SAVING = 100L
         const val EVENT_SETTLE = 2_500L
         const val PUSH_REPLY = 1_500L
         const val WARNING_SETTLE = 900L
@@ -374,10 +379,11 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         shot("w3-01", "i-declined-notice-cleared")
         tap("mls-request-approve-0")
         tap("mls-confirm-primary")
-        appears("mls-requests-paced", FLIGHT_WAIT)
+        appears("mls-request-error-0", FLIGHT_WAIT)
+        absent("mls-requests-paced")
         shot("w3-01", "j-paced")
         realWait(PACED_WAIT)
-        gone("mls-requests-paced", EVENT_WAIT)
+        gone("mls-request-error-0", EVENT_WAIT)
         shot("w3-01", "k-paced-over")
         tap("mls-request-approve-1")
         tap("mls-confirm-primary")
@@ -499,7 +505,7 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         shot("w3-06", "b-name-too-long")
         fill("mls-settings-name", "Design team")
         tap("mls-settings-save")
-        advance(FLIGHT)
+        advance(SAVING)
         shot("w3-06", "c-name-saving-old-name-stays")
         advance(EVENT_SETTLE)
         shot("w3-06", "d-renamed")
@@ -507,12 +513,12 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         need("mls-settings-confirm")
         shot("w3-06", "e-approval-off-confirm")
         tap("mls-confirm-primary")
-        advance(FLIGHT)
+        advance(SAVING)
         shot("w3-06", "f-approval-saving")
         advance(EVENT_SETTLE)
         shot("w3-06", "g-approval-off-done")
         tap("mls-settings-approval")
-        advance(FLIGHT)
+        advance(SAVING)
         shot("w3-06", "h-approval-on-saving")
         advance(EVENT_SETTLE)
         shot("w3-06", "i-approval-on-done")
@@ -521,7 +527,7 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         findInList("mls-push-all")
         shot("w3-06", "j-push-picker")
         tap("mls-push-all")
-        advance(FLIGHT)
+        advance(SAVING)
         shot("w3-06", "k-push-saving-current-looks-selected")
         advance(PUSH_REPLY)
         shot("w3-06", "l-push-all-done")
@@ -683,6 +689,7 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         advance(FLIGHT)
         shot("w3-11", "a-removing-in-flight")
         gone("mls-member-menu-4", EVENT_WAIT)
+        appears("mls-removal-notice", EVENT_WAIT)
         shot("w3-11", "b-removed-read-only-members")
         advance(EVENT_SETTLE)
         shot("w3-11", "c-late-reply-changes-nothing")
@@ -690,6 +697,11 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         openView("chat")
         appears("mls-readonly", EVENT_WAIT)
         shot("w3-11", "d-chat-read-only-footer")
+        back()
+        openView("info")
+        appears("mls-removal-notice", EVENT_WAIT)
+        absent("mls-info-leave")
+        shot("w3-11", "e-removed-info-no-leave")
     }
 
     private fun w312() {

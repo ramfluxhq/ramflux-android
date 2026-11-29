@@ -204,9 +204,10 @@ internal class MlsGroupWalk(private val ui: Ui, private val control: PeerControl
         // Dana: paced.
         tap("mls-request-approve-0")
         tap("mls-confirm-primary")
-        appears("mls-requests-paced", FLIGHT_WAIT)
+        appears("mls-request-error-0", FLIGHT_WAIT)
+        absent("mls-requests-paced")
         shot("w3-01", "j-paced")
-        gone("mls-requests-paced", EVENT_WAIT)
+        gone("mls-request-error-0", EVENT_WAIT)
         shot("w3-01", "k-paced-over")
         // Eve: the reply takes three seconds, every other Approve is disabled meanwhile.
         tap("mls-request-approve-1")
@@ -544,6 +545,7 @@ internal class MlsGroupWalk(private val ui: Ui, private val control: PeerControl
         Thread.sleep(FLIGHT)
         shot("w3-11", "a-removing-in-flight")
         gone("mls-member-menu-4", EVENT_WAIT)
+        appears("mls-removal-notice", EVENT_WAIT)
         shot("w3-11", "b-removed-read-only-members")
         Thread.sleep(EVENT_SETTLE)
         shot("w3-11", "c-late-reply-changes-nothing")
@@ -551,6 +553,11 @@ internal class MlsGroupWalk(private val ui: Ui, private val control: PeerControl
         openView("chat")
         appears("mls-readonly", EVENT_WAIT)
         shot("w3-11", "d-chat-read-only-footer")
+        back()
+        openView("info")
+        appears("mls-removal-notice", EVENT_WAIT)
+        absent("mls-info-leave")
+        shot("w3-11", "e-removed-info-no-leave")
         counters("F3-11")
     }
 

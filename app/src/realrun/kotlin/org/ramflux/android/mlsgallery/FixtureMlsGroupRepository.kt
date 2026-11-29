@@ -51,6 +51,9 @@ private const val DAY = 24 * 60 * 60 * SEC
  * every call with the typed unavailable result, as the native repository does at the current pin.
  */
 internal class FixtureMlsGroupRepository(private val fixture: MlsGroupFixture, private val scope: CoroutineScope) : MlsGroupRepository {
+    // The same capability as the native repository: the owner-leave text follows the pinned core.
+    override val ownerTransfer: Boolean = org.ramflux.data.ownerTransferInCore()
+
     private val counts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val asked: StateFlow<Map<String, Int>> = counts
     private val bus = MutableSharedFlow<MlsGroupSignal>(extraBufferCapacity = 64)
