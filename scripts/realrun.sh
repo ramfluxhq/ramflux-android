@@ -31,10 +31,10 @@
 #                                optional: container name and engine (default podman) for the clock-skew check
 #   RAMFLUX_REALRUN_TAP_DELAY    optional: seconds before tapping an install confirmation (default 2.5)
 #
-# One invocation must finish inside a ten-minute command budget on a shared machine, so the flows can be run in
-# several invocations against the same --out directory: the first with a fresh install (the default), later
-# ones with --skip-build --no-install and --tests naming the flow methods by prefix (f03, f04, ...). Results
-# accumulate in DIR/results.json and the flow table is rewritten after each invocation.
+# The selected flows (--tests, by method prefix; without it every flow except f22) run as a plan of ordered
+# instrumentation invocations, each a new app process, so one call runs the whole suite independent of the flows'
+# names (step 7; docs/realrun.md). Later calls against the same --out directory, with --skip-build --no-install, rerun
+# single flows on the same install. Results accumulate in DIR/results.json; the flow table is written after the plan.
 #
 # Node paths (the origin, operator key and fingerprint are read from node-facts.json at run time):
 #   lan       (default) the device talks to the origin in node-facts.json directly, TCP and QUIC; only the
@@ -242,6 +242,23 @@ else
 fi
 dev shell getprop ro.product.model > "$OUT/device.txt" 2>&1 || true
 
+# The flows, by method prefix (f01, f02, ...). Without --tests: every flow of the suite except f22, which runs about 50
+# minutes and is run only when named. Names are resolved against the suite source so typos fail early.
+SOURCE=app/src/androidTest/kotlin/org/ramflux/android/realrun/RealRunFlowTest.kt
+method_of() { grep -o "fun ${1}[A-Za-z0-9_]*()" "$SOURCE" | head -1 | sed 's/^fun //; s/()$//'; }
+if [ -n "$TESTS" ]; then
+  SELECTED=""
+  for prefix in $TESTS; do
+    method=$(method_of "$prefix")
+    [ -n "$method" ] || die "no flow method starts with $prefix"
+    SELECTED="$SELECTED ${method%%_*}"
+  done
+else
+  SELECTED=$(grep -o '@Test fun f[0-9]*_' "$SOURCE" | sed 's/^@Test fun //; s/_$//' | grep -v -x f22 | tr '\n' ' ')
+fi
+selected() { case " $SELECTED " in *" $1 "*) return 0 ;; esac; return 1; }
+CARD_FIXTURE_LIB=core/sdk/build/generated/native/card-fixture/arm64-v8a/libramflux_card_fixture.so
+
 # 3. Build the realrun app and the instrumented suite. The username directory trust pin is provisioned at build time
 # (c-abi-v2.md, "Phone provisioning"): node-facts.json may carry a "username_directory" object (url, id, public_key,
 # generation; public values); without it the build has no pin and the username flow reports the directory's refusal.
@@ -260,6 +277,18 @@ TEST_APK=app/build/outputs/apk/androidTest/realrun/app-realrun-androidTest.apk
 if [ "$SKIP_BUILD" = 0 ]; then
   say "building the realrun app and suite (log: $OUT/build.log)"
   [ -d core/sdk/build/generated/native/jniLibs ] && export RAMFLUX_NATIVE_PREBUILT=1
+  # The card gallery (f21) needs the test-only card runtime library (docs/realrun.md). The app packages it from the
+  # native output folder, which the app's own packaging does not wait for, so it is built before Gradle starts and the
+  # native set is then taken as prebuilt (a native build inside Gradle without the setting would remove it again).
+  if selected f21; then
+    export RAMFLUX_CARD_FIXTURE=1
+    if [ ! -f "$CARD_FIXTURE_LIB" ]; then
+      say "f21 is selected: building the native libraries with the card runtime fixture library (log: $OUT/build-native.log)"
+      scripts/build-native.sh core/sdk/build/generated/native build > "$OUT/build-native.log" 2>&1 \
+        || { tail -20 "$OUT/build-native.log" >&2; die "native build with the card fixture library failed (see $OUT/build-native.log)"; }
+    fi
+    export RAMFLUX_NATIVE_PREBUILT=1
+  fi
   ./gradlew -Pramflux.realrun=true ${PIN_ARGS[@]+"${PIN_ARGS[@]}"} :app:assembleRealrun :app:assembleRealrunAndroidTest --console=plain > "$OUT/build.log" 2>&1 \
     || { grep -E '^e:|What went wrong' -A3 "$OUT/build.log" | head -20 >&2; die "build failed (see $OUT/build.log)"; }
 fi
@@ -293,11 +322,15 @@ else
     || die "install failed (see $OUT/install.log)"
 fi
 
-# 5. Peer control on a free loopback port of this machine.
+# 5. Peer control on a free loopback port of this machine. It keeps the results in memory, so it is started afresh for
+# every invocation of the plan (step 7) and reads the results of the invocations before it.
 CONTROL_PORT=$("$PYTHON" -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
-"$PYTHON" -I "$ROOT/scripts/realrun/peer_control.py" --port "$CONTROL_PORT" --out "$OUT" --local-node "$LOCAL_NODE" --rf "$RF_BIN" > "$OUT/peer-control.log" 2>&1 &
-CONTROL_PID=$!
-i=0; until curl -sf "http://127.0.0.1:$CONTROL_PORT/health" > /dev/null; do i=$((i + 1)); [ $i -lt 50 ] || die "peer control did not start"; sleep 0.2; done
+start_control() {
+  "$PYTHON" -I "$ROOT/scripts/realrun/peer_control.py" --port "$CONTROL_PORT" --out "$OUT" --local-node "$LOCAL_NODE" --rf "$RF_BIN" >> "$OUT/peer-control.log" 2>&1 &
+  CONTROL_PID=$!
+  local i=0; until curl -sf "http://127.0.0.1:$CONTROL_PORT/health" > /dev/null; do i=$((i + 1)); [ $i -lt 50 ] || die "peer control did not start"; sleep 0.2; done
+}
+start_control
 
 # 6. Port plumbing. On the phone 127.0.0.1:<port> reaches this machine's 127.0.0.1:<port>. For the phone target
 # each port goes phone -> adb reverse -> remote loopback <rport> -> ssh -R -> this machine; a remote port that
@@ -338,68 +371,127 @@ for name in alice bob; do
   ARGS+=(-e "rf_${name}_principal" "$(peer $name principal_id)" -e "rf_${name}_commitment" "$(peer $name principal_commitment)")
 done
 if [ "$COVER_CHECKS" = 1 ]; then ARGS+=(-e rf_cover_checks 1); fi
-# --tests names flow methods by prefix; they are resolved against the suite source so typos fail early.
-CLASS_ARG=$SUITE
-if [ -n "$TESTS" ]; then
-  SOURCE=app/src/androidTest/kotlin/org/ramflux/android/realrun/RealRunFlowTest.kt
-  CLASS_ARG=""
-  for prefix in $TESTS; do
-    method=$(grep -o "fun ${prefix}[A-Za-z0-9_]*()" "$SOURCE" | head -1 | sed 's/^fun //; s/()$//')
-    [ -n "$method" ] || die "no flow method starts with $prefix"
-    CLASS_ARG="${CLASS_ARG:+$CLASS_ARG,}$SUITE#$method"
-  done
-fi
-say "running ${TESTS:-the whole suite} (log: $OUT/instrument.log)"
-# Every invocation starts from a terminated app: its first flow is a cold start (terminate and relaunch).
-dev shell am force-stop "$APP_ID" > /dev/null 2>&1 || true
-# The phone's log is shared with other apps: it is never cleared; only lines since this start are read.
-LOG_SINCE=$(dev shell date "+%m-%d\ %H:%M:%S.000" 2> /dev/null | tr -d '\r' || true)
-# The results of earlier invocations in this folder, so this invocation's exit code covers only its own flows.
-BEFORE=$(cat "$OUT/results.json" 2> /dev/null || echo '{}')
-INSTRUMENT_FROM=0; [ -f "$OUT/instrument.log" ] && INSTRUMENT_FROM=$(wc -l < "$OUT/instrument.log" | tr -d ' ')
-set +e
-{ echo "== $(date -u '+%H:%M:%S') ${TESTS:-all}"; dev shell am instrument -w -r "${ARGS[@]}" -e class "$CLASS_ARG" "$RUNNER"; } >> "$OUT/instrument.log" 2>&1
-set -e
-# Only the app's own lines (its uid; the process has ended when the suite returns), appended per invocation.
-APP_UID=$(dev shell cmd package list packages -U "$APP_ID" 2> /dev/null | tr -d '\r' | grep -x "package:$APP_ID uid:[0-9]*" | sed 's/.*uid://' || true)
-if [ -n "$APP_UID" ]; then
-  { echo "== $(date -u '+%H:%M:%S') ${TESTS:-all} (uid $APP_UID)"; dev logcat -d ${LOG_SINCE:+-T "$LOG_SINCE"} --uid="$APP_UID"; } \
-    | grep -v -E 'InsetsSource|UiAutomation|AccessibilityNodeInfo|QueryController|InteractionController' >> "$OUT/app-logcat.txt" 2> /dev/null || true
-fi
-# Input dispatch lines naming the app's window (dropped or redirected touches show only there, not in the app's log).
-{ echo "== $(date -u '+%H:%M:%S') ${TESTS:-all}"; dev logcat -d ${LOG_SINCE:+-T "$LOG_SINCE"} -s InputDispatcher:V InputManager:V WindowManager:W ActivityTaskManager:W 2> /dev/null \
-    | grep -v -E "^-+ beginning" ; } >> "$OUT/input-dispatch.txt" 2> /dev/null || true
-# The app's debug trace file (codes and names only), read through run-as: some phones keep none of the app's own
-# log lines. It holds every invocation since this install, so it is copied whole.
-dev shell run-as "$APP_ID" cat no_backup/debug-trace.log > "$OUT/app-trace.txt" 2> /dev/null || true
-# A fresh install starts a new trace file: each invocation's copy is also kept, so no earlier install's trace is lost.
-mkdir -p "$OUT/traces"
-cp "$OUT/app-trace.txt" "$OUT/traces/$(date -u '+%H%M%S')-$(printf '%s' "${TESTS:-all}" | tr -c 'a-z0-9' '-').txt" 2> /dev/null || true
-# The SDK's own diagnostic log (c-abi-v2.md, diagnostic log Phase 0): `diag/` below the app's data root
-# (no_backup/ramflux), rotated NDJSON per process. Each invocation's copy is kept under sdk-diag/, named like the
-# trace copy above, because a fresh install starts a new log. An empty copy is reported, never silently dropped.
-DIAG_DIR="$OUT/sdk-diag/$(date -u '+%H%M%S')-$(printf '%s' "${TESTS:-all}" | tr -c 'a-z0-9' '-')"
-mkdir -p "$DIAG_DIR"
-if dev exec-out run-as "$APP_ID" tar -c -C no_backup/ramflux diag > "$DIAG_DIR/diag.tar" 2> "$DIAG_DIR/pull.err" \
-    && tar -x -C "$DIAG_DIR" -f "$DIAG_DIR/diag.tar" 2>> "$DIAG_DIR/pull.err" && ls "$DIAG_DIR"/diag/*.ndjson > /dev/null 2>&1; then
-  rm -f "$DIAG_DIR/diag.tar" "$DIAG_DIR/pull.err"
-  say "SDK log: $(ls "$DIAG_DIR"/diag/*.ndjson | wc -l | tr -d ' ') file(s), $(du -sk "$DIAG_DIR/diag" | cut -f1) KiB in $DIAG_DIR/diag"
-else
-  say "warning: no SDK log could be pulled from the app's data root (see $DIAG_DIR/pull.err)"
+# The plan: the selected flows in ordered invocations, each a new app process. The order makes one run of the whole suite
+# independent of the flows' names:
+#   1. the account and the flows that build on it; f17 needs bob not yet a contact, so it runs before f09 makes him one;
+#   2. f03 first (a cold start of the account made in 1), then the other flows on the account; f20 last of them (it turns
+#      the app lock on and hands its steps 7 and 8 to the next processes);
+#   3. f20 again while it hands over (at most twice);
+#   4. f15 removes the account (no flow on the run's account may follow it);
+#   5. f22, then f23 (and f23 again while it hands over), which create their own accounts on the emptied install.
+#   6. f24 (and again while it hands over): it creates its own account and removes it.
+# Flows not named below run in invocation 2.
+FIRST_GROUP="f01 f02 f04 f05 f06 f07 f08 f17 f21"
+SPECIAL="$FIRST_GROUP f03 f15 f20 f22 f23 f24"
+pick() { local out="" flow; for flow in "$@"; do selected "$flow" && out="$out $flow"; done; printf '%s' "${out# }"; }
+REST=""
+for flow in $SELECTED; do case " $SPECIAL " in *" $flow "*) ;; *) REST="$REST $flow" ;; esac; done
+# The status a flow recorded in results.json (by its method prefix), or nothing.
+status_of() {
+  "$PYTHON" -I -c '
+import json, re, sys
+source, results, prefix = sys.argv[1:]
+m = re.search(r"fun " + prefix + r"_\w*\(\) = flow\(\"([^\"]+)\"", open(source).read())
+try:
+    data = json.load(open(results))
+except (OSError, ValueError):
+    data = {}
+print(data.get(m.group(1), {}).get("status", "") if m else "")
+' "$SOURCE" "$OUT/results.json" "$1"
+}
+
+if selected f21 && [ ! -f "$CARD_FIXTURE_LIB" ]; then
+  say "warning: f21 is selected but $CARD_FIXTURE_LIB is missing (--skip-build kept the build without it): f21 will FAIL"
 fi
 
-# 8. The control server stops writing results; then the flow results and the instrumentation are made to agree (a
-# flow left RUNNING by a dead process, or a test the instrumentation failed, becomes FAIL).
-kill "$CONTROL_PID" 2> /dev/null; wait "$CONTROL_PID" 2> /dev/null || true; CONTROL_PID=""
 RECONCILED=0
-"$PYTHON" -I "$ROOT/scripts/realrun/reconcile.py" "$OUT" "$INSTRUMENT_FROM" || RECONCILED=$?
+INVOCATIONS=0
+# One invocation: the given flow prefixes in a new app process, then its logs, then the results made to agree.
+run_invocation() {
+  local tests="$*" class_arg="" prefix method
+  [ -n "$tests" ] || return 0
+  for prefix in $tests; do
+    method=$(method_of "$prefix")
+    class_arg="${class_arg:+$class_arg,}$SUITE#$method"
+  done
+  INVOCATIONS=$((INVOCATIONS + 1))
+  [ -n "$CONTROL_PID" ] || start_control
+  say "running $tests (log: $OUT/instrument.log)"
+  # Every invocation starts from a terminated app: its first flow is a cold start (terminate and relaunch).
+  dev shell am force-stop "$APP_ID" > /dev/null 2>&1 || true
+  # The phone's log is shared with other apps: it is never cleared; only lines since this start are read.
+  local log_since; log_since=$(dev shell date "+%m-%d\ %H:%M:%S.000" 2> /dev/null | tr -d '\r' || true)
+  local instrument_from=0; [ -f "$OUT/instrument.log" ] && instrument_from=$(wc -l < "$OUT/instrument.log" | tr -d ' ')
+  set +e
+  { echo "== $(date -u '+%H:%M:%S') $tests"; dev shell am instrument -w -r "${ARGS[@]}" -e class "$class_arg" "$RUNNER"; } >> "$OUT/instrument.log" 2>&1
+  set -e
+  local label; label=$(printf '%s' "$tests" | tr -c 'a-z0-9' '-')
+  # Only the app's own lines (its uid; the process has ended when the suite returns), appended per invocation.
+  local app_uid; app_uid=$(dev shell cmd package list packages -U "$APP_ID" 2> /dev/null | tr -d '\r' | grep -x "package:$APP_ID uid:[0-9]*" | sed 's/.*uid://' || true)
+  if [ -n "$app_uid" ]; then
+    { echo "== $(date -u '+%H:%M:%S') $tests (uid $app_uid)"; dev logcat -d ${log_since:+-T "$log_since"} --uid="$app_uid"; } \
+      | grep -v -E 'InsetsSource|UiAutomation|AccessibilityNodeInfo|QueryController|InteractionController' >> "$OUT/app-logcat.txt" 2> /dev/null || true
+  fi
+  # Input dispatch lines naming the app's window (dropped or redirected touches show only there, not in the app's log).
+  { echo "== $(date -u '+%H:%M:%S') $tests"; dev logcat -d ${log_since:+-T "$log_since"} -s InputDispatcher:V InputManager:V WindowManager:W ActivityTaskManager:W 2> /dev/null \
+      | grep -v -E "^-+ beginning" ; } >> "$OUT/input-dispatch.txt" 2> /dev/null || true
+  # The app's debug trace file (codes and names only), read through run-as: some phones keep none of the app's own
+  # log lines. It holds every invocation since this install, so it is copied whole.
+  dev shell run-as "$APP_ID" cat no_backup/debug-trace.log > "$OUT/app-trace.txt" 2> /dev/null || true
+  # A fresh install starts a new trace file: each invocation's copy is also kept, so no earlier install's trace is lost.
+  mkdir -p "$OUT/traces"
+  cp "$OUT/app-trace.txt" "$OUT/traces/$(date -u '+%H%M%S')-$label.txt" 2> /dev/null || true
+  # The SDK's own diagnostic log (c-abi-v2.md, diagnostic log Phase 0): `diag/` below the app's data root
+  # (no_backup/ramflux), rotated NDJSON per process. Each invocation's copy is kept under sdk-diag/, named like the
+  # trace copy above, because a fresh install starts a new log. An empty copy is reported, never silently dropped.
+  local diag_dir; diag_dir="$OUT/sdk-diag/$(date -u '+%H%M%S')-$label"
+  mkdir -p "$diag_dir"
+  if dev exec-out run-as "$APP_ID" tar -c -C no_backup/ramflux diag > "$diag_dir/diag.tar" 2> "$diag_dir/pull.err" \
+      && tar -x -C "$diag_dir" -f "$diag_dir/diag.tar" 2>> "$diag_dir/pull.err" && ls "$diag_dir"/diag/*.ndjson > /dev/null 2>&1; then
+    rm -f "$diag_dir/diag.tar" "$diag_dir/pull.err"
+    say "SDK log: $(ls "$diag_dir"/diag/*.ndjson | wc -l | tr -d ' ') file(s), $(du -sk "$diag_dir/diag" | cut -f1) KiB in $diag_dir/diag"
+  else
+    say "warning: no SDK log could be pulled from the app's data root (see $diag_dir/pull.err)"
+  fi
+  # 8. The control server stops writing results; then the flow results and the instrumentation are made to agree (a
+  # flow left RUNNING by a dead process, or a test the instrumentation failed, becomes FAIL).
+  kill "$CONTROL_PID" 2> /dev/null; wait "$CONTROL_PID" 2> /dev/null || true; CONTROL_PID=""
+  "$PYTHON" -I "$ROOT/scripts/realrun/reconcile.py" "$OUT" "$instrument_from" || RECONCILED=$?
+  # This invocation's part of the log must show started tests and a normal end.
+  local this_run; this_run=$(tail -n +"$(( instrument_from + 1 ))" "$OUT/instrument.log")
+  if printf '%s\n' "$this_run" | grep -q -E 'INSTRUMENTATION_FAILED|Process crashed|FAILURES!!!'; then INSTRUMENT_BAD=1; fi
+  if ! printf '%s\n' "$this_run" | grep -q '^INSTRUMENTATION_STATUS_CODE:' || ! printf '%s\n' "$this_run" | grep -q '^INSTRUMENTATION_CODE:'; then
+    INSTRUMENT_INCOMPLETE=1
+  fi
+}
+# A flow that hands its next steps to a new app process records NOT RUN: it runs again, alone, at most twice more.
+continue_handover() {
+  local flow=$1
+  for _ in 1 2; do
+    [ "$(status_of "$flow")" = "NOT RUN" ] || return 0
+    run_invocation "$flow"
+  done
+}
+
+# 7. Run the plan (only public values as arguments).
+INSTRUMENT_BAD=0
+INSTRUMENT_INCOMPLETE=0
+say "plan:${SELECTED}"
+run_invocation $(pick $FIRST_GROUP)
+run_invocation $(pick f03 $REST f20)
+selected f20 && continue_handover f20
+run_invocation $(pick f15)
+run_invocation $(pick f22)
+if selected f23; then run_invocation f23; continue_handover f23; fi
+if selected f24; then run_invocation f24; continue_handover f24; fi
+[ "$INVOCATIONS" -gt 0 ] || die "nothing to run"
 
 # 9. Flow table.
 "$PYTHON" -I "$ROOT/scripts/realrun/flow_table.py" "$OUT" "$(( $(date +%s) - START ))" > "$OUT/flow-table.md"
 cat "$OUT/flow-table.md"
 say "output: $OUT"
 # The exit code covers the whole flow table, not only this invocation's flows: a FAIL row left by an earlier invocation
-# in the same --out directory keeps the exit code non-zero until that flow is run again and passes (RFGUI-87).
+# in the same --out directory keeps the exit code non-zero until that flow is run again and passes.
 FAILED_ALL=$("$PYTHON" -I -c '
 import json, sys
 try:
@@ -410,15 +502,14 @@ print(" ".join(sorted(k for k, v in after.items() if v.get("status") == "FAIL"))
 ' "$OUT/results.json")
 if [ "$RECONCILED" != 0 ]; then say "FAILED: the flow table and the instrumentation disagree (see above)"; exit 1; fi
 if [ -n "$FAILED_ALL" ]; then say "FAILED: flows with a FAIL row in the table: $FAILED_ALL"; exit 1; fi
-# The instrumentation must have run and ended normally: this invocation's part of the log needs started tests and a
-# final INSTRUMENTATION_CODE line (an adb error, a missing instrumentation or a lost connection prints neither).
-THIS_RUN=$(tail -n +"$(( INSTRUMENT_FROM + 1 ))" "$OUT/instrument.log")
-if printf '%s\n' "$THIS_RUN" | grep -q -E 'INSTRUMENTATION_FAILED|Process crashed|FAILURES!!!'; then
-  say "FAILED: the instrumentation failed in this invocation (see $OUT/instrument.log)"
+# Every invocation of the plan must have run and ended normally: its part of the log needs started tests and a final
+# INSTRUMENTATION_CODE line (an adb error, a missing instrumentation or a lost connection prints neither).
+if [ "$INSTRUMENT_BAD" != 0 ]; then
+  say "FAILED: the instrumentation failed in an invocation of this run (see $OUT/instrument.log)"
   exit 1
 fi
-if ! printf '%s\n' "$THIS_RUN" | grep -q '^INSTRUMENTATION_STATUS_CODE:' || ! printf '%s\n' "$THIS_RUN" | grep -q '^INSTRUMENTATION_CODE:'; then
-  say "FAILED: the instrumentation did not run to its end in this invocation (see $OUT/instrument.log)"
+if [ "$INSTRUMENT_INCOMPLETE" != 0 ]; then
+  say "FAILED: the instrumentation did not run to its end in an invocation of this run (see $OUT/instrument.log)"
   exit 1
 fi
 say "no FAIL row in the flow table"

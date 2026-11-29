@@ -96,7 +96,7 @@ import org.ramflux.feature.onboarding.impl.R
  */
 data class AppLockCoverState(
     val phase: AppLockPhase = AppLockPhase.OPEN,
-    /** While LOCKED: the only account's own lock page at the root of the app (lead decision 17, row 7), not the cover. */
+    /** While LOCKED: the only account's own lock page at the root of the app, not the cover. */
     val page: Boolean = false,
     val busy: Boolean = false,
     val notice: UiText? = null,
@@ -110,7 +110,7 @@ data class AppLockCoverState(
     val phraseAccepted: Boolean = false,
     /**
      * The next code is the one try core granted after the accepted phrase: a wrong code there is the recovery's wrong code
-     * and shows its notice above the exhausted title (D-4 "Recovery failed: code"). Ends with that try or with the lock.
+     * and shows its notice above the exhausted title. Ends with that try or with the lock.
      */
     val grantedTry: Boolean = false,
     /** The locked account's own display name, read for [nameFor] only; [name] is null while it is unread or not this lock's. */
@@ -129,7 +129,7 @@ data class AppLockCoverState(
 /**
  * The app-lock cover. It follows the session's app-lock phase: nothing while OPEN, a blank cover with a retry while
  * the lock state is UNKNOWN, and the account-code lock screen while LOCKED. It shows the locked account's own display name,
- * initial and short id line and nothing else of the account (G05 rule 3 as narrowed by UX-FIX-01 D-2 and decision 13): the
+ * initial and short id line and nothing else of the account: the
  * name is read from the account list for the lock's account id only, bound to that id, and never logged. It has no skip
  * action: only the six-digit account code opens it, or the confirmed removal of the locked account from this device.
  */
@@ -409,13 +409,13 @@ class AppLockViewModel @Inject constructor(
         clientDebugEvent("app_lock.unlock.failed:$refusal")
         when (refusal) {
             AccountCodeRefusal.WRONG_CODE -> {
-                // One text for an ordinary wrong code and for the granted try (D-4), with the attempts left when core
+                // One text for an ordinary wrong code and for the granted try, with the attempts left when core
                 // reports them on the refusal.
                 local.update { it.copy(notice = wrongCodeText(problem.codeAttemptsLeft)) }
                 readThrottle(account)
                 // The wrong code that spent the last of the ten tries shows the plain exhausted page (no stale line from the
                 // code form). The granted try after the accepted phrase is the recovery's code check: its wrong code shows the
-                // recovery's wrong-code notice above the exhausted title, so the person sees the code was refused (D-4).
+                // recovery's wrong-code notice above the exhausted title, so the person sees the code was refused.
                 if (local.value.exhausted) {
                     local.update { it.copy(notice = if (granted) uiText(R.string.app_lock_code_wrong) else null) }
                 }
@@ -498,7 +498,7 @@ fun removalNoticeName(name: String?, coverUp: Boolean): String? = name?.takeIf {
 
 /**
  * The cover for the app lock. Callers draw it above the shell, so the shell keeps its navigation state underneath. With
- * [asPage] it is instead the only account's own lock page (lead decision 17, row 7), drawn by the start screens at the root
+ * [asPage] it is instead the only account's own lock page, drawn by the start screens at the root
  * of the app: the same lock anatomy plus the quiet [onAddAccount], and the window cover draws nothing meanwhile.
  */
 @Composable
@@ -587,7 +587,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
             } else {
                 CoverSurface {
                     Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                        // Name, short id line (decision 13) and state: the same row on the code form and the exhausted page.
+                        // Name, short id line and state: the same row on the code form and the exhausted page.
                         AccountIdentity(
                             ui.name,
                             status = stringResource(R.string.ui_locked),
@@ -675,7 +675,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
     }
 }
 
-/** The lock page's quiet way to the create, link and restore paths (lead decision 17, row 7: no dead end). */
+/** The lock page's quiet way to the create, link and restore paths (no dead end). */
 @Composable
 private fun AddAnotherAccount(onAddAccount: () -> Unit) {
     KitButton(
@@ -748,7 +748,7 @@ fun LockRecoveryScreen(
     val theme = LocalRFTheme.current
     CoverSurface {
         Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp), modifier = Modifier.testTag("app-lock-recovery")) {
-            // Decision 18: every recovery step names the account it recovers, with its short id line.
+            // every recovery step names the account it recovers, with its short id line.
             AccountIdentity(
                 name,
                 status = stringResource(R.string.app_lock_recover_title),

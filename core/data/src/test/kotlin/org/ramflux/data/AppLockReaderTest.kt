@@ -58,7 +58,7 @@ class AppLockReaderTest {
     }
 
     /**
-     * Every cell of the state table of lead decision 17 that this client can tell apart (a closed account with the lock on
+     * Every cell of the state table of the lock rule that this client can tell apart (a closed account with the lock on
      * is held only when it is the presented one and core does not report `engaged` false): two accounts, presented account
      * A, B or none, with the route, the session's reading and the presented account after the read.
      */
@@ -87,7 +87,7 @@ class AppLockReaderTest {
             Cell(open, open, active = b, want = shown(b)),
             Cell(open, open, want = shown(a)),
             Cell(openLockOn, open, presented = a, want = shown(a)),
-            // Row 17b: a closed account with its lock on (a cold start, or held and not presented) never covers an open one.
+            // a closed account with its lock on (a cold start, or held and not presented) never covers an open one.
             Cell(closedLockOn, openLockOn, presented = b, want = shown(b)),
             Cell(closedLockOn, openLockOn, want = shown(b)),
             Cell(open, closedLockOn, presented = a, want = shown(a)),
@@ -95,7 +95,7 @@ class AppLockReaderTest {
             Cell(open, closedUnread, presented = a, want = shown(a)),
             // The presented account merely closed (lock off) gives way to the open one.
             Cell(open, closed, presented = b, want = shown(a)),
-            // Row 1: the presented account is held: the cover, bound to it, whatever the other account is.
+            // the presented account is held: the cover, bound to it, whatever the other account is.
             Cell(open, closedLockOn, presented = b, want = cover(b)),
             Cell(open, engaged, presented = b, want = cover(b)),
             Cell(engaged, closed, presented = a, want = cover(a)),
@@ -107,12 +107,12 @@ class AppLockReaderTest {
             Cell(open, closedColdStart, presented = b, want = shown(a)),
             Cell(closedColdStart, closedColdStart, presented = a, want = list(listOf(a, b))),
             Cell(closedColdStart, null, presented = a, want = page(a)),
-            // Row 6: nothing open and two accounts: the list, never a retry-only cover (two held after a cold start).
+            // nothing open and two accounts: the list, never a retry-only cover (two held after a cold start).
             Cell(closedLockOn, closedLockOn, want = list(listOf(a, b))),
             Cell(closedLockOn, closedUnread, want = list(listOf(a, b))),
             Cell(closed, closedLockOn, want = list(listOf(a, b))),
             Cell(closed, closed, presented = a, want = list(listOf(a, b))),
-            // Row 7: one account: its own lock page when its lock is on or unreadable; else the start screens.
+            // one account: its own lock page when its lock is on or unreadable; else the start screens.
             Cell(closedLockOn, null, want = page(a)),
             Cell(closedUnread, null, want = page(a)),
             Cell(closed, null, want = list(listOf(a))),
@@ -120,11 +120,11 @@ class AppLockReaderTest {
             // No open account but a session its lock holds: the shell would open on it, so it is presented and covered.
             Cell(engaged, null, want = cover(a)),
             Cell(engaged, closedLockOn, want = cover(a)),
-            // Row 2: an open account's lock is unread, or the presented closed account's lock is unreadable: fail closed.
+            // an open account's lock is unread, or the presented closed account's lock is unreadable: fail closed.
             Cell(openUnread, closed, want = unread(null)),
             Cell(open, openUnread, presented = a, want = unread(a)),
             Cell(closedUnread, open, presented = a, want = unread(a)),
-            // Row 17d (agents) is not applicable on phones at this core: account.list gives no account kind.
+            // An agent account is not applicable on phones at this core: account.list gives no account kind.
         )
         for (cell in cells) {
             val facts = buildList {
@@ -140,7 +140,7 @@ class AppLockReaderTest {
             assertEquals("page: $label", cell.want.page, reading.page)
             assertEquals("presented after: $label", cell.want.after, presented.id)
         }
-        // Row 8: no account.
+        // no account.
         assertEquals(LockRoute.NoAccount, lockRoute(emptyList(), "a", null))
     }
 

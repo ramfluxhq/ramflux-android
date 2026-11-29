@@ -62,24 +62,30 @@ scripts/realrun.sh --path tunnel                    # node on loopback, reached 
 scripts/realrun.sh --target emulator --path tunnel  # a local emulator or device on this machine's adb
 ```
 
-A command may be limited to ten minutes on a shared machine, so a complete run is several invocations against
-one output folder; results accumulate in `results.json` and `flow-table.md` is rewritten each time. Every
-invocation stops the app first and starts a new process, so the first flow of a later invocation is a terminate and
-relaunch; it must open the account without asking for anything (the SDK reopens it through the device-bound key).
-Flow 17 runs before flow 09: bob must not yet be a contact of the phone for his group to arrive as an invitation.
+One call of the script runs the selected flows (`--tests`, by method prefix; without it every flow except `f22`) as a
+plan of ordered invocations against one output folder, each a new app process: the script stops the app first, so the
+first flow of an invocation is a terminate and relaunch; it must open the account without asking for anything (the SDK
+reopens it through the device-bound key). The plan keeps one run of the whole suite independent of the flows' names:
+
+1. `f01 f02 f04 f05 f06 f07 f08 f17 f21`: the account and the flows that build on it. Flow 17 runs before flow 09: bob
+   must not yet be a contact of the phone for his group to arrive as an invitation.
+2. `f03` first (the cold start of the account made in 1), then every other flow on the account, `f20` last of them.
+3. `f20` again, alone, while it hands its steps 7 and 8 to a new process (at most twice).
+4. `f15`: removes the account from this phone; no flow on the run's account follows it (it also forgets the run's code,
+   so a flow on the account that is run afterwards reports BLOCKED).
+5. `f22` (only when named; about 50 minutes), then `f23` (and again while it hands over): both create their own accounts
+   on the emptied install, where the node is already trusted.
+6. `f24` (and again while it hands over): creates its own account on the emptied install and removes it at the end.
+
+Flows that leave a state behind restore it: Lock now (`f02`, `f10`) turns the app lock off again when it switched it on.
+Results accumulate in `results.json`, and `flow-table.md` is written after the plan. A single flow, or a few, can still
+be run against an earlier output folder with `--skip-build --no-install`:
 
 ```sh
 O=build/realrun/final
-scripts/realrun.sh --tests "f01 f02" --out $O                           # build, fresh install, onboarding, lock
-scripts/realrun.sh --skip-build --no-install --tests "f03 f04 f05" --out $O   # relaunch without a prompt, contacts, list
-scripts/realrun.sh --skip-build --no-install --tests "f06 f07 f16" --out $O   # direct chat, background, read receipt
-scripts/realrun.sh --skip-build --no-install --tests "f08" --out $O           # media
-scripts/realrun.sh --skip-build --no-install --tests "f17" --out $O           # invitation from a non-contact, leave
-scripts/realrun.sh --skip-build --no-install --tests "f09" --out $O           # groups
-scripts/realrun.sh --skip-build --no-install --tests "f10 f11 f12" --out $O   # settings, backup, honest states
-scripts/realrun.sh --skip-build --no-install --tests "f13 f14 f18" --out $O   # invitation list, sign out and back in, usernames
-scripts/realrun.sh --skip-build --no-install --tests "f15" --out $O           # remove the account from this phone: last
-scripts/realrun.sh --skip-build --no-install --tests "f20" --out $O           # app lock: steps 1-6, then 7 and 8 in the next two invocations (each runs f20 alone, the script stops the app first)
+scripts/realrun.sh --out $O                                              # build, fresh install, the whole plan without f22
+scripts/realrun.sh --skip-build --no-install --tests "f09 f10" --out $O # again, on the same install and account
+scripts/realrun.sh --tests "f22" --out $O                                # fresh install, f22 alone (about 50 minutes)
 ```
 
 `--test-apk-only` replaces only the suite APK (the app and its data stay); `--keep-app` reinstalls both
@@ -148,18 +154,22 @@ vault by design. Flows from account creation on need a real phone.
 
 ## What the suite does and does not do
 
-It runs twenty-three flows (`f01` to `f23`, with `f19` the group system lines): onboarding and account creation, lock and unlock, terminate and relaunch
+It runs twenty-four flows (`f01` to `f24`, with `f19` the group system lines): onboarding and account creation, lock and unlock, terminate and relaunch
 without a prompt, contacts, the conversation list, direct chat, background and return without a prompt (screen
 and draft kept), media (including a group image), groups, settings, backup, the honest states of the app when the
 node or a peer is unavailable, the group invitation list, signing out and back in, removing the account from the
 phone (`f15` erases the account: run it last), a read receipt seen by the peer (`f16`), an invitation from a
 non-contact accepted and the group left (`f17`), and usernames (`f18`: BLOCKED with the directory's refusal when the build has no username directory pin, that is when
 `node-facts.json` has no `username_directory`).
-The card gallery (`f21`) opens the test-only card gallery (`CardGalleryActivity`, realrun source set; not in the debug or release build) and runs Run conformance: checks A (opened tree equals the core's expected tree; refused rows refuse), B (no placeholder node, every host slot drawn) and C (each interactive fixture's event is answered and the held tree equals a fresh runtime read) over every host fixture. The flow fails on any FAIL and keeps `artifacts/card-conformance.json` (one object per check) plus screenshots `21-gallery-*`. The realrun build needs the card fixture library first: `RAMFLUX_CARD_FIXTURE=1 scripts/build-native.sh core/sdk/build/generated/native build`, which adds `libramflux_card_fixture.so` for the realrun build type only (the release library never carries it). The fixtures come from `card-fixtures/` (synced from the pinned core with `scripts/sync-card-fixtures.py`).
+The card gallery (`f21`) opens the test-only card gallery (`CardGalleryActivity`, realrun source set; not in the debug or release build) and runs Run conformance: checks A (opened tree equals the core's expected tree; refused rows refuse), B (no placeholder node, every host slot drawn) and C (each interactive fixture's event is answered and the held tree equals a fresh runtime read) over every host fixture. The flow fails on any FAIL and keeps `artifacts/card-conformance.json` (one object per check) plus screenshots `21-gallery-*`. The realrun build needs the card fixture library: when `f21` is selected the script builds the native libraries with `RAMFLUX_CARD_FIXTURE=1` (as `RAMFLUX_CARD_FIXTURE=1 scripts/build-native.sh core/sdk/build/generated/native build` does), which adds `libramflux_card_fixture.so` for the realrun build type only (the release library never carries it). The fixtures come from `card-fixtures/` (synced from the pinned core with `scripts/sync-card-fixtures.py`).
 
 The exhausted-lock recovery (`f22`, G10b) creates the run's only account itself, on a fresh install with no account (it never creates a second account; f23 covers two accounts). It follows the onboarding path of f01 (node review and confirm, create, the recovery phrase read in this process, the code; phrase and code held in memory only, never logged, saved or shown on a screenshot), turns the app lock on, types ten wrong codes through the waits of 30, 60, 120, 240 and 480 s to the exhausted page (also after a relaunch), recovers with the phrase and a wrong code (refused, still locked) and with the phrase and the right code (unlocked, lock still on), exhausts the lock again and removes the account through the remove dialog (Cancel keeps it, confirm needs "I understand"); the phone ends with no account. If an account already exists at start the flow records BLOCKED ("run f22 alone on a fresh install"). It runs about 50 minutes in one process, as a background command, never in the ten-minute foreground budget. Fresh install, f22 alone (without `--no-install` and without `--keep-app` the script uninstalls the app and the suite first, which wipes the app data): `scripts/realrun.sh --tests "f22" --out $O` (add `--skip-build` when the APKs are current). The onboarding `forget-account` button is not reachable from this flow and is recorded as a note.
 
 The two-account app lock (`f23`, G05e-A) runs on one fresh install in two phases and keeps both account codes in memory only (never logged, saved or shown on a screenshot). Phase 1, app lock off for both accounts: create A, reach the account chooser through Lock account and create B, switch B to A and A to B (each opens its target cleanly: no stuck retry, no leftover cover), three background and return cycles on B, one on A. This exercises the multi-account survey and the per-account app-lock calls through the unattended lease. Phase 2: open A, turn A's app lock on (Immediately); background and return on A raises the cover and A's code opens A; a relaunch with A engaged shows the cover and A's code opens A; three further returns on A (R8). While A's lock is engaged there is no route to the account chooser (Lock account raises A's cover; node.list is refused app_lock by design), a product gap tracked as G05e-B, so "B, or a switch, while A's lock is engaged" is not exercised until G05e-B and the PASS detail says so. The flow cannot read the app's private trace, so the runner must grep `app-trace.txt` for `app_lock_unauthorized` and expect no match (the PASS detail says this too). Fresh install, f23 alone: `scripts/realrun.sh --tests "f23" --out $O`.
+
+The fresh account without an app lock (`f24`) proves that an account that never turns the app lock on never shows an unlock page. It creates its own account on a fresh install (the onboarding path of `f22`; phrase and code held in memory only and dropped at once, since the lock stays off) and runs in two app processes, because the suite cannot force-stop its own process. Process one: step 1 and 2, create the account and open Settings > Privacy > App lock, which must show the switch off (screenshot and dump; the page's default timeout is read from the chosen timeout row when the page marks one); step 3, Home, wait 90 s (or the default timeout plus 30 s when that is longer, at most ten minutes), relaunch through the launcher intent with the process kept; step 4, Recents and back into the app. Each of those checks that the conversation list shell is shown and that no lock cover, code field, retry, wait, locked-account page or account row is present, at once and again after 3 s, and keeps a screenshot and a view dump. Process two (the plan runs it again at once): step 5, the cold start after a force-stop (same check); step 6, screen off for 5 s and on (same check; recorded NOT RUN with the reason when the phone has a screen lock set, never a failure); step 7, removal of the account. Each step has its own row (`24a` to `24f`) next to the flow's row `24`. The suite has no locale switch (the checks use test tags and texts are quoted as the phone shows them), so a run in another language needs the phone set to it. Fresh install, `f24` alone: `scripts/realrun.sh --target phone --path lan --tests "f24" --out $O`.
+
+When the phone returns no image for a screenshot (the lock screen is a secure window), the capture helper logs `screenshot blocked: <name>` and adds the names to a `screenshots-blocked` row; view dumps are not blocked. `f22` keeps a dump at each wrong code and writes the on-screen error text and the countdown text, verbatim, into its detail.
 
 The cover checks (`--cover-checks`, off by default) add the device checks of the app-lock cover gating, which only the
 flow can drive because only the flow knows the account code. Each check saves a screenshot and a `-windows` dump (the
@@ -179,8 +189,8 @@ the card link browser (needs an agent card with a link). Run them with the norma
 
 The app lock (`f20`) runs on the lock cover: off by default, on with timeout Immediately, the lock form naming only its
 own account (no peer or message text), a wrong code refused, BACK keeps the form, relocks, a message menu under the cover. Its steps 7 and 8 start from a
-process the script killed (the suite cannot force-stop its own app process), so `f20` runs alone in two more invocations;
-between them the lock stays on, and the flows that expect no lock run after `f20` has passed. When a phase fails, it
+process the script killed (the suite cannot force-stop its own app process), so the plan runs `f20` alone in up to two
+more invocations; between them the lock stays on, which is why `f20` is the last flow on the account before `f15`. When a phase fails, it
 turns the lock off with the run's code before it reports (and starts the phases over), and a phase that finds a lock left on by an
 earlier failed phase opens it with the run's code, turns it off, records a note in the flow detail and goes on. While the
 cover is up the shell under it is not in the accessibility tree, so only the lock form is found.
