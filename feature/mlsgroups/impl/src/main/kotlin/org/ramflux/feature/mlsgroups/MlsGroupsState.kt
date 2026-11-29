@@ -217,7 +217,11 @@ data class MlsInfoUi(
     /** Left, removed or banned: no invite can be made or revoked any more. */
     val readOnly: Boolean = false,
     val owner: Boolean = false,
-    val admin: MlsInfoAdminUi = MlsInfoAdminUi()
+    val admin: MlsInfoAdminUi = MlsInfoAdminUi(),
+    /** This account was removed or banned: the notice shows, and neither Leave nor anything that acts on the group is offered. */
+    val removal: org.ramflux.data.MlsReadOnly? = null,
+    /** The core offers ownership transfer: an owner whose leave is refused is told to transfer ownership first. */
+    val ownerTransfer: Boolean = false
 ) {
     override fun toString() = "MlsInfoUi(<redacted>)"
 }
@@ -283,7 +287,11 @@ data class MlsMembersUi(
     /** The typed refusal of the last member action, until the next one starts. */
     val actionFailure: MlsFailure? = null,
     /** The group evidence under the collapsed "Technical details" at the bottom of the list; null until the group is read. */
-    val details: MlsDetailsUi? = null
+    val details: MlsDetailsUi? = null,
+    /** This account was removed from the group or banned: the notice shows and no member action is offered. */
+    val removal: org.ramflux.data.MlsReadOnly? = null,
+    /** The last member action this screen confirmed has completed. */
+    val done: MlsMemberDoneUi? = null
 ) {
     override fun toString() = "MlsMembersUi(<redacted>)"
 }
@@ -298,6 +306,7 @@ sealed interface MlsMembersAction {
     data class Choose(val kind: MlsMemberActionKind) : MlsMembersAction
     data object Confirm : MlsMembersAction
     data object CancelConfirm : MlsMembersAction
+    data object DismissDone : MlsMembersAction
     data object Back : MlsMembersAction
 }
 

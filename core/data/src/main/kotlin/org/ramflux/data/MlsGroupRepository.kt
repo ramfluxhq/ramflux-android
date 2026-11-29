@@ -315,6 +315,12 @@ sealed interface MlsGroupSignal {
  * unavailable result.
  */
 interface MlsGroupRepository {
+    /**
+     * Whether the core this app is built against offers ownership transfer (the method is in its method table). It decides what
+     * the refusal of an owner's leave tells the owner to do; nothing is called because of it.
+     */
+    val ownerTransfer: Boolean get() = false
+
     /** `group.list`. */
     suspend fun list(account: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroup>>
 

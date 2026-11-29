@@ -33,7 +33,7 @@
     <string name="ui_delete_for_everyone">为所有人删除</string>
     <string name="ui_message_placeholder">无法显示此消息。</string>
     <string name="ui_service_message">群组已更新</string>
-    <string name="chat_member_fallback">成员</string>
+    <string name="chat_member_fallback">未命名用户</string>
     <string name="ui_peer_typing">对方正在输入。</string>
     <string name="ui_typing_unavailable">输入状态不可用。</string>
     <string name="ui_cancel">取消</string>
@@ -286,10 +286,10 @@
     <string name="group_chat_error_rejoin_needed">此设备需要重新加入群组。</string>
     <string name="group_chat_error_too_large">内容过大。上限为 %1$s。</string>
     <string name="group_chat_error_host_unreachable">无法连接到群组服务器。</string>
-    <string name="group_chat_error_paced">请等到 %1$s 后再试。</string>
+    <string name="group_chat_error_paced">操作过于频繁。请在 %1$s 之后再试。</string>
     <string name="group_chat_error_message_not_found">此消息已不存在。</string>
     <string name="group_chat_error_not_author">你只能删除自己的消息。</string>
-    <string name="group_chat_error_unavailable">此版本暂不支持群组。</string>
+    <string name="group_chat_error_unavailable">群组需要更新版本的 Ramflux。请更新应用后使用。</string>
     <string name="group_chat_error_generic">出了点问题。请重试。</string>
     <string name="group_state_removed">你已被移出此群组。</string>
     <string name="group_state_banned">你已被此群组封禁。</string>
@@ -359,7 +359,7 @@
     <string name="group_chat_warning_rejoin_needed_apply_failed">此设备无法应用一项群组更改，正在重新加入群组。</string>
     <string name="group_chat_warning_rejoin_needed_welcome_expired">此设备的入群邀请已过期，正在重新加入群组。</string>
     <string name="group_chat_warning_rejoin_needed_state_lost">此设备丢失了此群组的密钥。请在你的另一台设备上打开此群组，或请群成员重新发送邀请。</string>
-    <string name="group_chat_warning_rejoin_needed_generic">此设备需要重新加入群组才能阅读新消息。</string>
+    <string name="group_chat_warning_rejoin_needed_generic">此设备正在重新加入群组以读取新消息。需要某位成员的设备或智能体在线。</string>
     <plurals name="group_chat_warning_undecryptable">
         <item quantity="other">%d 条消息无法在此设备上阅读。</item>
     </plurals>
@@ -368,7 +368,7 @@
     <string name="group_chat_warning_host_unusual">群组服务器行为异常。消息可能会延迟。</string>
     <string name="group_chat_warning_head_commit_rejected">成员设备拒绝了最近一次群组更改。撤销之前，群组无法再进行更改。</string>
     <string name="group_warning_head_commit_rejected_action">撤销该更改</string>
-    <string name="group_chat_warning_generic">此群组报告了一个问题。</string>
+    <string name="group_chat_warning_generic">此群组出现异常。如果收不到消息，请告知管理员。</string>
     <string name="group_warning_hide">隐藏</string>
     <plurals name="group_warning_more">
         <item quantity="other">另有 %d 条提醒</item>
@@ -381,7 +381,7 @@
     <string name="group_privacy_delay_eta">你现在发送的消息将在 %1$s 左右发出。</string>
     <string name="group_chat_error_not_admin">只有管理员可以执行此操作。</string>
     <string name="group_chat_error_void_not_head">只能撤销最近一次更改。</string>
-    <string name="group_chat_error_paced_later">请稍候片刻后再试。</string>
+    <string name="group_chat_error_paced_later">操作过于频繁。请稍后再试。</string>
     <string name="group_timeline_you_object">你</string>
     <string name="group_timeline_removed_you">你已被移出群组</string>
     <string name="group_timeline_banned_you">你已被封禁</string>

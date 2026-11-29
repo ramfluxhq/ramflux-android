@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import org.ramflux.data.MlsAdminKind
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSession
+import org.ramflux.data.MlsReadOnly
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.admin
 import org.ramflux.data.banMember
@@ -37,6 +38,12 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
     private val query = MutableStateFlow("")
     private val menu = MutableStateFlow<String?>(null)
     private val ask = MutableStateFlow<Pair<MlsMemberActionKind, String>?>(null)
+
+    /** A confirmed action waiting for its result: its kind, target and name, and whether the group showed it in flight yet. */
+    private class Awaited(val kind: MlsMemberActionKind, val anchor: String, val display: String?, var seen: Boolean = false)
+
+    private var awaited: Awaited? = null
+    private val done = MutableStateFlow<MlsMemberDoneUi?>(null)
     private val clock: () -> Long = System::currentTimeMillis
     private val channel = MlsScreenEvents<MlsMembersEvent>()
     val events = channel.flow
@@ -55,8 +62,10 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
             }
             is MlsMembersAction.OpenMenu -> {
                 if (a != null && g != null) session.clearAdminFailure(a, g)
+                done.value = null
                 menu.value = action.anchor
             }
+            MlsMembersAction.DismissDone -> done.value = null
             MlsMembersAction.CloseMenu -> menu.value = null
             is MlsMembersAction.Choose -> {
                 val anchor = menu.value
@@ -71,7 +80,9 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
             MlsMembersAction.Confirm -> {
                 val pending = ask.value
                 ask.value = null
+                done.value = null
                 if (pending != null && a != null && g != null) {
+                    awaited = Awaited(pending.first, pending.second, shown.value.rows.firstOrNull { it.anchor == pending.second }?.display)
                     when (pending.first) {
                         MlsMemberActionKind.MAKE_ADMIN -> session.setRole(a, g, pending.second, MlsGroupRole.ADMIN)
                         MlsMemberActionKind.MAKE_MEMBER -> session.setRole(a, g, pending.second, MlsGroupRole.MEMBER)
@@ -90,6 +101,25 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
         val menu: String?,
         val ask: Pair<MlsMemberActionKind, String>?
     )
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    /**
+     * The awaited action completed when the group showed it in flight and then neither runs nor waits for its event any more,
+     * with no refusal for it. A refusal ends the wait silently (the refusal line says why).
+     */
+    private fun settle(busyTarget: String?, admin: org.ramflux.data.MlsAdminState): MlsMemberDoneUi? {
+        val wait = awaited ?: return null
+        if (busyTarget == wait.anchor) {
+            wait.seen = true
+            return null
+        }
+        val refused = admin.lastFailure?.let { it.target == wait.anchor } == true
+        if (!wait.seen && !refused) return null
+        awaited = null
+        if (refused || admin.slot != null || admin.pending != null) return null
+        return MlsMemberDoneUi(wait.kind, wait.display).also { done.value = it }
+    }
 
     private fun actionsFor(myRole: MlsGroupRole?, readOnly: Boolean, row: org.ramflux.data.MlsGroupMember): List<MlsMemberActionKind> =
         when {
@@ -117,6 +147,8 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
             collector?.cancel()
             menu.value = null
             ask.value = null
+            awaited = null
+            done.value = null
             query.value = ""
             shown.value = MlsMembersUi()
             this.account = null
@@ -126,9 +158,9 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
         collector?.cancel()
         collector = viewModelScope.launch {
             combine(
-                combine(session.members(account, group), session.info(account, group), query) { m, i, q -> Triple(m, i, q) },
+                combine(session.members(account, group), session.info(account, group), query, done) { m, i, q, d -> Quad(m, i, q, d) },
                 combine(session.admin(account, group), session.timeline(account, group), menu, ask) { a, t, m, k -> Inputs(a, t, m, k) }
-            ) { (members, info, text), rest ->
+            ) { (members, info, text, doneLine), rest ->
                 val admin = rest.admin
                 val timeline = rest.timeline
                 val menuAnchor = rest.menu
@@ -140,6 +172,7 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                 val busyTarget = (admin.slot ?: admin.pending?.action)?.takeIf {
                     it.kind == MlsAdminKind.ROLE || it.kind == MlsAdminKind.REMOVE || it.kind == MlsAdminKind.BAN
                 }?.target
+                val finished = settle(busyTarget, admin)
                 val rows = members.rows.filter { needle.isEmpty() || it.display?.lowercase()?.contains(needle) == true }
                     .map {
                         MlsMemberUi(
@@ -175,7 +208,9 @@ class MlsMembersViewModel(private val session: MlsGroupSession) : ViewModel() {
                     actionFailure = admin.lastFailure?.takeIf {
                         it.kind == MlsAdminKind.ROLE || it.kind == MlsAdminKind.REMOVE || it.kind == MlsAdminKind.BAN
                     }?.failure,
-                    details = info.group?.let { MlsDetailsUi(it.hostNode, it.tier, it.lastLogSeq) }
+                    details = info.group?.let { MlsDetailsUi(it.hostNode, it.tier, it.lastLogSeq) },
+                    removal = timeline.readOnly?.takeIf { it == MlsReadOnly.REMOVED || it == MlsReadOnly.BANNED },
+                    done = finished ?: doneLine
                 )
             }.collect { shown.value = it }
         }

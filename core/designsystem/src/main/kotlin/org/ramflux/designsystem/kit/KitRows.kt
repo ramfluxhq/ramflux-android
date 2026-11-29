@@ -131,7 +131,9 @@ fun KitRow(
     testTag: String? = null,
     ai: Boolean = false,
     action: KitRowAction? = null,
-    singleLineLabel: Boolean = false
+    singleLineLabel: Boolean = false,
+    /** The label colour of a destructive entry (remove, ban); null for the main text colour. */
+    labelTone: androidx.compose.ui.graphics.Color? = null
 ) {
     val theme = LocalRFTheme.current
     val interaction = remember { MutableInteractionSource() }
@@ -172,7 +174,7 @@ fun KitRow(
                         style = kitStyle(
                             theme.size_mobile_body,
                             FontWeight.Normal,
-                            theme.text,
+                            labelTone ?: theme.text,
                             RfMetrics.lineTitle
                         ).copy(textDirection = direction)
                     )

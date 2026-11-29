@@ -24,11 +24,16 @@ import org.ramflux.feature.mlsgroups.impl.R
 private const val SECS_PER_MINUTE = 60L
 private const val MINUTES_PER_HOUR = 60L
 
-/** The typed text of a failed or unavailable call. An unknown code is the generic text, never the code itself. */
+/**
+ * The typed text of a failed or unavailable call. An unknown code is the generic text, never the code itself. [adminAction] is set
+ * for the refusal of an action only an admin is offered: `not_admin` then means this account's role changed elsewhere, and the text
+ * says so and who to ask.
+ */
 @Composable
-internal fun failureText(failure: MlsFailure): String = when {
+internal fun failureText(failure: MlsFailure, adminAction: Boolean = false): String = when {
     failure.unavailable -> stringResource(R.string.group_error_unavailable)
     failure.code == "not_member" -> stringResource(R.string.group_error_not_member)
+    failure.code == "not_admin" && adminAction -> stringResource(R.string.group_error_not_admin_anymore)
     failure.code == "not_admin" -> stringResource(R.string.group_error_not_admin)
     failure.code == "not_owner" -> stringResource(R.string.group_error_not_owner)
     failure.code == "void_not_head" -> stringResource(R.string.group_error_void_not_head)

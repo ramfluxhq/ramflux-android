@@ -18,7 +18,7 @@ internal data class MlsAdminConfirmSpec(
     @param:StringRes val confirm: Int,
     /** Remove, ban and approval off are losses: the confirm button is the destructive one. */
     val destructive: Boolean,
-    /** The member or requester the action is about; null shows "this member", never an anchor. */
+    /** The member or requester the action is about; null shows "this person", never an anchor. */
     val display: String?,
     val groupName: String?,
     /** The member is an agent: the AI marker and the agent note show (A12). */
@@ -26,12 +26,15 @@ internal data class MlsAdminConfirmSpec(
     /** The argument of the body text (the expiry time of a declined request). */
     val bodyArg: String? = null,
     /** A second paragraph under the body (the agent hint of the approval-off confirmation). */
-    @param:StringRes val bodyExtra: Int? = null
+    @param:StringRes val bodyExtra: Int? = null,
+    /** The title when the person has no name (its one argument is the group), and the line that says so under the body. */
+    @param:StringRes val unnamedTitle: Int? = null,
+    @param:StringRes val unnamedNote: Int? = null
 )
 
 /**
  * The one confirmation of every admin action (approve, decline, role, remove, ban, approval off): the title names the person
- * and the group, the body says what it does, and only the confirm button dispatches (A1, A11). The back key, the scrim and
+ * and the group, the body says what it does, and only the confirm button dispatches. The back key, the scrim and
  * "Cancel" dismiss it.
  */
 @Composable
@@ -39,11 +42,15 @@ internal fun BoxScope.MlsAdminConfirm(spec: MlsAdminConfirmSpec, tag: String, on
     val person = spec.display?.let { Bidi.isolate(it.take(NAME_DISPLAY), UntrustedKind.Name) } ?: stringResource(R.string.group_member_this)
     val group = spec.groupName?.let { Bidi.isolate(it.take(NAME_DISPLAY), UntrustedKind.Name) }
         ?: stringResource(R.string.group_join_the_group)
+    val unnamed = spec.display == null && spec.unnamedTitle != null
     val first = stringResource(spec.body, spec.bodyArg.orEmpty())
-    val extra = spec.bodyExtra?.let { stringResource(it) }
-    val body = if (extra == null) first else buildString { append(first).append('\n').append('\n').append(extra) }
+    val extra = listOfNotNull(spec.unnamedNote?.takeIf { unnamed }?.let { stringResource(it) }, spec.bodyExtra?.let { stringResource(it) })
+    val body = buildString {
+        append(first)
+        extra.forEach { append('\n').append('\n').append(it) }
+    }
     ConfirmPanel(
-        stringResource(spec.title, person, group),
+        if (unnamed) stringResource(spec.unnamedTitle ?: spec.title, group) else stringResource(spec.title, person, group),
         body,
         stringResource(spec.confirm),
         stringResource(R.string.group_invite_cancel),
@@ -65,7 +72,9 @@ internal fun approveSpec(display: String?, ai: Boolean, group: String?) = MlsAdm
     false,
     display,
     group,
-    ai
+    ai,
+    unnamedTitle = R.string.group_requests_approve_confirm_title_unnamed,
+    unnamedNote = R.string.group_requests_approve_unnamed_note
 )
 
 internal fun declineSpec(display: String?, ai: Boolean, group: String?, expires: String?) = MlsAdminConfirmSpec(

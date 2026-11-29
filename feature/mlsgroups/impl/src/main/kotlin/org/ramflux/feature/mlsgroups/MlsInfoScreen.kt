@@ -53,6 +53,7 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                 } else if (state.loading) {
                     KitMeta(stringResource(R.string.group_info_loading), title)
                 }
+                state.removal?.let { MlsRemovalNotice(it, title) }
                 // Until the group is read nothing about it is shown: never "Approval is off" for a group with approval on.
                 if (state.known) {
                     Column(
@@ -90,7 +91,7 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                             tag = "mls-info-approval"
                         )
                         // A read-only group has no picker (A16): the confirmed mode stays a plain row.
-                        if (state.admin.push == null) {
+                        if (state.admin.push == null && state.removal == null) {
                             KitRow(
                                 stringResource(R.string.group_info_push),
                                 {},
@@ -140,7 +141,7 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                     { onAction(MlsInfoAction.Members) },
                     testTag = "mls-info-members-entry"
                 )
-                // Any member may create invites (r4 item 9); the list and revoke cover this account's own invites.
+                // Any member may create invites; the list and revoke cover this account's own invites.
                 if (!state.readOnly) {
                     KitRow(
                         stringResource(R.string.group_info_invites_entry),
@@ -156,31 +157,45 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                         tag = "mls-info-error"
                     )
                 }
-                Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
-                    KitButton(
-                        stringResource(R.string.group_info_refresh),
-                        { onAction(MlsInfoAction.Refresh) },
-                        Modifier.fillMaxWidth(),
-                        kind = KitButtonKind.Secondary,
-                        enabled = !state.loading,
-                        tag = "mls-info-refresh"
-                    )
-                    when {
-                        state.left -> KitMeta(stringResource(R.string.group_leave_done), tag = "mls-info-left")
-                        else -> {
-                            state.leaveFailure?.let {
-                                val text = if (it.code == "owner_protected") stringResource(R.string.group_leave_owner) else failureText(it)
-                                KitMeta(text, tone = theme.danger, tag = "mls-info-leave-error")
+                // A member who was removed or banned is offered neither Refresh nor Leave: there is nothing left to leave.
+                if (state.removal == null) {
+                    Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
+                        KitButton(
+                            stringResource(R.string.group_info_refresh),
+                            { onAction(MlsInfoAction.Refresh) },
+                            Modifier.fillMaxWidth(),
+                            kind = KitButtonKind.Secondary,
+                            enabled = !state.loading,
+                            tag = "mls-info-refresh"
+                        )
+                        when {
+                            state.left -> KitMeta(stringResource(R.string.group_leave_done), tag = "mls-info-left")
+                            else -> {
+                                state.leaveFailure?.let {
+                                    // The next step exists only when the core offers ownership transfer.
+                                    val text = when {
+                                        it.code != "owner_protected" -> failureText(it)
+                                        state.ownerTransfer -> stringResource(R.string.group_leave_owner_transfer)
+                                        else -> stringResource(R.string.group_leave_owner)
+                                    }
+                                    KitMeta(text, tone = theme.danger, tag = "mls-info-leave-error")
+                                }
+                                KitButton(
+                                    if (state.leaving) {
+                                        stringResource(
+                                            R.string.group_leaving
+                                        )
+                                    } else {
+                                        stringResource(R.string.group_info_leave)
+                                    },
+                                    { onAction(MlsInfoAction.AskLeave) },
+                                    Modifier.fillMaxWidth(),
+                                    kind = KitButtonKind.Destructive,
+                                    enabled = !state.leaving,
+                                    loading = state.leaving,
+                                    tag = "mls-info-leave"
+                                )
                             }
-                            KitButton(
-                                if (state.leaving) stringResource(R.string.group_leaving) else stringResource(R.string.group_info_leave),
-                                { onAction(MlsInfoAction.AskLeave) },
-                                Modifier.fillMaxWidth(),
-                                kind = KitButtonKind.Destructive,
-                                enabled = !state.leaving,
-                                loading = state.leaving,
-                                tag = "mls-info-leave"
-                            )
                         }
                     }
                 }

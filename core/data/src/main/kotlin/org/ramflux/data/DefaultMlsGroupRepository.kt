@@ -11,6 +11,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import org.ramflux.sdk.CoreUpdate
 import org.ramflux.sdk.MlsGroupMetadataReader
+import org.ramflux.sdk.SdkMethodPolicy
 import org.ramflux.sdk.SubscriptionFilter
 
 /**
@@ -18,10 +19,13 @@ import org.ramflux.sdk.SubscriptionFilter
  * `group.send`, and the old `group.read`) already exist at the pinned core with the old sender-key shapes, and the other
  * methods do not exist, so no M2 call is made before the pin batch (W): every call returns the typed unavailable result without
  * touching the SDK. Nothing is retried. Only the `group.event` subscription is live; the current SDK accepts the unknown topic
- * and delivers nothing (r3 item 20).
+ * and delivers nothing.
  */
 internal class DefaultMlsGroupRepository(private val transport: RepositoryTransport) : MlsGroupRepository {
     private fun <T> unavailable(): ClientResult<T> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Read from the pinned method table, so the leave text follows the core this build links, not a build flag. */
+    override val ownerTransfer: Boolean = ownerTransferInCore()
 
     // W: after the pin, call group.list through executeSecret in sdk api "group"; parse with MlsGroupMetadataReader.list
     override suspend fun list(account: String, cursor: String?) = unavailable<MlsGroupPage<MlsGroup>>()
@@ -120,3 +124,9 @@ internal class DefaultMlsGroupRepository(private val transport: RepositoryTransp
         const val TOPIC = "group.event"
     }
 }
+
+/** The core method that transfers group ownership. */
+internal const val OWNER_TRANSFER_METHOD = "group.owner.transfer"
+
+/** Whether the pinned core's method table offers ownership transfer (see [MlsGroupRepository.ownerTransfer]). */
+fun ownerTransferInCore(): Boolean = OWNER_TRANSFER_METHOD in SdkMethodPolicy.methods

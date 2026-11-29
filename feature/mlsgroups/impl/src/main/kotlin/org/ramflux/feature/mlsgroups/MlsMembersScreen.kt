@@ -25,7 +25,9 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.ramflux.data.MlsGroupRole
+import org.ramflux.designsystem.Bidi
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
@@ -61,8 +63,9 @@ private fun entries(rows: List<MlsMemberUi>): List<Entry> {
 }
 
 /**
- * The member list: virtualized, role headers over the loaded rows, the AI marker from the SDK flag, "You", "Member" for a
- * missing name (never the anchor), the device count, search over the loaded rows and the error row with "Try again".
+ * The member list: virtualized, role headers over the loaded rows, the AI marker from the SDK flag, "You", "Unnamed person"
+ * for a missing name (never the anchor), the device count, search over the loaded rows and the error row with "Try again". A
+ * member who was removed or banned sees that notice at the top and no member action.
  */
 @Composable
 fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, modifier: Modifier = Modifier) {
@@ -91,6 +94,17 @@ fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, 
                 onBack = { onAction(MlsMembersAction.Back) },
                 tag = "mls-members-header"
             )
+            state.removal?.let { MlsRemovalNotice(it, Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp)) }
+            state.done?.let { done ->
+                KitTipBar(
+                    doneText(done),
+                    "circle-check",
+                    Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
+                    action = stringResource(R.string.group_join_close),
+                    onAction = { onAction(MlsMembersAction.DismissDone) },
+                    tag = "mls-member-done"
+                )
+            }
             KitSearchField(
                 state.query,
                 { onAction(MlsMembersAction.Search(it)) },
@@ -100,7 +114,7 @@ fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, 
             )
             state.actionFailure?.let {
                 KitMeta(
-                    failureText(it),
+                    failureText(it, adminAction = true),
                     Modifier.padding(horizontal = theme.gap.dp),
                     tone = theme.danger,
                     tag = "mls-member-action-error"
@@ -214,12 +228,27 @@ private fun ErrorRow(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit) 
         KitTipBar(
             state.failure?.let { failureText(it) } ?: stringResource(R.string.group_members_page_error),
             "circle-alert",
-            action = stringResource(R.string.group_members_retry),
+            // "Try again" cannot help a version that has no groups.
+            action = if (state.failure?.unavailable == true) null else stringResource(R.string.group_members_retry),
             onAction = { onAction(MlsMembersAction.Retry) },
             tag = "mls-members-retry"
         )
     }
 }
 
+/** The line that confirms a completed member action, with the person's name (peer data, isolated). */
+@Composable
+private fun doneText(done: MlsMemberDoneUi): String {
+    val name = done.display?.let { Bidi.isolate(it.take(NAME_DISPLAY), UntrustedKind.Name) }
+        ?: stringResource(R.string.group_member_unnamed)
+    return when (done.kind) {
+        MlsMemberActionKind.REMOVE -> stringResource(R.string.group_member_done_removed, name)
+        MlsMemberActionKind.BAN -> stringResource(R.string.group_member_done_banned, name)
+        MlsMemberActionKind.MAKE_ADMIN -> stringResource(R.string.group_member_done_admin, name)
+        MlsMemberActionKind.MAKE_MEMBER -> stringResource(R.string.group_member_done_member, name)
+    }
+}
+
 private const val HALF = .5f
 private const val NODE_DISPLAY = 128
+private const val NAME_DISPLAY = 64

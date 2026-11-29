@@ -57,7 +57,7 @@ class MlsInfoViewModel(private val session: MlsGroupSession) : ViewModel() {
             MlsInfoAction.CancelLeave -> confirm.value = false
             MlsInfoAction.ConfirmLeave -> {
                 confirm.value = false
-                target?.let { session.leaveGroup(it.account, it.group) }
+                if (remote.value.removal == null) target?.let { session.leaveGroup(it.account, it.group) }
             }
             MlsInfoAction.Invites -> target?.let { channel.send(MlsInfoEvent.Invites(it.account, it.group)) }
             MlsInfoAction.Members -> target?.let { channel.send(MlsInfoEvent.Members(it.account, it.group)) }
@@ -125,6 +125,8 @@ class MlsInfoViewModel(private val session: MlsGroupSession) : ViewModel() {
             left = timeline.readOnly == MlsReadOnly.LEFT,
             readOnly = readOnly,
             owner = group?.myRole == MlsGroupRole.OWNER,
+            removal = timeline.readOnly?.takeIf { it == MlsReadOnly.REMOVED || it == MlsReadOnly.BANNED },
+            ownerTransfer = session.ownerTransfer,
             admin = MlsInfoAdminUi(
                 // No requests, no entry: the count is never "0 join requests".
                 requestCount = if (MlsAdminRules.requestsEligible(group, timeline.readOnly)) requests.rows.size.takeIf { it > 0 } else null,

@@ -86,7 +86,10 @@ class MlsSettingsViewModel(private val session: MlsGroupSession) : ViewModel() {
                 confirmOff
             ) { info, timeline, admin, text, ask ->
                 val g = info.group
-                val canEdit = g != null && timeline.readOnly == null && MlsAdminRules.isAdmin(g.myRole)
+                // A version without groups answered: the controls it makes useless are disabled with its text.
+                val unavailable = admin.lastFailure?.takeIf { it.kind == MlsAdminKind.SETTINGS }?.failure?.unavailable == true ||
+                    info.failure?.unavailable == true
+                val canEdit = g != null && timeline.readOnly == null && MlsAdminRules.isAdmin(g.myRole) && !unavailable
                 val now = clock()
                 val paced = admin.pacedUntil?.let { it > now } == true
                 val trimmed = (text ?: g?.name).orEmpty().trim()

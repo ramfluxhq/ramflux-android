@@ -46,6 +46,9 @@ class MlsGroupSession(
     internal val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
     internal val guard = Mutex()
+
+    /** The core offers ownership transfer; see [MlsGroupRepository.ownerTransfer]. */
+    val ownerTransfer: Boolean get() = repository.ownerTransfer
     internal val data = MutableStateFlow(MlsSessionData())
     private val watchers = HashMap<String, Job>()
 

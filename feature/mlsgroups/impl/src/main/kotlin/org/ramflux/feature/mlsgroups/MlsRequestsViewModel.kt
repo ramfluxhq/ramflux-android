@@ -132,6 +132,7 @@ class MlsRequestsViewModel(private val session: MlsGroupSession) : ViewModel() {
                     session.loadRequests(account, group)
                 }
                 val now = clock()
+                val paced = admin.pacedUntil?.let { it > now } == true
                 val rows = requests.rows.map {
                     MlsRequestRowUi(
                         it.request.requestId,
@@ -140,7 +141,8 @@ class MlsRequestsViewModel(private val session: MlsGroupSession) : ViewModel() {
                         it.request.requestedAt,
                         it.request.expiresAt,
                         it.phase,
-                        it.failure,
+                        // A paced refusal goes with its wait: when the wait ends (the timer bumps the state), the line goes too.
+                        it.failure?.takeUnless { f -> f.code == "paced" && !paced },
                         it.request.expiresAt?.let { at -> at <= now } == true
                     )
                 }
@@ -156,7 +158,7 @@ class MlsRequestsViewModel(private val session: MlsGroupSession) : ViewModel() {
                     hasMore = requests.cursor != null,
                     approvalOff = shownGroup != null && !eligible,
                     busy = admin.busy,
-                    paced = admin.pacedUntil?.let { it > now } == true,
+                    paced = paced,
                     pacedUntil = admin.pacedUntil,
                     confirm = confirm?.let { c ->
                         target?.let {

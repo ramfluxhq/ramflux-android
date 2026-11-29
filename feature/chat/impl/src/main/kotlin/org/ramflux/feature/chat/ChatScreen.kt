@@ -1105,11 +1105,14 @@ private fun androidx.compose.foundation.layout.BoxScope.GroupDeleteConfirm(onAct
             .testTag("mls-delete-scrim")
     )
     Column(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(theme.overlay).padding(theme.gap.dp)
+        Modifier.align(
+            Alignment.BottomCenter
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(theme.gap.dp)
             .confirmPane(stringResource(R.string.group_delete_title)).testTag("mls-delete-confirm"),
         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {
-        KitMeta(stringResource(R.string.group_delete_title))
+        org.ramflux.designsystem.kit.KitSheetHandle()
+        org.ramflux.designsystem.kit.KitSheetTitle(stringResource(R.string.group_delete_title))
         KitButton(
             stringResource(R.string.group_delete_confirm),
             { onAction(ChatAction.ConfirmDelete) },

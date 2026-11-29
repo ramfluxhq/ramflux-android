@@ -102,6 +102,12 @@ data class MlsMemberConfirmUi(val kind: MlsMemberActionKind, val anchor: String,
     override fun toString() = "MlsMemberConfirmUi(<redacted>)"
 }
 
+/** A member action that completed (its result shows in the group): the line that confirms it, until the next action. */
+@Immutable
+data class MlsMemberDoneUi(val kind: MlsMemberActionKind, val display: String?) {
+    override fun toString() = "MlsMemberDoneUi(<redacted>)"
+}
+
 // ---- settings --------------------------------------------------------------------------------------------------------
 
 @Immutable

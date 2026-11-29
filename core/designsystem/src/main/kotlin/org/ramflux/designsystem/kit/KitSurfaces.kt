@@ -27,6 +27,35 @@ import org.ramflux.designsystem.LocalRFTheme
 
 enum class KitWarningTone { Warning, Danger }
 
+/** The drag handle at the top of a bottom sheet or confirmation panel. */
+@Composable
+fun KitSheetHandle(modifier: Modifier = Modifier) {
+    val theme = LocalRFTheme.current
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(dp(RfMetrics.grabberWidth), dp(RfMetrics.grabberHeight)).clip(shapeOf(RfMetrics.grabberRadius))
+                .background(theme.line_strong)
+        )
+    }
+}
+
+/**
+ * The title of a sheet, dialog or confirmation: the kit's sheet title token (mobile body size, semibold, main text colour). Every
+ * confirmation uses it, so the question it asks is the most prominent text on it.
+ */
+@Composable
+fun KitSheetTitle(text: String, modifier: Modifier = Modifier, tag: String? = null) {
+    val theme = LocalRFTheme.current
+    KitText(text, modifier.kitTag(tag), style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle))
+}
+
+/** The supporting text under [KitSheetTitle]: body size in the secondary colour. */
+@Composable
+fun KitSheetBody(text: String, modifier: Modifier = Modifier, tag: String? = null, tone: Color? = null) {
+    val theme = LocalRFTheme.current
+    KitText(text, modifier.kitTag(tag), style = kitStyle(theme.size_body, FontWeight.Normal, tone ?: theme.secondary, RfMetrics.lineBody))
+}
+
 @Composable
 fun KitSheet(
     title: String,
@@ -57,13 +86,8 @@ fun KitSheet(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.sheetGap))
     ) {
-        Box(
-            Modifier.size(
-                dp(RfMetrics.grabberWidth),
-                dp(RfMetrics.grabberHeight)
-            ).clip(shapeOf(RfMetrics.grabberRadius)).background(theme.line_strong)
-        )
-        KitText(title, style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle))
+        KitSheetHandle()
+        KitSheetTitle(title)
         KitText(body, style = kitStyle(theme.size_body, FontWeight.Normal, theme.text, RfMetrics.lineBody))
         if (showClose) KitButton(closeLabel, onClose, kind = KitButtonKind.Secondary)
     }

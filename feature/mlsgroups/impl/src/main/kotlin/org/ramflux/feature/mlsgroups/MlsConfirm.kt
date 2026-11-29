@@ -34,11 +34,14 @@ import org.ramflux.designsystem.kit.KitAiMarker
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitSheetBody
+import org.ramflux.designsystem.kit.KitSheetHandle
+import org.ramflux.designsystem.kit.KitSheetTitle
 import org.ramflux.designsystem.kit.shapeOf
 
 /**
  * A confirmation over the screen: nothing happens until [onConfirm] is tapped; the scrim, the back key and [cancel] dismiss it.
- * Revoke and Leave use it, so neither can happen by a stray tap (S3, S6).
+ * Every confirmation of the group screens uses it, so none can happen by a stray tap, and all share one title style.
  */
 @Composable
 internal fun BoxScope.ConfirmPanel(
@@ -78,8 +81,10 @@ internal fun BoxScope.ConfirmPanel(
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {
-        KitMeta(title, tag = "$tag-title")
-        KitMeta(body, tag = "$tag-body")
+        KitSheetHandle()
+        // The question is the most prominent text, the body supports it, and the buttons follow.
+        KitSheetTitle(title, tag = "$tag-title")
+        KitSheetBody(body, tag = "$tag-body")
         if (ai) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
                 KitAiMarker()

@@ -43,6 +43,9 @@ import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
+import org.ramflux.designsystem.kit.KitSheetBody
+import org.ramflux.designsystem.kit.KitSheetHandle
+import org.ramflux.designsystem.kit.KitSheetTitle
 import org.ramflux.designsystem.kit.KitSpinner
 import org.ramflux.designsystem.kit.shapeOf
 import org.ramflux.designsystem.render
@@ -299,7 +302,7 @@ internal fun BoxScope.MlsVoidActionSheet(rowId: String, onAction: (ChatAction) -
     Column(
         Modifier.align(
             Alignment.BottomCenter
-        ).fillMaxWidth().background(theme.overlay).padding(theme.gap.dp).testTag("mls-void-action-sheet"),
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(theme.gap.dp).testTag("mls-void-action-sheet"),
         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {
         KitRow(
@@ -321,13 +324,16 @@ internal fun BoxScope.MlsSkipDialog(onAction: (ChatAction) -> Unit) {
     BackHandler { onAction(ChatAction.MlsCancelSkip) }
     Scrim("mls-skip-scrim") { onAction(ChatAction.MlsCancelSkip) }
     Column(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(theme.overlay).padding(theme.gap.dp)
+        Modifier.align(
+            Alignment.BottomCenter
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(theme.gap.dp)
             .confirmPane(stringResource(R.string.group_skip_title)).testTag("mls-skip-dialog"),
         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {
-        KitMeta(stringResource(R.string.group_skip_title), tag = "mls-skip-title")
-        KitMeta(stringResource(R.string.group_skip_body), tag = "mls-skip-body")
-        KitMeta(stringResource(R.string.group_skip_body_more), tag = "mls-skip-body-more")
+        KitSheetHandle()
+        KitSheetTitle(stringResource(R.string.group_skip_title), tag = "mls-skip-title")
+        KitSheetBody(stringResource(R.string.group_skip_body), tag = "mls-skip-body")
+        KitSheetBody(stringResource(R.string.group_skip_body_more), tag = "mls-skip-body-more")
         KitButton(
             stringResource(R.string.group_skip_confirm),
             { onAction(ChatAction.MlsConfirmSkip) },
@@ -354,12 +360,15 @@ internal fun BoxScope.MlsVoidDialog(onAction: (ChatAction) -> Unit) {
     BackHandler { onAction(ChatAction.MlsCancelUndo) }
     Scrim("mls-void-scrim") { onAction(ChatAction.MlsCancelUndo) }
     Column(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(theme.overlay).padding(theme.gap.dp)
+        Modifier.align(
+            Alignment.BottomCenter
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(theme.gap.dp)
             .confirmPane(stringResource(R.string.group_void_title)).testTag("mls-void-dialog"),
         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {
-        KitMeta(stringResource(R.string.group_void_title), tag = "mls-void-title")
-        KitMeta(stringResource(R.string.group_void_body), tag = "mls-void-body")
+        KitSheetHandle()
+        KitSheetTitle(stringResource(R.string.group_void_title), tag = "mls-void-title")
+        KitSheetBody(stringResource(R.string.group_void_body), tag = "mls-void-body")
         KitButton(
             stringResource(R.string.group_void_confirm),
             { onAction(ChatAction.MlsConfirmUndo) },
@@ -404,6 +413,9 @@ private fun BoxScope.Scrim(tag: String, onDismiss: () -> Unit) {
             .testTag(tag)
     )
 }
+
+/** The top-rounded shape of a confirmation panel at the bottom of the screen. */
+internal fun sheetShape(radius: Float) = androidx.compose.foundation.shape.RoundedCornerShape(topStart = radius.dp, topEnd = radius.dp)
 
 private fun Long.toCount(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 

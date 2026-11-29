@@ -28,12 +28,12 @@
     <string name="group_error_owner_protected">无法对群主执行此操作。</string>
     <string name="group_error_tier_unavailable">此群组规模不可用。</string>
     <string name="group_error_group_full">此群组已满。</string>
-    <string name="group_error_paced">请等到 %1$s 后再试。</string>
+    <string name="group_error_paced">操作过于频繁。请在 %1$s 之后再试。</string>
     <string name="group_error_rate_limited">已达到上限。请稍后再试。</string>
     <string name="group_error_host_unreachable">无法连接到群组服务器。</string>
     <string name="group_error_unknown_invite">此邀请不存在。</string>
     <string name="group_error_request_not_found">此申请已不在等待中。</string>
-    <string name="group_error_unavailable">此版本暂不支持群组。</string>
+    <string name="group_error_unavailable">群组需要更新版本的 Ramflux。请更新应用后使用。</string>
     <string name="group_error_generic">出了点问题。请重试。</string>
     <string name="group_list_title">群组</string>
     <string name="group_list_empty">还没有群组</string>
@@ -103,11 +103,11 @@
     <string name="group_members_you">你</string>
     <string name="group_members_loading">正在加载成员…</string>
     <string name="group_members_back">返回</string>
-    <string name="group_member_unnamed">成员</string>
+    <string name="group_member_unnamed">未命名用户</string>
     <string name="group_leave_title">退出此群组？</string>
     <string name="group_leave_body">你将不再收到此群组的消息。再次加入需要新的邀请。</string>
     <string name="group_leave_confirm">退出</string>
-    <string name="group_leave_owner">群主不能退出群组。</string>
+    <string name="group_leave_owner">群主暂时不能退出群。</string>
     <string name="group_leave_done">你已退出此群组。</string>
     <string name="group_leaving">正在退出…</string>
     <string name="group_warning_host_ip_visible">群组服务器（%1$s）可以看到你的网络地址。</string>
@@ -177,8 +177,8 @@
     <string name="group_member_action_ban">从群组封禁</string>
     <string name="group_member_action_updating">正在更新…</string>
     <string name="group_member_action_busy">另一项更改正在进行中，请在完成后再试。</string>
-    <string name="group_member_this">此成员</string>
-    <string name="group_member_agent_note">此成员是智能体。</string>
+    <string name="group_member_this">此人</string>
+    <string name="group_member_agent_note">此人是智能体。</string>
     <string name="group_member_admin_confirm_title">将 %1$s 设为 %2$s 的管理员？</string>
     <string name="group_member_admin_confirm_body">管理员可以批准申请、移出和封禁成员、修改群组设置，以及撤销最近一次更改。</string>
     <string name="group_member_admin_confirm_confirm">设为管理员</string>
@@ -213,14 +213,14 @@
     <string name="group_warning_rejoin_needed_apply_failed">此设备无法应用一项群组更改，正在重新加入群组。</string>
     <string name="group_warning_rejoin_needed_welcome_expired">此设备的入群邀请已过期，正在重新加入群组。</string>
     <string name="group_warning_rejoin_needed_state_lost">此设备丢失了此群组的密钥。请在你的另一台设备上打开此群组，或请群成员重新发送邀请。</string>
-    <string name="group_warning_rejoin_needed_generic">此设备需要重新加入群组才能阅读新消息。</string>
+    <string name="group_warning_rejoin_needed_generic">此设备正在重新加入群组以读取新消息。需要某位成员的设备或智能体在线。</string>
     <plurals name="group_warning_undecryptable">
         <item quantity="other">%d 条消息无法在此设备上阅读。</item>
     </plurals>
     <string name="group_warning_admission_needs_online">只有在某位成员的设备或智能体在线时，新成员才能加入。</string>
     <string name="group_warning_host_unusual">群组服务器行为异常。消息可能会延迟。</string>
     <string name="group_warning_head_commit_rejected">成员设备拒绝了最近一次群组更改。撤销之前，群组无法再进行更改。</string>
-    <string name="group_warning_generic">此群组报告了一个问题。</string>
+    <string name="group_warning_generic">此群组出现异常。如果收不到消息，请告知管理员。</string>
     <string name="group_hint_agent_mobile">你可以在桌面端添加智能体，让群组随时可以加入。</string>
     <string name="group_hint_agent_invite">获取邀请链接</string>
     <string name="group_join_pending_online_note">此群组只在某位成员的设备或智能体在线时接纳新成员。</string>
@@ -228,9 +228,19 @@
     <string name="group_quota_resets">%1$s 重置</string>
     <string name="group_privacy_delay_info">为保护隐私，消息会随机延迟片刻后发出。</string>
     <string name="group_invite_secret_note_open">任何持有此链接的人都可以直接加入，无需审批。请只分享给你信任的人。</string>
-    <string name="group_error_paced_later">请稍候片刻后再试。</string>
+    <string name="group_error_paced_later">操作过于频繁。请稍后再试。</string>
     <string name="group_members_details">技术详情</string>
     <string name="group_members_details_host">主机节点</string>
     <string name="group_members_details_tier">规模等级</string>
     <string name="group_members_details_position">最新位置</string>
+    <string name="group_leave_owner_transfer">请先把群主转让给其他成员。</string>
+    <string name="group_requests_approve_confirm_title_unnamed">允许此人加入 %1$s？</string>
+    <string name="group_requests_approve_unnamed_note">对方未提供名字。</string>
+    <string name="group_error_not_admin_anymore">你已不再是此群组的管理员。如有需要，请联系群主或管理员。</string>
+    <string name="group_info_removed">你已被移出此群组。</string>
+    <string name="group_info_banned">你已被此群组封禁。</string>
+    <string name="group_member_done_removed">已将 %1$s 移出</string>
+    <string name="group_member_done_banned">已封禁 %1$s</string>
+    <string name="group_member_done_admin">%1$s 已成为管理员</string>
+    <string name="group_member_done_member">%1$s 已成为普通成员</string>
 </resources>

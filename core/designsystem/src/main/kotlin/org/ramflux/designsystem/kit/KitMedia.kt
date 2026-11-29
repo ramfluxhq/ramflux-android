@@ -270,8 +270,8 @@ fun KitConfirmDialog(
                 .kitTag(tag),
             verticalArrangement = Arrangement.spacedBy(dp(theme.gap))
         ) {
-            KitText(title, style = kitStyle(theme.size_body, FontWeight.SemiBold, theme.text, RfMetrics.lineBody))
-            KitText(body, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
+            KitSheetTitle(title)
+            KitSheetBody(body)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(dp(theme.gap), Alignment.End)) {
                 KitButton(dismiss, onDismiss, kind = KitButtonKind.Text, size = KitButtonSize.Compact)
                 KitButton(confirm, onConfirm, size = KitButtonSize.Compact, tag = tag?.let { "$it-confirm" })

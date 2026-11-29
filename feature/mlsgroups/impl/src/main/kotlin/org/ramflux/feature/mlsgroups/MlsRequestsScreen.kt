@@ -39,8 +39,8 @@ import org.ramflux.feature.mlsgroups.impl.R
 private const val PREFETCH = 20
 
 /**
- * The join requests of an approval group, oldest first (D-M3-1): virtualized, a row per request with the name (peer data,
- * "this member" when there is none), the AI marker, when it was asked and when it expires, Approve and Decline (each opens a
+ * The join requests of an approval group, oldest first: virtualized, a row per request with the name (peer data,
+ * "Unnamed person" when there is none), the AI marker, when it was asked and when it expires, Approve and Decline (each opens a
  * confirmation), the in-flight phase of a row, the first-page and later-page errors with "Try again", the empty state and the
  * approval-off notice. An expired row keeps its buttons disabled; nothing is called by the clock.
  */
@@ -84,7 +84,8 @@ fun MlsRequestsScreen(state: MlsRequestsUi, onAction: (MlsRequestsAction) -> Uni
                     tag = "mls-requests-busy"
                 )
             }
-            if (state.paced) {
+            // A wait that one row's refusal reports shows in that row only; the page line is for a wait that no row reports.
+            if (state.paced && state.rows.none { it.failure?.code == "paced" }) {
                 KitMeta(
                     failureText(MlsFailure("paced", state.pacedUntil)),
                     Modifier.padding(horizontal = theme.gap.dp),
@@ -99,6 +100,7 @@ fun MlsRequestsScreen(state: MlsRequestsUi, onAction: (MlsRequestsAction) -> Uni
                     centered = true,
                     tag = "mls-requests-approval-off"
                 )
+                // "Try again" cannot help a version that has no groups: that refusal offers no action.
                 state.loadFailure != null && state.rows.isEmpty() -> ErrorBar(
                     if (state.loadFailure.unavailable) {
                         failureText(
@@ -107,7 +109,7 @@ fun MlsRequestsScreen(state: MlsRequestsUi, onAction: (MlsRequestsAction) -> Uni
                     } else {
                         stringResource(R.string.group_requests_load_error)
                     },
-                    { onAction(MlsRequestsAction.Retry) }
+                    if (state.loadFailure.unavailable) null else ({ onAction(MlsRequestsAction.Retry) })
                 )
                 !state.loaded && state.rows.isEmpty() -> KitMeta(
                     stringResource(R.string.group_members_loading),
@@ -174,6 +176,15 @@ private fun RequestRow(index: Int, row: MlsRequestRowUi, state: MlsRequestsUi, o
             MlsRequestPhase.DECLINING -> stringResource(R.string.group_requests_declining)
             MlsRequestPhase.IDLE -> null
         }
+        // The refusal of this request sits between its name line and its buttons, so it cannot be read as the next row's.
+        row.failure?.let {
+            KitMeta(
+                failureText(it, adminAction = true),
+                Modifier.padding(horizontal = theme.gap.dp),
+                tone = theme.danger,
+                tag = "mls-request-error-$index"
+            )
+        }
         if (phaseText != null) {
             KitMeta(phaseText, Modifier.padding(horizontal = theme.gap.dp), tag = "mls-request-phase-$index")
         } else {
@@ -200,20 +211,17 @@ private fun RequestRow(index: Int, row: MlsRequestRowUi, state: MlsRequestsUi, o
                 )
             }
         }
-        row.failure?.let {
-            KitMeta(failureText(it), Modifier.padding(horizontal = theme.gap.dp), tone = theme.danger, tag = "mls-request-error-$index")
-        }
     }
 }
 
 @Composable
-private fun ErrorBar(text: String, onRetry: () -> Unit) {
+private fun ErrorBar(text: String, onRetry: (() -> Unit)?) {
     val theme = LocalRFTheme.current
     Column(Modifier.fillMaxWidth().padding(theme.gap.dp)) {
         KitTipBar(
             text,
             "circle-alert",
-            action = stringResource(R.string.group_requests_retry),
+            action = if (onRetry != null) stringResource(R.string.group_requests_retry) else null,
             onAction = onRetry,
             tag = "mls-requests-retry"
         )
