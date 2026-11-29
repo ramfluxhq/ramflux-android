@@ -53,9 +53,10 @@ resume is ignored; the person's Resume always reaches the core.
 
 Media work acts for an account only while it is open (`MediaGate`): a new queue holds no account; an account opens when
 the session reads its app lock as open for the account the window shows, or when it is admitted on purpose (unlock,
-switch, sign-in) while the lock reads open. It closes on Lock now, on any app-lock state that is not open (locked, a
-refusal the SDK raised, or not read yet, which includes every return from the background and a cold start), when the
-session leaves OPEN, and on sign-out and removal. Every opening starts a new epoch; each step captures it and asks the gate
+switch, sign-in) while the lock reads open. Lock now of one account, sign-out and removal close that account; any
+app-lock state that is not open (locked, a refusal the SDK raised, or not read yet, which includes every return from the
+background and a cold start) closes every account open in the queue, and so does the session leaving OPEN. The outbox
+store refuses to read or write a closed account's sends and delete records until the account opens again. Every opening starts a new epoch; each step captures it and asks the gate
 before every SDK call and after every wait, so the answer of a call made before a lock is never acted on. Each opening runs
 one pass: learned message ids reach the delete journal, revokes still pending are asked again, uploads the core lists as
 paused on its own are resumed (never one the person paused), every delete for everyone continues, and interrupted
@@ -77,6 +78,13 @@ runs in the application queue:
    completed send is answered from the core's record with its message id; anything else is refused before any upload;
 5. with the id: delete for everyone under `delete:<operation>`, then `attachment.revoke` (asked again at the next open
    while the core reports the retirement pending).
+
+A media row whose request may have been issued never offers a plain Cancel or a local discard; its cancel is "Delete for
+everyone". A retry keeps its operation key. A new key is used only when the row's own cancel (read first, `cleaning` and
+`fenced` skipped) leaves a prepare `fenced`; when every prepare reads `cleaning`, one is unknown to the core or none is
+recorded, the row keeps its key and becomes "Sending stopped." / "It may have reached the chat." with "Delete for
+everyone" and "Remove from this phone" and no Retry (today on `expired`); a decision without an answer changes nothing.
+"Remove from this phone" of a message whose id is known also sends the scope-local delete under `remove:<operation>`.
 
 The send's own refusal is never taken as proof. Every other outcome is undecided: "Not deleted for everyone." and "It may
 have reached the chat." with Retry (the procedure again, never a send) and "Remove from this phone" (after a confirmation,

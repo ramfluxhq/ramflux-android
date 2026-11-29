@@ -501,18 +501,27 @@ private fun FailedLine(row: MessageItem, onAction: (ChatAction) -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp), verticalAlignment = Alignment.CenterVertically) {
-            KitMeta(
-                stringResource(if (cancelled) R.string.chat_send_again else R.string.chat_retry),
-                Modifier.clickable { onAction(ChatAction.Retry(row.id)) }.testTag("chat-retry"),
-                tone = tone
-            )
+            // A stopped send is never sent again: it is deleted for everyone or removed from this phone.
+            if (row.local == LocalRow.STOPPED) {
+                KitMeta(
+                    stringResource(R.string.ui_delete_for_everyone),
+                    Modifier.clickable { onAction(ChatAction.DeleteSend(row.id)) }.testTag("chat-delete-everyone"),
+                    tone = tone
+                )
+            } else {
+                KitMeta(
+                    stringResource(if (cancelled) R.string.chat_send_again else R.string.chat_retry),
+                    Modifier.clickable { onAction(ChatAction.Retry(row.id)) }.testTag("chat-retry"),
+                    tone = tone
+                )
+            }
             when (row.local) {
                 LocalRow.CANCELLED -> KitMeta(
                     stringResource(R.string.chat_delete),
                     Modifier.clickable { onAction(ChatAction.Discard(row.id)) }.testTag("chat-delete"),
                     tone = tone
                 )
-                LocalRow.UNDECIDED -> KitMeta(
+                LocalRow.UNDECIDED, LocalRow.STOPPED -> KitMeta(
                     stringResource(R.string.chat_remove_from_phone),
                     Modifier.clickable { onAction(ChatAction.RemoveFromPhone(row.id)) }.testTag("chat-remove"),
                     tone = tone
@@ -747,6 +756,10 @@ private fun actionsFor(row: MessageItem): List<MessageAction> = buildList {
             LocalRow.LOCAL, LocalRow.CANCELLED -> if (row.delivery != LocalDelivery.SENDING) add(MessageAction.DISCARD)
             LocalRow.SENT_MAYBE -> add(MessageAction.DELETE_SEND)
             LocalRow.UNDECIDED -> add(MessageAction.REMOVE)
+            LocalRow.STOPPED -> {
+                add(MessageAction.DELETE_SEND)
+                add(MessageAction.REMOVE)
+            }
             LocalRow.DELETING -> Unit
         }
         return@buildList

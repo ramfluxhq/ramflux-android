@@ -864,6 +864,162 @@ class ChatViewModelTest {
         assertEquals(1, media.operations.toSet().size)
     }
 
+    private val expired = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "expired"))
+
+    /** A media send refused `expired` after its request may have left, with the new-key decision [decision]. */
+    private fun TestScope.expiredSend(decision: NewKey): Pair<ChatViewModel, FakeChatMedia> {
+        val media = FakeChatMedia().apply {
+            retire = decision
+            sendResult = expired
+        }
+        val vm = mediaChat(media)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        return vm to media
+    }
+
+    @Test fun expiredOnAGrantedRowDoesNotReprepare() = runTest(timeout = 5.seconds) {
+        val (vm, media) = expiredSend(NewKey.STAY)
+        // The cancel-then-read found no fenced prepare: the old key stays, no second send.
+        assertEquals(1, media.retired.size)
+        assertEquals(1, media.operations.size)
+        assertEquals(LocalRow.STOPPED, vm.row().local)
+    }
+
+    @Test fun sendAgainWithAFencedProofMintsANewKey() = runTest(timeout = 5.seconds) {
+        val (_, media) = expiredSend(NewKey.ALLOWED)
+        assertEquals(2, media.operations.size)
+        assertTrue(media.operations[0] != media.operations[1])
+    }
+
+    @Test fun unknownCancelResultNeverMintsAKey() = runTest(timeout = 5.seconds) {
+        val (vm, media) = expiredSend(NewKey.UNKNOWN)
+        assertEquals(1, media.operations.size)
+        // No change of key or row: still waiting, under the old key.
+        assertEquals(LocalDelivery.QUEUED, vm.row().delivery)
+        assertEquals(LocalRow.SENT_MAYBE, vm.row().local)
+    }
+
+    @Test fun stoppedRowOffersDeleteAndRemoveButNoRetry() = runTest(timeout = 5.seconds) {
+        val (vm, media) = expiredSend(NewKey.STAY)
+        val row = vm.row()
+        assertEquals(uiText(R.string.chat_media_send_stopped), row.failure)
+        assertEquals(uiText(R.string.chat_delete_everyone_maybe_reached), row.failureDetail)
+        vm.onAction(ChatAction.Retry(row.id))
+        runCurrent()
+        assertEquals(1, media.operations.size)
+        vm.onAction(ChatAction.DeleteSend(row.id))
+        runCurrent()
+        assertEquals(row.id, vm.state.value.cancelSend)
+        vm.onAction(ChatAction.DismissCancelSend)
+        vm.onAction(ChatAction.RemoveFromPhone(row.id))
+        runCurrent()
+        assertEquals(row.id, vm.state.value.removeSend)
+        vm.onAction(ChatAction.ConfirmRemove)
+        runCurrent()
+        assertTrue(vm.state.value.rows.isEmpty())
+        assertTrue(media.ran.isEmpty())
+    }
+
+    @Test fun stoppedVersusUndecidedRow() = runTest(timeout = 5.seconds) {
+        // Stopped by the phone, the person never chose Delete: "Sending stopped."
+        val (stopped, _) = expiredSend(NewKey.STAY)
+        assertEquals(uiText(R.string.chat_media_send_stopped), stopped.row().failure)
+        // The person confirmed Delete for everyone and it ended undecided: "Not deleted for everyone."
+        val media = FakeChatMedia().apply { deleteEnd = { DeleteEnd.UNDECIDED } }
+        val outbox = FakeChatOutbox().apply { stored["a/c"] = listOf(restored(paused = true)) }
+        val vm = mediaChat(media, outbox = outbox)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        assertEquals(uiText(R.string.chat_delete_everyone_failed), vm.row().failure)
+        assertEquals(LocalRow.UNDECIDED, vm.row().local)
+    }
+
+    @Test fun cancelOfASealedQueuedEntryRunsTheFullProcedure() = runTest(timeout = 5.seconds) {
+        val media = FakeChatMedia().apply {
+            sendResult = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 30, ClientOutcome.UNKNOWN, statusName = "Suspended"))
+        }
+        val vm = mediaChat(media)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        assertEquals(LocalDelivery.QUEUED, vm.row().delivery)
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        // Cancel on it is the delete for everyone, after the confirmation; never a local "Cancelled".
+        assertEquals(vm.row().id, vm.state.value.cancelSend)
+        assertEquals(LocalRow.SENT_MAYBE, vm.row().local)
+        assertTrue(media.cancels.isEmpty())
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        assertEquals(1, media.ran.size)
+    }
+
+    @Test fun replayPreparingOffersOnlyDeleteForEveryone() = runTest(timeout = 5.seconds) {
+        val media = FakeChatMedia().apply {
+            sendResult = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "recipient_limit"))
+        }
+        val vm = mediaChat(media)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        // The replay of the same key is in "Preparing" again.
+        media.prepareGate = CompletableDeferred()
+        vm.onAction(ChatAction.Retry(vm.row().id))
+        runCurrent()
+        assertEquals(AttachmentStatus.PREPARING, vm.only().status)
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        assertEquals(vm.row().id, vm.state.value.cancelSend)
+        assertTrue(media.cancels.isEmpty())
+        assertTrue(vm.row().local != LocalRow.CANCELLED)
+    }
+
+    @Test fun cancelWhilePreparingWithoutAFencedProofAsksToDeleteForEveryone() = runTest(timeout = 5.seconds) {
+        val media = FakeChatMedia().apply {
+            prepareGate = CompletableDeferred()
+            stopProof = false
+        }
+        val vm = mediaChat(media)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.CancelTransfer(vm.only().key))
+        runCurrent()
+        assertEquals(vm.row().id, vm.state.value.cancelSend)
+        assertTrue(vm.row().local != LocalRow.CANCELLED)
+    }
+
+    @Test fun sendAgainAfterAPossiblyIssuedAttemptKeepsTheOldKey() = runTest(timeout = 5.seconds) {
+        // A row from an earlier try whose request may have left (its prepares are stored): Retry keeps its key.
+        val media = FakeChatMedia().apply {
+            sendResult = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "recipient_limit"))
+        }
+        val outbox = FakeChatOutbox().apply { stored["a/c"] = listOf(restored(paused = false).copy(definite = true)) }
+        val vm = mediaChat(media, outbox = outbox)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Retry(vm.row().id))
+        runCurrent()
+        assertTrue(media.operations.isNotEmpty())
+        assertEquals(setOf("op-r"), media.operations.toSet())
+    }
+
     @Test fun authorityUnavailableWaitsAndShowsTheCardHintOnlyAfterASecondRefusal() = runTest(timeout = 5.seconds) {
         val media = FakeChatMedia().apply {
             val refusal = ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "authority_unavailable")

@@ -304,6 +304,8 @@ class DefaultMediaRepository(
             }
             val ids = synchronized(handle) { handle.prepares.map { it.id } }
             val body = sendBodyText(destination, caption, ids)
+            // A lock that landed during the last prepare step: nothing is recorded or sent; the send waits for the unlock.
+            if (!gate.isOpen(account, epoch)) return ClientResult.Failed(LOCKED)
             // The prepares and the exact request are recorded before anything can reach the peer, so a delete for
             // everyone can find them, and replay the identical request, after a restart.
             prepared(ids, body)
@@ -577,9 +579,31 @@ class DefaultMediaRepository(
         val handle = synchronized(uploads) { uploads["$account|$operationId"] } ?: return false
         val epoch = gate.epoch(account) ?: return false
         val prepares = synchronized(handle) { handle.prepares.toList() }
-        // Read first, like every cancel here: a prepare already `cleaning` or `fenced` is never cancelled again.
-        for (prepared in prepares) settle(account, epoch, prepared.id)
-        return true
+        // Read first, like every cancel here: a prepare already `cleaning` or `fenced` is never cancelled again. Stopped
+        // only when every prepare it began is now `fenced` or unknown to the SDK.
+        var stopped = true
+        for (prepared in prepares) {
+            val state = settle(account, epoch, prepared.id)
+            if (state != "fenced" && state != NOT_OWNER) stopped = false
+        }
+        return stopped
+    }
+
+    /**
+     * Whether a send whose request may have been issued can start again under a new key: each of its [prepares] is read
+     * and, unless already `cleaning` or `fenced`, cancelled. [NewKey.ALLOWED] only when at least one reads `fenced`
+     * afterwards, which proves the old key never delivered; [NewKey.STAY] when all read `cleaning`, one is unknown to the
+     * SDK, or there are none; [NewKey.UNKNOWN] when a state could not be obtained.
+     */
+    override suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey {
+        val epoch = gate.epoch(account) ?: return NewKey.UNKNOWN
+        val after = ArrayList<String>()
+        for (prepare in prepares) after += settle(account, epoch, prepare) ?: return NewKey.UNKNOWN
+        return when {
+            after.isEmpty() || after.any { it == NOT_OWNER } -> NewKey.STAY
+            after.any { it == "fenced" } -> NewKey.ALLOWED
+            else -> NewKey.STAY
+        }
     }
 
     /**
@@ -915,13 +939,10 @@ class DefaultMediaRepository(
                 synchronized(handle) { handle.prepares.forEach { cancels[it.id] = it.generation } }
             }
         }
-        prepares.forEach { if (it !in cancels) cancels[it] = 0L }
-        for ((prepare, known) in cancels) {
-            // The generation the SDK holds now; a prepare it no longer knows needs nothing.
-            val generation = when (val status = call(attachments.prepareStatus(RepositoryContext(account), buildJsonObject { put("prepare_id", prepare) }))) {
-                is Reply.Body -> status.json.number("generation") ?: known
-                is Reply.Problem -> continue
-            }
+        prepares.forEach { if (it !in cancels) cancels[it] = INITIAL_GENERATION }
+        for ((prepare, generation) in cancels) {
+            // The purge reads no status: one cancel with the generation known here, never retried; a stale one expires
+            // with its lease.
             call(
                 attachments.prepareCancel(
                     RepositoryContext(account),
@@ -1236,6 +1257,9 @@ class DefaultMediaRepository(
         const val LIST_PAGES = 16
         const val MAX_ATTEMPTS = 64
         const val NOT_OWNER = "not_owner"
+
+        /** The generation a prepare starts with; the purge uses it for prepares this process did not begin. */
+        const val INITIAL_GENERATION = 1L
         const val STALE = "stale_generation"
         const val DELETE_KEY = "delete:"
         val CANCELLED = setOf("cleaning", "fenced")

@@ -198,6 +198,16 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /** A chat whose account was closed when it opened restores its outbox when the account opens. */
+    private val openWatch = viewModelScope.launch {
+        queue.open.collect { accounts ->
+            val current = target ?: return@collect
+            if (current.account in accounts && outboxRestored != current && session.status.value.phase == ClientPhase.OPEN) {
+                restoreOutbox(current)
+            }
+        }
+    }
+
     /** Deletes for everyone of the open conversation change their rows. */
     private val deleteWatch = viewModelScope.launch {
         queue.deleting.drop(1).collect { if (target != null && outboxRestored == target) publish() }
@@ -340,9 +350,8 @@ class ChatViewModel @Inject constructor(
                 publish()
             }
             is ChatAction.DeleteSend -> if (outbox[action.id]?.issued == true) local.update { it.copy(cancelSend = action.id) }
-            is ChatAction.RemoveFromPhone -> if (deleteJob(action.id)?.outcome.let {
-                    it == DeleteOutcome.UNDECIDED || it == DeleteOutcome.NOT_DELETED
-                }
+            is ChatAction.RemoveFromPhone -> if (outbox[action.id]?.stopped == true ||
+                deleteJob(action.id)?.outcome.let { it == DeleteOutcome.UNDECIDED || it == DeleteOutcome.NOT_DELETED }
             ) {
                 local.update { it.copy(removeSend = action.id) }
             }
@@ -651,7 +660,35 @@ class ChatViewModel @Inject constructor(
                 is ClientResult.Failed -> {
                     val code = MediaRefusals.code(sent.problem)
                     if (staged.isNotEmpty() && code == "expired" && !outgoing.expiredRetried) {
-                        // The prepare outlived its deadline: prepare once more from the outbox files under a new operation.
+                        // The prepare outlived its deadline. A new operation is allowed only when the old one never left
+                        // (no prepares or request recorded), or when its cancel left a prepare `fenced`. Otherwise an earlier
+                        // try may have reached the chat: the row keeps its key and says the send was stopped.
+                        // One decision per entry at a time.
+                        if (outgoing.deciding) return@launch
+                        outgoing.deciding = true
+                        val decision = try {
+                            if (outgoing.issued) queue.retireForNewKey(currentTarget.account, outgoing.prepares) else NewKey.ALLOWED
+                        } finally {
+                            outgoing.deciding = false
+                        }
+                        if (target != currentTarget || outbox[id] !== outgoing) return@launch
+                        when (decision) {
+                            NewKey.ALLOWED -> Unit
+                            NewKey.STAY -> {
+                                outgoing.stopped = true
+                                outgoing.delivery = LocalDelivery.FAILED
+                                outgoing.reason = null
+                                publish()
+                                return@launch
+                            }
+                            NewKey.UNKNOWN -> {
+                                // No answer: the key and the row stay as they were; the next open asks again.
+                                outgoing.delivery = LocalDelivery.QUEUED
+                                outgoing.uncertain = true
+                                publish()
+                                return@launch
+                            }
+                        }
                         outbox[id] = outgoing.copy(operation = UUID.randomUUID().toString()).also {
                             it.expiredRetried = true
                             it.delivery = LocalDelivery.SENDING
@@ -739,9 +776,12 @@ class ChatViewModel @Inject constructor(
         }
         val outgoing = outbox[id] ?: return
         if (outgoing.delivery == LocalDelivery.SENDING || session.status.value.phase != ClientPhase.OPEN) return
-        // An uncertain outcome is retried under the same operation id so the SDK can reconcile it; a send cancelled
-        // before its request left, or refused for certain on every try, starts again from its outbox files under a new one.
-        val fresh = (outgoing.definite && !outgoing.uncertain) || outgoing.cancelled
+        // A media retry keeps the operation id, so the SDK reconciles an earlier try instead of delivering twice; only a
+        // send cancelled before its request left starts again under a new one. A text send refused for certain does too.
+        // A send stopped by this device without proof that it never left is not sent again; it ends by a delete for
+        // everyone or is removed from this phone.
+        if (outgoing.stopped) return
+        val fresh = outgoing.cancelled || (outgoing.staged.isEmpty() && outgoing.definite)
         val again = if (fresh) outgoing.copy(operation = UUID.randomUUID().toString()) else outgoing
         again.delivery = LocalDelivery.SENDING
         again.cancelled = false
@@ -873,6 +913,7 @@ class ChatViewModel @Inject constructor(
             val live = uploads[MediaTransfers.uploadKey(account, outgoing.operation)]
             live.fraction?.let { outgoing.fraction = it }
             val status = when {
+                outgoing.stopped -> AttachmentStatus.STOPPED
                 outgoing.cancelled -> AttachmentStatus.CANCELLED
                 outgoing.paused || live is TransferState.Paused -> AttachmentStatus.PAUSED
                 outgoing.delivery == LocalDelivery.SENDING && live is TransferState.Preparing -> AttachmentStatus.PREPARING
@@ -885,7 +926,7 @@ class ChatViewModel @Inject constructor(
                 AttachmentStatus.PREPARING, AttachmentStatus.SENDING -> live.fraction
                 else -> null
             }
-            val note = if (status == AttachmentStatus.UNSENT && outgoing.staged.isNotEmpty()) {
+            val note = if (status == AttachmentStatus.UNSENT && outgoing.staged.isNotEmpty() && !outgoing.stopped) {
                 outgoing.reason?.let {
                     mediaFailure(
                         ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.REFUSED, statusName = it),
@@ -912,7 +953,10 @@ class ChatViewModel @Inject constructor(
                 outgoing.sentAt,
                 delivery = outgoing.delivery,
                 attachments = attachments,
+                failure = if (outgoing.stopped) uiText(R.string.chat_media_send_stopped) else null,
+                failureDetail = if (outgoing.stopped) uiText(R.string.chat_delete_everyone_maybe_reached) else null,
                 local = when {
+                    outgoing.stopped -> LocalRow.STOPPED
                     outgoing.cancelled -> LocalRow.CANCELLED
                     // A media send whose request may have left: only a delete for everyone removes it.
                     outgoing.issued -> LocalRow.SENT_MAYBE
@@ -941,6 +985,8 @@ class ChatViewModel @Inject constructor(
      */
     private fun restoreOutbox(next: Target) {
         viewModelScope.launch {
+            // A closed account's stored sends are not read: the chat restores them once the account opens.
+            if (next.account !in queue.open.value || !outboxStore.readable(next.account)) return@launch
             val stored = outboxStore.load(next.account, next.conversation)
             if (target != next || session.status.value.phase != ClientPhase.OPEN) return@launch
             for (send in stored) {
@@ -964,6 +1010,8 @@ class ChatViewModel @Inject constructor(
                     it.prepares = send.prepares
                     it.body = send.body
                     it.media = send.media
+                    it.stopped = send.stopped
+                    if (send.stopped) it.delivery = LocalDelivery.FAILED
                 }
             }
             outboxRestored = next
@@ -993,6 +1041,7 @@ class ChatViewModel @Inject constructor(
                 outgoing.fraction.takeIf { outgoing.paused },
                 outgoing.prepares,
                 false,
+                outgoing.stopped,
                 outgoing.body
             )
         }
@@ -1497,7 +1546,7 @@ class ChatViewModel @Inject constructor(
             publish()
             // Sealed first, then the files: a process death in between leaves the record, never a send without it.
             outboxWrites.withLock {}
-            withContext(Dispatchers.IO) { outgoing.staged.forEach { it.file.delete() } }
+            launch(Dispatchers.IO) { outgoing.staged.forEach { it.file.delete() } }
         }
     }
 
@@ -1506,10 +1555,17 @@ class ChatViewModel @Inject constructor(
         val currentTarget = target ?: return
         val id = local.value.removeSend ?: return
         local.update { it.copy(removeSend = null) }
+        outbox[id]?.takeIf { it.stopped }?.let { stopped ->
+            // Its prepares were already cancelled when it was stopped: removed here only, with its staged files.
+            outbox.remove(id)
+            publish()
+            viewModelScope.launch(Dispatchers.IO) { stopped.staged.forEach { it.file.delete() } }
+            return
+        }
         val job = deleteJob(id) ?: return
         viewModelScope.launch {
             if (queue.removeDelete(currentTarget.account, job.operation)) {
-                withContext(Dispatchers.IO) { job.media.forEach { File(it.path).delete() } }
+                launch(Dispatchers.IO) { job.media.forEach { File(it.path).delete() } }
             }
         }
     }
@@ -2194,6 +2250,12 @@ private data class Outgoing(
 
     /** The person confirmed "Delete for everyone"; the entry is handed to the application queue. */
     var deleting: Boolean = false
+
+    /** Stopped by this device without proof that it never left: "Sending stopped.", no Retry. */
+    var stopped: Boolean = false
+
+    /** The new-key decision runs for this entry now. */
+    var deciding: Boolean = false
 
     /** Some try of this key ended without a definite answer; a retry keeps the key. */
     var uncertain: Boolean = false

@@ -140,9 +140,13 @@ interface MediaRepository {
 
     /**
      * Stops the send [operationId] still preparing in this process: each prepare is read and, unless already `cleaning` or
-     * `fenced`, cancelled (`attachment.prepare.cancel`). False when the send does not run here.
+     * `fenced`, cancelled (`attachment.prepare.cancel`). True only when every prepare it began now reads `fenced` (or is
+     * unknown to the SDK); false when the send does not run here or that cannot be shown.
      */
     suspend fun stopUpload(account: String, operationId: String): Boolean = false
+
+    /** Whether the send with [prepares] may start again under a new key: cancel by the skip rule, then decide. */
+    suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey = NewKey.UNKNOWN
 
     /** One run of the delete procedure for [job] in [epoch] (see [DefaultMediaRepository.runDelete]). */
     suspend fun runDelete(job: DeleteJob, epoch: Long, known: () -> String?, learn: suspend (String) -> Unit): DeleteEnd = DeleteEnd.STOPPED

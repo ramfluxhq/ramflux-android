@@ -55,7 +55,10 @@ enum class LocalRow {
     DELETING,
 
     /** A delete for everyone that did not finish: Retry, or remove from this phone after a confirmation. */
-    UNDECIDED
+    UNDECIDED,
+
+    /** A send this device stopped without proof that it never left: delete for everyone, or remove from this phone. */
+    STOPPED
 }
 
 enum class LocalDelivery {
@@ -244,7 +247,10 @@ enum class AttachmentStatus {
     DELETING,
 
     /** That delete did not go through; Retry tries it again. */
-    DELETE_FAILED
+    DELETE_FAILED,
+
+    /** A send this device stopped without proof that it never left; the line under it says so. */
+    STOPPED
 }
 
 @Immutable data class AttachmentItem(

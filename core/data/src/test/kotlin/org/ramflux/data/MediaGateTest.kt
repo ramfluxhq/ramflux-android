@@ -8,6 +8,7 @@ import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -53,7 +54,7 @@ class MediaGateTest {
         lateinit var client: CoreClient
         private var gate: MediaGate? = null
         val held = Watch(SdkRepositoryTransport { client }, { gate?.epoch(it) == null }, hold)
-        val repo = DefaultMediaRepository(held, root, { error("no digest") }, cipher, pause = {}, checkWaits = emptyList())
+        val repo = DefaultMediaRepository(held, root, { digest() }, cipher, pause = {}, checkWaits = emptyList())
         val session = Session(initial)
         val journal = MemoryDeleteJournal()
         val queue: MediaTransfers by lazy { MediaTransfers(repo, session, scope.backgroundScope, journal) }
@@ -339,5 +340,180 @@ class MediaGateTest {
         assertTrue(session.status.value.suspended)
         assertEquals(ClientPhase.OPEN, session.status.value.phase)
         assertNull(session.status.value.problem)
+    }
+
+    private fun digest() = object : PlaintextDigest {
+        override fun update(bytes: ByteArray, offset: Int, length: Int) = Unit
+        override fun hex() = "d".repeat(64)
+    }
+
+    @Test fun appLockSealsEveryOpenAccount() = engine {
+        until("opened") { repo.gate.epoch("a") != null }
+        queue.openAccount("b")
+        val epochB = repo.gate.epoch("b")!!
+        // The lock names the shown account; the other account open here closes as well.
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, 1, appLock = AppLockPhase.LOCKED, appLockAccount = "a")
+        settle()
+        assertNull(repo.gate.epoch("a"))
+        assertNull(repo.gate.epoch("b"))
+        assertTrue(queue.open.value.isEmpty())
+        mock.paused += "pb"
+        val before = mock.calls.size
+        repo.resumeListed("b", epochB, listOf("pb")) { false }
+        assertEquals(before, mock.calls.size)
+    }
+
+    @Test fun latePrepareRecordAfterLockDoesNotReloadTheSealedStore() = engine(hold = "attachment.prepare.finish") { scope ->
+        until("opened") { repo.gate.epoch("a") != null }
+        val staged = File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
+        val recorded = mutableListOf<List<String>>()
+        val sent = scope.backgroundScope.async {
+            repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { ids, _ -> recorded += ids })
+        }
+        held.entered.await()
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, 1, appLock = AppLockPhase.LOCKED, appLockAccount = "a")
+        settle()
+        held.release.complete(Unit)
+        val result = sent.await()
+        // That finish was issued while open; nothing after it: no record of the prepares, no send.
+        held.violations.remove("attachment.prepare.finish")
+        assertTrue(result is ClientResult.Failed)
+        assertTrue(recorded.isEmpty())
+        assertEquals(0, mock.count("conversation.send"))
+    }
+
+    @Test fun sealedStoreRefusesLoadOutsideUnlock() = runTest(timeout = 5.seconds) {
+        var opens = 0
+        val counting = object : DraftCipher by cipher {
+            override fun open(sealed: ByteArray, associated: ByteArray): ByteArray {
+                opens++
+                return cipher.open(sealed, associated)
+            }
+        }
+        val store = EncryptedChatOutboxRepository(Files.createTempDirectory("outbox").toFile(), counting)
+        val send = QueuedSend("local:op", "op", "caption", 1, prepares = listOf("p1"), paused = true)
+        store.save("a", "c", listOf(send))
+        store.saveDeletes("a", listOf(job("p1")))
+        store.seal("a")
+        opens = 0
+        // Sealed: the prepare record and progress writes are refused, and nothing is decrypted.
+        assertTrue(!store.readable("a"))
+        assertTrue(store.load("a", "c").isEmpty())
+        assertTrue(store.update("a", "c") { it.map { s -> s.copy(prepares = listOf("p9")) } } is ClientResult.Failed)
+        assertTrue(store.save("a", "c", emptyList()) is ClientResult.Failed)
+        assertTrue(store.loadDeletes("a").isEmpty())
+        assertTrue(store.heldPrepares("a").isEmpty())
+        assertEquals(0, opens)
+        // The explicit open of the unlock path: the same write succeeds.
+        store.admit("a")
+        assertTrue(store.update("a", "c") { it.map { s -> s.copy(fraction = .5f) } } is ClientResult.Ready)
+        assertEquals(listOf(send.copy(fraction = .5f)), store.load("a", "c"))
+        assertEquals(1, store.loadDeletes("a").size)
+    }
+
+    @Test fun accountLockSealsOnlyThatAccount() = engine {
+        until("opened") { repo.gate.epoch("a") != null }
+        queue.openAccount("b")
+        // Lock now of one account (or its session leaving): that account only.
+        queue.seal("b")
+        assertNull(repo.gate.epoch("b"))
+        assertNotNull(repo.gate.epoch("a"))
+        assertTrue("b" in journal.sealed)
+        assertTrue("a" !in journal.sealed)
+    }
+
+    @Test fun removeOnAKnownIdRowIsScopeLocalAndGated() = engine {
+        until("opened") { repo.gate.epoch("a") != null }
+        journal.saveDeletes("a", listOf(job("p1").copy(messageId = "m1", outcome = DeleteOutcome.NOT_DELETED)))
+        queue.closeAccount("a")
+        queue.openAccount("a")
+        until("loaded") { queue.deleting.value.isNotEmpty() }
+        assertTrue(queue.removeDelete("a", "op"))
+        settle()
+        val deletes = mock.of("conversation.delete")
+        assertEquals(1, deletes.size)
+        assertEquals("local", deletes.single()["body"]!!.jsonObject["scope"]!!.jsonPrimitive.content)
+        assertEquals("remove:op", deletes.single()["operation_id"]!!.jsonPrimitive.content)
+        assertEquals(0, mock.count("attachment.prepare.cancel"))
+        assertTrue(journal.loadDeletes("a").isEmpty())
+    }
+
+    @Test fun purgeCancelsWithStoredGenerations() = engine {
+        until("opened") { repo.gate.epoch("a") != null }
+        journal.saveDeletes("a", listOf(job("p1", "p2")))
+        mock.rows["p1"] = CoreMock.Row("committed")
+        mock.rows["p2"] = CoreMock.Row("committed", generation = 3)
+        queue.purgeAccount("a")
+        held.violations.removeAll { it in setOf("attachment.prepare.cancel", "attachment.transfer.list", "attachment.import.cancel") }
+        // No status read; one cancel per prepare; the stale one is not retried.
+        assertEquals(0, mock.count("attachment.prepare.status"))
+        assertEquals(2, mock.count("attachment.prepare.cancel"))
+        assertNull(repo.outbox("a"))
+    }
+
+    @Test fun drainedReplayStartsPausedAndIsResumed() = drained(clientResumes = true)
+
+    @Test fun drainedReplayDoesNotCompleteWithoutAClientResume() = drained(clientResumes = false)
+
+    /**
+     * A replay after a lock drain starts paused in the SDK and stays paused until the client resumes it: the fake never
+     * releases it by itself. With [clientResumes] false (the person paused it, so the client does not resume), it never
+     * completes.
+     */
+    private fun drained(clientResumes: Boolean) = runTest(timeout = 15.seconds) {
+        val abi = FakeAbi()
+        val mock = CoreMock(abi)
+        val root = Files.createTempDirectory("media-drain").toFile()
+        val client = (CoreClient.open(abi, root.path, "a".repeat(64)) as CoreResult.Success).value
+        val resumed = CompletableDeferred<Unit>()
+        val events = kotlinx.coroutines.flow.MutableSharedFlow<TransferEvent>(extraBufferCapacity = 8)
+        val transport = object : RepositoryTransport by SdkRepositoryTransport({ client }) {
+            val inner = SdkRepositoryTransport { client }
+            override suspend fun execute(request: org.ramflux.sdk.CoreRequest): CoreResult<kotlinx.serialization.json.JsonObject> {
+                if (request.method == "attachment.transfer.resume") resumed.complete(Unit)
+                return inner.execute(request)
+            }
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
+                // The paused start: no answer until the client resumed the transfer, however long that takes.
+                if (request.method == "conversation.send") resumed.await()
+                return inner.executeSecret(request)
+            }
+        }
+        try {
+            val repo = DefaultMediaRepository(transport, root, { digest() }, cipher, pause = {}, transferEvents = { events }, checkWaits = emptyList())
+            repo.gate.open("a")
+            val staged = File(repo.outbox("a"), "f").apply { writeBytes(ByteArray(10)) }
+            var prepare = ""
+            val send = backgroundScope.async {
+                repo.send("a", MediaDestination("c", null), "", listOf(StagedMedia(staged, "f.bin", "application/pdf")), "op", { ids, _ -> prepare = ids.single() })
+            }
+            until("send issued") { prepare.isNotEmpty() && events.subscriptionCount.value > 0 }
+            if (!clientResumes) repo.pauseUpload("a", "op", true)
+            events.emit(TransferEvent(true, prepare, null, null, "paused", 1, 3, 10, null, true))
+            if (clientResumes) {
+                until("sent") { send.isCompleted }
+                assertTrue(send.await() is ClientResult.Ready)
+            } else {
+                settle()
+                settle()
+                assertTrue(!send.isCompleted)
+                assertEquals(0, mock.count("attachment.transfer.resume"))
+                send.cancel()
+            }
+        } finally {
+            client.close()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun closingTheAccountSealsItsStore() = engine {
+        until("opened") { repo.gate.epoch("a") != null }
+        assertTrue(journal.readable("a"))
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, 1, appLock = AppLockPhase.UNKNOWN)
+        settle()
+        assertTrue("a" in journal.sealed)
+        session.status.value = shown()
+        until("reopened") { repo.gate.epoch("a") != null }
+        assertTrue(journal.readable("a"))
     }
 }

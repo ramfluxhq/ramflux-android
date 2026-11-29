@@ -378,4 +378,31 @@ class MediaDeleteTest {
         assertEquals(0, mock.count("conversation.send"))
         assertEquals(listOf("m-own" to "delete:op"), mock.deletes)
     }
+
+    @Test fun newKeyStaysWhenEveryPrepareIsCleaning() = core {
+        mock.devices += "peer-2"
+        row("p1", "committed")
+        // An earlier run reached one of two devices and left no record; rows granted.
+        mock.interrupt("op", parsed(body("p1")), 1)
+        row("p0", "cleaning")
+        assertEquals(NewKey.STAY, repo.retireForNewKey("a", listOf("p0", "p1")))
+        // The skip rule: the cleaning prepare is not cancelled again.
+        assertEquals(listOf("p1"), cancels())
+        assertEquals(0, mock.count("attachment.prepare.begin"))
+        assertEquals(NewKey.STAY, repo.retireForNewKey("a", emptyList()))
+    }
+
+    @Test fun expiredFromDrawStillReprepares() = core {
+        // The draw deadline fenced the row before commit: the cancel-then-read proves the old key never delivered.
+        row("p1", "fenced")
+        row("p2", "accepted")
+        assertEquals(NewKey.ALLOWED, repo.retireForNewKey("a", listOf("p1", "p2")))
+        assertEquals(listOf("p2"), cancels())
+    }
+
+    @Test fun unknownCancelResultNeverMintsAKeyInTheStore() = core {
+        row("p1", "uploading")
+        mock.override = { method, _, _ -> if (method == "attachment.prepare.cancel") CoreMock.suspended(method) else null }
+        assertEquals(NewKey.UNKNOWN, repo.retireForNewKey("a", listOf("p1")))
+    }
 }

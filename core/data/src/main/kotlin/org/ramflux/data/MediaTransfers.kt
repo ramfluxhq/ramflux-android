@@ -59,6 +59,13 @@ class MediaTransfers(
     private val held = HashMap<String, MutableSet<String>>()
     private val journalLock = Mutex()
     private val rows = MutableStateFlow<Map<String, DeleteJob>>(emptyMap())
+    private val opened = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Local hides of removed messages whose account closed before the call, by account (memory only). */
+    private val hides = HashMap<String, MutableList<Triple<String, String, String>>>()
+
+    /** The accounts open now; a chat restores its outbox only once its account is in it. */
+    val open: StateFlow<Set<String>> = opened.asStateFlow()
 
     /** Transfer states by [key] or [uploadKey]; a settled entry stays until [forget] or the session closes. */
     val current: StateFlow<Map<String, TransferState>> = states.asStateFlow()
@@ -86,28 +93,36 @@ class MediaTransfers(
         when {
             status.phase != ClientPhase.OPEN -> closeAll()
             readable(status) -> status.shownAccount?.let { if (gate.epoch(it) == null) openAccount(it) }
-            status.appLock == AppLockPhase.LOCKED && status.appLockAccount != null -> closeAccount(status.appLockAccount)
-            // Not read yet (return from the background, cold start), or a lock the SDK raised without naming the account:
-            // unknown is never open.
+            // The app lock (Lock now, the timeout, a lock the SDK raised) and an unread state (return from the background,
+            // cold start) close every account open here, not only the one shown: unknown is never open.
             else -> gate.openAccounts().forEach { closeAccount(it) }
         }
     }
 
     /** Opens [account] in a new epoch and runs its pass once. */
     internal fun openAccount(account: String) {
+        journal.admit(account)
         val epoch = gate.open(account)
         media.admit(account)
+        opened.update { it + account }
         pass(account, epoch)
     }
+
 
     /** Closes [account] at once (before anything else runs), then stops its work here; other accounts are untouched. */
     internal fun closeAccount(account: String) {
         gate.close(account)
+        journal.seal(account)
+        opened.update { it - account }
         cancelAccount(account)
     }
 
     private fun closeAll() {
-        gate.openAccounts().forEach { gate.close(it) }
+        gate.openAccounts().forEach {
+            gate.close(it)
+            journal.seal(it)
+        }
+        opened.value = emptySet()
         synchronized(jobs) {
             jobs.values.forEach { it.cancel() }
             jobs.clear()
@@ -142,6 +157,10 @@ class MediaTransfers(
             for (job in known.filter { it.outcome == DeleteOutcome.REVOKE_PENDING }) {
                 val message = job.messageId ?: continue
                 if (media.revokeSettled(account, epoch, message) && gate.isOpen(account, epoch)) forgetDelete(account, job.operation)
+                if (!gate.isOpen(account, epoch)) return@launch
+            }
+            for ((conversation, message, operation) in synchronized(jobs) { hides.remove(account).orEmpty() }) {
+                media.deleteLocally(account, conversation, message, LOCAL_KEY + operation)
                 if (!gate.isOpen(account, epoch)) return@launch
             }
             val persisted = journal.heldPrepares(account)
@@ -290,7 +309,8 @@ class MediaTransfers(
     suspend fun cancelUpload(account: String, operationId: String): Boolean {
         val key = uploadKey(account, operationId)
         if (synchronized(jobs) { key in issued }) return false
-        media.stopUpload(account, operationId)
+        // Stopped here only when every prepare it began now reads `fenced`; otherwise only a delete for everyone ends it.
+        if (!media.stopUpload(account, operationId)) return false
         synchronized(jobs) { uploads.remove(key) }?.cancel()
         states.update { it - key }
         return true
@@ -315,6 +335,9 @@ class MediaTransfers(
         return true
     }
 
+    /** Whether the send with [prepares] may start again under a new key (see [NewKey]). */
+    suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey = media.retireForNewKey(account, prepares)
+
     /** Runs the delete [operation] again (Retry): from the read of its prepares, or straight to the delete with a known id. */
     fun retryDelete(account: String, operation: String) {
         val key = uploadKey(account, operation)
@@ -334,7 +357,12 @@ class MediaTransfers(
         val key = uploadKey(account, operation)
         val job = rows.value[key] ?: return false
         if (job.outcome == DeleteOutcome.WORKING) return false
-        job.messageId?.let { media.deleteLocally(account, job.conversation, it, LOCAL_KEY + operation) }
+        job.messageId?.let { message ->
+            // Gated right before the call; a closed account hides it at its next open instead.
+            if (!media.deleteLocally(account, job.conversation, message, LOCAL_KEY + operation) && gate.epoch(account) == null) {
+                synchronized(jobs) { hides.getOrPut(account) { ArrayList() } += Triple(job.conversation, message, operation) }
+            }
+        }
         synchronized(jobs) { deletes.remove(key) }?.cancel()
         forgetDelete(account, operation)
         return true
@@ -448,9 +476,18 @@ class MediaTransfers(
      */
     suspend fun purgeAccount(account: String) {
         gate.close(account)
+        opened.update { it - account }
         val stopped = cancelAccount(account)
         stopped.forEach { it.join() }
-        val prepares = journalLock.withLock { journal.loadDeletes(account) }.flatMap { it.prepares }
+        // The purge alone may read the closed account's journal, for the prepares it cancels before the store goes.
+        val prepares = journalLock.withLock {
+            journal.admit(account)
+            try {
+                journal.loadDeletes(account)
+            } finally {
+                journal.seal(account)
+            }
+        }.flatMap { it.prepares }
         media.purgeAccount(account, prepares)
     }
 

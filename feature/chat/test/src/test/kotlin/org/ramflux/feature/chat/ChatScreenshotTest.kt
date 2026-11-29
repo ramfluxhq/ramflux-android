@@ -52,14 +52,14 @@ class ChatScreenshotTest(
             listOf(
                 "loading", "error", "empty", "rows", "group", "bidi", "board", "actions", "outbox", "media", "album", "gallery", "cards",
                 "downloads", "download-files", "download-ends", "download-single", "uploads", "upload-files", "unsent",
-                "album-transfer", "album-paused", "delete-picture", "delete-album", "viewer-error"
+                "album-transfer", "album-paused", "delete-picture", "delete-album", "send-stopped", "viewer-error"
             )
 
         /** Media transfer states also captured in the dark theme at 360 dp, at 100 % and 200 % text. */
         private val darkMedia =
             listOf(
                 "downloads", "download-files", "download-ends", "uploads", "upload-files", "album-transfer", "album-paused",
-                "delete-picture", "delete-album", "unsent"
+                "delete-picture", "delete-album", "send-stopped", "unsent"
             )
 
         @JvmStatic
@@ -69,7 +69,7 @@ class ChatScreenshotTest(
             val dark = kinds.map { arrayOf<Any>(393, true, it, 1f) }
             val large = listOf(
                 "rows", "bidi", "board", "actions", "outbox", "downloads", "download-files", "uploads", "upload-files", "album-transfer",
-                "album-paused", "delete-picture", "delete-album", "viewer-error"
+                "album-paused", "delete-picture", "delete-album", "send-stopped", "viewer-error"
             ).map { arrayOf<Any>(360, false, it, 2f) }
             val darkSmall = darkMedia.flatMap { listOf(arrayOf<Any>(360, true, it, 1f), arrayOf<Any>(360, true, it, 2f)) }
             // The real cancel-send confirmation over the chat, at the narrowest phone width.
@@ -411,6 +411,24 @@ class ChatScreenshotTest(
             "delete-picture" -> transfers(
                 deleting("local:d0", 1, AttachmentStatus.DELETING, at(10, 20)),
                 deleting("local:d1", 1, AttachmentStatus.DELETE_FAILED, at(10, 21), undecided = true)
+            )
+            // A send the phone stopped without proof that it never left: "Sending stopped.", Delete for everyone and Remove.
+            "send-stopped" -> transfers(
+                MessageItem(
+                    "local:st",
+                    "",
+                    true,
+                    false,
+                    UiText.Data("From the offsite"),
+                    at(10, 20),
+                    delivery = LocalDelivery.FAILED,
+                    attachments = persistentListOf(
+                        AttachmentItem("local:st", 0, AttachmentKind.IMAGE, "IMG_1.jpg", 2_000_000, 4f / 3f, AttachmentStatus.STOPPED)
+                    ),
+                    failure = uiText(R.string.chat_media_send_stopped),
+                    failureDetail = uiText(R.string.chat_delete_everyone_maybe_reached),
+                    local = LocalRow.STOPPED
+                )
             )
             // The same on an album: deleting, and not deleted with its id known (Retry, Remove; no second line).
             "delete-album" -> transfers(

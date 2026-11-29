@@ -362,4 +362,6 @@
     <string name="chat_media_resume_of">Resume %1$s</string>
     <string name="chat_media_the_album">the album</string>
     <string name="chat_media_open_elsewhere">Open in another app</string>
+    <!-- A send this phone stopped without knowing whether it reached anyone. -->
+    <string name="chat_media_send_stopped">Sending stopped.</string>
 </resources>

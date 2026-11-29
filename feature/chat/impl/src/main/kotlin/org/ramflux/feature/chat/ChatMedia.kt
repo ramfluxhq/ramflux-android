@@ -141,7 +141,7 @@ private fun statusText(item: AttachmentItem): String? {
         AttachmentStatus.WAITING -> stringResource(R.string.chat_media_waiting)
         AttachmentStatus.DELETING -> stringResource(R.string.chat_media_deleting)
         // The line under the bubble says it, with its actions; the bubble does not repeat it.
-        AttachmentStatus.DELETE_FAILED -> null
+        AttachmentStatus.DELETE_FAILED, AttachmentStatus.STOPPED -> null
     }
 }
 
@@ -153,7 +153,7 @@ private fun statusIcon(item: AttachmentItem): String? = when (item.status) {
     AttachmentStatus.QUEUED, AttachmentStatus.WAITING -> "clock-3"
     AttachmentStatus.UNSENT -> "circle-alert"
     // The failed mark beside the bubble already says it; the row keeps its own icon.
-    AttachmentStatus.DELETE_FAILED -> null
+    AttachmentStatus.DELETE_FAILED, AttachmentStatus.STOPPED -> null
     AttachmentStatus.CANCELLED -> "circle-x"
     AttachmentStatus.EXPIRED -> "timer-off"
     AttachmentStatus.REVOKED -> "trash-2"
@@ -297,7 +297,8 @@ private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onActio
     val transferring = item.status in TRANSFERRING
     // A refusal reason goes on its own line under the row, where it may wrap; the row keeps the size only.
     val meta = when {
-        item.status == AttachmentStatus.UNSENT || item.status == AttachmentStatus.DELETE_FAILED -> size
+        item.status == AttachmentStatus.UNSENT || item.status == AttachmentStatus.DELETE_FAILED ||
+            item.status == AttachmentStatus.STOPPED -> size
         item.status == AttachmentStatus.FAILED && item.note != null -> stringResource(
             R.string.chat_file_meta,
             size,

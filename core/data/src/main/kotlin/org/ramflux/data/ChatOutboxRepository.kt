@@ -60,6 +60,8 @@ data class QueuedSend(
      * after a lock or restart.
      */
     val deleting: Boolean = false,
+    /** The send was stopped by this device without a proof that it never left: shown as "Sending stopped." */
+    val stopped: Boolean = false,
     /** The exact `conversation.send` request of a media send, recorded with [prepares]; a delete replays it unchanged. */
     val body: String? = null,
 ) {
@@ -94,6 +96,15 @@ interface MediaDeleteJournal {
 
     /** Prepares of the account's sends the person paused, in every conversation; never resumed automatically. */
     suspend fun heldPrepares(account: String): Set<String> = emptySet()
+
+    /** [account] closed (lock, sign-out): its stored sends are neither read nor written until [admit]. */
+    fun seal(account: String) = Unit
+
+    /** [account] opened again (its unlock). */
+    fun admit(account: String) = Unit
+
+    /** False while [account] is sealed: a load would be refused, so nothing may be taken from an empty answer. */
+    fun readable(account: String): Boolean = true
 }
 
 /** A journal in memory only, for hosts and tests without sealed storage. */
@@ -109,6 +120,19 @@ class MemoryDeleteJournal : MediaDeleteJournal {
     }
 
     override suspend fun heldPrepares(account: String): Set<String> = synchronized(jobs) { held[account].orEmpty() }
+
+    /** Accounts sealed now. */
+    val sealed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    override fun seal(account: String) {
+        sealed += account
+    }
+
+    override fun admit(account: String) {
+        sealed -= account
+    }
+
+    override fun readable(account: String): Boolean = account !in sealed
 }
 
 /** Files are named by a digest of the account and conversation ids, so no id appears on disk. */
@@ -116,6 +140,19 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
     constructor(context: Context) : this(File(context.applicationContext.noBackupFilesDir, "chat-outbox"), AesGcmDraftCipher.keystore(OUTBOX_ALIAS))
 
     private val guard = Mutex()
+
+    /** Accounts closed by a lock or sign-out: nothing of theirs is decrypted or written until their unlock. */
+    private val sealed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    override fun seal(account: String) {
+        sealed += account
+    }
+
+    override fun admit(account: String) {
+        sealed -= account
+    }
+
+    override fun readable(account: String): Boolean = account !in sealed
     override suspend fun load(account: String, conversation: String): List<QueuedSend> = io { read(account, conversation) }
 
     override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> = io { write(account, conversation, sends) }
@@ -127,6 +164,7 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
     ): ClientResult<Unit> = io { write(account, conversation, change(read(account, conversation))) }
 
     override suspend fun loadDeletes(account: String): List<DeleteJob> = io {
+        if (account in sealed) return@io emptyList()
         val file = deletesFile(account) ?: return@io emptyList()
         openSealed(file, deletesAssociated(account))?.let { text ->
             try {
@@ -139,6 +177,7 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
     }
 
     override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> = io {
+        if (account in sealed) return@io ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked"))
         val file = deletesFile(account) ?: return@io ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
         if (jobs.isEmpty()) {
             file.delete()
@@ -148,6 +187,7 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
     }
 
     override suspend fun heldPrepares(account: String): Set<String> = io {
+        if (account in sealed) return@io emptySet()
         val file = heldFile(account) ?: return@io emptySet()
         openSealed(file, heldAssociated(account))?.let { text ->
             try {
@@ -162,6 +202,7 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
     }
 
     private fun read(account: String, conversation: String): List<QueuedSend> {
+        if (account in sealed) return emptyList()
         val file = file(account, conversation) ?: return emptyList()
         val text = openSealed(file, associated(account, conversation)) ?: return emptyList()
         return try {
@@ -173,6 +214,7 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
     }
 
     private fun write(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
+        if (account in sealed) return ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked"))
         val file = file(account, conversation) ?: return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
         val written = if (sends.isEmpty()) {
             file.delete()
@@ -280,6 +322,7 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                     send.fraction?.let { put("fraction", JsonPrimitive(it)) }
                     if (send.prepares.isNotEmpty()) put("prepares", strings(send.prepares))
                     if (send.deleting) put("deleting", JsonPrimitive(true))
+                    if (send.stopped) put("stopped", JsonPrimitive(true))
                     send.body?.let { put("body", JsonPrimitive(it)) }
                     put("media", encodeMedia(send.media))
                 }
@@ -361,6 +404,7 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
             (row["fraction"] as? JsonPrimitive)?.content?.toFloatOrNull()?.takeIf { it in 0f..1f },
             prepares(row["prepares"] as? JsonArray),
             (row["deleting"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            (row["stopped"] as? JsonPrimitive)?.booleanOrNull ?: false,
             optional(row, "body")
         )
     }

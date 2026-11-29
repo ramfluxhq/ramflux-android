@@ -223,10 +223,19 @@ class FakeChatMedia : MediaRepository {
         pauses += attachment.messageId to paused
         return ClientResult.Ready(Unit)
     }
+
+    /** Whether a stop leaves every prepare `fenced`, and whether a cancel before a new key finds one `fenced`. */
+    var stopProof = true
+    var retire = NewKey.STAY
+    val retired = mutableListOf<List<String>>()
     override suspend fun stopUpload(account: String, operationId: String): Boolean {
         cancels += operationId
-        prepareGate?.complete(Unit)
-        return true
+        if (stopProof) prepareGate?.complete(Unit)
+        return stopProof
+    }
+    override suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey {
+        retired += prepares
+        return retire
     }
     override suspend fun runDelete(job: DeleteJob, epoch: Long, known: () -> String?, learn: suspend (String) -> Unit): DeleteEnd {
         if (!gate.isOpen(job.account, epoch)) return DeleteEnd.STOPPED

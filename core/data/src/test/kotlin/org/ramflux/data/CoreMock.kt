@@ -110,6 +110,17 @@ class CoreMock(private val abi: FakeAbi) {
         override?.invoke(method, frame, count)?.let { return it }
         val body = frame["body"] as? JsonObject ?: JsonObject(emptyMap())
         return when (method) {
+            "attachment.prepare.begin" -> {
+                val id = "p-" + (rows.size + 1)
+                rows[id] = Row("accepting")
+                ok(method, buildJsonObject { put("prepare_id", id); put("generation", 1); put("state", "accepting") })
+            }
+            "attachment.prepare.chunk" -> ok(method, buildJsonObject { put("accepted_through", 0) })
+            "attachment.prepare.finish" -> {
+                val id = body["prepare_id"]?.jsonPrimitive?.content.orEmpty()
+                rows[id]?.state = "accepted"
+                ok(method, buildJsonObject { put("prepare_id", id); put("state", "accepted") })
+            }
             "attachment.prepare.status" -> status(method, body)
             "attachment.prepare.cancel" -> cancel(method, body)
             "conversation.send" -> send(method, frame, body)

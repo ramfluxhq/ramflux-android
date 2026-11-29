@@ -283,6 +283,18 @@ enum class DeleteOutcome {
     REVOKE_PENDING,
 }
 
+/** Whether a send whose request may have been issued may start again under a new operation key. */
+enum class NewKey {
+    /** A prepare of the old key reads `fenced` after this device's cancel: the old key never delivered. */
+    ALLOWED,
+
+    /** Every prepare reads `cleaning`, one is unknown to the SDK, or none is recorded: the old key stays. */
+    STAY,
+
+    /** A state after the cancel could not be obtained: nothing changes, and the question is asked again later. */
+    UNKNOWN,
+}
+
 /** How one run of the delete procedure ended. */
 enum class DeleteEnd {
     /** Deleted for everyone with the SDK's own message id. */

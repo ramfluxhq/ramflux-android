@@ -349,4 +349,5 @@
     <string name="chat_media_resume_of">继续 %1$s</string>
     <string name="chat_media_the_album">此相册</string>
     <string name="chat_media_open_elsewhere">在其他应用中打开</string>
+    <string name="chat_media_send_stopped">发送已中止。</string>
 </resources>
