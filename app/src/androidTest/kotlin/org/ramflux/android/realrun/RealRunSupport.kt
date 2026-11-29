@@ -442,7 +442,9 @@ class Ui(private val control: PeerControl) {
     fun tapWindowNode(tag: String, timeout: Long = SHORT): Boolean {
         val end = System.currentTimeMillis() + timeout
         while (true) {
-            val node = windowNode(tag)
+            // The accessibility cache can hand back a node whose enabled state predates the last key press: refresh it
+            // first, or a confirm button the keypad just enabled still reads disabled.
+            val node = windowNode(tag)?.takeIf { it.refresh() }
             if (node != null && node.isEnabled) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
