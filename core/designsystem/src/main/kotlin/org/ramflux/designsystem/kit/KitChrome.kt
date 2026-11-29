@@ -91,6 +91,8 @@ fun KitPageHeader(
     onBack: (() -> Unit)? = null,
     /** What the back arrow announces; "Navigate up" by default, or where it leads (for example "Back to accounts"). */
     backLabel: String? = null,
+    /** False while the page must not be left (for example an unlock in flight): the arrow is drawn dimmed and ignores taps. */
+    backEnabled: Boolean = true,
     onInfo: (() -> Unit)? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
@@ -118,11 +120,12 @@ fun KitPageHeader(
             IconHit(
                 "arrow-back",
                 RfMetrics.iconBack,
-                theme.text,
+                if (backEnabled) theme.text else theme.control,
                 onBack,
                 label = backLabel ?: stringResource(R.string.kit_navigate_up),
                 tag = tag?.let { "$it-back" },
-                vector = Icons.AutoMirrored.Filled.ArrowBack
+                vector = Icons.AutoMirrored.Filled.ArrowBack,
+                enabled = backEnabled
             )
         }
         // The title takes the free width; a text action is capped and wraps, so a long or enlarged label
@@ -399,7 +402,8 @@ internal fun IconHit(
     modifier: Modifier = Modifier,
     label: String = icon,
     tag: String? = null,
-    vector: ImageVector? = null
+    vector: ImageVector? = null,
+    enabled: Boolean = true
 ) {
     val hit = dp(RfMetrics.hit)
     val slot = dp(RfMetrics.iconButton)
@@ -408,7 +412,7 @@ internal fun IconHit(
             Modifier
                 .size(hit)
                 .semantics { contentDescription = label }
-                .clickableNoRipple(true, onClick)
+                .clickableNoRipple(enabled, onClick)
                 .kitTag(tag),
             contentAlignment = Alignment.Center
         ) {

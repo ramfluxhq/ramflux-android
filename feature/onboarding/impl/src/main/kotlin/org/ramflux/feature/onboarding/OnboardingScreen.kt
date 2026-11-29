@@ -336,6 +336,8 @@ private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onActi
                 "",
                 onBack = back,
                 backLabel = stringResource(R.string.ui_back_to_accounts),
+                // Like the quiet link: no way back while an unlock is in flight.
+                backEnabled = !state.busy,
                 divider = false,
                 tag = "unlock-header"
             )
