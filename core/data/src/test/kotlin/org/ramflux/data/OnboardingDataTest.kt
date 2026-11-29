@@ -37,8 +37,31 @@ class OnboardingDataTest {
         assertEquals("operator", request.body["pin_source"]?.jsonPrimitive?.content)
         assertEquals("node.confirm", request.method); assertEquals("reviewed-key", request.body["expected_public_key"]?.jsonPrimitive?.content)
         assertFalse(request.operationId.isNullOrBlank())
-        assertTrue(repo.confirm(candidate.copy(node = candidate.node.copy(keyChanged = true)), "reviewed-key") is ClientResult.Unavailable)
         assertEquals(1, transport.calls.size)
+    }
+    @Test fun changedKeyIsConfirmedOnlyAsOperatorAndNeverAsTofu() = runTest(timeout = 5.seconds) {
+        val transport = PublicTransport().apply { answer = { reply(node()) } }
+        val repo = DefaultNodeSetupRepository(transport)
+        val changed = DiscoveredNode(SavedNode("node", "https://node.example", "reviewed-key", false, true, true), "a".repeat(64))
+        assertTrue(repo.confirm(changed, "") is ClientResult.Unavailable)
+        assertTrue(repo.confirm(changed, "other-key") is ClientResult.Failed)
+        assertTrue(transport.calls.isEmpty())
+        assertTrue(repo.confirm(changed, "reviewed-key") is ClientResult.Ready)
+        val request = transport.calls.single()
+        assertEquals("operator", request.body["pin_source"]?.jsonPrimitive?.content)
+        assertEquals("reviewed-key", request.body["expected_public_key"]?.jsonPrimitive?.content)
+    }
+    @Test fun firstConnectionIsHttpsOnlyInTheRepositoryToo() = runTest(timeout = 5.seconds) {
+        val transport = PublicTransport().apply { answer = { reply(node()) } }
+        val repo = DefaultNodeSetupRepository(transport)
+        val plain = DiscoveredNode(SavedNode("node", "http://node.example", "reviewed-key", false, false, true), "a".repeat(64))
+        assertTrue(repo.confirm(plain, "") is ClientResult.Failed)
+        assertTrue(transport.calls.isEmpty())
+        assertTrue(repo.confirm(plain, "reviewed-key") is ClientResult.Ready)
+        assertEquals("operator", transport.calls.single().body["pin_source"]?.jsonPrimitive?.content)
+        val secure = DiscoveredNode(SavedNode("node", "https://node.example", "reviewed-key", false, false, true), "a".repeat(64))
+        assertTrue(repo.confirm(secure, "") is ClientResult.Ready)
+        assertEquals("tofu", transport.calls.last().body["pin_source"]?.jsonPrimitive?.content)
     }
     @Test fun selectingNodeRechecksSafetyAndNeverWritesChangedKey() = runTest(timeout = 5.seconds) {
         val transport = PublicTransport().apply { answer = { reply(buildJsonObject { put("nodes", buildJsonArray { add(node(true)) }) }) } }
@@ -98,6 +121,37 @@ class OnboardingDataTest {
             assertEquals(listOf(1), revisions)
             watch.cancel()
             assertTrue(abi.returnedBuffers.all { buffer -> buffer.all { it == 0.toByte() } })
+        } finally { client.close() }
+    }
+
+    @Test fun appLockedRowWithoutNameKeepsTheNameThisProcessListedForThatIdOnly() = runTest(timeout = 5.seconds) {
+        fun rows(vararg row: Pair<String, String?>) = buildJsonObject {
+            put("account_details", buildJsonArray {
+                for ((id, name) in row) add(buildJsonObject {
+                    put("id", id); put("state", if (name == null) "locked" else "unlocked"); name?.let { put("display_name", it) }
+                })
+            })
+            put("active_account_id", JsonNull)
+        }
+        val abi = FakeAbi().apply { completionBody = rows("a" to "Work", "b" to "Home") }
+        val client = (CoreClient.open(abi, "/test/onboarding", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAccountAccessRepository(SdkRepositoryTransport { client })
+            assertNull("nothing is known before the first list", repo.knownLabel("a"))
+            assertTrue(repo.list() is ClientResult.Ready)
+            assertEquals("Work", repo.knownLabel("a"))
+            // Core redacts an app-locked account's row to its id: the list stays honest, the name read before stands in.
+            abi.completionBody = rows("a" to null, "b" to "Home")
+            val locked = (repo.list() as ClientResult.Ready).value
+            assertNull(locked.accounts.first { it.id == "a" }.label)
+            assertEquals("Work", repo.knownLabel("a"))
+            assertEquals("Home", repo.knownLabel("b"))
+            assertNull("never another account's name", repo.knownLabel("c"))
+            // An account that left the list is forgotten.
+            abi.completionBody = rows("b" to "Home")
+            assertTrue(repo.list() is ClientResult.Ready)
+            assertNull(repo.knownLabel("a"))
+            assertEquals("Home", repo.knownLabel("b"))
         } finally { client.close() }
     }
 

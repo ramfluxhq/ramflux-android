@@ -20,13 +20,22 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.feature.onboarding.OnboardingNavigation
+import org.ramflux.feature.onboarding.api.BackupRoute
 import org.ramflux.feature.onboarding.api.OnboardingRoute
+import org.ramflux.feature.permissions.api.PermissionEntry
+import org.ramflux.feature.permissions.api.PermissionsRoute
 
-/** Startup places before the shell. The host owns the window insets of the startup screens. */
+/**
+ * Startup places before the shell. The host owns the window insets of the startup screens. With no account open it follows
+ * lead decision 17: the only account's lock page ([lockPage], given "Add another account") or, with two or more accounts,
+ * the account list.
+ */
 @Composable
 fun StartupHost(
     navigate: (NavKey) -> Unit,
     shell: @Composable () -> Unit,
+    lockPage: @Composable (onAddAccount: () -> Unit) -> Unit = {},
     model: StartupModel = hiltViewModel(),
     insets: WindowInsets = WindowInsets.safeDrawing
 ) {
@@ -36,12 +45,40 @@ fun StartupHost(
     LaunchedEffect(ui.place) {
         if (ui.place != StartupPlace.UNLOCK) depth = 0
     }
-    if (ui.place == StartupPlace.SHELL) {
-        shell()
-        return
+    when (startupView(ui)) {
+        // Row 7: the only account's own lock page; its quiet "Add another account" opens the setup choices.
+        StartupView.LOCK_PAGE -> StartupSurface(insets) { lockPage { navigate(OnboardingRoute(openAdd = true)) } }
+        StartupView.SHELL -> shell()
+        // Row 6: no account open and two or more listed: the account list, where each row opens that account's lock page.
+        StartupView.ACCOUNT_LIST -> StartupSurface(insets) {
+            OnboardingNavigation(
+                onBack = {},
+                onAccountSelected = {},
+                onAccountCreated = { navigate(PermissionsRoute(PermissionEntry.AFTER_ACCOUNT_CREATION, it)) },
+                onRestoreBackup = { navigate(BackupRoute(freshInstall = true)) },
+                handleRootBack = false
+            )
+        }
+        StartupView.PLACE -> {
+            val grouped = ui.place == StartupPlace.UNLOCK
+            StartupSurface(insets, grouped) { StartupPlaceScreen(ui, depth, { depth = it }, navigate, model) }
+        }
     }
-    val grouped = ui.place == StartupPlace.UNLOCK
-    StartupSurface(insets, grouped) { StartupPlaceScreen(ui, depth, { depth = it }, navigate, model) }
+}
+
+/** What the startup host draws. */
+internal enum class StartupView { LOCK_PAGE, SHELL, ACCOUNT_LIST, PLACE }
+
+/**
+ * The lock page is checked first. The start facts and the lock reading are two separate reads; while the lock reading names
+ * the only account's lock page, the window cover draws nothing, so a start read that saw an account open (or failed) must
+ * never draw the shell uncovered in its place.
+ */
+internal fun startupView(ui: StartupUi): StartupView = when {
+    ui.lockPage -> StartupView.LOCK_PAGE
+    ui.place == StartupPlace.SHELL -> StartupView.SHELL
+    ui.place == StartupPlace.UNLOCK && ui.accountCount >= 2 -> StartupView.ACCOUNT_LIST
+    else -> StartupView.PLACE
 }
 
 /** The startup host's side of the screen contract: background behind the system bars and the insets. */

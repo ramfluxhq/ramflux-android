@@ -20,6 +20,26 @@ import org.robolectric.annotation.Config
 class SettingsScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    /** Decision 19, row 19c: Settings' remove confirmation starts with focus on Cancel, in touch mode as with a keyboard. */
+    @Test fun theRemoveConfirmationStartsWithFocusOnCancelInTouchMode() {
+        var mode: androidx.compose.ui.input.InputMode? = null
+        val state = SettingsState(
+            page = SettingsPage.ACCOUNT,
+            accountLabel = "Work",
+            confirmExit = SettingsAccountExit.REMOVE,
+            exitAccountId = "account-AbCdEfGhIjKlMnOp",
+            exitAccountName = "Work"
+        )
+        compose.setContent {
+            mode = androidx.compose.ui.platform.LocalInputModeManager.current.inputMode
+            RamfluxTheme { SettingsScreen(state, {}) }
+        }
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("confirm-exit")
+        compose.waitForIdle()
+        assertEquals(androidx.compose.ui.input.InputMode.Touch, mode)
+        compose.onNodeWithTag("cancel-exit").assertIsFocused()
+    }
+
     @Test fun invitationShowsTheQrCodeWithATextAlternative() {
         var state by mutableStateOf(
             SettingsState(

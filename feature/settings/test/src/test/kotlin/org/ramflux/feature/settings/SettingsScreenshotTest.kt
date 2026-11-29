@@ -42,6 +42,14 @@ class SettingsScreenshotTest(
                 }
             // The pairing invitation as a QR code (a fixture token, not a real invitation).
             for (dark in listOf(false, true)) add(arrayOf(SettingsPage.PAIRING, dark, "en", 400, "invited"))
+            // Decision 19: the removal confirmation, portrait and landscape, light and dark (an account without a known name
+            // too: the person glyph on the tone of its id, as on the lock pages).
+            for (dark in listOf(false, true)) for (locale in listOf("en", "zh-CN")) {
+                for (width in listOf(400, 900)) add(arrayOf(SettingsPage.ACCOUNT, dark, locale, width, "remove"))
+                add(arrayOf(SettingsPage.ACCOUNT, dark, locale, 400, "remove-unnamed"))
+                // The largest font scale (200 %), portrait and landscape.
+                for (width in listOf(400, 900)) add(arrayOf(SettingsPage.ACCOUNT, dark, locale, width, "remove-200"))
+            }
         }
     }
 
@@ -63,8 +71,13 @@ class SettingsScreenshotTest(
         )
         val state = when (kind) {
             "loading" -> SettingsState(loading = true)
-            "error" -> SettingsState(problem = uiText(R.string.settings_read_failed, UiText.Number(8)))
+            "error" -> SettingsState(problem = uiText(org.ramflux.core.designsystem.R.string.failure_generic))
             "account" -> SettingsState(page = page, accountRequired = true)
+            "remove", "remove-unnamed", "remove-200" -> populated.copy(
+                confirmExit = SettingsAccountExit.REMOVE,
+                exitAccountId = "account-AbCdEfGhIjKlMnOp",
+                exitAccountName = if (kind == "remove-unnamed") null else "Work"
+            )
             "invited" -> populated.copy(
                 pairing = SettingsPairing(
                     step = PairingStep.INVITED,
@@ -77,10 +90,13 @@ class SettingsScreenshotTest(
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, 500.dp))) {
-                    RamfluxTheme(dark) { SettingsScreen(state, {}, drawInvitationQr = invitation::lend) }
+                    DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(if (kind.endsWith("-200")) 2f else 1f)) {
+                        RamfluxTheme(dark) { SettingsScreen(state, {}, drawInvitationQr = invitation::lend) }
+                    }
                 }
             }
         }
+        if (kind.startsWith("remove")) compose.onNode(hasScrollToKeyAction()).performScrollToKey("confirm-exit")
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings-${page.name}-$dark-$locale-$width-$kind.png")
     }
 }

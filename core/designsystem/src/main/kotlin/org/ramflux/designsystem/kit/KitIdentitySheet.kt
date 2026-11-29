@@ -52,13 +52,13 @@ fun KitIdentityChangeSheet(
 ) {
     val theme = LocalRFTheme.current
     val shape = RoundedCornerShape(topStart = dp(theme.radius_sheet), topEnd = dp(theme.radius_sheet))
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val shown = Bidi.isolate(name, UntrustedKind.Name)
-    // The sheet is its own window: it is gated by the app-lock cover. When the cover rises the window goes in the same frame
-    // and "Not now" runs, so the sheet does not come back on unlock (an accept already tapped keeps it until its answer).
-    AppLockGatedWindow(onCovered = onLater) { policy ->
+    val dismiss = { if (!accepting) onLater() }
+    // Not shown under the app-lock cover; the gate closes the sheet when the cover rises.
+    AppLockGatedWindow(dismiss) { policy ->
+        val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { if (!accepting) onLater() },
+            onDismissRequest = dismiss,
             modifier = modifier.kitTag("identity-sheet"),
             sheetState = state,
             shape = shape,

@@ -132,7 +132,11 @@ class ClientSessionRepositoryTest {
     }
     @Test fun aLockRefusalCoversTheScreensAtOnceAndSuspendsTheCardsAfterwards() = runTest(timeout = 5.seconds) {
         var refused: (() -> Unit)? = null
-        val readings = ArrayDeque(listOf(AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false)))
+        // The refusal is followed by a read (lead decision 17): it finds the presented account held.
+        val readings = ArrayDeque(listOf(
+            AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
+        ))
         val driver = object : ClientLifecycleDriver {
             override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
             override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
@@ -147,13 +151,19 @@ class ClientSessionRepositoryTest {
         repository.foreground()
         refused?.invoke()
         advanceUntilIdle()
-        assertEquals(listOf("locked"), cards.calls)
+        // Dropped at the refusal, and again by the read that names the held account.
+        assertEquals(listOf("locked", "locked"), cards.calls)
         assertEquals(AppLockPhase.LOCKED, cards.appLockAtBackground)
+        assertEquals("acct", repository.status.value.appLockAccount)
         assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
     }
     @Test fun theCoverRisesImmediatelyWhileACardCallHoldsItsLock() = runTest(timeout = 5.seconds) {
         var refused: (() -> Unit)? = null
-        val readings = ArrayDeque(listOf(AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false)))
+        // The refusal is followed by a read (lead decision 17): it finds the presented account held.
+        val readings = ArrayDeque(listOf(
+            AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
+        ))
         val driver = object : ClientLifecycleDriver {
             override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
             override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
@@ -201,12 +211,63 @@ class ClientSessionRepositoryTest {
         repository.recheckAppLock()
         assertEquals(listOf("background", "foreground"), cards.calls)
     }
+    @Test fun aRefusalDuringAReadThatEndsOpenIsFollowedByOneMoreRead() = runTest(timeout = 5.seconds) {
+        var refused: (() -> Unit)? = null
+        var reads = 0
+        // The first read's answer predates a refusal that arrives while it runs; the read after it finds P held.
+        val readings = ArrayDeque(listOf(
+            AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
+        ))
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading {
+                reads++
+                if (reads == 1) refused?.invoke()
+                return readings.removeFirst()
+            }
+            override fun onAppLockRefused(listener: () -> Unit) {
+                refused = listener
+            }
+        }
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+        repository.foreground()
+        advanceUntilIdle()
+        assertEquals(2, reads)
+        assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
+        assertEquals("acct", repository.status.value.appLockAccount)
+    }
+    @Test fun aRefusalDuringEveryReadReadsAtMostOnceMore() = runTest(timeout = 5.seconds) {
+        var refused: (() -> Unit)? = null
+        var reads = 0
+        // Every read meets a refusal and ends OPEN (the refusal loop of the cold start): one extra read, then nothing.
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading {
+                reads++
+                refused?.invoke()
+                return AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false)
+            }
+            override fun onAppLockRefused(listener: () -> Unit) {
+                refused = listener
+            }
+        }
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+        repository.foreground()
+        advanceUntilIdle()
+        assertEquals(2, reads)
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+    }
     @Test fun theAppLockEngagingAndOpeningReachesTheAccountScopedHostState() = runTest(timeout = 5.seconds) {
         var refused: (() -> Unit)? = null
         val readings = ArrayDeque(listOf(
             AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
             AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
             AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
+            // The read that follows the refusal below names the account the lock holds.
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
         ))
         val driver = object : ClientLifecycleDriver {
             override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
@@ -241,11 +302,13 @@ class ClientSessionRepositoryTest {
         // A later open read is no release.
         repository.recheckAppLock()
         assertEquals(listOf("locked:acct", "unlocked"), heard)
-        // A refusal that names no account drops every account's state.
+        // A refusal that names no account drops every account's state. The read that follows it names the account the lock
+        // holds: that account is cleared again (still held, so the release admits it once), the other one stays as it was.
         refused?.invoke()
         advanceUntilIdle()
-        assertEquals(listOf("locked:acct", "unlocked", "locked:null"), heard)
-        assertEquals(3L, mls.epoch("acct").first())
+        assertEquals(listOf("locked:acct", "unlocked", "locked:null", "locked:acct"), heard)
+        assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
+        assertEquals(4L, mls.epoch("acct").first())
         assertEquals(1L, mls.epoch("other").first())
     }
 }

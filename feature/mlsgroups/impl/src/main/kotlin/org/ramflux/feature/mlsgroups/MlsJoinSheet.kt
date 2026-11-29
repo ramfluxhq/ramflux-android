@@ -46,11 +46,11 @@ private const val GRABBER_R = 2f
 internal fun MlsJoinSheet(sheet: MlsJoinSheetUi, onAction: (MlsGroupsAction) -> Unit, links: MlsLinkActions) {
     val theme = LocalRFTheme.current
     val shape = RoundedCornerShape(topStart = theme.radius_sheet.dp, topEnd = theme.radius_sheet.dp)
-    // The sheet is its own window: it is gated by the app-lock cover. When the cover rises the window goes in the same frame
-    // and the sheet is closed, which drops the typed link, so it does not come back on unlock.
-    AppLockGatedWindow(onCovered = { onAction(MlsGroupsAction.CloseJoin) }) { policy ->
+    val close = { onAction(MlsGroupsAction.CloseJoin) }
+    // Not shown under the app-lock cover; the gate closes the sheet (and clears the field) when the cover rises.
+    AppLockGatedWindow(close) { policy ->
         ModalBottomSheet(
-            onDismissRequest = { onAction(MlsGroupsAction.CloseJoin) },
+            onDismissRequest = close,
             modifier = Modifier.testTag("mls-join-sheet"),
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             shape = shape,
@@ -59,8 +59,8 @@ internal fun MlsJoinSheet(sheet: MlsJoinSheetUi, onAction: (MlsGroupsAction) -> 
             properties = ModalBottomSheetProperties(securePolicy = policy),
             dragHandle = {
                 Box(
-                    Modifier.padding(top = theme.gap.dp).size(GRABBER_W.dp, GRABBER_H.dp)
-                        .clip(shapeOf(GRABBER_R)).background(theme.line_strong)
+                    Modifier.padding(top = theme.gap.dp).size(GRABBER_W.dp, GRABBER_H.dp).clip(shapeOf(GRABBER_R))
+                        .background(theme.line_strong)
                 )
             }
         ) {

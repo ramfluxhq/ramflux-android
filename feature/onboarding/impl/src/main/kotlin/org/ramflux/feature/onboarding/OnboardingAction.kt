@@ -16,6 +16,9 @@ sealed interface OnboardingAction {
 
     /** The handler reads this buffer (the six-digit account code) once and erases it. */
     class SubmitUnlock(val code: ErasableBuffer) : OnboardingAction
+
+    /** The code on a row's lock page was edited: a wrong-code line clears, as on the cover. */
+    data object UnlockCodeEdited : OnboardingAction
     data class DisplayName(val value: String) : OnboardingAction
     data object BeginCreate : OnboardingAction
     data object PhraseSaved : OnboardingAction

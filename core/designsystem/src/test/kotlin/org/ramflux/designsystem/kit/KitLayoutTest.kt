@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -486,6 +488,50 @@ class KitLayoutTest {
         val large = compose.onNodeWithTag("large-0", useUnmergedTree = true).fetchSemanticsNode().size.height
         // Platform font scaling is non-linear above 1.3 on recent API levels, so 2.0 grows the line by less than 2x.
         check(large > normal * 3 / 2) { "secret words ignore the font scale: $normal -> $large" }
+    }
+
+    @Test fun aRowKeepsItsLabelBesideAFullWidthTrailingChild() = frame("row-guard", 393.dp) {
+        // A full-width button in the trailing slot is capped at half the row; the label keeps the rest.
+        KitRow("Work", {}, trailingContent = { KitButton("Recover", {}, kind = KitButtonKind.Secondary) }, testTag = "row-guard")
+    }.also {
+        compose.onNodeWithText("Work", useUnmergedTree = true).assertWidthIsAtLeast(32.dp)
+    }
+
+    @Test fun aRowActionStaysBesideTheTextOrDropsUnderItWhenTheTextWouldBeNarrower() {
+        compose.setContent {
+            RamfluxTheme(dark = false) {
+                Column {
+                    Box(Modifier.width(393.dp)) {
+                        KitRow(
+                            "Work",
+                            {},
+                            value = "AbCd EfGh",
+                            action = KitRowAction("Recover", {}, tag = "beside"),
+                            singleLineLabel = true
+                        )
+                    }
+                    CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                        Box(Modifier.width(320.dp)) {
+                            KitRow(
+                                "Work",
+                                {},
+                                value = "IjKl MnOp",
+                                leading = { Box(Modifier.size(36.dp)) },
+                                action = KitRowAction("Recover", {}, tag = "under"),
+                                singleLineLabel = true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("beside", useUnmergedTree = true).assertHeightIsAtLeast(48.dp)
+        val beside = compose.onNodeWithTag("beside", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        check(beside.width < 393f / 2) { "the action beside the text is sized to its label" }
+        val under = compose.onNodeWithTag("under", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val label = compose.onNodeWithText("IjKl MnOp", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        check(under.top >= label.bottom) { "at 200 % in 320 dp beside an avatar the action drops under the text" }
+        check(under.width > 320f * 0.8f) { "the dropped action spans the row" }
     }
 
     private fun frame(tag: String, width: androidx.compose.ui.unit.Dp, content: @androidx.compose.runtime.Composable () -> Unit) {

@@ -10,4 +10,5 @@ dependencies {
     api(libs.collections.immutable)
     // The erasable QR encoder (InvitationQr) builds the symbol from a char array that is wiped after use.
     implementation(libs.zxing.core)
+    implementation(libs.compose.icons)
 }

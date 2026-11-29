@@ -360,8 +360,9 @@ private fun KeyValueRow(key: String, value: String, tag: String? = null) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {
+        // Key and value share the width, so a long or enlarged value wraps in its half instead of squeezing the key.
         Text(key, Modifier.weight(1f), style = rowTitle())
-        Text(value, style = rowTitle().copy(color = theme.secondary, textAlign = TextAlign.End))
+        Text(value, Modifier.weight(1f), style = rowTitle().copy(color = theme.secondary, textAlign = TextAlign.End))
     }
 }
 

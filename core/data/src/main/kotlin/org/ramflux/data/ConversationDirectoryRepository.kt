@@ -23,8 +23,17 @@ data class ConversationSummary(
     /** The direct peer carries the SDK-verified AI marker. */
     val ai: Boolean = false,
     /** The direct peer's contact identifier (the route's root commitment), when the directory row names it. */
-    val peer: String? = null
+    val peer: String? = null,
+    /** What the row's last message is, from core's `preview`: its text, an attachment, or nothing to say. */
+    val preview: ConversationPreview = ConversationPreview.None
 )
+
+/** The last-message line of a conversation row (`preview` of `conversation.directory`); core gives no sender or attachment type. */
+sealed interface ConversationPreview {
+    data object None : ConversationPreview
+    data class Text(val text: String) : ConversationPreview
+    data object Attachment : ConversationPreview
+}
 data class ConversationPage(val rows: List<ConversationSummary>, val nextCursor: String?)
 
 /** One live change of the directory, from the shared event subscription. */
