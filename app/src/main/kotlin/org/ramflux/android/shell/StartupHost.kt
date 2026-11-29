@@ -28,7 +28,7 @@ import org.ramflux.feature.permissions.api.PermissionsRoute
 
 /**
  * Startup places before the shell. The host owns the window insets of the startup screens. With no account open it follows
- * lead decision 17: the only account's lock page ([lockPage], given "Add another account") or, with two or more accounts,
+ * the lock rule: the only account's lock page ([lockPage], given "Add another account") or, with two or more accounts,
  * the account list.
  */
 @Composable

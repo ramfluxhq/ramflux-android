@@ -23,7 +23,7 @@ fun OnboardingNavigation(
     /** The welcome page opens with the setup choices shown. */
     openAdd: Boolean = false,
     /**
-     * False when this flow is the root page of the app (the account list of lead decision 17, row 6): back on its first
+     * False when this flow is the root page of the app (the account list): back on its first
      * page is then the system's, which leaves the app, instead of [onBack].
      */
     handleRootBack: Boolean = true,

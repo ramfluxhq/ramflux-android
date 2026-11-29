@@ -1098,7 +1098,7 @@ class RealRunFlowTest {
         "settings shows '$shown'; adding @name answered: $answer"
     }
 
-    // Flow 20: the app lock (G05) on its cover. Steps 1 to 6 run in this process with the lock switched on. Steps 7 and 8
+    // Flow 20: the app lock on its cover. Steps 1 to 6 run in this process with the lock switched on. Steps 7 and 8
     // start with a process that was killed: am force-stop cannot run inside the suite (the suite runs in the app's own
     // process), so the script stops the app before each invocation and these steps run as the first flow of the next
     // invocations. The phase is kept in RunState: none, then APP_LOCK_LOCKED (step 7 next), then APP_LOCK_OFF (step 8
@@ -1196,7 +1196,7 @@ class RealRunFlowTest {
     }
 
     /**
-     * G05f, with the lock on and the timeout Immediately: a longer timeout asks for the account code. Cancel changes nothing
+     * With the lock on and the timeout Immediately: a longer timeout asks for the account code. Cancel changes nothing
      * and shows nothing; a wrong code is refused with the wrong-code text and the timeout stays; the right code applies 15
      * minutes. Then Immediately again (a shorter timeout asks for nothing), so the steps after it run as before.
      */
@@ -1329,7 +1329,7 @@ class RealRunFlowTest {
         ui.launch()
         lockForm()
         ui.shot("20-locked")
-        // The cover names its own account (UX-FIX-01 D-2); nothing else of the account, such as the peer's name, shows.
+        // The cover names its own account; nothing else of the account, such as the peer's name, shows.
         if (alice.isNotEmpty() && ui.hasText(alice)) fail("the lock form shows the peer's name")
         if (name.isNotEmpty() && ui.find("app-lock-name", 1_000)?.text != name) fail("the lock form does not name its account")
         val old = RunCode.load() ?: blocked("no saved run code on this install")
@@ -2049,19 +2049,19 @@ class RealRunFlowTest {
         notes.joinToString("; ")
     }
 
-    // Flow 23: two accounts with the app lock (G05e-A). Creating or switching to a second account, and returning from the
+    // Flow 23: two accounts with the app lock. Creating or switching to a second account, and returning from the
     // background with two accounts, must open the target and never stick on the lock cover's retry (app_lock_unauthorized
     // on account.app_lock.state for the account the event subscription is not attended for). The words and codes of both
     // accounts exist only in this process (secure fields, in memory only): nothing is logged, saved or shown on a
     // screenshot while a secret is on screen. The app offers another account only through Lock account (Settings > Account
     // and security), which leads to the account chooser. While A's app lock is engaged there is no route to the chooser
-    // (Lock account raises A's cover; node.list is refused app_lock by design), a product gap tracked as G05e-B, so the
+    // (Lock account raises A's cover; node.list is refused app_lock by design), a known product gap, so the
     // flow runs in two phases on one fresh install: phase 1 with the app lock of both accounts off, phase 2 turns A's lock
     // on and never leaves A. Run it alone on a fresh install (scripts/realrun.sh ... --tests f23 without --no-install, after
     // uninstall).
 
-    // Flow 23 runs in three invocations: two accounts in one process (P1 to R8), then two cold starts (lead decision 17:
-    // after a force-stop no account is presented, so a closed account never covers and two accounts give the list). The
+    // Flow 23 runs in three invocations: two accounts in one process (P1 to R8), then two cold starts
+    // (after a force-stop no account is presented, so a closed account never covers and two accounts give the list). The
     // script stops the app before each invocation; the phase, the names and the sealed codes are kept between them.
 
     @Test fun f23_twoAccountsAppLock() = flow("23-two-accounts-app-lock", needsAccount = false) {
@@ -2271,7 +2271,7 @@ class RealRunFlowTest {
     private fun accountRows(): List<UiObject2> =
         ui.device.findObjects(By.pkg(ui.packageName).res(java.util.regex.Pattern.compile("account-.+")))
 
-    /** The account list of lead decision 17 (row 6): two account rows (with [names] among them), no cover and no retry. */
+    /** The account list: two account rows (with [names] among them), no cover and no retry. */
     private fun assertAccountList(names: List<String>, step: String) {
         val listed = ui.eventually(Ui.LONG) {
             ui.find("accounts-section", 500) != null && names.all { ui.hasText(it) } &&
@@ -2605,7 +2605,7 @@ class RealRunFlowTest {
         assertCoverShortId("the exhausted page")
     }
 
-    /** Decision 13: the cover shows the bound account's short id line under the name, at most eight characters, never the full id. */
+    /** The cover shows the bound account's short id line under the name, at most eight characters, never the full id. */
     private fun assertCoverShortId(where: String) {
         val line = ui.find("app-lock-name-short-id", 1_000)?.text ?: fail("$where shows no short id line: ${ui.screen()}")
         // The formatter's definition (shortAccountId): the first eight characters after the type prefix of the id, grouped
@@ -2617,7 +2617,7 @@ class RealRunFlowTest {
     private fun recoverOnExhaustedPage(phrase: CharArray, code: CharArray): RecoveryOutcome {
         ui.tap("app-lock-restore", Ui.LONG)
         ui.need("recovery-phrase-entry", Ui.LONG, "recovery form")
-        // Decision 18: a neutral instruction and the account's name; the fingerprint only inside the collapsed Details.
+        // A neutral instruction and the account's name; the fingerprint only inside the collapsed Details.
         ui.need("recovery-instruction")
         ui.need("app-lock-recovery-name-short-id")
         if (ui.find("recovery-anchor", 500) != null) fail("the recovery page shows the fingerprint outside Details: ${ui.screen()}")
@@ -2690,7 +2690,7 @@ class RealRunFlowTest {
             fail("the remove dialog does not name the account with its short id: ${ui.screen()}")
         }
         if (ui.find("remove-confirm", Ui.SHORT)?.isEnabled != false) fail("remove-confirm is enabled before 'I understand' is ticked")
-        // Decision 19, row 19c: the dialog opens with focus on Cancel (touch mode on the phone).
+        // The dialog opens with focus on Cancel (touch mode on the phone).
         if (!ui.eventually(Ui.SHORT, 300) { ui.find("remove-cancel", 300)?.isFocused == true }) {
             fail("the remove dialog did not open with focus on Cancel: ${ui.screen()}")
         }
@@ -3021,7 +3021,7 @@ class RealRunFlowTest {
         /** Taps on the cover's Unlock while the form stays unanswered (a lost tap), and how long one answer may take. */
         private const val UNLOCK_TAPS = 3
 
-        /** Decision 13: the short id line as `shortAccountId` defines it (up to eight characters, grouped `xxxx xxxx`). */
+        /** The short id line as `shortAccountId` defines it (up to eight characters, grouped `xxxx xxxx`). */
         private val SHORT_ID_LINE = Regex("""^(\S{1,4}|\S{4} \S{1,4})$""")
         private const val UNLOCK_ANSWER_MILLIS = 8_000L
         private const val PHRASE_WORDS = 24

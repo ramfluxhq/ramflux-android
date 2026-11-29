@@ -214,7 +214,7 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                 } else {
                     RemoveConfirmation(name, state.exitAccountName, state.exitAccountId, state.exitUnderstood, onAction)
                 }
-                // Decision 19: the same confirmation as the lock page's, with the button "Remove" and the focus on Cancel.
+                // The same confirmation as the lock page's, with the button "Remove" and the focus on Cancel.
                 val cancelFocus = remember(exit) { FocusRequester() }
                 if (!signOut) LaunchedEffect(exit) { cancelFocus.requestInitialFocus() }
                 KitButton(

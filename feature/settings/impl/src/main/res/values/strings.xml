@@ -294,7 +294,7 @@
     <string name="settings_requests_auto_switch">Accept contact requests automatically</string>
     <string name="settings_remove_understand">I understand</string>
     <string name="settings_remove_dialog_body">Local history that is not in a backup is lost. This cannot be undone. You can restore the account later from a backup and its recovery phrase.</string>
-    <!-- Button of the removal confirmation; the same word as the lock page's confirmation (decision 19). -->
+    <!-- Button of the removal confirmation; the same word as the lock page's confirmation. -->
     <string name="settings_remove_confirm">Remove</string>
     <!-- Shown in the removal confirmation when the account's name is not known (never the id). -->
     <string name="settings_account_name_fallback">Account</string>

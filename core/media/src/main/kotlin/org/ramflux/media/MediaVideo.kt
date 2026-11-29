@@ -49,7 +49,7 @@ data class VideoProbe(val width: Int, val height: Int, val rotation: Int, val du
     val longEdge: Int get() = max(width, height)
 }
 
-/** What happened to one picked video (owner decision 9: 1,280 px, 10 minutes, 200 MB). */
+/** What happened to one picked video (1,280 px, 10 minutes, 200 MB). */
 sealed interface VideoOutcome {
     data class Staged(val media: StagedMedia) : VideoOutcome
     data object TooLong : VideoOutcome

@@ -51,7 +51,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The lock family of UX-FIX-01 (lead decisions 17-19): the cover over the presented account (code form, wrong code, attempts
+ * The lock family: the cover over the presented account (code form, wrong code, attempts
  * used up, remove confirmation), the only account's lock page (named, unnamed, attempts used up) with "Add another account",
  * the account list and a row's lock page (unnamed and named), and the recovery pages (onboarding's and the cover's, Details
  * expanded, a refused phrase), in English and Chinese, light and dark, portrait and landscape, and at the largest font scale
@@ -222,7 +222,7 @@ class LockFamilyScreenshotTest(
             "cover-remove" -> {
                 lock.requestRemove()
                 compose.waitForIdle()
-                // Decision 19, row 19c: the confirmation opens with focus on Cancel, in touch mode.
+                // The confirmation opens with focus on Cancel, in touch mode.
                 compose.onNodeWithTag("remove-cancel").assertIsFocused()
                 captureScreenRoboImage(name)
                 if (scale != 1f) {

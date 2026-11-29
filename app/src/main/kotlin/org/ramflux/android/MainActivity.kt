@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
                     }
                     DisposableEffect(Unit) { onDispose { banners.chatOpened(null, null) } }
                     val coverFocus = remember { AppLockCoverFocus() }
-                    // One lock model for the window's cover and for the only account's lock page at the root (decision 17).
+                    // One lock model for the window's cover and for the only account's lock page at the root.
                     val lock: AppLockViewModel = hiltViewModel()
                     // Picker results and taps in library windows read the cover from the session itself: on the return
                     // from the background they can arrive before this composition has seen the cover rise.

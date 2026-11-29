@@ -33,9 +33,9 @@ data class StartupUi(
     val nodeUrl: String,
     /** The unlocked active account, when there is one. */
     val activeAccount: String? = null,
-    /** How many accounts the phone lists: with two or more and none open, the start is the account list (decision 17, row 6). */
+    /** How many accounts the phone lists: with two or more and none open, the start is the account list. */
     val accountCount: Int = 0,
-    /** The only account's own lock page shows at the root (lead decision 17, row 7). */
+    /** The only account's own lock page shows at the root. */
     val lockPage: Boolean = false
 )
 

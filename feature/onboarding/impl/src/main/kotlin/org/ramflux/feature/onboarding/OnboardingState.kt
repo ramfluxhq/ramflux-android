@@ -62,7 +62,7 @@ enum class OnboardingNoticeKind { ERROR, UNAVAILABLE, UNKNOWN_OUTCOME }
     val clearsOnEdit: Boolean = false
 )
 
-/** A started phrase recovery: the account and its anchor (shown only inside the collapsed Details; decision 18). */
+/** A started phrase recovery: the account and its anchor (shown only inside the collapsed Details). */
 @Immutable data class RecoveryFacts(val accountId: String, val anchor: String)
 
 /** Networking of a newly created account: pending right after creation, live once its node session works. */
@@ -94,7 +94,7 @@ enum class CreatedNetworking { CONNECTING, LIVE, NOT_CONFIRMED }
     val recoverAccountId: String? = null,
     /** The account the code page unlocks, shown there by name. */
     val unlockAccountId: String? = null,
-    /** The code page was opened from a row of "Your accounts": it offers "Back to accounts" (lead decision 17, row 6). */
+    /** The code page was opened from a row of "Your accounts": it offers "Back to accounts". */
     val unlockFromList: Boolean = false,
     /** Set when the SDK refused to open a locked account for a reason other than the code; it can then be removed. */
     val forgetAccountId: String? = null

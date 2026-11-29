@@ -42,7 +42,7 @@ internal class DefaultClientSessionRepository(
             // The cover rises at once; only a read that finds the presented account held marks the screens as locked
             // behind it (a refusal for an account that does not cover changes nothing the screens read).
             mutable.update { if (it.phase == ClientPhase.OPEN) it.copy(appLock = AppLockPhase.LOCKED, appLockPage = false) else it }
-            // A refusal during a read is that read's own answer. Any other refusal is followed by a read, so lead decision 17
+            // A refusal during a read is that read's own answer. Any other refusal is followed by a read, so the lock rule
             // decides which account the lock names: the cover stays only when the presented account is held.
             val recheck = !readingLock
             if (!recheck) refusedDuringRead = true

@@ -23,7 +23,7 @@ import org.ramflux.feature.onboarding.impl.R
 
 /**
  * The account a lock or remove screen acts on (D-2): the avatar initial, the display name as the title line, the short id
- * line of [accountId] under it (the picker-row format, at most eight characters, never the full id; decision 13), then
+ * line of [accountId] under it (the picker-row format, at most eight characters, never the full id), then
  * [status] ("Locked" on the lock page). A name that could not be read is the neutral word "Account" with the person glyph,
  * never "Unknown" and never an id; the avatar tone comes from the account id, so two locked accounts without a known name
  * are told apart by it and by the short id line.

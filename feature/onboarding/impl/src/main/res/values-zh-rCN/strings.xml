@@ -113,7 +113,7 @@
     <string name="ui_recover">恢复</string>
     <!-- Label above the account anchor shown during recovery. -->
     <string name="ui_account_fingerprint">账户指纹</string>
-    <!-- Neutral instruction that opens the recovery page (decision 18: no fingerprint to compare). -->
+    <!-- Neutral instruction that opens the recovery page (no fingerprint to compare). -->
     <string name="ui_recover_instruction">输入此账户的恢复短语，并设置新的六位账户码。恢复会为本机生成新的账户密钥，并让之前的设备退出。</string>
     <!-- Label of the recovery phrase field. -->
     <string name="ui_recovery_phrase">恢复短语</string>

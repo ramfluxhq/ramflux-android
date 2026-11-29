@@ -109,7 +109,7 @@ class AppLockReaderTest {
     }
 
     /**
-     * Every cell of the state table of lead decision 17 that this client can tell apart (it reads no `reason`, so a closed
+     * Every cell of the lock rule's state table that this client can tell apart (it reads no `reason`, so a closed
      * account with the lock on is held only when it is the presented one): two accounts, presented account
      * A, B or none, with the route, the session's reading and the presented account after the read.
      */

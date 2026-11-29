@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 class SettingsScreenTest {
     @get:Rule val compose = createComposeRule()
 
-    /** Decision 19, row 19c: Settings' remove confirmation starts with focus on Cancel, in touch mode as with a keyboard. */
+    /** Settings' remove confirmation starts with focus on Cancel, in touch mode as with a keyboard. */
     @Test fun theRemoveConfirmationStartsWithFocusOnCancelInTouchMode() {
         var mode: androidx.compose.ui.input.InputMode? = null
         val state = SettingsState(

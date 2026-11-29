@@ -88,7 +88,7 @@ internal fun RemoveAccountDialog(
                     .verticalScroll(rememberScrollState()).padding(theme.gap.dp),
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
-                // Decision 19: focus starts on Cancel. The request runs inside the dialog's own composition, where the requester is
+                // Focus starts on Cancel. The request runs inside the dialog's own composition, where the requester is
                 // attached, and Cancel takes focus in touch mode too.
                 LaunchedEffect(Unit) { cancelFocus.requestInitialFocus() }
                 Text(stringResource(R.string.ui_remove_dialog_title), style = MaterialTheme.typography.titleMedium)

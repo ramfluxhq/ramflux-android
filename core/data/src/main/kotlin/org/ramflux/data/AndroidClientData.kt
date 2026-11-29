@@ -19,7 +19,7 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val accountStores = AccountScopedStores()
 
     /**
-     * The account the window presents (lead decision 17): set by the account switch and by the app-lock rule. Every move tells
+     * The account the window presents: set by the account switch and by the app-lock rule. Every move tells
      * [accountStores], so the account left behind drops what it held on screen.
      */
     private val presented = PresentedAccount(accountStores)

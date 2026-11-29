@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 /*
- * Readers of the MLS group methods (RFCORE-144 method table r3) and of the `group.event` topic. They are pure functions over
+ * Readers of the MLS group methods (core's method table) and of the `group.event` topic. They are pure functions over
  * one SDK reply: the reply is read once and wiped. Unknown enum values are kept as UNKNOWN with the raw code; a payload is
  * never logged and every type that holds a link, name, anchor or text prints `<redacted>`.
  *

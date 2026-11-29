@@ -320,7 +320,7 @@ private fun OnboardingFooter(
 }
 
 /**
- * A locked account's own lock page outside the cover: a row's lock page from "Your accounts" (lead decision 17, row 6) or the
+ * A locked account's own lock page outside the cover: a row's lock page from "Your accounts" or the
  * unlock page an entry opens. It is the cover's unlock layout (one layout for one state: the account row, the instruction,
  * the code field, one status line and Unlock, centred and capped like the cover), with no welcome title or tagline. A row's
  * page adds a top bar back arrow and the quiet "Back to accounts" under Unlock, both returning to the list; system back does

@@ -113,7 +113,7 @@
     <string name="ui_recover">Recover</string>
     <!-- Label above the account anchor shown during recovery. -->
     <string name="ui_account_fingerprint">Account fingerprint</string>
-    <!-- Neutral instruction that opens the recovery page (decision 18: no fingerprint to compare). -->
+    <!-- Neutral instruction that opens the recovery page (no fingerprint to compare). -->
     <string name="ui_recover_instruction">Enter this account\'s recovery phrase and choose a new six-digit account code. Recovery gives this phone new keys for the account and signs out its earlier devices.</string>
     <!-- Label of the recovery phrase field. -->
     <string name="ui_recovery_phrase">Recovery phrase</string>

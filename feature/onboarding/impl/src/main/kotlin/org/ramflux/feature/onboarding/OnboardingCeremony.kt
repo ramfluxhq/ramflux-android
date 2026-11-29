@@ -191,7 +191,7 @@ class RecoveryEntry {
 
 /**
  * Phrase recovery of an account whose data is on this phone. Without a started recovery it lists the local accounts. With
- * one it names that account (decision 18: name or "Account" and the short id line, unless [showAccount] is false because the
+ * one it names that account (name or "Account" and the short id line, unless [showAccount] is false because the
  * caller shows it), opens on a neutral instruction and asks for the phrase and the new code. There is no fingerprint to
  * compare: the account fingerprint (left to right) is only inside the collapsed Details.
  */

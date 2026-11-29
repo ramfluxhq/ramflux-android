@@ -132,7 +132,7 @@ class ClientSessionRepositoryTest {
     }
     @Test fun aLockRefusalCoversTheScreensAtOnceAndSuspendsTheCardsAfterwards() = runTest(timeout = 5.seconds) {
         var refused: (() -> Unit)? = null
-        // The refusal is followed by a read (lead decision 17): it finds the presented account held.
+        // The refusal is followed by a read: it finds the presented account held.
         val readings = ArrayDeque(listOf(
             AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
             AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
@@ -159,7 +159,7 @@ class ClientSessionRepositoryTest {
     }
     @Test fun theCoverRisesImmediatelyWhileACardCallHoldsItsLock() = runTest(timeout = 5.seconds) {
         var refused: (() -> Unit)? = null
-        // The refusal is followed by a read (lead decision 17): it finds the presented account held.
+        // The refusal is followed by a read: it finds the presented account held.
         val readings = ArrayDeque(listOf(
             AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
             AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
