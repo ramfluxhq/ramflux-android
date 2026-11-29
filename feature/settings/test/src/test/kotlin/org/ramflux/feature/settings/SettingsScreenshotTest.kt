@@ -46,6 +46,8 @@ class SettingsScreenshotTest(
             for (dark in listOf(false, true)) for (locale in listOf("en", "zh-CN")) {
                 for (width in listOf(400, 900)) add(arrayOf(SettingsPage.ACCOUNT, dark, locale, width, "remove"))
                 add(arrayOf(SettingsPage.ACCOUNT, dark, locale, 400, "remove-unnamed"))
+                // The largest font scale (200 %), portrait and landscape.
+                for (width in listOf(400, 900)) add(arrayOf(SettingsPage.ACCOUNT, dark, locale, width, "remove-200"))
             }
         }
     }
@@ -70,10 +72,10 @@ class SettingsScreenshotTest(
             "loading" -> SettingsState(loading = true)
             "error" -> SettingsState(problem = uiText(org.ramflux.core.designsystem.R.string.failure_generic))
             "account" -> SettingsState(page = page, accountRequired = true)
-            "remove", "remove-unnamed" -> populated.copy(
+            "remove", "remove-unnamed", "remove-200" -> populated.copy(
                 confirmExit = SettingsAccountExit.REMOVE,
                 exitAccountId = "account-AbCdEfGhIjKlMnOp",
-                exitAccountName = if (kind == "remove") "Work" else null
+                exitAccountName = if (kind == "remove-unnamed") null else "Work"
             )
             "invited" -> populated.copy(
                 pairing = SettingsPairing(
@@ -87,7 +89,9 @@ class SettingsScreenshotTest(
         compose.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, 500.dp))) {
-                    RamfluxTheme(dark) { SettingsScreen(state, {}, drawInvitationQr = invitation::lend) }
+                    DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(if (kind.endsWith("-200")) 2f else 1f)) {
+                        RamfluxTheme(dark) { SettingsScreen(state, {}, drawInvitationQr = invitation::lend) }
+                    }
                 }
             }
         }
