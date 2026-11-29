@@ -21,6 +21,8 @@ internal class DefaultClientSessionRepository(
     @Volatile private var lockEngaged = false
     /** A read of the app lock is running; a refusal it meets is its own answer, not a reason to read again. */
     @Volatile private var readingLock = false
+    /** A refusal arrived while a read was running; a read that then ends OPEN reads once more (see [readAppLock]). */
+    @Volatile private var refusedDuringRead = false
     /** The cards were suspended and not yet resumed; guarded by [transitions]. */
     private var cardsSuspended = false
     private val refusals = CoroutineScope(SupervisorJob() + io)
@@ -36,6 +38,7 @@ internal class DefaultClientSessionRepository(
             // A refusal during a read is that read's own answer. Any other refusal is followed by a read, so lead decision 17
             // decides which account the lock names: the cover stays only when the presented account is held.
             val recheck = !readingLock
+            if (!recheck) refusedDuringRead = true
             refusals.launch {
                 transitions.withLock {
                     withContext(io + NonCancellable) {
@@ -127,7 +130,8 @@ internal class DefaultClientSessionRepository(
      * Reads the app lock of the open account. Only an unlocked account read is followed by the foreground lifecycle call, and
      * the state that reply carries decides the phase; a failed call, or any state that is not readable, leaves the cover up.
      */
-    private suspend fun readAppLock() {
+    private suspend fun readAppLock(again: Boolean = true) {
+        refusedDuringRead = false
         readingLock = true
         val (reading, phase) = try {
             val read = driver.appLockRead()
@@ -164,6 +168,12 @@ internal class DefaultClientSessionRepository(
         // Cards come back only after the cover is down, so a card never draws behind the lock. Idempotent: a recheck
         // that reads OPEN after a failed read still resumes cards an earlier cover suspended.
         resumeCards()
+        // A refusal that met this read was not followed by a read of its own. If the read still ended OPEN it may predate the
+        // refusal, so the lock is read once more. Bounded: the second read never reads again, whatever it meets, so a refusal
+        // that every read provokes cannot loop.
+        if (again && refusedDuringRead && phase == AppLockPhase.OPEN && mutable.value.phase == ClientPhase.OPEN) {
+            readAppLock(again = false)
+        }
     }
 
     /**

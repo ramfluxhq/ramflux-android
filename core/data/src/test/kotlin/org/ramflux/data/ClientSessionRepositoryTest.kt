@@ -210,6 +210,55 @@ class ClientSessionRepositoryTest {
         repository.recheckAppLock()
         assertEquals(listOf("background", "foreground"), cards.calls)
     }
+    @Test fun aRefusalDuringAReadThatEndsOpenIsFollowedByOneMoreRead() = runTest(timeout = 5.seconds) {
+        var refused: (() -> Unit)? = null
+        var reads = 0
+        // The first read's answer predates a refusal that arrives while it runs; the read after it finds P held.
+        val readings = ArrayDeque(listOf(
+            AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false),
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
+        ))
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading {
+                reads++
+                if (reads == 1) refused?.invoke()
+                return readings.removeFirst()
+            }
+            override fun onAppLockRefused(listener: () -> Unit) {
+                refused = listener
+            }
+        }
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+        repository.foreground()
+        advanceUntilIdle()
+        assertEquals(2, reads)
+        assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
+        assertEquals("acct", repository.status.value.appLockAccount)
+    }
+    @Test fun aRefusalDuringEveryReadReadsAtMostOnceMore() = runTest(timeout = 5.seconds) {
+        var refused: (() -> Unit)? = null
+        var reads = 0
+        // Every read meets a refusal and ends OPEN (the refusal loop of the cold start): one extra read, then nothing.
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading {
+                reads++
+                refused?.invoke()
+                return AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = false)
+            }
+            override fun onAppLockRefused(listener: () -> Unit) {
+                refused = listener
+            }
+        }
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+        repository.foreground()
+        advanceUntilIdle()
+        assertEquals(2, reads)
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+    }
 }
 
 /** Records the card lifecycle calls and the app lock phase the screens showed when the cards were suspended. */
