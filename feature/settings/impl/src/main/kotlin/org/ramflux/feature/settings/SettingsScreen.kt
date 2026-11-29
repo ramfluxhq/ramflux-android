@@ -180,7 +180,8 @@ fun SettingsScreen(
                                 }
                                 items(state.devices, key = { "device:" + it.id }, contentType = { "device" }) { device ->
                                     KitRow(
-                                        device.label ?: device.id,
+                                        // A label another device of the account wrote is isolated like any user-supplied name.
+                                        device.label?.let { Bidi.isolate(it, UntrustedKind.Name) } ?: device.id,
                                         {},
                                         value = stringResource(
                                             if (device.local) R.string.settings_current_device else R.string.settings_other_device
