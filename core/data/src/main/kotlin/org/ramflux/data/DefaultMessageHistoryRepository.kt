@@ -157,6 +157,10 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
         row.id, item.index, MediaAttachment.kindOf(item.mimeType), item.mimeType, item.fileName, item.size,
         item.thumbnail?.let { MediaThumbnail(it.mimeType, it.width, it.height, it.bytes) }, item.expiresAt,
         conversation = row.conversationId,
+        width = item.width,
+        height = item.height,
+        durationMs = item.durationMs,
+        animated = item.animated,
     )
 
     override suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader> {

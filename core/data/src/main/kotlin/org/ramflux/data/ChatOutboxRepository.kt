@@ -19,8 +19,20 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 
-/** One staged attachment of a queued send: its outbox file and what recipients see. */
-data class QueuedMedia(val path: String, val fileName: String, val mime: String) {
+/**
+ * One staged attachment of a queued send: its outbox file, what recipients see and the finish metadata (size, length,
+ * animation, thumbnail made on this device), so a send prepared again after a restart carries the same metadata.
+ */
+data class QueuedMedia(
+    val path: String,
+    val fileName: String,
+    val mime: String,
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationMs: Long? = null,
+    val animated: Boolean? = null,
+    val thumbnail: MediaThumbnail? = null,
+) {
     override fun toString() = "QueuedMedia(<redacted>)"
 }
 
@@ -35,6 +47,10 @@ data class QueuedSend(
     val sentAt: Long,
     val definite: Boolean = false,
     val media: List<QueuedMedia> = emptyList(),
+    /** The person paused the upload; it stays paused after a restart until they resume it. */
+    val paused: Boolean = false,
+    /** The last upload fraction shown, so a paused send keeps its percent after a restart. */
+    val fraction: Float? = null,
 ) {
     override fun toString() = "QueuedSend(<redacted>)"
 }
@@ -130,6 +146,8 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                     put("text", JsonPrimitive(send.text))
                     put("sent_at", JsonPrimitive(send.sentAt))
                     put("definite", JsonPrimitive(send.definite))
+                    if (send.paused) put("paused", JsonPrimitive(true))
+                    send.fraction?.let { put("fraction", JsonPrimitive(it)) }
                     put(
                         "media",
                         buildJsonArray {
@@ -139,6 +157,21 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                                         put("path", JsonPrimitive(media.path))
                                         put("file_name", JsonPrimitive(media.fileName))
                                         put("mime", JsonPrimitive(media.mime))
+                                        media.width?.let { put("width", JsonPrimitive(it)) }
+                                        media.height?.let { put("height", JsonPrimitive(it)) }
+                                        media.durationMs?.let { put("duration_ms", JsonPrimitive(it)) }
+                                        media.animated?.let { put("animated", JsonPrimitive(it)) }
+                                        media.thumbnail?.let { thumb ->
+                                            put(
+                                                "thumbnail",
+                                                buildJsonObject {
+                                                    put("mime", JsonPrimitive(thumb.mime))
+                                                    put("width", JsonPrimitive(thumb.width))
+                                                    put("height", JsonPrimitive(thumb.height))
+                                                    put("bytes", JsonPrimitive(java.util.Base64.getEncoder().encodeToString(thumb.bytes)))
+                                                }
+                                            )
+                                        }
                                     }
                                 )
                             }
@@ -160,8 +193,27 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
             (row["definite"] as? JsonPrimitive)?.booleanOrNull ?: false,
             ((row["media"] as? JsonArray) ?: JsonArray(emptyList())).map { media ->
                 val item = media as JsonObject
-                QueuedMedia(string(item, "path"), string(item, "file_name"), string(item, "mime"))
-            }
+                fun number(key: String) = (item[key] as? JsonPrimitive)?.longOrNull
+                QueuedMedia(
+                    string(item, "path"),
+                    string(item, "file_name"),
+                    string(item, "mime"),
+                    number("width")?.toInt(),
+                    number("height")?.toInt(),
+                    number("duration_ms"),
+                    (item["animated"] as? JsonPrimitive)?.booleanOrNull,
+                    (item["thumbnail"] as? JsonObject)?.let { thumb ->
+                        MediaThumbnail(
+                            string(thumb, "mime"),
+                            requireNotNull((thumb["width"] as? JsonPrimitive)?.longOrNull).toInt(),
+                            requireNotNull((thumb["height"] as? JsonPrimitive)?.longOrNull).toInt(),
+                            java.util.Base64.getDecoder().decode(string(thumb, "bytes"))
+                        )
+                    }
+                )
+            },
+            (row["paused"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            (row["fraction"] as? JsonPrimitive)?.content?.toFloatOrNull()?.takeIf { it in 0f..1f }
         )
     }
 

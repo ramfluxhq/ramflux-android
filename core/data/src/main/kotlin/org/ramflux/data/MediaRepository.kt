@@ -5,8 +5,21 @@ package org.ramflux.data
 
 import java.io.File
 
-/** A normalised outbox file ready for `attachment.prepare.*`; [fileName] is what recipients see. */
-data class StagedMedia(val file: File, val fileName: String, val mime: String) {
+/**
+ * A normalised outbox file ready for `attachment.prepare.*`; [fileName] is what recipients see. The metadata travels in
+ * `attachment.prepare.finish`: [width] and [height] of the sent pixels, [durationMs] of a video, [animated] for images
+ * (null for video and files) and a [thumbnail] made on this device from the sender's own media.
+ */
+data class StagedMedia(
+    val file: File,
+    val fileName: String,
+    val mime: String,
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationMs: Long? = null,
+    val animated: Boolean? = null,
+    val thumbnail: MediaThumbnail? = null,
+) {
     /** Bytes of the staged file, read once when it was staged. */
     val size: Long = file.length()
     override fun toString() = "StagedMedia(<redacted>)"
@@ -98,6 +111,52 @@ interface MediaRepository {
 
     /** Applies [MediaRetention] at [nowMs]; returns the bytes removed. */
     suspend fun evict(account: String, nowMs: Long): Long = 0
+
+    /** Pauses or resumes the running upload of the send [operationId] (`attachment.transfer.pause/resume`). */
+    suspend fun pauseUpload(account: String, operationId: String, paused: Boolean): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Pauses or resumes the running download of [attachment]; the choice is kept across process death. */
+    suspend fun pauseDownload(account: String, attachment: MediaAttachment, paused: Boolean): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /**
+     * Cancels every prepare of the send [operationId] (`attachment.prepare.cancel`; after commit it retires the grants)
+     * and returns the message id when the SDK had already reported one.
+     */
+    suspend fun cancelUpload(account: String, operationId: String): String? = null
+
+    /** Cancels the download of [attachment] (`attachment.import.cancel`); its partial data is gone. */
+    suspend fun cancelDownload(account: String, attachment: MediaAttachment) = Unit
+
+    /** `attachment.limits`, read once per account session; [MediaLimits.DEFAULT] before the SDK offers it. */
+    suspend fun limits(account: String): MediaLimits = MediaLimits.DEFAULT
+
+    /** The live import of [attachment] for range reads while it downloads; null when none runs. */
+    fun reader(account: String, attachment: MediaAttachment): ImportReader? = null
+
+    /** Downloads that were running or paused when the process last stopped, to resume after unlock. */
+    suspend fun pendingDownloads(account: String): List<PendingDownload> = emptyList()
+}
+
+/** A live import handle the player reads from while the download runs. Bytes stay in memory. */
+interface ImportReader {
+    /** Plaintext length of the attachment. */
+    val length: Long
+
+    /**
+     * Up to [max] bytes (at most 512 KiB) from [offset]; a segment not downloaded yet is fetched and verified first.
+     * Throws [java.io.IOException] with the refusal code (never an id) when the SDK refuses.
+     */
+    suspend fun read(offset: Long, max: Int): ByteArray
+
+    /** The contiguous verified prefix in bytes (`accepted_through`), or null when unknown. */
+    suspend fun verified(): Long?
+}
+
+/** A download to resume after unlock; [fraction] from `attachment.transfer.list` when the SDK still holds it. */
+data class PendingDownload(val attachment: MediaAttachment, val paused: Boolean, val fraction: Float?) {
+    override fun toString() = "PendingDownload(<redacted>)"
 }
 
 class UnavailableMediaRepository : MediaRepository {

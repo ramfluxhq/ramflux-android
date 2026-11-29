@@ -13,7 +13,17 @@ class ChatOutboxDataTest {
     private val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
     private val sends = listOf(
         QueuedSend("local:1", "op-1", "unsent words", 1_700_000_000L),
-        QueuedSend("local:2", "op-2", "caption", 1_700_000_001L, definite = true, media = listOf(QueuedMedia("/outbox/stage1.png", "photo.png", "image/png")))
+        QueuedSend("local:2", "op-2", "caption", 1_700_000_001L, definite = true, media = listOf(QueuedMedia("/outbox/stage1.png", "photo.png", "image/png"))),
+        // A paused video send keeps its pause, its percent and the finish metadata across a restart.
+        QueuedSend(
+            "local:3", "op-3", "", 1_700_000_002L, media = listOf(
+                QueuedMedia(
+                    "/outbox/stage2.mp4", "VID_1.mp4", "video/mp4", 1280, 720, 30_500L, null,
+                    MediaThumbnail("image/jpeg", 320, 180, byteArrayOf(1, 2, 3))
+                )
+            ),
+            paused = true, fraction = .42f
+        )
     )
 
     @Test fun queuedSendsAreSealedRestoredWithTheirOperationIdsAndErased() = runTest {
