@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import androidx.core.graphics.createBitmap
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -32,7 +33,7 @@ object MediaThumbnails {
             val width = max(1, (source.width * scale).roundToInt())
             val height = max(1, (source.height * scale).roundToInt())
             // Drawn over white: JPEG has no alpha, and transparent pixels would otherwise turn black.
-            val flat = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val flat = createBitmap(width, height)
             try {
                 Canvas(flat).apply {
                     drawColor(Color.WHITE)

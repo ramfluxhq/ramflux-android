@@ -5,6 +5,7 @@ package org.ramflux.media
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
@@ -88,6 +89,6 @@ class ImportDataSource(private val reader: ImportReader) : BaseDataSource(true) 
         const val SPAN = 524_288
 
         /** The placeholder URI the player is given; it names nothing on disk or on the network. */
-        val URI: Uri = Uri.parse("ramflux-import://attachment")
+        val URI: Uri = "ramflux-import://attachment".toUri()
     }
 }
