@@ -31,11 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ramflux.data.AccountCode
 import org.ramflux.designsystem.LocalRFTheme
-import org.ramflux.designsystem.kit.KitAccountAvatar
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
+import org.ramflux.designsystem.kit.KitRowAction
 import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
@@ -205,21 +205,13 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
         }
         Text(stringResource(R.string.ui_recover_choose_account))
         for (account in state.accounts) {
-            KitRow(
-                account.label.ifBlank { stringResource(R.string.ui_account_name_fallback) },
-                {},
-                value = account.subtitle.render(),
-                leading = { KitAccountAvatar(account.label, account.id, 36f) },
-                trailingContent = {
-                    KitButton(
-                        stringResource(R.string.ui_recover),
-                        { onAction(OnboardingAction.BeginRecover(account.id)) },
-                        kind = KitButtonKind.Secondary,
-                        enabled = !state.busy,
-                        tag = "recover-" + account.id
-                    )
-                },
-                testTag = "recover-row-" + account.id
+            val begin = { onAction(OnboardingAction.BeginRecover(account.id)) }
+            // The account list's row with a compact "Recover": the name and short id keep the width, the action its own.
+            AccountListRow(
+                account,
+                { if (!state.busy) begin() },
+                "recover-row-" + account.id,
+                KitRowAction(stringResource(R.string.ui_recover), begin, enabled = !state.busy, tag = "recover-" + account.id)
             )
         }
         return

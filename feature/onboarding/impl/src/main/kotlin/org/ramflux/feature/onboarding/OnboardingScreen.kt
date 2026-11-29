@@ -438,14 +438,7 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
         )
         for (account in state.accounts) {
             // The whole row opens the account, or its lock page when it is locked.
-            KitRow(
-                account.label.ifBlank { stringResource(R.string.ui_account_name_fallback) },
-                { if (!state.busy) onAction(OnboardingAction.SelectAccount(account.id)) },
-                value = shortAccountId(account.id),
-                leading = { KitAccountAvatar(account.label, account.id, 36f) },
-                trailingContent = { if (!account.unlocked) Text(stringResource(R.string.ui_locked)) },
-                testTag = account.id
-            )
+            AccountListRow(account, { if (!state.busy) onAction(OnboardingAction.SelectAccount(account.id)) }, account.id)
         }
     } else {
         Text(
@@ -493,6 +486,28 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
             tag = "restore-backup"
         )
     }
+}
+
+/**
+ * One account on this device, the same row wherever accounts are listed ("Your accounts", the recovery chooser): the avatar,
+ * the name or "Account" on one line (two at large text) with an ellipsis, the short id line always shown, the state when
+ * locked, and an optional compact [action] the kit row keeps beside the text or drops under it, never over a starved name.
+ * With an action the state takes its own line under the short id, so the end of the row holds the action alone.
+ */
+@Composable
+internal fun AccountListRow(account: AccountItem, onClick: () -> Unit, testTag: String, action: KitRowAction? = null) {
+    val short = shortAccountId(account.id)
+    val locked = if (account.unlocked) null else stringResource(R.string.ui_locked)
+    KitRow(
+        account.label.ifBlank { stringResource(R.string.ui_account_name_fallback) },
+        onClick,
+        value = if (action != null && locked != null) buildString { appendLine(short).append(locked) } else short,
+        leading = { KitAccountAvatar(account.label, account.id, 36f) },
+        trailingContent = { if (action == null && locked != null) Text(locked) },
+        testTag = testTag,
+        action = action,
+        singleLineLabel = true
+    )
 }
 
 /**
