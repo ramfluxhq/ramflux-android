@@ -59,7 +59,7 @@ class AppLockReaderTest {
 
     /**
      * Every cell of the state table of lead decision 17 that this client can tell apart (it reads no `reason`, so a closed
-     * account with the lock on is held only when it is the presented one): two accounts, person or agent, presented account
+     * account with the lock on is held only when it is the presented one): two accounts, presented account
      * A, B or none, with the route, the session's reading and the presented account after the read.
      */
     @Test fun theLockRuleHoldsInEveryCellOfItsTable() {
@@ -116,19 +116,14 @@ class AppLockReaderTest {
             Cell(openUnread, closed, want = unread(null)),
             Cell(open, openUnread, presented = a, want = unread(a)),
             Cell(closedUnread, open, presented = a, want = unread(a)),
-            // Agents never cover, bind or hide a person account.
-            Cell(closedLockOn, engaged, bAgent = true, want = page(a)),
-            Cell(closedLockOn, engaged, bAgent = true, presented = b, want = page(a)),
-            Cell(open, engaged, bAgent = true, presented = b, want = shown(a)),
-            Cell(closed, openUnread, bAgent = true, want = list(listOf(a))),
-            Cell(closedLockOn, closedLockOn, bAgent = true, want = page(a)),
+            // Row 17d (agents) is not applicable on phones at this core: account.list gives no account kind.
         )
         for (cell in cells) {
             val facts = buildList {
                 add(cell.a.facts(a))
-                cell.b?.let { add(it.facts(b, person = !cell.bAgent)) }
+                cell.b?.let { add(it.facts(b)) }
             }
-            val label = "A ${cell.a}, B ${cell.b} (agent ${cell.bAgent}), presented ${cell.presented}, active ${cell.active}"
+            val label = "A ${cell.a}, B ${cell.b}, presented ${cell.presented}, active ${cell.active}"
             assertEquals(label, cell.want.route, lockRoute(facts, cell.presented, cell.active))
             val presented = PresentedAccount().apply { id = cell.presented }
             val reading = lockReading(facts, presented, cell.active)
@@ -137,14 +132,13 @@ class AppLockReaderTest {
             assertEquals("page: $label", cell.want.page, reading.page)
             assertEquals("presented after: $label", cell.want.after, presented.id)
         }
-        // Row 8: no person account (agents only, or none).
-        assertEquals(LockRoute.NoPerson, lockRoute(listOf(open.facts(a, person = false)), null, null))
-        assertEquals(LockRoute.NoPerson, lockRoute(emptyList(), "a", null))
+        // Row 8: no account.
+        assertEquals(LockRoute.NoAccount, lockRoute(emptyList(), "a", null))
     }
 
     /** A class of account for the table: session open, app lock on (null: unreadable) and the phase its state gives. */
     private data class Cls(val sessionOpen: Boolean, val lockOn: Boolean?, val phase: AppLockPhase?) {
-        fun facts(id: String, person: Boolean = true) = LockFacts(id, sessionOpen, lockOn, phase, person)
+        fun facts(id: String) = LockFacts(id, sessionOpen, lockOn, phase)
     }
 
     private data class Want(val route: LockRoute, val phase: AppLockPhase, val account: String?, val page: Boolean, val after: String?)
@@ -152,7 +146,6 @@ class AppLockReaderTest {
     private data class Cell(
         val a: Cls,
         val b: Cls?,
-        val bAgent: Boolean = false,
         val presented: String? = null,
         val active: String? = null,
         val want: Want,

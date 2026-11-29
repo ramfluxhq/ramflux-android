@@ -130,8 +130,6 @@ internal data class LockFacts(
     val lockOn: Boolean?,
     /** The phase its `account.app_lock.state` gives; null when it could not be read. */
     val phase: AppLockPhase?,
-    /** An agent account never covers, binds or hides a person account. */
-    val person: Boolean = true,
 )
 
 /** Where the window stands for the accounts (lead decision 17, the table rows). */
@@ -139,27 +137,30 @@ internal sealed interface LockRoute {
     /** Row 1: the presented account is held by its app lock: the cover, bound to it only. */
     data class Cover(val account: String) : LockRoute
 
-    /** Row 2: an open person account's app lock is not read: the blank cover. */
+    /** Row 2: an open account's app lock is not read: the blank cover. */
     data object Unread : LockRoute
 
-    /** Rows 3-5: this person account is open and shown. */
+    /** Rows 3-5: this account is open and shown. */
     data class Open(val account: String) : LockRoute
 
-    /** Rows 6-7: no person account is open; these person accounts are closed (the picker, or the one account's lock page). */
+    /** Rows 6-7: no account is open; these accounts are closed (the picker, or the one account's lock page). */
     data class Closed(val accounts: List<String>) : LockRoute
 
-    /** Row 8: no person account is listed. */
-    data object NoPerson : LockRoute
+    /** Row 8: no account is listed. */
+    data object NoAccount : LockRoute
 }
 
 /**
  * Lead decision 17 applied to the facts of every listed account, the presented account [presented] and the SDK's active
  * account [active]. This client does not read the app lock's `reason`, so it uses the rule's fallback clause: a closed
  * account with the app lock on is held only when it is the presented one; any other closed account never covers.
+ *
+ * Row 17d (agents never cover, bind or hide the picker) does not apply on phones at this core: `account.list` gives the
+ * phone no account kind (an app-locked row is reduced to its id and state), and agents are not local accounts here, so
+ * every listed account is read as a person account.
  */
 internal fun lockRoute(rows: List<LockFacts>, presented: String?, active: String?): LockRoute {
-    val people = rows.filter { it.person }
-    val p = people.firstOrNull { it.id == presented }
+    val p = rows.firstOrNull { it.id == presented }
     if (p != null) {
         // P's session is open but its app lock reads locked, or P was closed while its app lock is on: P is held.
         if (p.sessionOpen && p.phase == AppLockPhase.LOCKED) return LockRoute.Cover(p.id)
@@ -167,13 +168,13 @@ internal fun lockRoute(rows: List<LockFacts>, presented: String?, active: String
         // A closed P whose app lock cannot be read may be held: fail closed.
         if (!p.sessionOpen && p.lockOn == null) return LockRoute.Unread
     }
-    if (people.any { it.sessionOpen && (it.phase == null || it.phase == AppLockPhase.UNKNOWN) }) return LockRoute.Unread
-    val open = people.filter { it.sessionOpen && it.phase == AppLockPhase.OPEN }
+    if (rows.any { it.sessionOpen && (it.phase == null || it.phase == AppLockPhase.UNKNOWN) }) return LockRoute.Unread
+    val open = rows.filter { it.sessionOpen && it.phase == AppLockPhase.OPEN }
     val shown = open.firstOrNull { it.id == presented } ?: open.firstOrNull { it.id == active } ?: open.firstOrNull()
     if (shown != null) return LockRoute.Open(shown.id)
     // No open account, but a session that its app lock holds: the shell would open on it, so it is presented and covered.
-    people.firstOrNull { it.sessionOpen && it.phase == AppLockPhase.LOCKED }?.let { return LockRoute.Cover(it.id) }
-    return if (people.isEmpty()) LockRoute.NoPerson else LockRoute.Closed(people.map { it.id })
+    rows.firstOrNull { it.sessionOpen && it.phase == AppLockPhase.LOCKED }?.let { return LockRoute.Cover(it.id) }
+    return if (rows.isEmpty()) LockRoute.NoAccount else LockRoute.Closed(rows.map { it.id })
 }
 
 /**
@@ -205,7 +206,7 @@ internal fun lockReading(facts: List<LockFacts>, presented: PresentedAccount, ac
                 AppLockReading(AppLockPhase.OPEN, enabled)
             }
         }
-        LockRoute.NoPerson -> {
+        LockRoute.NoAccount -> {
             presented.id = null
             AppLockReading(AppLockPhase.OPEN, enabled)
         }
