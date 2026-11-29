@@ -934,7 +934,8 @@ class SettingsViewModel @Inject constructor(
                         // An account without a display name shows as Unknown; an id is never a user-facing name.
                         accountLabel = confirmed.label.orEmpty(),
                         devices = when (rows) {
-                            is ClientResult.Ready -> rows.value.map { row -> SettingsDevice(row.id, row.local) }.toPersistentList()
+                            is ClientResult.Ready ->
+                                rows.value.map { row -> SettingsDevice(row.id, row.local, row.label) }.toPersistentList()
                             else -> persistentListOf()
                         },
                         devicesLoaded = rows is ClientResult.Ready,
