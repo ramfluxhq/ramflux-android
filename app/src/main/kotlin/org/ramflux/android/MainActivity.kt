@@ -38,7 +38,8 @@ import org.ramflux.android.shell.SHELL_ROUTE_POLICY
 import org.ramflux.android.shell.SHELL_TAB_ROOTS
 import org.ramflux.android.shell.StartupHost
 import org.ramflux.android.shell.StartupModel
-import org.ramflux.android.shell.StartupPlace
+import org.ramflux.android.shell.StartupView
+import org.ramflux.android.shell.startupView
 import org.ramflux.data.AppLockPhase
 import org.ramflux.data.AppearanceRepository
 import org.ramflux.data.ClientPhase
@@ -141,7 +142,8 @@ class MainActivity : ComponentActivity() {
                             // The shell under the cover is hidden from accessibility services and UI automation.
                             Box(Modifier.fillMaxSize().hiddenWhileCovered(covered).focusBlockedWhileCovered(covered)) {
                                 AppShellNavigation(
-                                    shellReady = startupUi.place == StartupPlace.SHELL,
+                                    // Ready only while the host draws the shell: under the lock page, account-scoped root pages are dropped too.
+                                    shellReady = startupView(startupUi) == StartupView.SHELL,
                                     policy = SHELL_ROUTE_POLICY,
                                     tabs = tabs,
                                     sessionAccount = startupUi.activeAccount,
