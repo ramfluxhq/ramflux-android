@@ -127,9 +127,10 @@ class RealRunFlowTest {
         ui.shot("01-address")
         ui.tap("review-address")
         ui.tap("verify-origin")
-        // The first node step: discovery over HTTP from the phone.
-        val reached = ui.first("confirm-node", "review-address", timeout = Ui.LONG)
-        if (reached != "confirm-node") {
+        // The first node step: discovery over HTTP from the phone. A node this install pinned already (an account was removed
+        // from it earlier) is offered with "use" instead of "trust".
+        val reached = ui.first("confirm-node", "use-trusted-node", "review-address", timeout = Ui.LONG)
+        if (reached != "confirm-node" && reached != "use-trusted-node") {
             ui.shot("01-node-unreachable")
             blocked("node discovery at ${args.nodeOrigin} failed from the phone: ${ui.screen()}")
         }
@@ -150,10 +151,14 @@ class RealRunFlowTest {
         ui.shot("01-identity")
         // A node already pinned with this key offers "use" instead of "trust".
         ui.tap(if (alreadyTrusted) "use-trusted-node" else "confirm-node")
-        if (ui.first("choose-saved", "CREATE", "display-name", timeout = Ui.LONG) == "choose-saved") {
-            ui.tap("choose-saved")
-            ui.tap(args.nodeId)
-            ui.tap("use-node")
+        // A saved node is offered for choosing; a node this install already saved goes straight to its "use" page.
+        when (ui.first("choose-saved", "use-node", "CREATE", "display-name", timeout = Ui.LONG)) {
+            "choose-saved" -> {
+                ui.tap("choose-saved")
+                ui.tap(args.nodeId)
+                ui.tap("use-node")
+            }
+            "use-node" -> ui.tap("use-node")
         }
         when (ui.first("display-name", "CREATE", "startup-create", timeout = Ui.LONG)) {
             "CREATE" -> ui.tap("CREATE")
@@ -1009,6 +1014,10 @@ class RealRunFlowTest {
         val stillListed = ui.eventually(5_000) { ui.hasExactText(name) || ui.hasExactText(short) }
         ui.shot("15-removed")
         if (stillListed) fail("the removed account '$name' ($short) is still offered: ${ui.screen()}")
+        // The run's account is gone from this install: flows after this one report BLOCKED (no account) instead of failing
+        // on the onboarding screen, and the flows that create their own accounts (f22, f23) start clean.
+        RunCode.erase()
+        RunState.clear()
         if (!toast) fail("the removed notice '$removedText' was not shown (the app went to '$after')")
         "account.remove_local accepted after 'I understand'; the removal notice named the account; " +
             "the app returned to '$after' and no longer offers '$name'"

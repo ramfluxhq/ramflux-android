@@ -767,6 +767,11 @@ object RunCode {
 
     fun save(digits: CharArray) = seal(file, digits)
 
+    /** Forgets the run's code once its account was removed from this install. */
+    fun erase() {
+        file.delete()
+    }
+
     /** Seals [digits] into [target] with the run's Keystore key. */
     internal fun seal(target: File, digits: CharArray) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
