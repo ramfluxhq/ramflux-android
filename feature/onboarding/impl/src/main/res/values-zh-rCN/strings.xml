@@ -113,7 +113,7 @@
     <string name="ui_recover">恢复</string>
     <!-- Label above the account anchor shown during recovery. -->
     <string name="ui_account_fingerprint">账户指纹</string>
-    <!-- Neutral instruction that opens the recovery page (decision 18: no fingerprint to compare). -->
+    <!-- Neutral instruction that opens the recovery page (no fingerprint to compare). -->
     <string name="ui_recover_instruction">输入此账户的恢复短语，并设置新的六位账户码。恢复会为本机生成新的账户密钥，并让之前的设备退出。</string>
     <!-- Label of the recovery phrase field. -->
     <string name="ui_recovery_phrase">恢复短语</string>
@@ -124,7 +124,7 @@
     <!-- Button shown after the code attempts are exhausted. -->
     <string name="ui_recover_with_phrase">用恢复短语恢复</string>
     <plurals name="ui_code_retry_later">
-        <item quantity="other">输错次数过多。请在 %d 秒后重试。</item>
+        <item quantity="other">输错次数过多。请在 %1$s 秒后重试。</item>
     </plurals>
     <!-- Backup and restore page title. -->
     <string name="backup_title">数据备份与恢复</string>

@@ -43,6 +43,7 @@ import org.ramflux.data.ClientProblem
 import org.ramflux.data.ClientResult
 import org.ramflux.data.shortAccountId
 import org.ramflux.designsystem.RamfluxTheme
+import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.onboarding.impl.R
 import org.robolectric.ParameterizedRobolectricTestRunner
@@ -51,7 +52,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The lock family of UX-FIX-01 (lead decisions 17-19): the cover over the presented account (code form, wrong code, attempts
+ * The lock family: the cover over the presented account (code form, wrong code, attempts
  * used up, remove confirmation), the only account's lock page (named, unnamed, attempts used up) with "Add another account",
  * the account list and a row's lock page (unnamed and named), and the recovery pages (onboarding's and the cover's, Details
  * expanded, a refused phrase), in English and Chinese, light and dark, portrait and landscape, and at the largest font scale
@@ -73,8 +74,9 @@ class LockFamilyScreenshotTest(
     companion object {
         private val CASES = listOf(
             "cover", "cover-wrong", "cover-exhausted", "cover-remove", "page", "page-unnamed", "page-exhausted", "page-wait", "list",
-            "list-row", "list-row-named", "recovery", "recovery-details", "recovery-onboarding", "recovery-onboarding-refused",
-            "recovery-onboarding-320", "recovery-cover", "recovery-refused", "recovery-long-phrase", "backup-passphrase"
+            "list-row", "list-row-named", "list-row-wait", "recovery", "recovery-details", "recovery-onboarding",
+            "recovery-onboarding-refused", "recovery-onboarding-320", "recovery-cover", "recovery-refused", "recovery-long-phrase",
+            "backup-passphrase"
         )
 
         /**
@@ -188,11 +190,14 @@ class LockFamilyScreenshotTest(
                     "cover", "cover-wrong", "cover-exhausted", "cover-remove" -> AppLockCover(lock)
                     "page", "page-unnamed", "page-exhausted", "page-wait" -> AppLockCover(lock, asPage = true)
                     "list" -> OnboardingScreen(onboarding, {})
-                    "list-row", "list-row-named" -> OnboardingScreen(
+                    "list-row", "list-row-named", "list-row-wait" -> OnboardingScreen(
                         onboarding.copy(
                             page = OnboardingPage.LOCAL_UNLOCK,
                             unlockAccountId = if (case == "list-row") ID_B else ID_A,
-                            unlockFromList = true
+                            unlockFromList = true,
+                            // A code tried inside core's wait: the notice is the wait plural, rendered with its String argument.
+                            notice = OnboardingNotice(UiText.Quantity(R.plurals.ui_code_retry_later, WAIT_SECS.toULong()))
+                                .takeIf { case == "list-row-wait" }
                         ),
                         {}
                     )
@@ -226,7 +231,7 @@ class LockFamilyScreenshotTest(
             "cover-remove" -> {
                 lock.requestRemove()
                 compose.waitForIdle()
-                // Decision 19, row 19c: the confirmation opens with focus on Cancel, in touch mode.
+                // The confirmation opens with focus on Cancel, in touch mode.
                 compose.onNodeWithTag("remove-cancel").assertIsFocused()
                 captureScreenRoboImage(name)
                 if (scale != 1f) {
@@ -263,8 +268,9 @@ class LockFamilyScreenshotTest(
                 compose.onNodeWithTag("recovery-phrase-entry-show", useUnmergedTree = true).performClick()
                 compose.waitForIdle()
             }
+            "list-row-wait" -> compose.onNodeWithTag("unlock-notice").assertExists()
             "list-row", "list-row-named" -> {
-                // P1-3: the way back is a top bar arrow that announces where it leads, in every orientation.
+                // the way back is a top bar arrow that announces where it leads, in every orientation.
                 compose.onNodeWithTag("unlock-header-back").assertContentDescriptionEquals(
                     RuntimeEnvironment.getApplication().getString(R.string.ui_back_to_accounts)
                 )
