@@ -2154,7 +2154,7 @@ class RealRunFlowTest {
             notes += "NOT exercised: B, or a switch, while A's lock is engaged (no route to the chooser until G05e-B)"
             // The cold-start steps need both codes in the next app processes: sealed on the phone until the flow ends.
             ThrowawayCodes.save(F23_CODE_A, a.code)
-            b?.let { ThrowawayCodes.save(F23_CODE_B, it.code) }
+            ThrowawayCodes.save(F23_CODE_B, b.code)
             RunState[F23_NAME_A] = nameA
             RunState[F23_NAME_B] = nameB
             RunState[F23_NOTES] = notes.joinToString("; ")
@@ -2224,9 +2224,10 @@ class RealRunFlowTest {
             ui.shot("23-cold-both-held-list")
             var opened = false
             for (index in 0 until 2) {
-                val rows = accountRows()
+                // The rows by their tags (each is its account id), tapped through the suite's settled press.
+                val rows = accountRows().mapNotNull { runCatching { it.resourceName }.getOrNull() }.sorted()
                 if (rows.size < 2) fail("cold start 2: the list shows ${rows.size} account rows, not two: ${ui.screen()}")
-                rows[index].click()
+                ui.tap(rows[index], Ui.LONG)
                 ui.need("unlock-account-name", Ui.LONG, "cold start 2: row ${index + 1}'s lock page")
                 val short = ui.need("unlock-account-name-short-id", Ui.SHORT, "cold start 2: short id").text
                 if (short == shortB) {

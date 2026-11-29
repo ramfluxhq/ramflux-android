@@ -244,7 +244,9 @@ class OnboardingViewModel @Inject constructor(
                 nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
                 accountsLoaded = accountRows != null,
                 nodesLoaded = nodeRows != null,
-                notice = accountResult.notice() ?: nodeResult.notice()
+                // With accounts listed the node list is not needed here; core refuses it while its active account is
+                // held by an app lock (after a cold start), which is not a failure of this page.
+                notice = accountResult.notice() ?: nodeResult.notice().takeIf { accountRows?.accounts.isNullOrEmpty() }
             )
         }
     }

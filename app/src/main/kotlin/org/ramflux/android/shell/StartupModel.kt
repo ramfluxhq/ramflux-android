@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -63,9 +64,11 @@ class StartupModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StartupUi(StartupPlace.SPLASH, "", "", ""))
 
     init {
+        // The facts are read again when the session opens or starts a new generation, not on every app-lock change: a
+        // refused read raises the cover and is read again, which must not start another round of reads.
         viewModelScope.launch {
-            session.status.collect { status ->
-                if (status.phase != ClientPhase.OPEN) {
+            session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
+                if (phase != ClientPhase.OPEN) {
                     facts.value = StartupFacts()
                     return@collect
                 }
@@ -85,7 +88,8 @@ class StartupModel @Inject constructor(
         if (session.status.value.phase != ClientPhase.OPEN) return
         val listed = (accountResult as? ClientResult.Ready)?.value
         val saved = (nodeResult as? ClientResult.Ready)?.value
-        facts.value = StartupFacts(listed, saved, failed = listed == null || saved == null)
+        // The node list matters only without an account (gateway or welcome); with accounts listed its refusal is no failure.
+        facts.value = StartupFacts(listed, saved, failed = listed == null || (saved == null && listed.accounts.isEmpty()))
     }
 
     fun showWelcome() {
