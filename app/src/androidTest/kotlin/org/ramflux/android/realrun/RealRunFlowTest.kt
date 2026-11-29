@@ -211,7 +211,7 @@ class RealRunFlowTest {
 
     @Test fun f02_lockAndUnlock() = flow("02-lock-unlock") {
         ensureShell()
-        lockNowFromSettings()
+        val switchedOn = lockNowFromSettings()
         val locked = ui.first(
             "app-lock-code",
             "startup-unlock-header",
@@ -229,8 +229,10 @@ class RealRunFlowTest {
         val reopened = ui.find("account-security", 3_000) != null || ui.find("lock-account", 1_000) != null
         ui.shot("02-unlocked")
         ensureShell()
+        val restored = restoreAppLockOff(switchedOn)
         "Lock now (account.app_lock.lock) from the App lock page showed '$locked'" + (if (named) " naming the account" else "") +
-            "; unlocked with the six-digit code" + (if (reopened) "; the settings screen open before the lock came back" else "")
+            "; unlocked with the six-digit code" + (if (reopened) "; the settings screen open before the lock came back" else "") +
+            restored
     }
 
     // Flow 1 (continued): every invocation starts a new app process (the script stops the previous one first), so this
@@ -782,10 +784,10 @@ class RealRunFlowTest {
         ui.shot("10-code-changed")
         notes += "account.passphrase.rotate accepted"
         ensureShell()
-        lockNowFromSettings()
+        val switchedOn = lockNowFromSettings()
         unlock()
         ensureShell()
-        notes += "lock and unlock with the new code work"
+        notes += "lock and unlock with the new code work" + restoreAppLockOff(switchedOn)
         notes.joinToString("; ")
     }
 
@@ -2308,17 +2310,19 @@ class RealRunFlowTest {
 
     /**
      * Settings > Account and security > Privacy > App lock > Lock now (`account.app_lock.lock`). The row is enabled only while
-     * the app lock is on, so the flow switches the app lock on first when it is off (turning it on needs no code); that is
-     * the one side effect, and it stays on for the rest of the run. The app-lock cover comes up over the open screen: the
-     * helper returns once its code form shows. Unlock it with [unlock].
+     * the app lock is on, so the flow switches the app lock on first when it is off (turning it on needs no code). The
+     * app-lock cover comes up over the open screen: the helper returns once its code form shows. Unlock it with [unlock],
+     * then hand the result to [restoreAppLockOff]: the app lock is off by default, and every later flow expects it off.
+     * Returns whether this helper switched the app lock on.
      */
-    private fun lockNowFromSettings() {
-        openSettings()
-        if (ui.find("privacy", 1_500) == null) ui.tap("account-security") // Settings may reopen on this page
+    private fun lockNowFromSettings(): Boolean {
+        openAccountSecurity()
         ui.tap("privacy")
         ui.tap("app-lock")
         val lockSwitch = ui.need("app-lock-switch", Ui.LONG, "app lock switch")
-        if (!lockSwitch.isChecked) {
+        // The page draws the switch before account.app_lock.state answers: give the read a moment before judging it off.
+        val wasOn = ui.eventually(3_000, 300) { ui.find("app-lock-switch", 300)?.isChecked == true } || lockSwitch.isChecked
+        if (!wasOn) {
             ui.tap("app-lock-switch", Ui.LONG)
             if (!ui.eventually(Ui.LONG, 300) { ui.find("app-lock-switch", 300)?.isChecked == true }) {
                 fail("the app lock did not switch on for Lock now: ${ui.screen()}")
@@ -2326,6 +2330,17 @@ class RealRunFlowTest {
         }
         ui.tap("lock-account", Ui.SHORT)
         lockForm()
+        return !wasOn
+    }
+
+    /**
+     * After Lock now and the unlock: turns the app lock off again with the run's code when [switchedOn] (Lock now switched it
+     * on), so the flows after this one start from the default (off). Returns the note for the flow detail.
+     */
+    private fun restoreAppLockOff(switchedOn: Boolean): String {
+        if (!switchedOn) return ""
+        val asked = turnAppLockOffWithRunCode(requireOn = true)
+        return "; the app lock Lock now switched on was turned off again (the code was ${if (asked) "asked" else "not asked"})"
     }
 
     /** Settings > Account and security > Sign out leaves the open account and shows the account chooser. */
