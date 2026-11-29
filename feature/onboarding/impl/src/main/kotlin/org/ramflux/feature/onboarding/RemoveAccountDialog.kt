@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import org.ramflux.designsystem.CoverAwareDialog
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.initialFocus
+import org.ramflux.designsystem.requestInitialFocus
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.feature.onboarding.impl.R
@@ -85,7 +86,7 @@ internal fun RemoveAccountDialog(
             ) {
                 // Decision 19: focus starts on Cancel. The request runs inside the dialog's own composition, where the requester is
                 // attached, and Cancel takes focus in touch mode too.
-                LaunchedEffect(Unit) { cancelFocus.requestFocus() }
+                LaunchedEffect(Unit) { cancelFocus.requestInitialFocus() }
                 Text(stringResource(R.string.ui_remove_dialog_title), style = MaterialTheme.typography.titleMedium)
                 AccountIdentity(accountName, accountId = accountId, nameTag = "remove-dialog-name")
                 Text(stringResource(R.string.ui_remove_dialog_body), style = MaterialTheme.typography.bodyMedium)

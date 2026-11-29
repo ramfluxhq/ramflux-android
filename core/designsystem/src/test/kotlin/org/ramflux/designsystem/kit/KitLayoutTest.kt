@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertCountEquals
@@ -34,6 +35,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.ramflux.designsystem.RamfluxTheme
+import org.ramflux.designsystem.requestInitialFocus
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -486,6 +488,12 @@ class KitLayoutTest {
         val large = compose.onNodeWithTag("large-0", useUnmergedTree = true).fetchSemanticsNode().size.height
         // Platform font scaling is non-linear above 1.3 on recent API levels, so 2.0 grows the line by less than 2x.
         check(large > normal * 3 / 2) { "secret words ignore the font scale: $normal -> $large" }
+    }
+
+    @Test fun anUnattachedInitialFocusRequestDoesNotCrash() {
+        compose.setContent { RamfluxTheme(dark = false) { Box(Modifier) } }
+        // A confirmation whose Cancel is not composed leaves focus alone instead of throwing.
+        compose.runOnIdle { FocusRequester().requestInitialFocus() }
     }
 
     private fun frame(tag: String, width: androidx.compose.ui.unit.Dp, content: @androidx.compose.runtime.Composable () -> Unit) {
