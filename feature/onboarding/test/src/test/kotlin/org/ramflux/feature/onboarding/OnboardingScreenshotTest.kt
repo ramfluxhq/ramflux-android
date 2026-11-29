@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.*
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.collections.immutable.persistentListOf
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,6 +71,16 @@ class OnboardingScreenshotTest(private val page: OnboardingPage, private val dar
                                     nodesLoaded = true,
                                     busy = page in setOf(OnboardingPage.CHECKING, OnboardingPage.SAVING),
                                     identity = facts,
+                                    // The recovery word fields (the secret field's outlined frame with Show inside it).
+                                    challengePositions = if (page == OnboardingPage.CHALLENGE) {
+                                        persistentListOf(
+                                            2,
+                                            15,
+                                            24
+                                        )
+                                    } else {
+                                        persistentListOf()
+                                    },
                                     notice = if (page in setOf(OnboardingPage.SAVE_FAILED, OnboardingPage.CONNECTION_FAILED)) {
                                         OnboardingNotice(
                                             uiText(R.string.ui_unable_to_continue)

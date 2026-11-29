@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -182,6 +185,60 @@ fun KitSearchField(
 
 /** A form column: at most the kit's form width (480), filling a narrower parent, so slots and fields stop stretching. */
 fun Modifier.kitFormColumn(): Modifier = widthIn(max = dp(RfMetrics.formMaxWidth)).fillMaxWidth()
+
+/**
+ * The outlined field frame of [KitTextField] for an input the host draws itself (a secret entry that must not become a
+ * String): the label above, the outlined box with the input in [content], and an optional trailing text action inside the
+ * box ([trailingLabel], for example Show / Hide). The box grows with its content and the font scale; it has no fixed height.
+ * The content supplies its own start inset (the kit field's is 12 dp).
+ */
+@Composable
+fun KitOutlinedField(
+    label: String,
+    modifier: Modifier = Modifier,
+    focused: Boolean = false,
+    enabled: Boolean = true,
+    trailingLabel: String? = null,
+    onTrailing: () -> Unit = {},
+    trailingTag: String? = null,
+    tag: String? = null,
+    content: @Composable RowScope.() -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val border = if (focused) theme.focus else theme.input_border
+    val borderWidth = if (focused) RfMetrics.focusRing else RfMetrics.stroke
+    Column(
+        modifier.fillMaxWidth().alpha(if (enabled) 1f else RfMetrics.fieldDisabledAlpha).kitBackdrop().kitTag(tag),
+        verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.fieldGap))
+    ) {
+        KitText(label, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = dp(RfMetrics.fieldBox))
+                .background(theme.input, shapeOf(theme.radius_input))
+                .border(dp(borderWidth), border, shapeOf(theme.radius_input)),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            content()
+            if (trailingLabel != null) {
+                // The trailing action keeps a 48 dp touch target inside the box and never takes the field's width.
+                Box(
+                    Modifier
+                        .widthIn(min = dp(RfMetrics.hit))
+                        .heightIn(min = dp(RfMetrics.hit))
+                        .semantics { contentDescription = trailingLabel }
+                        .clickableNoRipple(enabled, onTrailing)
+                        .kitTag(trailingTag)
+                        .padding(horizontal = dp(RfMetrics.fieldPad)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    KitText(trailingLabel, style = kitStyle(theme.size_mobile_body, FontWeight.Medium, theme.text, RfMetrics.lineTitle))
+                }
+            }
+        }
+    }
+}
 
 /**
  * Six-slot code entry (the account code). The slots show how many digits are entered, never the
