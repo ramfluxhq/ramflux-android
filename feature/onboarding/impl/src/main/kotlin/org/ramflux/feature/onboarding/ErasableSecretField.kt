@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.withClip
 import org.ramflux.designsystem.LocalInAppLockCover
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitOutlinedField
@@ -329,21 +330,26 @@ class ErasableSecretView(context: Context) : View(context) {
         if (digits) return
         val owned = secret?.owned() ?: return
         val baseline = textBaseline()
-        if (owned.isNotEmpty()) {
-            if (mask) {
-                val count = owned.size.coerceAtMost(maskGlyphs.size)
-                if (count > 0) {
-                    canvas.drawText(maskGlyphs, 0, count, paddingLeft.toFloat(), baseline, textPaint)
-                }
-            } else {
-                canvas.drawText(owned, 0, owned.size, paddingLeft.toFloat(), baseline, textPaint)
-            }
-        }
+        // The view's own size, read outside the clip block (whose receiver, the canvas, also has a width and height).
+        val inner = (width - paddingRight).toFloat()
         val rule = (height - paddingBottom).toFloat()
-        if (drawRule) canvas.drawLine(paddingLeft.toFloat(), rule, (width - paddingRight).toFloat(), rule, linePaint)
-        if (isFocused) {
-            val caret = caretX(owned)
-            canvas.drawLine(caret, paddingTop.toFloat(), caret, rule, textPaint)
+        // A long entry ends at the view's inner edge: it never runs under the field's trailing Show / Hide.
+        canvas.withClip(0f, 0f, inner, height.toFloat()) {
+            if (owned.isNotEmpty()) {
+                if (mask) {
+                    val count = owned.size.coerceAtMost(maskGlyphs.size)
+                    if (count > 0) {
+                        canvas.drawText(maskGlyphs, 0, count, paddingLeft.toFloat(), baseline, textPaint)
+                    }
+                } else {
+                    canvas.drawText(owned, 0, owned.size, paddingLeft.toFloat(), baseline, textPaint)
+                }
+            }
+            if (drawRule) canvas.drawLine(paddingLeft.toFloat(), rule, inner, rule, linePaint)
+            if (isFocused) {
+                val caret = caretX(owned)
+                canvas.drawLine(caret, paddingTop.toFloat(), caret, rule, textPaint)
+            }
         }
     }
 
