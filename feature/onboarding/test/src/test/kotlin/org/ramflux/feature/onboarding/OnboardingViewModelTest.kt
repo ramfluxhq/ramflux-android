@@ -817,6 +817,10 @@ class OnboardingViewModelTest {
         assertEquals(1, accounts.unlocks)
         assertEquals(R.string.ui_code_wrong, (vm.state.value.notice?.message as UiText.Resource).id)
         assertNull(vm.state.value.recoverAccountId)
+        // Retyping clears the wrong-code line, as on the cover.
+        vm.onAction(OnboardingAction.UnlockCodeEdited)
+        runCurrent()
+        assertNull(vm.state.value.notice)
     }
 
     @Test fun theRemovalNoticeNamesTheAccountOnlyWhileNoCoverIsUp() {
@@ -869,6 +873,10 @@ class OnboardingViewModelTest {
         val message = vm.state.value.notice?.message as UiText.Quantity
         assertEquals(R.plurals.ui_code_retry_later, message.id)
         assertEquals(60uL, message.value)
+        // The wait is not a wrong code: editing the code keeps it.
+        vm.onAction(OnboardingAction.UnlockCodeEdited)
+        runCurrent()
+        assertEquals(message, vm.state.value.notice?.message)
     }
 
     @Test fun exhaustedAttemptsOfferPhraseRecoveryWhichNeedsTheAnchorPhraseAndCode() = runTest(timeout = 5.seconds) {

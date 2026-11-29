@@ -352,16 +352,9 @@ private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onActi
                     code,
                     "unlock-code",
                     enabled = !state.busy,
-                    onEdited = {},
-                    status = {
-                        state.notice?.let {
-                            Text(
-                                it.message.render(),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.testTag("unlock-notice")
-                            )
-                        }
-                    },
+                    // Retyping clears a wrong-code line, as on the cover; waits and other notices stay.
+                    onEdited = { onAction(OnboardingAction.UnlockCodeEdited) },
+                    status = { state.notice?.let { StatusLine(it.message.render(), tag = "unlock-notice") } },
                     unlockTag = "unlock-account",
                     onUnlock = { onAction(OnboardingAction.SubmitUnlock(code)) }
                 )

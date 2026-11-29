@@ -593,11 +593,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                             // No code field after too many wrong codes: recover with the phrase, or remove the account here.
                             // A notice (the recovery's wrong code) sits above the title and can be dismissed.
                             ui.notice?.let {
-                                Text(
-                                    it.render(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.clickable { vm.dismissNotice() }.testTag("app-lock-notice")
-                                )
+                                StatusLine(it.render(), Modifier.clickable { vm.dismissNotice() }, tag = "app-lock-notice")
                             }
                             Text(
                                 stringResource(R.string.app_lock_exhausted_title),
@@ -644,13 +640,8 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                                             modifier = Modifier.testTag("app-lock-wait")
                                         )
                                     } else {
-                                        ui.notice?.let {
-                                            Text(
-                                                it.render(),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.testTag("app-lock-notice")
-                                            )
-                                        }
+                                        // A wrong code is the lock family's error status line, like the recovery refusal.
+                                        ui.notice?.let { StatusLine(it.render(), tag = "app-lock-notice") }
                                     }
                                 },
                                 unlockTag = "app-lock-unlock",
@@ -786,10 +777,10 @@ fun LockRecoveryScreen(
  * and body text in the error colour, no heading. It is read once by screen readers when it appears.
  */
 @Composable
-internal fun StatusLine(text: String, tag: String? = null) {
+internal fun StatusLine(text: String, modifier: Modifier = Modifier, tag: String? = null) {
     val theme = LocalRFTheme.current
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+        modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
             .then(if (tag != null) Modifier.testTag(tag) else Modifier),
         horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)
     ) {

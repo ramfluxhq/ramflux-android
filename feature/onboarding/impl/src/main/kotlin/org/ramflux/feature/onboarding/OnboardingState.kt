@@ -55,7 +55,12 @@ enum class OnboardingPage(val board: String, val title: UiText) {
 enum class OperatorKeyIssue { MISMATCH }
 enum class OnboardingNoticeKind { ERROR, UNAVAILABLE, UNKNOWN_OUTCOME }
 
-@Immutable data class OnboardingNotice(val message: UiText, val kind: OnboardingNoticeKind = OnboardingNoticeKind.ERROR)
+/** [clearsOnEdit]: the notice answers the code just typed (a wrong or incomplete code) and ends when the code is edited. */
+@Immutable data class OnboardingNotice(
+    val message: UiText,
+    val kind: OnboardingNoticeKind = OnboardingNoticeKind.ERROR,
+    val clearsOnEdit: Boolean = false
+)
 
 /** A started phrase recovery: the account and its anchor (shown only inside the collapsed Details; decision 18). */
 @Immutable data class RecoveryFacts(val accountId: String, val anchor: String)

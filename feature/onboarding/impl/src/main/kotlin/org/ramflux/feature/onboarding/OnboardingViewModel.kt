@@ -196,6 +196,12 @@ class OnboardingViewModel @Inject constructor(
                 }
             }
             is OnboardingAction.SubmitUnlock -> submitUnlock(action)
+            OnboardingAction.UnlockCodeEdited -> {
+                val current = local.value
+                if (current.page == OnboardingPage.LOCAL_UNLOCK && current.notice?.clearsOnEdit == true) {
+                    local.update { it.copy(notice = null) }
+                }
+            }
             is OnboardingAction.BeginRecover -> beginRecover(action.accountId)
             is OnboardingAction.ForgetAccount -> forgetAccount(action.accountId)
             is OnboardingAction.ConfirmRecover -> confirmRecover(action)
@@ -383,7 +389,7 @@ class OnboardingViewModel @Inject constructor(
         if (local.value.page != OnboardingPage.LOCAL_UNLOCK || id.isNullOrEmpty() || incomplete) {
             code.fill('\u0000')
             if (local.value.page == OnboardingPage.LOCAL_UNLOCK && incomplete) {
-                local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_enter_the_account_code))) }
+                local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_enter_the_account_code), clearsOnEdit = true)) }
             }
             return
         }
@@ -398,6 +404,9 @@ class OnboardingViewModel @Inject constructor(
                     else -> {
                         failure(result, unlock = true)
                         val refusal = (result as? ClientResult.Failed)?.problem?.accountCodeRefusal()
+                        if (refusal == AccountCodeRefusal.WRONG_CODE) {
+                            local.update { it.copy(notice = it.notice?.copy(clearsOnEdit = true)) }
+                        }
                         if (refusal == AccountCodeRefusal.ATTEMPTS_EXHAUSTED || refusal == AccountCodeRefusal.DEVICE_UNLOCK_UNAVAILABLE) {
                             local.update { it.copy(recoverAccountId = id) }
                         } else if (refusal == null && local.value.accounts.any { it.id == id && !it.unlocked }) {
