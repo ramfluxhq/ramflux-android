@@ -31,8 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ramflux.data.AccountCode
 import org.ramflux.designsystem.LocalRFTheme
-import org.ramflux.designsystem.kit.KitAvatar
-import org.ramflux.designsystem.kit.KitAvatarKind
+import org.ramflux.designsystem.kit.KitAccountAvatar
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitPageHeader
@@ -210,7 +209,7 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
                 account.label.ifBlank { stringResource(R.string.ui_account_name_fallback) },
                 {},
                 value = account.subtitle.render(),
-                leading = { KitAvatar(account.label.take(1), 36f, KitAvatarKind.Person) },
+                leading = { KitAccountAvatar(account.label, account.id, 36f) },
                 trailingContent = {
                     KitButton(
                         stringResource(R.string.ui_recover),

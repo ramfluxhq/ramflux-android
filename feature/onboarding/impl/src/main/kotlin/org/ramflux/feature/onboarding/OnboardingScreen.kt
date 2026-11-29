@@ -405,7 +405,7 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
                 account.label.ifBlank { stringResource(R.string.ui_account_name_fallback) },
                 { if (!state.busy) onAction(OnboardingAction.SelectAccount(account.id)) },
                 value = shortAccountId(account.id),
-                leading = { KitAvatar(account.label.take(1), 36f, KitAvatarKind.Person) },
+                leading = { KitAccountAvatar(account.label, account.id, 36f) },
                 trailingContent = { if (!account.unlocked) Text(stringResource(R.string.ui_locked)) },
                 testTag = account.id
             )
