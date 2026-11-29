@@ -180,12 +180,12 @@ fun SettingsScreen(
                                 }
                                 items(state.devices, key = { "device:" + it.id }, contentType = { "device" }) { device ->
                                     KitRow(
-                                        device.id,
+                                        device.label ?: device.id,
                                         {},
                                         value = stringResource(
                                             if (device.local) R.string.settings_current_device else R.string.settings_other_device
                                         ),
-                                        leading = { KitAvatar(device.id.take(1), 36f, KitAvatarKind.Person) },
+                                        leading = { KitAvatar((device.label ?: device.id).take(1), 36f, KitAvatarKind.Person) },
                                         trailingContent = {
                                             if (!device.local) {
                                                 TextButton(onClick = { onAction(SettingsAction.Revoke(device.id)) }) {

@@ -59,7 +59,7 @@ class SettingsScreenshotTest(
             page = page,
             accountLabel = "Work",
             selectedTheme = if (dark) "dark" else "light",
-            devices = persistentListOf(SettingsDevice("local-device", true), SettingsDevice("other-device", false)),
+            devices = persistentListOf(SettingsDevice("local-device", true, "Pixel 9"), SettingsDevice("other-device", false)),
             devicesLoaded = true,
             status = SettingsStatus(
                 uiText(R.string.settings_session_ready),
