@@ -20,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -39,6 +40,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.compose.PlayerSurface
 import java.io.File
 import kotlin.math.max
@@ -47,6 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import org.ramflux.data.ImportReader
 
 /** Whether animations may start by themselves (media design 4.2, 8). */
 object MediaMotion {
@@ -184,6 +187,14 @@ class LocalVideoPlayer internal constructor(internal val player: ExoPlayer) {
     var failed by mutableStateOf(false)
         internal set
 
+    /** The player waits for data, as after a seek past the verified part of a download. */
+    var buffering by mutableStateOf(false)
+        internal set
+
+    /** The contiguous verified share of a download being played (0-1); 1 for a complete file. */
+    var buffered by mutableFloatStateOf(1f)
+        internal set
+
     fun toggle() {
         if (player.isPlaying) {
             player.pause()
@@ -205,8 +216,8 @@ class LocalVideoPlayer internal constructor(internal val player: ExoPlayer) {
 }
 
 /**
- * A player for a decrypted app-private file. Nothing streams: the SDK has no range reads, so the file is
- * complete before it plays. It never starts by itself and is released when it leaves the composition.
+ * A player for a decrypted app-private file, complete before it plays. It never starts by itself and is released when
+ * it leaves the composition.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -220,6 +231,49 @@ fun rememberLocalVideoPlayer(path: String, muted: Boolean = false): LocalVideoPl
         player.prepare()
         LocalVideoPlayer(player).also { it.muted = muted }
     }
+    BindPlayer(holder)
+    return holder
+}
+
+/**
+ * A player over a download that is still running (common rules 4.5, D4): the media source reads spans of the live
+ * import through [ImportDataSource], with no cache data source and no file. It starts at once, and the buffered track
+ * follows the contiguous verified prefix, polled at most once a second.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+fun rememberRangeVideoPlayer(key: String, reader: ImportReader, muted: Boolean = false): LocalVideoPlayer {
+    val context = LocalContext.current
+    val holder = remember(key, reader) {
+        val source = ProgressiveMediaSource.Factory(
+            ImportDataSource.Factory(reader)
+        ).createMediaSource(MediaItem.fromUri(ImportDataSource.URI))
+        val player = ExoPlayer.Builder(context.applicationContext).build()
+        player.setMediaSource(source)
+        player.playWhenReady = true
+        player.volume = if (muted) 0f else 1f
+        player.prepare()
+        LocalVideoPlayer(player).also {
+            it.muted = muted
+            it.buffered = 0f
+        }
+    }
+    LaunchedEffect(holder) {
+        while (true) {
+            val verified = reader.verified()
+            if (verified != null && reader.length > 0) holder.buffered = (verified.toFloat() / reader.length).coerceIn(0f, 1f)
+            if (holder.buffered >= 1f) break
+            delay(VERIFIED_POLL_MS)
+        }
+    }
+    BindPlayer(holder)
+    return holder
+}
+
+private const val VERIFIED_POLL_MS = 1_000L
+
+@Composable
+private fun BindPlayer(holder: LocalVideoPlayer) {
     DisposableEffect(holder) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -228,6 +282,7 @@ fun rememberLocalVideoPlayer(path: String, muted: Boolean = false): LocalVideoPl
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) holder.durationMs = holder.player.duration.coerceAtLeast(0L)
+                holder.buffering = state == Player.STATE_BUFFERING
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -247,7 +302,6 @@ fun rememberLocalVideoPlayer(path: String, muted: Boolean = false): LocalVideoPl
         }
         holder.positionMs = holder.player.currentPosition
     }
-    return holder
 }
 
 private const val POSITION_MS = 500L

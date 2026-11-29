@@ -66,11 +66,39 @@ object MediaNormalizer {
                 return@withContext null
             }
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
-            StagedMedia(file, "IMG_$stamp$extension", mime)
+            val first = firstFrame(file)
+            StagedMedia(
+                file,
+                "IMG_$stamp$extension",
+                mime,
+                first?.first,
+                first?.second,
+                animated = true,
+                thumbnail = first?.third
+            )
         } catch (_: Exception) {
             file.delete()
             null
         }
+    }
+
+    /** The picture size of an animation and a thumbnail of its first frame, decoded from the staged copy. */
+    private fun firstFrame(file: File): Triple<Int, Int, org.ramflux.data.MediaThumbnail?>? = try {
+        var size: Pair<Int, Int>? = null
+        val frame = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            val width = info.size.width
+            val height = info.size.height
+            require(width > 0 && height > 0 && width.toLong() * height <= MediaImages.MAX_PIXELS)
+            size = width to height
+            val scale = MediaThumbnails.EDGE.toFloat() / max(width, height)
+            if (scale < 1f) decoder.setTargetSize(max(1, (width * scale).toInt()), max(1, (height * scale).toInt()))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val thumbnail = MediaThumbnails.of(frame)
+        frame.recycle()
+        size?.let { Triple(it.first, it.second, thumbnail) }
+    } catch (_: Exception) {
+        null
     }
 
     private class HeaderRead : RuntimeException()
@@ -95,8 +123,12 @@ object MediaNormalizer {
             file.outputStream().use { out ->
                 check(bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out))
             }
+            // Size and thumbnail are those of the pixels that leave the device, made before the bitmap is released.
+            val thumbnail = MediaThumbnails.of(bitmap)
+            val width = bitmap.width
+            val height = bitmap.height
             bitmap.recycle()
-            StagedMedia(file, name, if (png) "image/png" else "image/jpeg")
+            StagedMedia(file, name, if (png) "image/png" else "image/jpeg", width, height, animated = false, thumbnail = thumbnail)
         } catch (_: Exception) {
             null
         }
