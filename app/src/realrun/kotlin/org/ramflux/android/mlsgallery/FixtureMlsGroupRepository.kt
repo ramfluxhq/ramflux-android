@@ -108,6 +108,8 @@ internal class FixtureMlsGroupRepository(private val fixture: MlsGroupFixture, p
     override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> {
         hit("group.info")
         if (unavailable) return off()
+        // F3-17: the membership check of a group that is not in the list cannot reach the host.
+        if (groupId == G_UNREACHABLE) return fail("host_unreachable")
         if (groupId in gone) return fail("not_member")
         val row = baseRows().firstOrNull { it.groupId == groupId }
             ?: if (groupId == G_LARGE) group(G_LARGE, "Large group", MlsGroupRole.OWNER, 1000, activity = NOW_BASE) else null
@@ -268,6 +270,8 @@ internal class FixtureMlsGroupRepository(private val fixture: MlsGroupFixture, p
     ): ClientResult<MlsGroupHistory> {
         hit("group.history")
         if (unavailable) return off()
+        // F3-18: the history of a group this account is not a member of is refused, as the SDK refuses it.
+        if (groupId == G_FORMER) return fail("not_member")
         if (fixture.id == "F2-7" && groupId == G_BOOK) script()
         val total = maxOf(totalPosts(groupId) + extra[groupId].orEmpty().size, admin.extraNewest(groupId))
         val rows: List<MlsGroupPost>

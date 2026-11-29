@@ -44,7 +44,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The MLS admin states (common walk list W3-1 to W3-15) captured on the JVM: the same steps as the phone walk (`MlsGroupWalk`) over
+ * The MLS admin states (common walk list W3-1 to W3-19) captured on the JVM: the same steps as the phone walk (`MlsGroupWalk`) over
  * the realrun MLS gallery, with time advanced by the test instead of waited for. One capture per state, named
  * `<walk>-<state>-<theme>-<locale>.png` under `build/outputs/roborazzi/mls-m3/`, and one line per capture in `checks.txt` listing
  * clipped texts and texts laid out one character per line, for review. Realrun build only, and excluded from every test task
@@ -71,7 +71,7 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
 
         private val WALKS = listOf(
             "w3-01", "w3-02", "w3-03", "w3-04", "w3-05", "w3-06", "w3-07", "w3-08", "w3-09", "w3-10", "w3-11", "w3-12", "w3-13",
-            "w3-14", "w3-15", "w3-16", "w3-17"
+            "w3-14", "w3-15", "w3-16", "w3-17", "w3-18", "w3-19"
         )
         const val STEP = 100L
         const val STEP_WAIT = 15_000L
@@ -125,6 +125,8 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
             "w3-14" -> w314()
             "w3-16" -> w316()
             "w3-17" -> w317()
+            "w3-18" -> w318()
+            "w3-19" -> w319()
             else -> w315()
         }
     }
@@ -703,6 +705,7 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         back()
         openView("chat")
         appears("mls-readonly", EVENT_WAIT)
+        appears("mls-history-unavailable", EVENT_WAIT)
         shot("w3-11", "d-chat-read-only-footer")
         back()
         openView("info")
@@ -894,7 +897,10 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         shot("w3-16", "e-joined-again-info")
     }
 
-    /** A removal is committed but its event never comes: at the bound the row is free again and the sent notice shows. */
+    /**
+     * A removal is committed but its event never comes: at the bound the row is free again and the sent notice names Dana. Her
+     * menu keeps the notice; its "Refresh" reads the member list once and the notice goes with the tap.
+     */
     private fun w317() {
         openFixture("F3-16")
         openView("members")
@@ -911,7 +917,40 @@ class MlsGalleryScreenshotTest(private val walk: String, private val locale: Str
         absent("mls-member-done")
         shot("w3-17", "b-sent-not-shown-row-free")
         tap("mls-member-menu-3")
+        need("mls-member-action-remove")
+        need("mls-member-sent-not-shown")
+        shot("w3-17", "c-same-person-menu-keeps-the-notice")
+        back()
+        gone("mls-member-menu")
+        tap("mls-member-sent-not-shown")
         gone("mls-member-sent-not-shown")
-        shot("w3-17", "c-menu-tap-clears-the-notice")
+        need("mls-member-menu-3", EVENT_WAIT)
+        shot("w3-17", "d-refresh-read-once-notice-gone")
+    }
+
+    /** The membership check of a group not in the list fails: the members and invite screens show the failure with "Try again". */
+    private fun w318() {
+        openFixture("F3-17")
+        openView("members")
+        appears("mls-members-error", EVENT_WAIT)
+        absent("mls-member-row")
+        shot("w3-18", "a-members-check-failed-try-again")
+        tap("mls-members-retry")
+        appears("mls-members-error", EVENT_WAIT)
+        shot("w3-18", "b-members-try-again-failed-again")
+        back()
+        openView("invites")
+        appears("mls-invite-retry", EVENT_WAIT)
+        absent("mls-invite-none")
+        shot("w3-18", "c-invites-check-failed-not-no-links")
+    }
+
+    /** A group this account is not a member of, with no message in memory: the chat says why its body is empty. */
+    private fun w319() {
+        openFixture("F3-18")
+        openView("chat")
+        appears("mls-history-unavailable", EVENT_WAIT)
+        appears("mls-readonly", EVENT_WAIT)
+        shot("w3-19", "a-not-member-chat-line")
     }
 }

@@ -75,4 +75,6 @@
     <string name="mls_group_f3_14">当前版本不可用</string>
     <string name="mls_group_f3_15">被移出后重新加入</string>
     <string name="mls_group_f3_16">更改已发送，列表未更新</string>
+    <string name="mls_group_f3_17">成员身份检查失败</string>
+    <string name="mls_group_f3_18">非成员，内存中没有消息</string>
 </resources>

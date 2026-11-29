@@ -77,4 +77,6 @@
     <string name="mls_group_f3_14">Unavailable at the current pin</string>
     <string name="mls_group_f3_15">Removed, then joined again</string>
     <string name="mls_group_f3_16">Change sent, list not updated</string>
+    <string name="mls_group_f3_17">Membership check fails</string>
+    <string name="mls_group_f3_18">Not a member, no messages in memory</string>
 </resources>

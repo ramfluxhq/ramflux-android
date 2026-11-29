@@ -16,7 +16,7 @@ import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsJoinRequest
 
 /*
- * The data of the "Admin (M3)" fixtures F3-1 to F3-16 (common section 6). Names are neutral; the host is `node.example`; request
+ * The data of the "Admin (M3)" fixtures F3-1 to F3-18 (common section 6). Names are neutral; the host is `node.example`; request
  * ids carry the prefix `rq-` and anchors `a-`. The variants of a fixture are bound to their own group, so a runner needs no
  * toggle: it opens the group from the groups list.
  */
@@ -26,6 +26,12 @@ internal const val G_OPEN = "g-open"
 internal const val G_LATE = "g-latecatch"
 internal const val G_CATCH0 = "g-catch0"
 internal const val G_STALE = "g-stale"
+
+/** F3-17: a group this device is not shown as a member of, whose membership check fails with a transport error. */
+internal const val G_UNREACHABLE = "g-unreachable"
+
+/** F3-18: a group this account is not a member of: the info and history reads refuse with `not_member`. */
+internal const val G_FORMER = "g-former"
 
 private const val MINUTE = 60_000L
 private const val DAY = 24 * 60 * MINUTE
@@ -46,7 +52,9 @@ internal val ADMIN_FIXTURES: List<MlsGroupFixture> = listOf(
     MlsGroupFixture("F3-13", R.string.mls_group_f3_13, G_OPEN),
     MlsGroupFixture("F3-14", R.string.mls_group_f3_14, G_DESIGN),
     MlsGroupFixture("F3-15", R.string.mls_group_f3_15, G_BOOK),
-    MlsGroupFixture("F3-16", R.string.mls_group_f3_16, G_DESIGN)
+    MlsGroupFixture("F3-16", R.string.mls_group_f3_16, G_DESIGN),
+    MlsGroupFixture("F3-17", R.string.mls_group_f3_17, G_UNREACHABLE),
+    MlsGroupFixture("F3-18", R.string.mls_group_f3_18, G_FORMER)
 )
 
 /** The groups every M3 fixture lists next to the three M2 groups; each variant of F3-2, F3-7, F3-9, F3-10 and F3-13 lives in one. */
