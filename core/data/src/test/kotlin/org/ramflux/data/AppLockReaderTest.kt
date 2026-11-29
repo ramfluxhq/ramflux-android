@@ -31,6 +31,57 @@ class AppLockReaderTest {
         try { return AppLockReader(SdkRepositoryTransport { client }).read() } finally { client.close() }
     }
 
+    /** Records what the presented-account hook tells the stores. */
+    private fun recordingStores(heard: MutableList<String?>) = AccountScopedStores().apply {
+        onActivity(object : AccountActivityListener {
+            override suspend fun appLocked(account: String?) = Unit
+            override suspend fun appUnlocked() = Unit
+            override suspend fun accountLocked(account: String) = Unit
+            override suspend fun switched(active: String?) { heard += active }
+        })
+    }
+
+    @Test fun aReadThatShowsAnotherAccountMovesThePresentedOneThroughTheSwitchHook() = runTest(timeout = 5.seconds) {
+        val heard = mutableListOf<String?>()
+        val presented = PresentedAccount(recordingStores(heard))
+        presented.switchTo("acc0")
+        // acc0 merely closed (its lock is off) and acc1 is open: the read shows acc1, and the stores hear it like a switch.
+        val abi = FakeAbi().apply {
+            val list = rows("locked", "unlocked")
+            val state = lock(false, "unlocked")
+            bodyFor = { if (it == "account.list") list else state }
+            completionBody = state
+        }
+        val client = (CoreClient.open(abi, "/test/app-lock-reader", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val reader = AppLockReader(SdkRepositoryTransport { client }, presented)
+            assertEquals(AppLockPhase.OPEN, reader.read().phase)
+            assertEquals("acc1", presented.id)
+            assertEquals(listOf<String?>("acc0", "acc1"), heard)
+            // A read that keeps the same account tells nobody.
+            reader.read()
+            assertEquals(listOf<String?>("acc0", "acc1"), heard)
+        } finally { client.close() }
+    }
+
+    @Test fun aReadOvertakenByASwitchDoesNotMoveThePresentedAccountBack() = runTest(timeout = 5.seconds) {
+        val heard = mutableListOf<String?>()
+        val presented = PresentedAccount(recordingStores(heard))
+        presented.switchTo("a")
+        // A read that started from "a" ends after the user switched to "b": its answer is stale and changes nothing.
+        presented.switchTo("b")
+        presented.show("a", read = "a")
+        assertEquals("b", presented.id)
+        // A read from the current value applies; no account shown is a move too; the same value is not.
+        presented.show(null, read = "b")
+        presented.show(null, read = null)
+        assertNull(presented.id)
+        // A switch tells the stores even when the account is already presented, so every other account is cleared.
+        presented.switchTo("c")
+        presented.switchTo("c")
+        assertEquals(listOf("a", "b", null, "c", "c"), heard)
+    }
+
     @Test fun lockedRowWithTheLockOffIsNotCovered() = runTest(timeout = 5.seconds) {
         val reading = read(rows("locked"), lock(false, "unlocked"))
         assertEquals(AppLockPhase.OPEN, reading.phase)
@@ -125,12 +176,11 @@ class AppLockReaderTest {
             }
             val label = "A ${cell.a}, B ${cell.b}, presented ${cell.presented}, active ${cell.active}"
             assertEquals(label, cell.want.route, lockRoute(facts, cell.presented, cell.active))
-            val presented = PresentedAccount().apply { id = cell.presented }
-            val reading = lockReading(facts, presented, cell.active)
+            val (reading, after) = lockReading(facts, cell.presented, cell.active)
             assertEquals("phase: $label", cell.want.phase, reading.phase)
             assertEquals("account: $label", cell.want.account, reading.account)
             assertEquals("page: $label", cell.want.page, reading.page)
-            assertEquals("presented after: $label", cell.want.after, presented.id)
+            assertEquals("presented after: $label", cell.want.after, after)
         }
         // Row 8: no account.
         assertEquals(LockRoute.NoAccount, lockRoute(emptyList(), "a", null))

@@ -15,12 +15,15 @@ import org.ramflux.data.cards.CardSessionRepository
  * the host languages the app offers (see [appLanguages]).
  */
 class AndroidClientData(context: Context, expectedDescriptor: String, languages: List<AppLanguage>, openConfig: ClientOpenConfig = ClientOpenConfig()) {
-    /** The account the window presents (lead decision 17): set by the account switch, read by the app-lock rule. */
-    private val presented = PresentedAccount()
-    private val driver = AndroidClientLifecycleDriver(context.applicationContext, expectedDescriptor, openConfig.toCore(), presented)
-
     /** Account-scoped host stores (drafts, media) register here; see [AccountScopedStores]. */
     val accountStores = AccountScopedStores()
+
+    /**
+     * The account the window presents (lead decision 17): set by the account switch and by the app-lock rule. Every move tells
+     * [accountStores], so the account left behind drops what it held on screen.
+     */
+    private val presented = PresentedAccount(accountStores)
+    private val driver = AndroidClientLifecycleDriver(context.applicationContext, expectedDescriptor, openConfig.toCore(), presented)
     private val cardPool = CardSessionPool(driver.transport).also { pool ->
         // A card draft or tree must not outlive its account: sign-out and removal dispose the account's sessions.
         accountStores.register { account -> pool.forget(account) }

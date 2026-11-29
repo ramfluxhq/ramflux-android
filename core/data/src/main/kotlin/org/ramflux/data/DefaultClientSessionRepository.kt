@@ -14,7 +14,10 @@ internal class DefaultClientSessionRepository(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Cards are suspended before the client goes to the background or the app lock engages, and resumed after. */
     private val cards: CardLifecycleHooks = NoCardLifecycle,
-    /** Host state that may not outlive the app lock (the MLS groups session) hears the lock engage and open again here. */
+    /**
+     * Host state that may not outlive the app lock (the MLS groups session) hears here when a lock read finds an account held
+     * (or cannot be read) and when a later read finds the lock open again. A refusal alone never clears it: the read decides.
+     */
     private val stores: AccountScopedStores = AccountScopedStores(),
 ) : ClientSessionRepository {
     private val transitions = Mutex()
@@ -27,6 +30,8 @@ internal class DefaultClientSessionRepository(
     @Volatile private var refusedDuringRead = false
     /** The cards were suspended and not yet resumed; guarded by [transitions]. */
     private var cardsSuspended = false
+    /** [stores] heard the app lock engage and not yet open again; guarded by [transitions]. */
+    private var storesHeld = false
     private val refusals = CoroutineScope(SupervisorJob() + io)
     override val status = mutable.asStateFlow()
 
@@ -46,7 +51,9 @@ internal class DefaultClientSessionRepository(
                     withContext(io + NonCancellable) {
                         if (mutable.value.phase == ClientPhase.OPEN) {
                             dropCards()
-                            if (recheck && !mutable.value.suspended) readAppLock()
+                            // A refusal met by a read was settled by that read, which ran first: when it left the lock open,
+                            // the cards come back at once instead of staying down under an open phase.
+                            if (recheck && !mutable.value.suspended) readAppLock() else resumeCards()
                         }
                     }
                 }
@@ -142,18 +149,28 @@ internal class DefaultClientSessionRepository(
                     if (read.foreground) driver.appLockLifecycle(APP_LOCK_FOREGROUND).phase(read.enabled) else AppLockPhase.OPEN
                 else -> read.phase
             }
+        } catch (failed: Throwable) {
+            // A read that did not complete may have met a real lock: the host state is held, as for an unknown read.
+            holdStores(null)
+            throw failed
         } finally {
             readingLock = false
         }
         if (phase == AppLockPhase.LOCKED) {
             lockEngaged = true
             dropCards(reading.account)
+            holdStores(reading.account)
+        } else if (phase == AppLockPhase.UNKNOWN) {
+            // Fail closed: nobody can tell which account is held, so every account's host state is held until a read opens.
+            holdStores(null)
         }
         // The lock closed the account in the SDK, so every screen read behind the cover failed or saw no active account.
         // The release is a new generation: open screens clear and read again, and the navigation stack stays as it was.
         val released = phase == AppLockPhase.OPEN && lockEngaged
-        if (released) {
-            lockEngaged = false
+        if (released) lockEngaged = false
+        // Whatever an earlier read held is admitted again by the first read that finds the lock open.
+        if (phase == AppLockPhase.OPEN && storesHeld) {
+            storesHeld = false
             stores.appUnlocked()
         }
         mutable.update {
@@ -192,12 +209,17 @@ internal class DefaultClientSessionRepository(
 
     /**
      * The app lock engaged: core dropped the locked account's card sessions (every account's when [account] is null), so the
-     * handles are forgotten here with no bus call, and the account-scoped host state that may not survive a lock is cleared. Idempotent,
-     * and the cards come back through [resumeCards] only after the lock lifts, as suspended cards that open on the next tap.
+     * handles are forgotten here with no bus call. Idempotent, and the cards come back through [resumeCards] only after the
+     * lock lifts, as suspended cards that open on the next tap.
      */
     private suspend fun dropCards(account: String? = null) {
         cardsSuspended = true
         cards.locked(account)
+    }
+
+    /** A read found [account] held (null: unknown, every account): the host state that may not survive a lock is cleared. */
+    private suspend fun holdStores(account: String?) {
+        storesHeld = true
         stores.appLocked(account)
     }
 

@@ -21,8 +21,11 @@ import org.ramflux.sdk.*
 internal class DefaultAccountAccessRepository(
     transport: RepositoryTransport,
     private val stores: AccountScopedStores = AccountScopedStores(),
-    /** The account the window presents; an account the user opens (switch, unlock, a new account) becomes it. */
-    private val presented: PresentedAccount = PresentedAccount(),
+    /**
+     * The account the window presents; an account the user opens (switch, unlock, a new account) becomes it. It tells [stores]
+     * when it moves, so it shares them by default.
+     */
+    private val presented: PresentedAccount = PresentedAccount(stores),
 ) : AccountAccessRepository {
     private val accounts = DefaultAccountsRepository(transport)
     private val revisionCount = AtomicInteger()
@@ -169,9 +172,8 @@ internal class DefaultAccountAccessRepository(
             is CoreResult.Success -> {
                 result.value.close()
                 // The account left behind is no longer shown: what it held on screen is cleared before the new one is admitted.
-                stores.switched(id)
+                presented.switchTo(id)
                 stores.admit(id)
-                presented.id = id
                 publishedRevisions.emit(revisionCount.incrementAndGet())
                 ClientResult.Ready(Unit)
             }

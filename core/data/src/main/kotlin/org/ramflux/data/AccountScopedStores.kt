@@ -17,17 +17,17 @@ fun interface AccountScopedStore {
  * that fails does not stop the others.
  */
 interface AccountActivityListener {
-    /** The app lock engaged for [account], or for every account when the refusal named none. */
+    /** A lock read found [account] held by the app lock, or could not be read (null: every account, fail closed). */
     suspend fun appLocked(account: String?)
 
-    /** The app lock opened again after it engaged. */
+    /** A lock read found the app lock open again after [appLocked]. */
     suspend fun appUnlocked()
 
     /** [account] was locked on purpose (the account lock, not the app lock). */
     suspend fun accountLocked(account: String)
 
-    /** [active] became the active account; every other account is no longer shown. */
-    suspend fun switched(active: String)
+    /** [active] became the presented account (null: no account is shown); every other account is no longer shown. */
+    suspend fun switched(active: String?)
 }
 
 /**
@@ -54,7 +54,7 @@ class AccountScopedStores {
 
     suspend fun accountLocked(account: String) = tell { it.accountLocked(account) }
 
-    suspend fun switched(active: String) = tell { it.switched(active) }
+    suspend fun switched(active: String?) = tell { it.switched(active) }
 
     private suspend fun tell(call: suspend (AccountActivityListener) -> Unit) {
         withContext(NonCancellable) {

@@ -55,6 +55,12 @@ class MlsGroupSession(
     /** One wake per `(account, group)` at the earliest `pacedUntil` or request expiry. A wake only bumps a tick; it never calls. */
     internal val adminTimers = HashMap<String, Pair<Long, Job>>()
 
+    /**
+     * Jobs that call again after a wait or a page (the gap fill, the member search, the delayed info read), by account. A clear
+     * cancels them, so no call goes out for an account that is not shown.
+     */
+    private val repeating = ConcurrentHashMap<String, MutableSet<Job>>()
+
     // ---- published state -------------------------------------------------------------------------------------------
 
     fun groups(account: String): Flow<MlsGroupListState> = view(account) { it.list }
@@ -84,11 +90,11 @@ class MlsGroupSession(
      * (`AccountScopedStore`), an account lock and a switch away from the account; the app lock goes through [appLocked].
      */
     suspend fun clearAccount(account: String) {
-        val job = guard.withLock {
+        val jobs = guard.withLock {
             appLockHeld.remove(account)
             purge(account)
         }
-        job?.cancel()
+        jobs.forEach(Job::cancel)
     }
 
     /**
@@ -101,7 +107,7 @@ class MlsGroupSession(
         val jobs = guard.withLock {
             val targets = account?.let(::setOf) ?: (seen + data.value.accounts.keys + data.value.epochs.keys + watchers.keys)
             val purged = data.value.purged
-            targets.filter { it !in purged || it in appLockHeld }.mapNotNull { name ->
+            targets.filter { it !in purged || it in appLockHeld }.flatMap { name ->
                 appLockHeld.add(name)
                 purge(name)
             }
@@ -115,18 +121,25 @@ class MlsGroupSession(
         held.forEach { admit(it) }
     }
 
-    /** [active] became the active account: every other account this process holds is cleared until it is admitted again. */
-    suspend fun switched(active: String) {
+    /**
+     * [active] became the presented account (null: no account is shown): every other account this process holds is cleared
+     * until it is admitted again.
+     */
+    suspend fun switched(active: String?) {
+        val kept = setOfNotNull(active)
         val others = guard.withLock {
-            // An account the app lock cleared and that is not the active one any more is not admitted when the lock opens.
-            appLockHeld.retainAll(setOf(active))
-            (seen + data.value.accounts.keys + watchers.keys) - active - data.value.purged
+            // An account the app lock cleared and that is not the presented one any more is not admitted when the lock opens.
+            appLockHeld.retainAll(kept)
+            (seen + data.value.accounts.keys + watchers.keys) - kept - data.value.purged
         }
         others.forEach { clearAccount(it) }
     }
 
-    /** Under [guard]: drops the state of [account], marks it purged and moves its epoch. Returns its event watcher to cancel. */
-    private fun purge(account: String): Job? {
+    /**
+     * Under [guard]: drops the state of [account], marks it purged and moves its epoch. Returns its event watcher and its
+     * repeating jobs, to cancel outside the guard.
+     */
+    private fun purge(account: String): List<Job> {
         val now = data.value
         data.value = now.copy(
             accounts = now.accounts - account,
@@ -135,7 +148,7 @@ class MlsGroupSession(
         )
         limitTimers.keys.filter { it.startsWith(account + TIMER_SEPARATOR) }.forEach { key -> limitTimers.remove(key)?.second?.cancel() }
         adminTimers.keys.filter { it.startsWith(account + TIMER_SEPARATOR) }.forEach { key -> adminTimers.remove(key)?.second?.cancel() }
-        return watchers.remove(account)
+        return listOfNotNull(watchers.remove(account)) + repeating.remove(account).orEmpty()
     }
 
     /**
@@ -154,7 +167,7 @@ class MlsGroupSession(
 
     /**
      * The non-suspending form for the `onAdmit` listener. It starts undispatched, so it queues on the fair guard in call order:
-     * an admit can never run after a later [clearAccount] of the same account (R2-F1).
+     * an admit can never run after a later [clearAccount] of the same account.
      */
     fun admitInOrder(account: String) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { admit(account) }
@@ -172,7 +185,7 @@ class MlsGroupSession(
                 override suspend fun appLocked(account: String?) = this@MlsGroupSession.appLocked(account)
                 override suspend fun appUnlocked() = this@MlsGroupSession.appUnlocked()
                 override suspend fun accountLocked(account: String) = clearAccount(account)
-                override suspend fun switched(active: String) = this@MlsGroupSession.switched(active)
+                override suspend fun switched(active: String?) = this@MlsGroupSession.switched(active)
             }
         )
     }
@@ -421,10 +434,12 @@ class MlsGroupSession(
         if (wait == 0L) {
             loadInfo(account, group)
         } else {
-            scope.launch {
+            launchRepeating(account) {
                 delay(wait)
-                update(account, epoch) { a -> a.withGroup(group) { it.copy(infoRefreshQueued = false, infoRefreshAt = clock()) } }
-                loadInfo(account, group)
+                // A clear or a new epoch since the wait began: the read belongs to a state that is gone.
+                if (update(account, epoch) { a -> a.withGroup(group) { it.copy(infoRefreshQueued = false, infoRefreshAt = clock()) } }) {
+                    loadInfo(account, group)
+                }
             }
         }
     }
@@ -518,14 +533,14 @@ class MlsGroupSession(
     }
 
     /** A search started: the remaining pages load, at most [SEARCH_PAGES], one at a time. */
-    fun loadAllMembers(account: String, group: String) = launchFor(account) { epoch ->
+    fun loadAllMembers(account: String, group: String) = launchRepeating(account) { epoch ->
         var pages = 0
         while (pages < SEARCH_PAGES) {
-            val cursor = membersStart(account, epoch, group) ?: return@launchFor
+            val cursor = membersStart(account, epoch, group) ?: return@launchRepeating
             val ok = membersPage(account, epoch, group, cursor, replace = false)
-            if (!ok) return@launchFor
+            if (!ok) return@launchRepeating
             pages += 1
-            update(account, epoch) { a -> a.withGroup(group) { it.copy(members = it.members.copy(searchPages = pages)) } }
+            if (!update(account, epoch) { a -> a.withGroup(group) { it.copy(members = it.members.copy(searchPages = pages)) } }) return@launchRepeating
         }
     }
 
@@ -536,9 +551,10 @@ class MlsGroupSession(
         else a.withGroup(group) { it.copy(members = it.members.copy(loading = true, failure = null)) } to cursor
     }
 
+    /** One page; true when it was read and landed (false also when the account was cleared or its epoch moved meanwhile). */
     private suspend fun membersPage(account: String, epoch: Long, group: String, cursor: String?, replace: Boolean): Boolean {
         val result = repository.members(account, group, cursor)
-        update(account, epoch) { a ->
+        val landed = update(account, epoch) { a ->
             a.withGroup(group) { g ->
                 when (result) {
                     is ClientResult.Ready -> {
@@ -563,7 +579,7 @@ class MlsGroupSession(
                 }
             }
         }
-        return result is ClientResult.Ready
+        return landed && result is ClientResult.Ready
     }
 
     // ---- timeline, send owner --------------------------------------------------------------------------------------
@@ -639,7 +655,7 @@ class MlsGroupSession(
         val result = repository.history(account, group, null, before.first, PAGE)
         update(account, epoch) { a ->
             a.withGroup(group) { g ->
-                // The window was reset, restarted or evicted while the page was read: its rows would leave a hole (R2-M1).
+                // The window was reset, restarted or evicted while the page was read: its rows would leave a hole.
                 if (group !in a.opened || g.timeline.window.gen != before.second) return@withGroup g.copy(timeline = g.timeline.copy(loadingOlder = false))
                 when (result) {
                     is ClientResult.Ready -> ingest(g, result.value.posts).let { rows ->
@@ -658,7 +674,7 @@ class MlsGroupSession(
 
     /** The app returned to the foreground with [group] open: fill the gap and pull from the host. */
     fun onForeground(account: String, group: String) = launchFor(account) { epoch ->
-        // A trimmed window holds out new posts of others: it shows the newest page again instead of a gap fill (R2-M2).
+        // A trimmed window holds out new posts of others: it shows the newest page again instead of a gap fill.
         if (!reloadIfTrimmed(account, epoch, group)) fillGap(account, group, force = true)
         refreshNow(account, epoch, group)
     }
@@ -700,7 +716,7 @@ class MlsGroupSession(
 
     /** Reading position: [logSeq] is the newest posted row on screen. Moves forward only, one call at a time. */
     fun markRead(account: String, group: String, logSeq: Long) = launchFor(account) { epoch ->
-        // The newest row of a trimmed window is on screen: posts of others were held out below it, so the window reloads (R2-M2).
+        // The newest row of a trimmed window is on screen: posts of others were held out below it, so the window reloads.
         reloadIfTrimmed(account, epoch, group, minNewest = logSeq)
         val go = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
@@ -721,7 +737,7 @@ class MlsGroupSession(
      * Fills the gap after the newest loaded row (or [force]d from it), 200 rows per call while `more`. One fill runs per group; a
      * gap found during a fill queues one more round.
      */
-    internal fun fillGap(account: String, group: String, force: Boolean = false): Unit = launchFor(account) { epoch ->
+    internal fun fillGap(account: String, group: String, force: Boolean = false): Unit = launchRepeating(account) { epoch ->
         val start = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
             val t = g.timeline
@@ -730,8 +746,8 @@ class MlsGroupSession(
                 g.gapRunning -> a.withGroup(group) { it.copy(gapQueued = true) } to null
                 else -> a.withGroup(group) { it.copy(gapRunning = true, gapQueued = false) } to ((t.window.gapAfter ?: t.window.newest) to t.window.gen)
             }
-        } ?: return@launchFor
-        if (start == null) return@launchFor
+        } ?: return@launchRepeating
+        if (start == null) return@launchRepeating
         val gen = start.second
         var after = start.first
         var again = false
@@ -741,9 +757,10 @@ class MlsGroupSession(
                 if (result !is ClientResult.Ready) break
                 val rows = result.value
                 var stale = false
-                update(account, epoch) { a ->
+                // A clear of the account or a new epoch since the fill began: no further page is read for it.
+                val landed = update(account, epoch) { a ->
                     a.withGroup(group) { g ->
-                        // A reset, restart, eviction or trim since the fill began: the page would leave a hole (R2-M1, R2-F3).
+                        // A reset, restart, eviction or trim since the fill began: the page would leave a hole.
                         if (group !in a.opened || g.timeline.window.gen != gen || g.timeline.window.trimmedNewest) {
                             stale = true
                             return@withGroup g
@@ -753,7 +770,7 @@ class MlsGroupSession(
                         ingested.copy(timeline = ingested.timeline.copy(window = window))
                     }
                 }
-                if (stale) break
+                if (!landed || stale) break
                 val last = rows.posts.mapNotNull { it.logSeq }.maxOrNull()
                 if (!rows.more || last == null || last <= after) break
                 after = last
@@ -1166,6 +1183,25 @@ class MlsGroupSession(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             if (account in data.value.purged) return@launch
             block(epochOf(account))
+        }
+    }
+
+    /**
+     * [launchFor] for a job that calls again after a wait or a page: it is registered under the account, so a clear cancels it.
+     * A clear that ran before the registration is seen by the purge check that follows it.
+     */
+    private fun launchRepeating(account: String, block: suspend (epoch: Long) -> Unit) {
+        seen.add(account)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val job = coroutineContext[Job] ?: return@launch
+            val jobs = repeating.computeIfAbsent(account) { ConcurrentHashMap.newKeySet() }
+            jobs.add(job)
+            try {
+                if (account in data.value.purged) return@launch
+                block(epochOf(account))
+            } finally {
+                jobs.remove(job)
+            }
         }
     }
 

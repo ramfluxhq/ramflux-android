@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -35,6 +36,10 @@ class MlsGroupSessionTest {
         var running = 0
         var olderGate: CompletableDeferred<ClientResult<MlsGroupHistory>>? = null
         var maxRunning = 0
+        /** A history call that cannot be cancelled (a native call already under way): its page arrives after a clear. */
+        var historyIgnoresCancel = false
+        var membersGate: CompletableDeferred<Unit>? = null
+        var memberCursor: String? = null
 
         private fun hit(name: String) {
             calls[name] = (calls[name] ?: 0) + 1
@@ -85,7 +90,8 @@ class MlsGroupSessionTest {
 
         override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> {
             hit("members")
-            return ClientResult.Ready(MlsGroupPage(memberRows, null))
+            membersGate?.let { g -> membersGate = null; g.await() }
+            return ClientResult.Ready(MlsGroupPage(memberRows, memberCursor))
         }
 
         override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int): ClientResult<MlsGroupHistory> {
@@ -94,7 +100,9 @@ class MlsGroupSessionTest {
             maxRunning = maxOf(maxRunning, running)
             try {
                 if (beforeLogSeq != null) olderGate?.let { g -> olderGate = null; return g.await() }
-                return historyGate?.await() ?: history(afterLogSeq, beforeLogSeq)
+                val gate = historyGate
+                if (gate != null && historyIgnoresCancel) return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.await() }
+                return gate?.await() ?: history(afterLogSeq, beforeLogSeq)
             } finally {
                 running -= 1
             }
@@ -906,7 +914,78 @@ class MlsGroupSessionTest {
         assertEquals(0, wrong)
     }
 
-    // ---- D-1: the lock, account and admit triggers -------------------------------------------------------------------
+    private val GAP_PAGES_MAX = 60L
+
+    // ---- jobs that call again stop when their account is cleared ---------------------------------------------------
+
+    /** Opens [group], then lets an event open a gap; the fill waits on the returned gate for its first page. */
+    private fun TestScope.gapFillWaiting(fake: Fake, s: MlsGroupSession): CompletableDeferred<ClientResult<MlsGroupHistory>> {
+        // Bounded, so a fill that does not stop fails the count instead of paging forever.
+        fake.history = { after, _ -> if (after == null) page(post(1), post(2)) else page(post(after + 1), more = after < GAP_PAGES_MAX) }
+        s.watch(account)
+        s.openGroup(account, group)
+        runCurrent()
+        val gate = CompletableDeferred<ClientResult<MlsGroupHistory>>()
+        fake.historyGate = gate
+        fake.events.tryEmit(MlsGroupSignal.Post(group, post(500)))
+        runCurrent()
+        assertEquals("the gap fill waits on its first page", 1, fake.running)
+        return gate
+    }
+
+    @Test fun aSwitchAwayCancelsARunningGapFill() = runTest {
+        val fake = Fake()
+        val s = MlsGroupSession(fake, scope(this))
+        val gate = gapFillWaiting(fake, s)
+        val before = fake.count("history")
+        s.switched("other")
+        assertEquals("the waiting page call was cancelled", 0, fake.running)
+        fake.historyGate = null
+        gate.complete(page(post(3), more = true))
+        runCurrent()
+        assertEquals("history calls after the clear", 0, fake.count("history") - before)
+    }
+
+    @Test fun aGapFillWhosePageArrivesAfterAClearReadsNoFurtherPage() = runTest {
+        val fake = Fake()
+        fake.historyIgnoresCancel = true
+        val s = MlsGroupSession(fake, scope(this))
+        val gate = gapFillWaiting(fake, s)
+        val before = fake.count("history")
+        s.clearAccount(account)
+        fake.historyGate = null
+        // The page was already under way: it arrives with more = true, lands nowhere, and the loop stops.
+        gate.complete(page(post(3), more = true))
+        runCurrent()
+        assertEquals("history calls after the clear", 0, fake.count("history") - before)
+        assertEquals(0, fake.running)
+    }
+
+    @Test fun aClearCancelsTheDelayedInfoReadAndTheMemberSearch() = runTest {
+        val fake = Fake()
+        val s = MlsGroupSession(fake, scope(this), clock = { 0L })
+        s.groups(account)
+        // The info was read at time 0, so the next read waits for the one-second gap.
+        s.scheduleInfo(account, 0L, group)
+        val infos = fake.count("info")
+        fake.memberCursor = "next"
+        fake.memberRows = listOf(MlsGroupMember("m1", "Ana", MlsGroupRole.MEMBER, false, 1, false))
+        s.loadMembers(account, group)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        fake.membersGate = gate
+        s.loadAllMembers(account, group)
+        runCurrent()
+        val pages = fake.count("members")
+        s.switched("other")
+        gate.complete(Unit)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals("no info read after the clear", infos, fake.count("info"))
+        assertEquals("no member page after the clear", pages, fake.count("members"))
+    }
+
+    // ---- the lock, account and admit triggers -------------------------------------------------------------------
 
     @Test fun theAppLockClearsEverySeenAccountAndItsReleaseAdmitsOnlyThoseStillHeld() = runTest {
         val fake = Fake()
@@ -1008,7 +1087,7 @@ class MlsGroupSessionTest {
         assertEquals(2L, s.epoch("b").first())
     }
 
-    // ---- M-2: the app lock's release admits exactly what that lock cleared --------------------------------------------
+    // ---- the app lock's release admits exactly what that lock cleared --------------------------------------------
 
     private enum class Kind { SWITCH, ACCOUNT_LOCK, SIGN_OUT, REMOVAL, APP_LOCK_NAMED, APP_LOCK_UNNAMED, UNLOCK }
 
@@ -1081,7 +1160,7 @@ class MlsGroupSessionTest {
 
     @Test fun anAccountClearedByAnythingButTheAppLockIsNeverAdmittedByItsRelease() = runTest {
         val rows = listOf(
-            // The two probes of the spot check: a clear first, an app lock that names no account second.
+            // Two orderings that once failed: a clear first, an app lock that names no account second.
             Triple("switch, then an unnamed lock", listOf(t(Kind.SWITCH, "b"), t(Kind.APP_LOCK_UNNAMED), t(Kind.UNLOCK)), setOf("b")),
             Triple("sign-out, then an unnamed lock", listOf(t(Kind.SIGN_OUT, "b"), t(Kind.APP_LOCK_UNNAMED), t(Kind.UNLOCK)), setOf("a")),
             Triple("removal, then an unnamed lock", listOf(t(Kind.REMOVAL, "b"), t(Kind.APP_LOCK_UNNAMED), t(Kind.UNLOCK)), setOf("a")),

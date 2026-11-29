@@ -34,13 +34,13 @@ class AccountScopedStoresTest {
             override suspend fun appLocked(account: String?) = error("first")
             override suspend fun appUnlocked() = error("first")
             override suspend fun accountLocked(account: String) = error("first")
-            override suspend fun switched(active: String) = error("first")
+            override suspend fun switched(active: String?) = error("first")
         })
         val recording = object : AccountActivityListener {
             override suspend fun appLocked(account: String?) { heard += "app:$account" }
             override suspend fun appUnlocked() { heard += "open" }
             override suspend fun accountLocked(account: String) { heard += "account:$account" }
-            override suspend fun switched(active: String) { heard += "switched:$active" }
+            override suspend fun switched(active: String?) { heard += "switched:$active" }
         }
         stores.onActivity(recording)
         stores.onActivity(recording)

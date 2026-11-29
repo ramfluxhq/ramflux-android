@@ -283,7 +283,7 @@ class ClientSessionRepositoryTest {
                 override suspend fun appLocked(account: String?) { heard += "locked:$account" }
                 override suspend fun appUnlocked() { heard += "unlocked" }
                 override suspend fun accountLocked(account: String) { heard += "account:$account" }
-                override suspend fun switched(active: String) { heard += "switched:$active" }
+                override suspend fun switched(active: String?) { heard += "switched:$active" }
             })
         }
         val mls = MlsGroupSession(UnavailableMlsGroups, backgroundScope).also { it.attach(stores) }
@@ -302,14 +302,138 @@ class ClientSessionRepositoryTest {
         // A later open read is no release.
         repository.recheckAppLock()
         assertEquals(listOf("locked:acct", "unlocked"), heard)
-        // A refusal that names no account drops every account's state. The read that follows it names the account the lock
-        // holds: that account is cleared again (still held, so the release admits it once), the other one stays as it was.
+        // A refusal alone clears nothing: the read that follows it names the account the lock holds, and only that account
+        // is cleared; the other one stays as it was.
         refused?.invoke()
         advanceUntilIdle()
-        assertEquals(listOf("locked:acct", "unlocked", "locked:null", "locked:acct"), heard)
+        assertEquals(listOf("locked:acct", "unlocked", "locked:acct"), heard)
         assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
-        assertEquals(4L, mls.epoch("acct").first())
-        assertEquals(1L, mls.epoch("other").first())
+        assertEquals(3L, mls.epoch("acct").first())
+        assertEquals(0L, mls.epoch("other").first())
+    }
+
+    /** A driver whose reads come from [reads] in order (the last one repeats) and whose refusal listener is kept in [refused]. */
+    private class ScriptedLock(vararg reads: AppLockReading) : ClientLifecycleDriver {
+        val script = ArrayDeque(reads.toList())
+        var refused: (() -> Unit)? = null
+        /** Called inside every read, before it answers (a refusal that meets the read). */
+        var duringRead: () -> Unit = {}
+        var reads = 0
+        override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun appLockRead(): AppLockReading {
+            reads++
+            duringRead()
+            return if (script.size > 1) script.removeFirst() else script.first()
+        }
+        override fun onAppLockRefused(listener: () -> Unit) {
+            refused = listener
+        }
+    }
+
+    private fun openRead() = AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+    private fun lockedRead() = AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct")
+
+    private fun TestScope.attachedMls(stores: AccountScopedStores) =
+        MlsGroupSession(UnavailableMlsGroups, backgroundScope).also { it.attach(stores); it.groups("acct"); it.groups("other") }
+
+    @Test fun aRefusalWhoseReadEndsOpenLeavesTheMlsStateOfThePresentedAccountIntact() = runTest(timeout = 5.seconds) {
+        // A refusal for an account that does not cover: the cover rises at once, the read that follows finds the lock open.
+        val driver = ScriptedLock(openRead(), openRead())
+        val stores = AccountScopedStores()
+        val mls = attachedMls(stores)
+        val cards = RecordingCards()
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler), cards, stores)
+        cards.repository = repository
+        repository.foreground()
+        driver.refused?.invoke()
+        assertEquals("the cover rises at once", AppLockPhase.LOCKED, repository.status.value.appLock)
+        advanceUntilIdle()
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+        assertEquals(emptySet<String>(), mls.data.value.purged)
+        assertEquals("no epoch moved, so no open MLS screen closed", 0L, mls.epoch("acct").first())
+        // The cards dropped at the refusal come back with the open read.
+        assertEquals(listOf("locked", "foreground"), cards.calls)
+    }
+
+    @Test fun aRefusalWhoseReadFindsTheAccountHeldClearsItUntilAReadOpens() = runTest(timeout = 5.seconds) {
+        val driver = ScriptedLock(openRead(), lockedRead(), openRead())
+        val stores = AccountScopedStores()
+        val mls = attachedMls(stores)
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler), stores = stores)
+        repository.foreground()
+        driver.refused?.invoke()
+        advanceUntilIdle()
+        assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
+        assertEquals(setOf("acct"), mls.data.value.purged)
+        assertEquals("only the held account is cleared", 0L, mls.epoch("other").first())
+        repository.recheckAppLock()
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+        assertEquals(emptySet<String>(), mls.data.value.purged)
+        assertEquals(2L, mls.epoch("acct").first())
+    }
+
+    @Test fun aRefusalDuringEveryReadAtColdStartClearsNothingWhileTheReadsEndOpen() = runTest(timeout = 5.seconds) {
+        // The cold start refusal loop: every read meets a refusal and ends OPEN; each refusal is settled by the read it met.
+        val driver = ScriptedLock(openRead())
+        driver.duringRead = { driver.refused?.invoke() }
+        val stores = AccountScopedStores()
+        val mls = attachedMls(stores)
+        val cards = RecordingCards()
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler), cards, stores)
+        cards.repository = repository
+        repository.foreground()
+        advanceUntilIdle()
+        assertEquals(2, driver.reads)
+        assertEquals(ClientPhase.OPEN, repository.status.value.phase)
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+        assertEquals(emptySet<String>(), mls.data.value.purged)
+        assertEquals(0L, mls.epoch("acct").first())
+        // The cards each queued refusal dropped are resumed after it, not left down under an open phase.
+        assertEquals("foreground", cards.calls.last())
+        // A second foreground after a background repeats the loop with the same result.
+        repository.background()
+        repository.foreground()
+        advanceUntilIdle()
+        assertEquals(emptySet<String>(), mls.data.value.purged)
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+    }
+
+    @Test fun aRefusalDuringAReadThatFindsTheAccountHeldClearsIt() = runTest(timeout = 5.seconds) {
+        val driver = ScriptedLock(openRead(), lockedRead())
+        driver.duringRead = { if (driver.reads == 1) driver.refused?.invoke() }
+        val stores = AccountScopedStores()
+        val mls = attachedMls(stores)
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler), stores = stores)
+        repository.foreground()
+        advanceUntilIdle()
+        assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
+        assertEquals(setOf("acct"), mls.data.value.purged)
+    }
+
+    @Test fun anUnreadableLockHoldsEveryAccountUntilAReadOpens() = runTest(timeout = 5.seconds) {
+        // Fail closed: nobody can tell which account is held.
+        val driver = ScriptedLock(AppLockReading(AppLockPhase.UNKNOWN, enabled = true), openRead())
+        val stores = AccountScopedStores()
+        val mls = attachedMls(stores)
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler), stores = stores)
+        repository.foreground()
+        assertEquals(setOf("acct", "other"), mls.data.value.purged)
+        repository.recheckAppLock()
+        assertEquals(emptySet<String>(), mls.data.value.purged)
+    }
+
+    @Test fun aReadThatFailsHoldsEveryAccount() = runTest(timeout = 5.seconds) {
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading = throw IllegalStateException("read failed")
+        }
+        val stores = AccountScopedStores()
+        val mls = attachedMls(stores)
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler), stores = stores)
+        assertTrue(runCatching { repository.foreground() }.isFailure)
+        assertEquals(setOf("acct", "other"), mls.data.value.purged)
     }
 }
 

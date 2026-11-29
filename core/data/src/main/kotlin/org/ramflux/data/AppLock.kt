@@ -3,7 +3,11 @@
 
 package org.ramflux.data
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -116,9 +120,38 @@ private fun AccountCatalog.restoring(): Boolean = accounts.any { it.state == RES
  * The presented account ("P" of lead decision 17): the one person account the window shows. It is set when the user opens
  * an account (switch, unlock of a picked account, a new account) and by the lock rule ([lockRoute]); it never moves because
  * P became held by its app lock. Memory only: a new process chooses P afresh.
+ *
+ * Every change goes through [show] or [switchTo], which tell [stores] first, so the account left behind drops what it held
+ * on screen whichever path moved P (a switch, or a lock read that shows another account or none).
  */
-internal class PresentedAccount {
+internal class PresentedAccount(private val stores: AccountScopedStores? = null) {
     @Volatile var id: String? = null
+        private set
+    private val moves = Mutex()
+
+    /**
+     * A lock read decided that P is [account] (null: no account is shown). It applies only while P is still [read], the value
+     * the read started from, so a read that a switch overtook cannot move P back. The stores hear it only when P changes.
+     */
+    suspend fun show(account: String?, read: String?) {
+        moves.withLock {
+            withContext(NonCancellable) {
+                if (id != read || account == id) return@withContext
+                stores?.switched(account)
+                id = account
+            }
+        }
+    }
+
+    /** The user opened [account]: the stores hear it even when it was already P, so every other account is cleared. */
+    suspend fun switchTo(account: String) {
+        moves.withLock {
+            withContext(NonCancellable) {
+                stores?.switched(account)
+                id = account
+            }
+        }
+    }
 }
 
 /** One listed account as the lock rule reads it (lead decision 17, "facts per listed account"). */
@@ -177,39 +210,34 @@ internal fun lockRoute(rows: List<LockFacts>, presented: String?, active: String
     return if (rows.isEmpty()) LockRoute.NoAccount else LockRoute.Closed(rows.map { it.id })
 }
 
+/** A reading for the session and the presented account after it (see [lockReading]). */
+internal data class PresentedReading(val reading: AppLockReading, val presented: String?)
+
 /**
  * The session's reading for the lock rule's route ([lockRoute]), and the presented account after it: P stays while it is
  * held or unread, becomes the shown account while one is open, and is gone when no account is open (P was merely closed
- * or removed).
+ * or removed). Pure: the caller moves P through [PresentedAccount.show].
  */
-internal fun lockReading(facts: List<LockFacts>, presented: PresentedAccount, active: String?): AppLockReading {
+internal fun lockReading(facts: List<LockFacts>, presented: String?, active: String?): PresentedReading {
     // A lock that could not be read counts as on: notifications stay generic.
     val enabled = facts.any { it.lockOn != false }
-    return when (val route = lockRoute(facts, presented.id, active)) {
-        is LockRoute.Cover -> {
-            presented.id = route.account
-            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = route.account)
-        }
-        LockRoute.Unread -> UNKNOWN_APP_LOCK
-        is LockRoute.Open -> {
-            presented.id = route.account
-            AppLockReading(AppLockPhase.OPEN, enabled, account = route.account, foreground = true)
-        }
+    return when (val route = lockRoute(facts, presented, active)) {
+        is LockRoute.Cover -> PresentedReading(AppLockReading(AppLockPhase.LOCKED, enabled = true, account = route.account), route.account)
+        LockRoute.Unread -> PresentedReading(UNKNOWN_APP_LOCK, presented)
+        is LockRoute.Open ->
+            PresentedReading(AppLockReading(AppLockPhase.OPEN, enabled, account = route.account, foreground = true), route.account)
         is LockRoute.Closed -> {
-            presented.id = null
             // Row 7 for an account whose app lock is on (or unreadable): its own lock page. Otherwise (the picker, or
             // one account without an app lock) the session stays open and the start screens offer the accounts.
             val only = route.accounts.singleOrNull()?.let { id -> facts.firstOrNull { it.id == id } }
-            if (only != null && only.lockOn != false) {
+            val reading = if (only != null && only.lockOn != false) {
                 AppLockReading(AppLockPhase.LOCKED, enabled = true, account = only.id, page = true)
             } else {
                 AppLockReading(AppLockPhase.OPEN, enabled)
             }
+            PresentedReading(reading, null)
         }
-        LockRoute.NoAccount -> {
-            presented.id = null
-            AppLockReading(AppLockPhase.OPEN, enabled)
-        }
+        LockRoute.NoAccount -> PresentedReading(AppLockReading(AppLockPhase.OPEN, enabled), null)
     }
 }
 
@@ -227,6 +255,8 @@ internal class AppLockReader(
     private val security = DefaultAccountSecurityRepository(transport)
 
     suspend fun read(): AppLockReading {
+        // The presented account this read decides from; see [PresentedAccount.show].
+        val before = presented.id
         // After a cold start the SDK reopens accounts by itself and publishes no event when it ends: wait for it, bounded.
         var catalog = listed() ?: return UNKNOWN_APP_LOCK
         var waited = 0L
@@ -237,13 +267,16 @@ internal class AppLockReader(
         }
         // Rows still restoring after the wait are closed accounts for the rule.
         if (catalog.accounts.isEmpty()) {
-            presented.id = null
+            presented.show(null, before)
             return AppLockReading(AppLockPhase.OPEN, enabled = false)
         }
         // Core refuses app-lock reads for another account on an attended connection: with several rows the whole
         // survey runs with the event subscription detached, so it reopens once instead of between rows.
         val facts = if (catalog.accounts.size > 1) transport.unattended(null) { survey(catalog) } else survey(catalog)
-        return lockReading(facts, presented, catalog.activeId)
+        val outcome = lockReading(facts, before, catalog.activeId)
+        // A read that shows another account (or none) moves P through the same hook as a switch.
+        presented.show(outcome.presented, before)
+        return outcome.reading
     }
 
     private suspend fun survey(catalog: AccountCatalog): List<LockFacts> = catalog.accounts.map { row ->
