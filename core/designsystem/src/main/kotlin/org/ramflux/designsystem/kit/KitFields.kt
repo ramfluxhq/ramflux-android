@@ -30,8 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -222,14 +226,26 @@ fun KitOutlinedField(
         ) {
             content()
             if (trailingLabel != null) {
-                // The trailing action keeps a 48 dp touch target inside the box and never takes the field's width.
+                // The trailing action keeps a 48 dp touch target inside the box and never takes the field's width. It is one
+                // button node whose label is its drawn text, so a screen reader announces it once.
                 Box(
                     Modifier
                         .widthIn(min = dp(RfMetrics.hit))
                         .heightIn(min = dp(RfMetrics.hit))
-                        .semantics { contentDescription = trailingLabel }
-                        .clickableNoRipple(enabled, onTrailing)
                         .kitTag(trailingTag)
+                        .clearAndSetSemantics {
+                            contentDescription = trailingLabel
+                            role = Role.Button
+                            if (enabled) {
+                                onClick {
+                                    onTrailing()
+                                    true
+                                }
+                            } else {
+                                disabled()
+                            }
+                        }
+                        .clickableNoRipple(enabled, onTrailing)
                         .padding(horizontal = dp(RfMetrics.fieldPad)),
                     contentAlignment = Alignment.Center
                 ) {
