@@ -646,6 +646,8 @@ class ChatScreenshotTest(
         } else {
             LayoutDirection.Ltr
         }
+        // The dialog is its own window, sized by the device: the device takes the capture's size for it.
+        if (kind == "cancel-dialog") org.robolectric.RuntimeEnvironment.setQualifiers("w${width}dp-h${HEIGHT}dp-mdpi")
         val frame = framed(kind)
         // The boards use the 24-hour clock; the screen follows the device setting.
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -681,7 +683,7 @@ class ChatScreenshotTest(
         }
         if (kind == "cancel-dialog") {
             // The dialog has its own window; the capture takes every window of the screen.
-            compose.onNodeWithTag("cancel-send-confirm").assertExists()
+            compose.onNodeWithTag("cancel-send-confirm", useUnmergedTree = true).assertExists()
             com.github.takahirom.roborazzi.captureScreenRoboImage(path)
         } else {
             compose.onRoot().captureRoboImage(path)

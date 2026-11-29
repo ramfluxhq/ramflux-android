@@ -398,13 +398,13 @@ private fun AlbumStatus(moving: List<AttachmentItem>, outgoing: Boolean, cap: Dp
     val paused = moving.all { it.status == AttachmentStatus.PAUSED }
     val fractions = moving.map { it.progress }
     val fraction = if (fractions.any { it == null }) null else fractions.filterNotNull().average().toFloat()
-    val lead = moving.first().let { first ->
-        when {
-            paused -> first.copy(status = AttachmentStatus.PAUSED, progress = fraction)
-            moving.any { it.status == AttachmentStatus.PREPARING } -> first.copy(status = AttachmentStatus.PREPARING, progress = fraction)
-            else -> first.copy(progress = fraction)
-        }
+    // The album's own state: paused only when every moving tile is; otherwise the furthest-back running state.
+    val status = when {
+        paused -> AttachmentStatus.PAUSED
+        else -> listOf(AttachmentStatus.PREPARING, AttachmentStatus.SENDING, AttachmentStatus.LOADING, AttachmentStatus.WAITING)
+            .firstOrNull { wanted -> moving.any { it.status == wanted } } ?: moving.first().status
     }
+    val lead = moving.first().copy(status = status, progress = fraction)
     val targets = if (outgoing) listOf(moving.first()) else moving
     val ring = ringAction(lead)
     Row(
