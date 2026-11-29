@@ -75,7 +75,12 @@ fun KitMediaBubble(
     glyph: String? = null,
     content: (@Composable () -> Unit)? = null,
     /** Transfer controls drawn over the picture (progress ring, pause, cancel); they never change the box size. */
-    overlay: (@Composable BoxScope.() -> Unit)? = null
+    overlay: (@Composable BoxScope.() -> Unit)? = null,
+    /**
+     * The picture is the person's own copy of a send that is being deleted, or did not go: drawn under the media scrim,
+     * with [icon] and [status] (when given) over it in the scrim's tone.
+     */
+    dimmed: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val shape = shapeOf(theme.radius_bubble)
@@ -115,7 +120,27 @@ fun KitMediaBubble(
                     }
                 }
             }
-            if (glyph != null && (image != null || content != null) && overlay == null) KitMediaGlyph(glyph)
+            val drawn = image != null || content != null
+            if (dimmed && drawn) {
+                Box(Modifier.matchParentSize().background(MediaScrim))
+                if (icon != null || !status.isNullOrEmpty()) {
+                    Column(
+                        Modifier.padding(horizontal = dp(RfMetrics.bubblePadH)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap))
+                    ) {
+                        if (icon != null) KitIcon(icon, RfMetrics.fileGlyph, theme.onScrim)
+                        if (!status.isNullOrEmpty()) {
+                            KitText(
+                                status,
+                                style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, theme.onScrim, RfMetrics.lineTitle)
+                                    .copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            )
+                        }
+                    }
+                }
+            }
+            if (glyph != null && drawn && overlay == null && !dimmed) KitMediaGlyph(glyph)
             overlay?.invoke(this)
             if (!badge.isNullOrEmpty() || !time.isNullOrEmpty()) {
                 Row(

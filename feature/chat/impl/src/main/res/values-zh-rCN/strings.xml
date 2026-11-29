@@ -61,7 +61,7 @@
     <!-- Action next to "Not sent" that sends the same message again. -->
     <string name="chat_retry">重试</string>
     <!-- Message action that removes an unsent local message from this device. -->
-    <string name="chat_discard">丢弃</string>
+    <string name="chat_discard">删除</string>
     <!-- Status inside an own bubble that waits for a connection before it is sent. -->
     <string name="chat_queued">待发送</string>
     <string name="chat_sending">发送中</string>
@@ -345,6 +345,7 @@
     <string name="chat_media_download_size">点按下载，%1$s</string>
     <string name="chat_media_cancel_download_of">取消下载 %1$s</string>
     <string name="chat_media_cancel_sending_of">取消发送 %1$s</string>
+    <string name="chat_media_delete_sending_of">为所有人删除：%1$s</string>
     <string name="chat_media_pause_of">暂停 %1$s</string>
     <string name="chat_media_resume_of">继续 %1$s</string>
     <string name="chat_media_the_album">此相册</string>

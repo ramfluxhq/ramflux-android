@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.intl.LocaleList
@@ -52,14 +53,14 @@ class ChatScreenshotTest(
             listOf(
                 "loading", "error", "empty", "rows", "group", "bidi", "board", "actions", "outbox", "media", "album", "gallery", "cards",
                 "downloads", "download-files", "download-ends", "download-single", "uploads", "upload-files", "unsent",
-                "album-transfer", "album-paused", "delete-picture", "delete-album", "send-stopped", "viewer-error"
+                "album-transfer", "album-paused", "delete-picture", "delete-album", "send-stopped", "viewer-error", "cancelled-picture"
             )
 
         /** Media transfer states also captured in the dark theme at 360 dp, at 100 % and 200 % text. */
         private val darkMedia =
             listOf(
                 "downloads", "download-files", "download-ends", "uploads", "upload-files", "album-transfer", "album-paused",
-                "delete-picture", "delete-album", "send-stopped", "unsent"
+                "delete-picture", "delete-album", "send-stopped", "unsent", "cancelled-picture"
             )
 
         @JvmStatic
@@ -69,11 +70,13 @@ class ChatScreenshotTest(
             val dark = kinds.map { arrayOf<Any>(393, true, it, 1f) }
             val large = listOf(
                 "rows", "bidi", "board", "actions", "outbox", "downloads", "download-files", "uploads", "upload-files", "album-transfer",
-                "album-paused", "delete-picture", "delete-album", "send-stopped", "viewer-error"
+                "album-paused", "delete-picture", "delete-album", "send-stopped", "viewer-error", "cancelled-picture", "unsent"
             ).map { arrayOf<Any>(360, false, it, 2f) }
             val darkSmall = darkMedia.flatMap { listOf(arrayOf<Any>(360, true, it, 1f), arrayOf<Any>(360, true, it, 2f)) }
-            // The real cancel-send confirmation over the chat, at the narrowest phone width.
-            val dialog = listOf(false, true).flatMap { theme -> listOf(1f, 2f).map { arrayOf<Any>(320, theme, "cancel-dialog", it) } }
+            // The real cancel-send and Remove confirmations over the chat, at the narrowest phone width.
+            val dialog = listOf("cancel-dialog", "remove-dialog").flatMap { dialog ->
+                listOf(false, true).flatMap { theme -> listOf(1f, 2f).map { arrayOf<Any>(320, theme, dialog, it) } }
+            }
             return (light + dark + large + darkSmall + dialog).flatMap { row ->
                 locales.map { tag ->
                     arrayOf(
@@ -412,6 +415,17 @@ class ChatScreenshotTest(
                 deleting("local:d0", 1, AttachmentStatus.DELETING, at(10, 20)),
                 deleting("local:d1", 1, AttachmentStatus.DELETE_FAILED, at(10, 21), undecided = true)
             )
+            // Remove from this phone, asked first: over an undecided delete for everyone.
+            "remove-dialog" -> transfers(
+                deleting("local:d1", 1, AttachmentStatus.DELETE_FAILED, at(10, 21), undecided = true)
+            ).copy(removeSend = "local:d1")
+            // Sends cancelled before their request left: neutral, the picture dimmed under "Cancelled", Send again and
+            // Delete; one with a caption (no red border), one whose cancel could not be stored (no Send again).
+            "cancelled-picture" -> transfers(
+                cancelled("local:c0", "From the offsite", at(10, 20)),
+                cancelled("local:c1", "", at(10, 21)),
+                cancelled("local:c2", "", at(10, 22)).copy(canRetry = false)
+            )
             // A send the phone stopped without proof that it never left: "Sending stopped.", Delete for everyone and Remove.
             "send-stopped" -> transfers(
                 MessageItem(
@@ -423,7 +437,10 @@ class ChatScreenshotTest(
                     at(10, 20),
                     delivery = LocalDelivery.FAILED,
                     attachments = persistentListOf(
-                        AttachmentItem("local:st", 0, AttachmentKind.IMAGE, "IMG_1.jpg", 2_000_000, 4f / 3f, AttachmentStatus.STOPPED)
+                        AttachmentItem(
+                            "local:st", 0, AttachmentKind.IMAGE, "IMG_1.jpg", 2_000_000, 4f / 3f, AttachmentStatus.STOPPED,
+                            localPath = picture(0)
+                        )
                     ),
                     failure = uiText(R.string.chat_media_send_stopped),
                     failureDetail = uiText(R.string.chat_delete_everyone_maybe_reached),
@@ -717,7 +734,8 @@ class ChatScreenshotTest(
             LayoutDirection.Ltr
         }
         // The dialog is its own window, sized by the device: the device takes the capture's size for it.
-        if (kind == "cancel-dialog") {
+        val dialog = kind.endsWith("-dialog")
+        if (dialog) {
             org.robolectric.RuntimeEnvironment.setQualifiers("w${width}dp-h${HEIGHT}dp-mdpi")
             org.robolectric.RuntimeEnvironment.setFontScale(fontScale)
         }
@@ -730,6 +748,8 @@ class ChatScreenshotTest(
                 DeviceConfigurationOverride(DeviceConfigurationOverride.LayoutDirection(direction)) {
                     DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
                         DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, HEIGHT.dp))) {
+                            // The platform image decoder is not on the test JVM: the person's own pictures are read here.
+                            androidx.compose.runtime.CompositionLocalProvider(org.ramflux.media.LocalMediaImageSource provides ::testImage) {
                             RamfluxTheme(dark) {
                                 if (frame) {
                                     Column(Modifier.fillMaxSize()) {
@@ -744,6 +764,7 @@ class ChatScreenshotTest(
                                     ChatScreen(state, {}, clock = clock)
                                 }
                             }
+                            }
                         }
                     }
                 }
@@ -754,9 +775,18 @@ class ChatScreenshotTest(
             // The player reports the undecodable file asynchronously; the capture waits for the error line.
             compose.waitUntil(VIEWER_ERROR_WAIT_MS) { compose.onAllNodesWithTag("viewer-error").fetchSemanticsNodes().isNotEmpty() }
         }
-        if (kind == "cancel-dialog") {
+        if (kind in PICTURES) {
+            // The own pictures decode off the main thread; the capture waits for them.
+            repeat(PICTURE_WAITS) {
+                compose.waitForIdle()
+                Thread.sleep(PICTURE_WAIT_MS)
+            }
+            compose.waitForIdle()
+        }
+        if (dialog) {
             // The dialog has its own window; the capture takes every window of the screen.
-            compose.onNodeWithTag("cancel-send-confirm", useUnmergedTree = true).assertExists()
+            val confirm = if (kind == "remove-dialog") "remove-send-confirm" else "cancel-send-confirm"
+            compose.onNodeWithTag(confirm, useUnmergedTree = true).assertExists()
             com.github.takahirom.roborazzi.captureScreenRoboImage(path)
         } else {
             compose.onRoot().captureRoboImage(path)
@@ -765,7 +795,63 @@ class ChatScreenshotTest(
 
     private fun framed(kind: String) = kind == "board" || kind == "actions"
 
-    /** An own media send under a delete for everyone: [count] pictures, deleting or not deleted. */
+    /** A local picture scaled to [target] on its long edge, read with the test JVM's decoder. */
+    private fun testImage(file: java.io.File, target: Int): androidx.compose.ui.graphics.ImageBitmap? {
+        val full = android.graphics.BitmapFactory.decodeFile(file.path) ?: return null
+        val scale = target.toFloat() / maxOf(full.width, full.height)
+        val scaled = if (scale < 1f) {
+            android.graphics.Bitmap.createScaledBitmap(full, maxOf(1, (full.width * scale).toInt()), maxOf(1, (full.height * scale).toInt()), true)
+        } else {
+            full
+        }
+        return scaled.asImageBitmap()
+    }
+
+    /**
+     * A real local picture (the person's own staged copy), drawn once per [index] into the test's cache: a warm gradient
+     * with a dark band, so a dimmed tile is recognisably a photo.
+     */
+    private fun picture(index: Int): String {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val file = java.io.File(context.cacheDir, "fixture-picture-$index.jpg")
+        if (file.isFile) return file.path
+        val bitmap = android.graphics.Bitmap.createBitmap(PICTURE_W, PICTURE_H, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        val hues = listOf(28f, 200f, 120f, 330f)
+        val paint = android.graphics.Paint().apply {
+            shader = android.graphics.LinearGradient(
+                0f, 0f, PICTURE_W.toFloat(), PICTURE_H.toFloat(),
+                android.graphics.Color.HSVToColor(floatArrayOf(hues[index % hues.size], .55f, .95f)),
+                android.graphics.Color.HSVToColor(floatArrayOf((hues[index % hues.size] + 40f) % 360f, .7f, .55f)),
+                android.graphics.Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, PICTURE_W.toFloat(), PICTURE_H.toFloat(), paint)
+        paint.shader = null
+        paint.color = android.graphics.Color.argb(150, 20, 30, 40)
+        canvas.drawRect(0f, PICTURE_H * .62f, PICTURE_W.toFloat(), PICTURE_H * .78f, paint)
+        paint.color = android.graphics.Color.argb(230, 255, 245, 200)
+        canvas.drawCircle(PICTURE_W * .72f, PICTURE_H * .3f, PICTURE_H * .12f, paint)
+        file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        return file.path
+    }
+
+    /** An own picture send cancelled before its request left, with its staged picture. */
+    private fun cancelled(id: String, caption: String, sentAt: Long?) = MessageItem(
+        id,
+        "",
+        true,
+        false,
+        UiText.Data(caption),
+        sentAt,
+        delivery = LocalDelivery.FAILED,
+        attachments = persistentListOf(
+            AttachmentItem(id, 0, AttachmentKind.IMAGE, "IMG_1.jpg", 2_000_000, 4f / 3f, AttachmentStatus.CANCELLED, localPath = picture(id.last().digitToInt()))
+        ),
+        local = LocalRow.CANCELLED
+    )
+
+    /** An own media send under a delete for everyone: [count] pictures, deleting or not deleted, each with its own picture. */
     private fun deleting(id: String, count: Int, status: AttachmentStatus, sentAt: Long?, undecided: Boolean = false): MessageItem {
         val failed = status == AttachmentStatus.DELETE_FAILED
         return MessageItem(
@@ -777,7 +863,7 @@ class ChatScreenshotTest(
             sentAt,
             delivery = if (failed) LocalDelivery.FAILED else LocalDelivery.SENDING,
             attachments = (0 until count).map { index ->
-                AttachmentItem(id, index, AttachmentKind.IMAGE, "IMG_$index.jpg", 2_000_000, 4f / 3f, status)
+                AttachmentItem(id, index, AttachmentKind.IMAGE, "IMG_$index.jpg", 2_000_000, 4f / 3f, status, localPath = picture(index))
             }.let { persistentListOf<AttachmentItem>().addAll(it) },
             failure = if (failed) uiText(R.string.chat_delete_everyone_failed) else null,
             failureDetail = if (undecided) uiText(R.string.chat_delete_everyone_maybe_reached) else null,
@@ -794,5 +880,12 @@ class ChatScreenshotTest(
 }
 
 private const val HEIGHT = 852
+
+/** States that draw the person's own pictures; their capture waits for the decode. */
+private val PICTURES = setOf("delete-picture", "delete-album", "send-stopped", "cancelled-picture", "remove-dialog")
+private const val PICTURE_WAITS = 15
+private const val PICTURE_WAIT_MS = 100L
+private const val PICTURE_W = 640
+private const val PICTURE_H = 480
 private const val VIEWER_ERROR_WAIT_MS = 10_000L
 private const val HOME = 30

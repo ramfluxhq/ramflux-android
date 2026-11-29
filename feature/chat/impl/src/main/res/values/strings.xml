@@ -62,7 +62,7 @@
     <!-- Action next to "Not sent" that sends the same message again. -->
     <string name="chat_retry">Retry</string>
     <!-- Message action that removes an unsent local message from this device. -->
-    <string name="chat_discard">Discard</string>
+    <string name="chat_discard">Delete</string>
     <!-- Status inside an own bubble that waits for a connection before it is sent. -->
     <string name="chat_queued">Queued</string>
     <!-- Status inside an own bubble that is being handed to the service. -->
@@ -358,6 +358,7 @@
     <!-- Accessible names of transfer controls; %1$s names the item ("Image", "the album"). -->
     <string name="chat_media_cancel_download_of">Cancel download of %1$s</string>
     <string name="chat_media_cancel_sending_of">Cancel sending %1$s</string>
+    <string name="chat_media_delete_sending_of">Delete for everyone: %1$s</string>
     <string name="chat_media_pause_of">Pause %1$s</string>
     <string name="chat_media_resume_of">Resume %1$s</string>
     <string name="chat_media_the_album">the album</string>

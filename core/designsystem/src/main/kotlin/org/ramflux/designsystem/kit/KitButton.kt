@@ -15,12 +15,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
@@ -145,3 +147,46 @@ fun KitButton(
 
 /** Vertical padding of a wrapping button label (dp). */
 private const val WRAP_PAD_V = 8f
+
+/** The tone of a text action: the person's next step, a destructive step, or a quiet one. */
+enum class KitActionTone { Accent, Danger, Quiet }
+
+/**
+ * A text action under a message ("Retry", "Remove from this phone", "Delete for everyone"): a real button with a 48 dp
+ * target and the button role, its label at medium weight in its tone, so it never reads as more status text. The label
+ * may wrap; the target grows with it.
+ */
+@Composable
+fun KitTextAction(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tone: KitActionTone = KitActionTone.Accent,
+    tag: String? = null
+) {
+    val theme = LocalRFTheme.current
+    val color = when (tone) {
+        KitActionTone.Accent -> theme.primary
+        KitActionTone.Danger -> theme.danger
+        KitActionTone.Quiet -> theme.secondary
+    }
+    Box(
+        modifier
+            .sizeIn(minWidth = dp(RfMetrics.hit), minHeight = dp(RfMetrics.hit))
+            .clip(shapeOf(theme.radius_button))
+            .clickable(role = Role.Button, onClick = onClick)
+            .kitTag(tag)
+            .padding(horizontal = dp(TEXT_ACTION_PAD_H), vertical = dp(TEXT_ACTION_PAD_V)),
+        contentAlignment = Alignment.Center
+    ) {
+        KitText(
+            label,
+            style = kitStyle(theme.size_secondary, FontWeight.Medium, color, RfMetrics.lineTitle)
+                .copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        )
+    }
+}
+
+/** Padding of a text action's label inside its target (dp). */
+private const val TEXT_ACTION_PAD_H = 8f
+private const val TEXT_ACTION_PAD_V = 4f

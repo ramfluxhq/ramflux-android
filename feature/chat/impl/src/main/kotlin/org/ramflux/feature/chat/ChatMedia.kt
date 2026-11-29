@@ -195,15 +195,38 @@ private fun ringAction(item: AttachmentItem, name: String): RingAction = when (i
     else -> RingAction("pause", stringResource(R.string.chat_media_pause_of, name)) { ChatAction.PauseTransfer(it) }
 }
 
-/** "Cancel sending Image" for an own send, "Cancel download of Image" for a received item. */
+/**
+ * "Cancel sending image" for an own send not issued yet, "Delete for everyone: image" for one whose request may have
+ * left (the control opens that confirmation), "Cancel download of image" for a received item.
+ */
 @Composable
-private fun cancelLabel(item: AttachmentItem, name: String) =
-    stringResource(if (item.outgoing) R.string.chat_media_cancel_sending_of else R.string.chat_media_cancel_download_of, name)
+private fun cancelLabel(item: AttachmentItem, name: String) = stringResource(
+    when {
+        item.outgoing && item.issued -> R.string.chat_media_delete_sending_of
+        item.outgoing -> R.string.chat_media_cancel_sending_of
+        else -> R.string.chat_media_cancel_download_of
+    },
+    name
+)
 
-/** What a control names: the file name of a file, else the kind ("Image", "Video"). */
+/** What a control names: the file name of a file, else the kind, in lower case mid-sentence in English ("image"). */
 @Composable
-private fun nameOf(item: AttachmentItem) =
-    if (item.kind == AttachmentKind.FILE && item.fileName.isNotEmpty()) item.fileName else description(item)
+private fun nameOf(item: AttachmentItem): String {
+    if (item.kind == AttachmentKind.FILE && item.fileName.isNotEmpty()) return item.fileName
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val kind = description(item)
+    return if (locale.language == "en") kind.lowercase(locale) else kind
+}
+
+/** The person's own copy of a send being deleted for everyone, or that did not go: drawn dimmed, never blank. */
+private val DIMMED = setOf(AttachmentStatus.DELETING, AttachmentStatus.DELETE_FAILED, AttachmentStatus.STOPPED, AttachmentStatus.CANCELLED)
+
+/** The glyph of a kind, for an own item whose file is gone. */
+private fun kindGlyph(item: AttachmentItem) = when (item.kind) {
+    AttachmentKind.VIDEO -> "video"
+    AttachmentKind.FILE -> "file-text"
+    else -> "images"
+}
 
 /** The size line of a download: "{done} of {total}" in plaintext bytes. */
 @Composable
@@ -362,18 +385,30 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
     var share by remember { mutableFloatStateOf(0f) }
     val autoplay = rememberAutoplayAllowed()
     val transferring = item.status in TRANSFERRING
+    val image = when {
+        path == null -> null
+        video -> rememberVideoPoster(path, target)
+        item.animated -> null
+        else -> rememberMediaImage(path, target)
+    }
+    val dimmed = item.status in DIMMED
+    // An own item whose staged copy is gone shows its kind and name, never a blank box.
+    val lost = dimmed && path == null && item.outgoing && statusIcon(item) == null
     KitMediaBubble(
-        when {
-            path == null -> null
-            video -> rememberVideoPoster(path, target)
-            item.animated -> null
-            else -> rememberMediaImage(path, target)
-        },
+        image,
         item.aspect,
         own,
         Modifier.onGloballyPositioned { share = visibleShare(it) },
-        icon = if (transferring) null else statusIcon(item),
-        status = if (transferring) null else statusText(item),
+        icon = when {
+            transferring -> null
+            lost -> kindGlyph(item)
+            else -> statusIcon(item)
+        },
+        status = when {
+            transferring -> null
+            lost -> org.ramflux.designsystem.Bidi.sanitize(item.fileName, org.ramflux.designsystem.UntrustedKind.FileName).ifEmpty { description(item) }
+            else -> statusText(item)
+        },
         time = time,
         badge = duration?.let(::mediaClock),
         description = description(item),
@@ -382,7 +417,8 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
         tag = "attachment-" + item.key,
         glyph = if (video) "play" else null,
         content = if (path != null && item.animated && !video) {
-            { MediaAnimatedImage(path, item.key, target, autoplay && share >= MediaMotion.VISIBLE_SHARE, Modifier.fillMaxSize()) }
+            // A dimmed own animation holds its first frame.
+            { MediaAnimatedImage(path, item.key, target, !dimmed && autoplay && share >= MediaMotion.VISIBLE_SHARE, Modifier.fillMaxSize()) }
         } else {
             null
         },
@@ -394,7 +430,8 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
             }
         } else {
             null
-        }
+        },
+        dimmed = dimmed
     )
 }
 
@@ -409,6 +446,7 @@ private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap:
     // whole, so its tiles only show progress; a received tile keeps its own controls where its real size has room.
     val outgoing = items.first().outgoing
     val moving = items.filter { it.status in TRANSFERRING }
+    val deleting = items.any { it.status == AttachmentStatus.DELETING }
     Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
         KitAlbumGrid(
             items.size,
@@ -423,6 +461,13 @@ private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap:
             AlbumTile(item, modifier, edge, autoplay && share >= MediaMotion.VISIBLE_SHARE, onAction, progressOnly = outgoing)
         }
         if (moving.isNotEmpty()) AlbumStatus(moving, outgoing, cap, onAction)
+        // A delete for everyone of an album says so once, in the album's row, with no controls.
+        if (deleting && moving.isEmpty()) {
+            KitMeta(
+                stringResource(R.string.chat_media_deleting),
+                Modifier.widthIn(max = cap).padding(vertical = (LocalRFTheme.current.gap * .25f).dp).testTag("album-status-" + items.first().messageId)
+            )
+        }
     }
 }
 
@@ -505,7 +550,8 @@ private fun AlbumTile(
     ) {
         when {
             path == null -> if (!transferring) {
-                statusIcon(item)?.let { glyph ->
+                // An own tile whose staged copy is gone shows its kind, never a blank square.
+                (statusIcon(item) ?: kindGlyph(item).takeIf { item.outgoing && item.status in DIMMED })?.let { glyph ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp)
@@ -520,13 +566,15 @@ private fun AlbumTile(
                     }
                 }
             }
-            item.animated && !video -> MediaAnimatedImage(path, item.key, target, play, Modifier.fillMaxSize())
+            item.animated && !video -> MediaAnimatedImage(path, item.key, target, play && item.status !in DIMMED, Modifier.fillMaxSize())
             else -> {
                 val image = if (video) rememberVideoPoster(path, target) else rememberMediaImage(path, target)
                 image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                if (video && !transferring) KitMediaGlyph("play")
+                if (video && !transferring && item.status !in DIMMED) KitMediaGlyph("play")
             }
         }
+        // The person's own copy of an album being deleted, or that did not go: dimmed; the album's row says what happens.
+        if (path != null && item.status in DIMMED) Box(Modifier.matchParentSize().background(MEDIA_DIM))
         if (path == null && item.status == AttachmentStatus.LOADING) {
             Box(Modifier.matchParentSize().background(theme.scrim))
         }
@@ -911,3 +959,6 @@ private fun PreviewRow(item: PreviewItem, index: Int, editable: Boolean, onActio
         }
     )
 }
+
+/** The media scrim over an own picture that is being deleted or did not go (60 % black, as the kit's media scrim). */
+private val MEDIA_DIM = androidx.compose.ui.graphics.Color.Black.copy(alpha = .6f)
