@@ -489,7 +489,7 @@ if selected f23; then run_invocation f23; continue_handover f23; fi
 cat "$OUT/flow-table.md"
 say "output: $OUT"
 # The exit code covers the whole flow table, not only this invocation's flows: a FAIL row left by an earlier invocation
-# in the same --out directory keeps the exit code non-zero until that flow is run again and passes (RFGUI-87).
+# in the same --out directory keeps the exit code non-zero until that flow is run again and passes.
 FAILED_ALL=$("$PYTHON" -I -c '
 import json, sys
 try:
