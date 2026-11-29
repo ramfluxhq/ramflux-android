@@ -279,8 +279,8 @@ internal fun MlsServiceRow(row: MessageItem, voidable: Boolean, modifier: Modifi
     val tagged = voidable || line is GroupLine.VoidBy || line == GroupLine.Void
     Column(
         modifier
-            .testTag("service-" + row.id)
-            .then(if (tagged && slot != null) Modifier.testTag("mls-void-$slot") else Modifier)
+            // One tag per node: the outer of two test tags hides the inner one, so a void target carries only its slot tag.
+            .testTag(if (tagged && slot != null) "mls-void-$slot" else "service-" + row.id)
             .then(if (voidable) Modifier.clickable { onAction(ChatAction.Select(row.id)) } else Modifier),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
