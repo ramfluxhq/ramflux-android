@@ -62,13 +62,13 @@ import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalSecureWindows
 import org.ramflux.designsystem.focusBlockedWhileCovered
 import org.ramflux.designsystem.hiddenWhileCovered
+import org.ramflux.designsystem.kit.LocalAccountDialogSecure
 import org.ramflux.feature.appshell.AppShellNavigation
 import org.ramflux.feature.appshell.ShellPage
 import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.onboarding.AppLockCover
 import org.ramflux.feature.onboarding.AppLockViewModel
 import org.ramflux.feature.onboarding.BackupNavigation
-import org.ramflux.feature.onboarding.LocalRemoveDialogSecure
 import org.ramflux.feature.onboarding.OnboardingNavigation
 import org.ramflux.feature.onboarding.api.BackupRoute
 import org.ramflux.feature.onboarding.api.OnboardingRoute
@@ -157,7 +157,7 @@ class MainActivity : ComponentActivity() {
                         LocalAppLockCoverReader provides coverReader,
                         LocalSecureWindows provides !BuildConfig.DEBUG,
                         LocalAppLockReauthSecure provides !BuildConfig.REALRUN,
-                        LocalRemoveDialogSecure provides !BuildConfig.REALRUN
+                        LocalAccountDialogSecure provides !BuildConfig.REALRUN
                     ) {
                         Box(Modifier.fillMaxSize()) {
                             AppLockFocusGuard(covered)

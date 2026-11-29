@@ -26,7 +26,8 @@ AppLockWindows.kt, AppLockLibraryWindows.kt):
   elsewhere, an import of it from another package, or an alias of it is refused, so a look-alike cannot stand in.
 - Only the cover provides LocalInAppLockCover, and only the activity provides LocalAppLockCovered, LocalSecureWindows,
   LocalAppLockCoverFocus and LocalAppLockCoverReader: outside those files they may only be read (`.current`).
-- SecureFlagPolicy.SecureOff appears only in the realrun-only switches of the two account-code windows.
+- SecureFlagPolicy.SecureOff appears only in the realrun-only switches of the account-code window and the account-exit
+  dialog.
 
 Scanned: every Kotlin and Java file in every source set except test and androidTest, in every module.
 The scanner checks itself against inline samples first, so a rule change cannot silently pass everything.
@@ -47,7 +48,7 @@ DECLARES_LOCALS = {DESIGNSYSTEM + 'AppLockCovered.kt', WRAPPERS, DESIGNSYSTEM + 
 ADD_CONTENT_VIEW_ALLOWED = {'app/src/main/kotlin/org/ramflux/android/notify/InAppBannerHost.kt'}
 SECURE_OFF_ALLOWED = {
     'feature/settings/impl/src/main/kotlin/org/ramflux/feature/settings/SettingsPages.kt',
-    'feature/onboarding/impl/src/main/kotlin/org/ramflux/feature/onboarding/RemoveAccountDialog.kt',
+    'core/designsystem/src/main/kotlin/org/ramflux/designsystem/kit/KitAccountDialog.kt',
 }
 
 # Compose windows: allowed only as a direct call in an AppLockGatedWindow window lambda. Some names are also platform
@@ -375,7 +376,7 @@ def problems(rel: str, text: str, first_party: frozenset[str] = frozenset()) -> 
                 report(start, f'{name} may only be read (.current) here; only {owner} provides it')
             continue
         if name == 'SecureOff' and rel not in SECURE_OFF_ALLOWED:
-            report(start, 'SecureFlagPolicy.SecureOff outside the realrun-only account-code windows')
+            report(start, 'SecureFlagPolicy.SecureOff outside the realrun-only account-code and account-exit windows')
             continue
         if name == 'addContentView' and rel not in ADD_CONTENT_VIEW_ALLOWED:
             report(start, 'addContentView draws above the app-lock cover; only the in-app banner host may')

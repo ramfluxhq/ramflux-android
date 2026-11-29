@@ -11,7 +11,10 @@ internal object RfMetrics {
     val focusRing = 2f
     val pressedAlpha = 0.88f
     val disabledAlpha = 0.45f
-    val fieldDisabledAlpha = 0.55f
+
+    /** Material 3 disabled look: content (labels, outlines, dots) at 38 % and containers at 12 % of the text tone. */
+    val disabledContent = 0.38f
+    val disabledContainer = 0.12f
     val bubbleWidthFraction = 0.78f
     val agentRadiusRatio = 0.28f
     val fullTurn = 360f

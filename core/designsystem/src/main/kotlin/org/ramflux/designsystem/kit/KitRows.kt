@@ -4,6 +4,7 @@
 package org.ramflux.designsystem.kit
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -110,8 +112,10 @@ data class KitRowAction(val label: String, val onClick: () -> Unit, val enabled:
  * trailing slot or chevron, the [action]) are measured at their own width, capped at half of the row: a full-width child
  * placed in [trailingContent] cannot squeeze the label to a few letters. An [action] is drawn beside the text while the text
  * column keeps at least the action's width and 40 % of the row after the leading slot; otherwise (large text, a narrow
- * window) it drops under the row content as a full-width button. With [singleLineLabel] the label keeps one line (two from a 130 % font scale) and ends
- * with an ellipsis.
+ * window) it drops under the row content, aligned with the text column. With [singleLineLabel] the label keeps one line (two from a 130 % font scale) and ends
+ * with an ellipsis. [valueMono] draws the value in the monospaced face (an identifier compared character by character),
+ * [detail] adds a secondary line under the value ([detailMono] in the monospaced face), and [chevronWithTrailing] keeps the chevron after [trailingContent] for a
+ * row that opens a page and also shows a state.
  */
 @Composable
 fun KitRow(
@@ -133,7 +137,11 @@ fun KitRow(
     action: KitRowAction? = null,
     singleLineLabel: Boolean = false,
     /** The label colour of a destructive entry (remove, ban); null for the main text colour. */
-    labelTone: androidx.compose.ui.graphics.Color? = null
+    labelTone: androidx.compose.ui.graphics.Color? = null,
+    valueMono: Boolean = false,
+    detail: String? = null,
+    detailMono: Boolean = false,
+    chevronWithTrailing: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val interaction = remember { MutableInteractionSource() }
@@ -184,7 +192,26 @@ fun KitRow(
                     KitText(
                         value,
                         designLine = true,
-                        style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary)
+                        style = kitStyle(
+                            theme.size_secondary,
+                            FontWeight.Normal,
+                            theme.secondary,
+                            RfMetrics.lineSecondary,
+                            family = if (valueMono) RfFonts.mono else RfFonts.ui
+                        )
+                    )
+                }
+                if (!detail.isNullOrEmpty()) {
+                    KitText(
+                        detail,
+                        designLine = true,
+                        style = kitStyle(
+                            theme.size_secondary,
+                            FontWeight.Normal,
+                            theme.secondary,
+                            RfMetrics.lineSecondary,
+                            family = if (detailMono) RfFonts.mono else RfFonts.ui
+                        )
                     )
                 }
             }
@@ -202,7 +229,13 @@ fun KitRow(
             }
             if (trailingContent != null) {
                 // One slot for whatever the caller emits, so its children stay in a row and share the capped width.
-                Row(verticalAlignment = Alignment.CenterVertically) { trailingContent() }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
+                ) {
+                    trailingContent()
+                    if (chevronWithTrailing && action == null) KitIcon("chevron-right", RfMetrics.chevron, theme.control)
+                }
             } else if (action == null) {
                 when (trailing) {
                     KitRowTrailing.Chevron -> if (locked) {
@@ -221,21 +254,36 @@ fun KitRow(
     )
 }
 
-/** The row's compact text action: sized to its label, at least 48 dp each way, announced once as a button. */
+/**
+ * The row's compact action: sized to its label, at least 48 dp each way, announced once as a button. It draws the outlined
+ * compact container (the secondary button's outline), so it reads as a button beside the text and when it drops under it.
+ */
 @Composable
 private fun KitRowActionButton(action: KitRowAction) {
     val theme = LocalRFTheme.current
+    val shape = shapeOf(theme.radius_button)
     Box(
         Modifier
             .widthIn(min = dp(RfMetrics.hit))
             .heightIn(min = dp(RfMetrics.hit))
             .alpha(if (action.enabled) 1f else RfMetrics.disabledAlpha)
             .clickableNoRipple(action.enabled, action.onClick)
-            .kitTag(action.tag)
-            .padding(horizontal = dp(RfMetrics.headerGap)),
+            .kitTag(action.tag),
         contentAlignment = Alignment.Center
     ) {
-        KitText(action.label, style = kitStyle(theme.size_mobile_body, FontWeight.Medium, theme.text, RfMetrics.lineTitle))
+        Box(
+            Modifier
+                .heightIn(min = dp(RfMetrics.buttonCompact))
+                .border(dp(RfMetrics.stroke), theme.text, shape)
+                .padding(horizontal = dp(RfMetrics.fieldPad)),
+            contentAlignment = Alignment.Center
+        ) {
+            KitText(
+                action.label,
+                style = kitStyle(theme.size_mobile_body, FontWeight.Medium, theme.text, RfMetrics.lineTitle),
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -243,7 +291,7 @@ private fun KitRowActionButton(action: KitRowAction) {
  * Places the row's slots: the leading slot at its own width, the end items and the action at their own width (each capped
  * at half of the width after the leading slot), and the text column in all the width left. Gaps sit only between slots that
  * draw something. When the text column would end up narrower than the action or than 40 % of that width, the action goes
- * under the content at the full row width.
+ * under the content, at its own width and aligned with the start of the text column.
  */
 @Composable
 private fun KitRowLayout(
@@ -284,7 +332,9 @@ private fun KitRowLayout(
         val texts = textSlot.map {
             it.measure(Constraints(minWidth = textWidth, maxWidth = textWidth, maxHeight = constraints.maxHeight))
         }
-        val actions = actionSlot.map { it.measure(if (stacked) Constraints.fixedWidth(width) else capped) }
+        val dropped = Constraints(maxWidth = free, maxHeight = constraints.maxHeight)
+        val actions = actionSlot.map { it.measure(if (stacked) dropped else capped) }
+        val textStart = if (leadWidth > 0) leadWidth + gap else 0
         val beside = if (stacked) emptyList() else actions
         val under = if (stacked) actions else emptyList()
         val top = (leads + texts + ends + beside).maxOfOrNull { it.height } ?: 0
@@ -311,7 +361,7 @@ private fun KitRowLayout(
             place(texts)
             place(ends)
             place(beside)
-            under.forEach { it.placeRelative(0, topY + top + stackGap) }
+            under.forEach { it.placeRelative(textStart, topY + top + stackGap) }
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
 
 enum class KitAvatarKind { Person, Agent, Channel }
@@ -70,7 +71,7 @@ fun KitAvatar(
                 KitAvatarKind.Person -> KitText(
                     label,
                     style = kitStyle(
-                        personInitial(size) / LocalDensity.current.fontScale,
+                        fixedSp(personInitial(size)),
                         FontWeight.SemiBold,
                         theme.text,
                         RfMetrics.lineTitle
@@ -124,12 +125,12 @@ fun KitAccountAvatar(
                 modifier = Modifier.fillMaxSize()
             )
         } else if (initial != null) {
-            // The initial is part of a fixed avatar image, so it does not follow the font scale; it keeps the 36 dp avatar's
-            // proportion at every size.
+            // The initial is part of a fixed avatar image, so it does not follow the font scale: it is a fixed share of the
+            // disc at every size and every font scale.
             KitText(
                 initial,
                 style = kitStyle(
-                    size * RfMetrics.initial15 / RfMetrics.avatar36 / LocalDensity.current.fontScale,
+                    fixedSp(size * ACCOUNT_GLYPH),
                     FontWeight.SemiBold,
                     ink,
                     RfMetrics.lineTitle
@@ -141,8 +142,16 @@ fun KitAccountAvatar(
     }
 }
 
-/** The person glyph's share of the avatar. */
-private const val ACCOUNT_GLYPH = 0.5f
+/** The initial's and the person glyph's share of an account avatar's disc. */
+private const val ACCOUNT_GLYPH = 0.42f
+
+/**
+ * The text size, in sp, that draws [height] density-independent pixels tall at the current font scale. Dividing by the font
+ * scale is wrong where Android scales large text less than small text (non-linear font scaling from API 34), so the size is
+ * converted through the density's own font scale converter.
+ */
+@Composable
+private fun fixedSp(height: Float): Float = with(LocalDensity.current) { height.dp.toSp().value }
 
 private fun contrast(a: Color, b: Color): Float {
     val la = a.luminance()

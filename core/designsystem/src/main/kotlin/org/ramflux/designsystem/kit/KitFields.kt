@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -74,7 +75,7 @@ fun KitTextField(
     }
     val borderWidth = if (activeFocus) RfMetrics.focusRing else RfMetrics.stroke
     Column(
-        modifier.fillMaxWidth().alpha(if (enabled) 1f else RfMetrics.fieldDisabledAlpha).kitBackdrop().kitTag(tag),
+        modifier.fillMaxWidth().alpha(if (enabled) 1f else RfMetrics.disabledContent).kitBackdrop().kitTag(tag),
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.fieldGap))
     ) {
         KitText(label, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
@@ -105,7 +106,7 @@ fun KitTextField(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = dp(RfMetrics.fieldBox))
-                .background(theme.input, shapeOf(theme.radius_input))
+                .background(fieldFill(enabled), shapeOf(theme.radius_input))
                 .border(dp(borderWidth), border, shapeOf(theme.radius_input))
                 .padding(horizontal = dp(RfMetrics.fieldPad)),
             decorationBox = { inner ->
@@ -221,7 +222,7 @@ fun KitOutlinedField(
     val border = if (focused) theme.focus else theme.input_border
     val borderWidth = if (focused) RfMetrics.focusRing else RfMetrics.stroke
     Column(
-        modifier.fillMaxWidth().alpha(if (enabled) 1f else RfMetrics.fieldDisabledAlpha).kitBackdrop().kitTag(tag),
+        modifier.fillMaxWidth().alpha(if (enabled) 1f else RfMetrics.disabledContent).kitBackdrop().kitTag(tag),
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.fieldGap))
     ) {
         KitText(label, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
@@ -229,7 +230,7 @@ fun KitOutlinedField(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = dp(RfMetrics.fieldBox))
-                .background(theme.input, shapeOf(theme.radius_input))
+                .background(fieldFill(enabled), shapeOf(theme.radius_input))
                 .border(dp(borderWidth), border, shapeOf(theme.radius_input)),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -292,7 +293,7 @@ fun KitCodeField(
     val borderWidth = if (focused) RfMetrics.focusRing else RfMetrics.stroke
     Column(
         modifier.kitFormColumn()
-            .alpha(if (enabled) 1f else RfMetrics.fieldDisabledAlpha).kitBackdrop().kitTag(tag),
+            .alpha(if (enabled) 1f else RfMetrics.disabledContent).kitBackdrop().kitTag(tag),
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.fieldGap))
     ) {
         KitText(label, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
@@ -305,7 +306,7 @@ fun KitCodeField(
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = dp(RfMetrics.fieldBox))
-                                .background(theme.input, shapeOf(theme.radius_input))
+                                .background(fieldFill(enabled), shapeOf(theme.radius_input))
                                 .border(
                                     dp(if (current) borderWidth else RfMetrics.stroke),
                                     if (current) border else theme.input_border,
@@ -329,4 +330,14 @@ fun KitCodeField(
             KitText(helper, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
         }
     }
+}
+
+/**
+ * A field's container: the input tone, or when disabled the Material disabled container (the text tone at 12 %). The field
+ * itself is drawn at the disabled content alpha (38 %), so the fill is raised by that factor to land at 12 % on the page.
+ */
+@Composable
+private fun fieldFill(enabled: Boolean): Color {
+    val theme = LocalRFTheme.current
+    return if (enabled) theme.input else theme.text.copy(alpha = RfMetrics.disabledContainer / RfMetrics.disabledContent)
 }

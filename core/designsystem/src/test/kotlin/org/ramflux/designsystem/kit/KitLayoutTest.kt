@@ -32,6 +32,7 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlin.math.abs
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -531,7 +532,8 @@ class KitLayoutTest {
         val under = compose.onNodeWithTag("under", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val label = compose.onNodeWithText("IjKl MnOp", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         check(under.top >= label.bottom) { "at 200 % in 320 dp beside an avatar the action drops under the text" }
-        check(under.width > 320f * 0.8f) { "the dropped action spans the row" }
+        check(abs(under.left - label.left) < 1f) { "the dropped action starts where the text column starts" }
+        check(under.width >= 48f && under.width < 320f * 0.8f) { "the dropped action keeps its own width, not a bare full-width label" }
     }
 
     /**
