@@ -152,7 +152,19 @@ fun ChatScreen(
             if (attachMenu) {
                 AttachMenu(showCamera, onAction) { attachMenu = false }
             }
-            state.viewer?.let { Viewer(it, state.viewerPosition, onAction) }
+            state.viewer?.let { Viewer(it, state.viewerPosition, onAction, state.viewerStream) }
+            if (state.cancelSend != null) {
+                // Cancelling a send the SDK is already uploading deletes it for everyone (common rule 4.1).
+                org.ramflux.designsystem.kit.KitConfirmDialog(
+                    stringResource(R.string.chat_cancel_send_title),
+                    stringResource(R.string.chat_cancel_send_body),
+                    stringResource(R.string.chat_cancel_send_confirm),
+                    stringResource(R.string.chat_cancel_send_keep),
+                    { onAction(ChatAction.ConfirmCancelSend) },
+                    { onAction(ChatAction.DismissCancelSend) },
+                    tag = "cancel-send"
+                )
+            }
             if (chatMenu) ChatMenu(showDetails, showStorage, onAction) { chatMenu = false }
             state.gallery?.let { Gallery(it, onAction) }
             state.preview?.let { SendPreviewSheet(it, onAction) }

@@ -97,6 +97,9 @@ class ChatViewModel @Inject constructor(
     private val transfers = HashMap<String, TransferState>()
     private var transferWatch: Job? = null
 
+    /** `attachment.limits` of the open account: the device cap named in the refusal text. */
+    private var mediaLimits = MediaLimits.DEFAULT
+
     /** Attachments the gallery loaded beyond the timeline window, by key, in gallery order. */
     private val galleryRefs = LinkedHashMap<String, MediaAttachment>()
     private val galleryMedia = ArrayList<String>()
@@ -298,7 +301,11 @@ class ChatViewModel @Inject constructor(
             ChatAction.LoadOlder -> loadOlder()
             is ChatAction.Shown -> shown(action.id)
             is ChatAction.Retry -> retry(action.id)
-            is ChatAction.Discard -> if (outbox.remove(action.id) != null) publish()
+            is ChatAction.Discard -> outbox.remove(action.id)?.let { removed ->
+                // A discarded send leaves no staged file behind.
+                viewModelScope.launch(Dispatchers.IO) { removed.staged.forEach { it.file.delete() } }
+                publish()
+            }
             ChatAction.Details -> if (target != null) viewModelScope.launch { channel.send(ChatEvent.Details) }
             ChatAction.Call -> if (target != null && local.value.groupId == null) viewModelScope.launch { channel.send(ChatEvent.Call) }
             is ChatAction.CardInteract -> cardInteract(action)
@@ -308,7 +315,12 @@ class ChatViewModel @Inject constructor(
             is ChatAction.CardAppearance -> cardLookChanged(action.locale, action.dark)
             ChatAction.Pause -> sealDraft()
             is ChatAction.OpenAttachment -> openAttachment(action.key)
-            ChatAction.CloseViewer -> local.update { it.copy(viewer = null, viewerPosition = null) }
+            ChatAction.CloseViewer -> local.update { it.copy(viewer = null, viewerPosition = null, viewerStream = null) }
+            is ChatAction.PauseTransfer -> pauseTransfer(action.key)
+            is ChatAction.ResumeTransfer -> resumeTransfer(action.key)
+            is ChatAction.CancelTransfer -> cancelTransfer(action.key)
+            ChatAction.ConfirmCancelSend -> confirmCancelSend()
+            ChatAction.DismissCancelSend -> local.update { it.copy(cancelSend = null) }
             is ChatAction.SaveAttachment -> handOver(action.key, FileUse.SAVE)
             is ChatAction.ShareAttachment -> handOver(action.key, FileUse.SHARE)
             is ChatAction.Pick -> if (target != null && local.value.canSend) {
@@ -556,7 +568,19 @@ class ChatViewModel @Inject constructor(
                     publish()
                 }
                 is ClientResult.Failed -> {
-                    val offline = sent.problem.kind == ClientFailureKind.UNAVAILABLE || sent.problem.statusName in OFFLINE
+                    val code = MediaRefusals.code(sent.problem)
+                    if (staged.isNotEmpty() && code == "expired" && !outgoing.expiredRetried) {
+                        // The prepare outlived its deadline: prepare once more from the outbox files under a new operation.
+                        outbox[id] = outgoing.copy(operation = UUID.randomUUID().toString()).also {
+                            it.expiredRetried = true
+                            it.delivery = LocalDelivery.SENDING
+                        }
+                        publish()
+                        deliver(currentTarget, id)
+                        return@launch
+                    }
+                    val offline = sent.problem.kind == ClientFailureKind.UNAVAILABLE || sent.problem.statusName in OFFLINE ||
+                        (staged.isNotEmpty() && code in MEDIA_WAITING)
                     val problem = sent.problem
                     clientDebugEvent(
                         listOf(
@@ -572,11 +596,14 @@ class ChatViewModel @Inject constructor(
                     )
                     outgoing.delivery = if (offline) LocalDelivery.QUEUED else LocalDelivery.FAILED
                     outgoing.definite = sent.problem.outcome != ClientOutcome.UNKNOWN
+                    outgoing.reason = code
+                    if (code == "cancelled") outgoing.cancelled = true
                     local.update {
                         it.copy(
                             problem = when {
                                 offline -> null
-                                staged.isNotEmpty() -> mediaFailure(sent.problem) ?: sendFailure(sent.problem)
+                                staged.isNotEmpty() && code == "cancelled" -> null
+                                staged.isNotEmpty() -> mediaFailure(sent.problem, mediaLimits.maxDevices) ?: sendFailure(sent.problem)
                                 else -> sendFailure(sent.problem)
                             },
                             deliveryNotice = if (offline) null else failedNotice(sent.problem)
@@ -592,16 +619,23 @@ class ChatViewModel @Inject constructor(
         val currentTarget = target ?: return
         val outgoing = outbox[id] ?: return
         if (outgoing.delivery == LocalDelivery.SENDING || session.status.value.phase != ClientPhase.OPEN) return
-        // An uncertain outcome is retried under the same operation id so the SDK can reconcile it.
-        val again = if (outgoing.definite) outgoing.copy(operation = UUID.randomUUID().toString()) else outgoing
+        // An uncertain outcome is retried under the same operation id so the SDK can reconcile it; a cancelled send
+        // starts again from its outbox files under a new one.
+        val fresh = outgoing.definite || outgoing.cancelled
+        val again = if (fresh) outgoing.copy(operation = UUID.randomUUID().toString()) else outgoing
         again.delivery = LocalDelivery.SENDING
+        again.cancelled = false
+        again.paused = false
+        again.reason = null
+        if (fresh) again.fraction = null
         outbox[id] = again
         publish()
         deliver(currentTarget, id)
     }
 
     private fun resendQueued() {
-        outbox.entries.filter { it.value.delivery == LocalDelivery.QUEUED }.forEach { retry(it.key) }
+        // A send the person paused stays paused until they resume it (common rule 4.2 step 2).
+        outbox.entries.filter { it.value.delivery == LocalDelivery.QUEUED && !it.value.paused }.forEach { retry(it.key) }
     }
 
     private suspend fun accountStillOpen(expectedTarget: Target, generation: Long): Boolean {
@@ -702,17 +736,40 @@ class ChatViewModel @Inject constructor(
 
     /** Publishes the window plus the outbox as the timeline, and places the unread divider once. */
     private fun publish() {
+        val uploads = queue.current.value
         val pending = outbox.map { (id, outgoing) ->
-            // A local send is never a failed download: it is uploading, waiting for the connection or refused.
-            val status = when (outgoing.delivery) {
-                LocalDelivery.SENDING -> AttachmentStatus.SENDING
-                LocalDelivery.QUEUED -> AttachmentStatus.QUEUED
-                LocalDelivery.FAILED -> AttachmentStatus.UNSENT
+            // A local send is never a failed download: it is preparing, uploading, paused, waiting or refused.
+            val account = target?.account.orEmpty()
+            val live = uploads[MediaTransfers.uploadKey(account, outgoing.operation)]
+            live.fraction?.let { outgoing.fraction = it }
+            val status = when {
+                outgoing.cancelled -> AttachmentStatus.CANCELLED
+                outgoing.paused || live is TransferState.Paused -> AttachmentStatus.PAUSED
+                outgoing.delivery == LocalDelivery.SENDING && live is TransferState.Preparing -> AttachmentStatus.PREPARING
+                outgoing.delivery == LocalDelivery.SENDING -> AttachmentStatus.SENDING
+                outgoing.delivery == LocalDelivery.QUEUED -> AttachmentStatus.QUEUED
+                else -> AttachmentStatus.UNSENT
+            }
+            val progress = when (status) {
+                AttachmentStatus.PAUSED -> outgoing.fraction
+                AttachmentStatus.PREPARING, AttachmentStatus.SENDING -> live.fraction
+                else -> null
+            }
+            val note = if (status == AttachmentStatus.UNSENT) {
+                outgoing.reason?.let {
+                    mediaFailure(
+                        ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.REFUSED, statusName = it),
+                        mediaLimits.maxDevices
+                    )
+                }
+            } else {
+                null
             }
             val attachments = outgoing.staged.mapIndexed { index, staged ->
                 AttachmentItem(
-                    id, index, kindOf(staged.mime), staged.fileName, staged.size, MediaAttachment.DEFAULT_RATIO,
-                    status, staged.file.path, staged.mime
+                    id, index, kindOf(staged.mime), staged.fileName, staged.size,
+                    stagedAspect(staged), status, staged.file.path, staged.mime,
+                    progress = progress, durationMs = staged.durationMs, note = note
                 )
             }.toPersistentList()
             MessageItem(
@@ -753,11 +810,20 @@ class ChatViewModel @Inject constructor(
                 if (send.id in outbox || outbox.size >= OUTBOX_LIMIT) continue
                 val staged = send.media.map {
                     File(it.path) to it
-                }.filter { it.first.isFile }.map { (file, item) -> StagedMedia(file, item.fileName, item.mime) }
+                }.filter { it.first.isFile }.map { (file, item) ->
+                    StagedMedia(file, item.fileName, item.mime, item.width, item.height, item.durationMs, item.animated, item.thumbnail)
+                }
                 if (staged.isEmpty() && send.media.isNotEmpty() && send.text.isBlank()) continue
-                outbox[send.id] = Outgoing(send.operation, send.text, send.sentAt, LocalDelivery.QUEUED, send.definite, staged)
+                outbox[send.id] = Outgoing(send.operation, send.text, send.sentAt, LocalDelivery.QUEUED, send.definite, staged).also {
+                    it.paused = send.paused && staged.isNotEmpty()
+                    it.fraction = send.fraction
+                }
             }
             outboxRestored = next
+            watchTransfers(next)
+            // Downloads that were running when the process stopped continue under their operation ids (common rule 4.2).
+            queue.resumePending(next.account)
+            mediaLimits = media.limits(next.account)
             publish()
             if (sendReady) resendQueued()
         }
@@ -775,8 +841,11 @@ class ChatViewModel @Inject constructor(
                 outgoing.sentAt,
                 outgoing.definite,
                 outgoing.staged.map {
-                    QueuedMedia(it.file.path, it.fileName, it.mime)
-                }
+                    QueuedMedia(it.file.path, it.fileName, it.mime, it.width, it.height, it.durationMs, it.animated, it.thumbnail)
+                },
+                outgoing.paused,
+                // Only a paused send keeps its percent; a running one would rewrite the sealed file on every snapshot.
+                outgoing.fraction.takeIf { outgoing.paused }
             )
         }
         if (snapshot == persistedOutbox) return
@@ -816,6 +885,8 @@ class ChatViewModel @Inject constructor(
         references.clear()
         located.clear()
         transfers.clear()
+        transferWatch?.cancel()
+        transferWatch = null
         window.clear()
         older = null
         detached = false
@@ -1075,23 +1146,32 @@ class ChatViewModel @Inject constructor(
     private fun attachmentItem(attachment: MediaAttachment, own: Boolean): AttachmentItem {
         val key = keyOf(attachment)
         val path = located[key]
-        val status = when (val transfer = transfers[key]) {
-            null -> when {
+        val transfer = transfers[key]
+        val status = when (transfer) {
+            null, TransferState.Cancelled, TransferState.Idle -> when {
                 path != null -> AttachmentStatus.READY
                 !own && attachment.availableUntil?.let { System.currentTimeMillis() / 1000 > it } == true -> AttachmentStatus.EXPIRED
                 else -> AttachmentStatus.AVAILABLE
             }
             is TransferState.Ready -> AttachmentStatus.READY
-            is TransferState.Downloading, TransferState.Queued -> AttachmentStatus.LOADING
+            TransferState.Queued -> AttachmentStatus.WAITING
+            is TransferState.Downloading, is TransferState.Playable, is TransferState.Preparing, is TransferState.Uploading ->
+                AttachmentStatus.LOADING
+            is TransferState.Paused -> AttachmentStatus.PAUSED
             TransferState.Expired -> AttachmentStatus.EXPIRED
             TransferState.Revoked -> AttachmentStatus.REVOKED
             TransferState.NotGrantee -> AttachmentStatus.NOT_ON_DEVICE
             TransferState.BlockedByPolicy -> AttachmentStatus.HIDDEN
-            else -> AttachmentStatus.FAILED
+            is TransferState.Failed -> AttachmentStatus.FAILED
         }
+        val note = (transfer as? TransferState.Failed)?.reason?.let(::downloadFailure)
         return AttachmentItem(
             attachment.messageId, attachment.index, kindOf(attachment.declaredMime), attachment.fileName, attachment.size,
-            attachment.aspectRatio, status, path, attachment.declaredMime
+            attachment.aspectRatio, status, path, attachment.declaredMime,
+            progress = transfer.fraction,
+            durationMs = attachment.durationMs,
+            note = note,
+            playable = transfer is TransferState.Playable
         )
     }
 
@@ -1108,7 +1188,16 @@ class ChatViewModel @Inject constructor(
         if (viewer != null) {
             val key = viewer.key
             refOf(key)?.let { reference ->
-                local.update { it.copy(viewer = attachmentItem(reference, false).takeIf { item -> item.status == AttachmentStatus.READY }) }
+                val item = attachmentItem(reference, false)
+                local.update {
+                    when {
+                        // The finished file replaces the stream (the import handle ends with the download).
+                        item.status == AttachmentStatus.READY -> it.copy(viewer = item, viewerStream = null)
+                        // Playing while downloading: the viewer stays open until the person closes it.
+                        it.viewerStream != null && item.status in STREAMING -> it.copy(viewer = item)
+                        else -> it.copy(viewer = null, viewerStream = null)
+                    }
+                }
             }
         }
         publish()
@@ -1130,7 +1219,104 @@ class ChatViewModel @Inject constructor(
                 }
             }
             AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED, AttachmentStatus.HIDDEN -> download(currentTarget, attachment)
+            // A video plays while it downloads (common rule D4): the viewer reads the verified part through the SDK.
+            AttachmentStatus.LOADING -> if (item.playable) {
+                media.reader(currentTarget.account, attachment)?.let { reader ->
+                    local.update { it.copy(viewer = item, viewerPosition = null, viewerStream = reader) }
+                }
+            }
+            AttachmentStatus.PAUSED -> resumeTransfer(key)
             else -> Unit
+        }
+    }
+
+    /** Pause of one attachment's transfer; a local send pauses as a whole (its prepares share one upload). */
+    private fun pauseTransfer(key: String) {
+        val currentTarget = target ?: return
+        outbox[key.substringBeforeLast('/')]?.let { outgoing ->
+            if (outgoing.delivery != LocalDelivery.SENDING && outgoing.delivery != LocalDelivery.QUEUED) return
+            outgoing.paused = true
+            publish()
+            viewModelScope.launch { queue.pauseUpload(currentTarget.account, outgoing.operation) }
+            return
+        }
+        refOf(key)?.let { queue.pause(currentTarget.account, it) }
+    }
+
+    private fun resumeTransfer(key: String) {
+        val currentTarget = target ?: return
+        val id = key.substringBeforeLast('/')
+        outbox[id]?.let { outgoing ->
+            if (!outgoing.paused) return
+            outgoing.paused = false
+            publish()
+            viewModelScope.launch {
+                // The upload still runs in this process: the SDK continues it. Otherwise it is sent again under the same
+                // operation id and the SDK resumes from its acknowledged slices.
+                if (!queue.resumeUpload(currentTarget.account, outgoing.operation) && target == currentTarget) {
+                    if (outgoing.delivery != LocalDelivery.SENDING) {
+                        outgoing.delivery = LocalDelivery.SENDING
+                        publish()
+                        deliver(currentTarget, id)
+                    }
+                }
+            }
+            return
+        }
+        refOf(key)?.let {
+            watchTransfers(currentTarget)
+            queue.resume(currentTarget.account, it)
+        }
+    }
+
+    /**
+     * Cancel (common rule 4.1): a download goes back to "not downloaded"; a send still preparing becomes "cancelled"; a
+     * send the SDK is already uploading is a delete for everyone, after confirmation.
+     */
+    private fun cancelTransfer(key: String) {
+        val currentTarget = target ?: return
+        val id = key.substringBeforeLast('/')
+        outbox[id]?.let { outgoing ->
+            val live = queue.current.value[MediaTransfers.uploadKey(currentTarget.account, outgoing.operation)]
+            when {
+                outgoing.delivery == LocalDelivery.SENDING && live is TransferState.Preparing -> viewModelScope.launch {
+                    queue.cancelUpload(currentTarget.account, outgoing.operation)
+                    if (target != currentTarget) return@launch
+                    outbox[id]?.let {
+                        it.cancelled = true
+                        it.delivery = LocalDelivery.FAILED
+                        it.definite = true
+                    }
+                    publish()
+                }
+                outgoing.delivery == LocalDelivery.SENDING || outgoing.paused -> local.update { it.copy(cancelSend = id) }
+                else -> Unit
+            }
+            return
+        }
+        refOf(key)?.let { queue.cancel(currentTarget.account, it) }
+    }
+
+    /** Deletes a send that reached the SDK: its prepares are cancelled (retiring grants) and the message is deleted. */
+    private fun confirmCancelSend() {
+        val currentTarget = target ?: return
+        val id = local.value.cancelSend ?: return
+        local.update { it.copy(cancelSend = null) }
+        val outgoing = outbox.remove(id) ?: return
+        publish()
+        viewModelScope.launch {
+            val message = queue.cancelUpload(currentTarget.account, outgoing.operation)
+            if (message != null) {
+                history.delete(
+                    currentTarget.account,
+                    currentTarget.conversation,
+                    message,
+                    MessageDeleteScope.EVERYONE,
+                    UUID.randomUUID().toString()
+                )
+                media.purge(currentTarget.account, message)
+            }
+            withContext(Dispatchers.IO) { outgoing.staged.forEach { it.file.delete() } }
         }
     }
 
@@ -1149,9 +1335,14 @@ class ChatViewModel @Inject constructor(
                 if (target != currentTarget) return@collect
                 val changed = HashSet<String>()
                 val seen = HashSet<String>()
+                var uploads = false
                 all.forEach { (full, state) ->
                     if (!full.startsWith(prefix)) return@forEach
                     val key = full.removePrefix(prefix)
+                    if (key.startsWith(UPLOAD_PREFIX)) {
+                        uploads = true
+                        return@forEach
+                    }
                     seen += key
                     val reference = refOf(key) ?: return@forEach
                     if (state is TransferState.Ready) {
@@ -1168,7 +1359,14 @@ class ChatViewModel @Inject constructor(
                     transfers.remove(key)
                     refOf(key)?.let { changed += it.messageId }
                 }
-                if (changed.isNotEmpty()) refreshAttachments(changed)
+                if (changed.isNotEmpty()) {
+                    refreshAttachments(changed)
+                } else if (uploads || outbox.values.any {
+                        it.delivery == LocalDelivery.SENDING
+                    }
+                ) {
+                    publish()
+                }
             }
         }
     }
@@ -1701,7 +1899,37 @@ private data class Outgoing(
     var definite: Boolean = false,
     val staged: List<StagedMedia> = emptyList()
 ) {
+    /** The person paused the upload (kept in the sealed outbox entry). */
+    var paused: Boolean = false
+
+    /** The last upload fraction shown. */
+    var fraction: Float? = null
+
+    /** Cancelled before it was sent; a retry prepares again under a new operation id. */
+    var cancelled: Boolean = false
+
+    /** The stable refusal code of the last failure. */
+    var reason: String? = null
+
+    /** An expired prepare was already prepared again once. */
+    var expiredRetried: Boolean = false
+
     override fun toString() = "Outgoing(<redacted>)"
+}
+
+/** Statuses during which a streaming viewer stays open. */
+private val STREAMING = setOf(AttachmentStatus.LOADING, AttachmentStatus.PAUSED)
+private const val UPLOAD_PREFIX = "upload:"
+
+/** Send refusals that mean "waiting for a connection": the send waits in the queue and goes on reconnect. */
+private val MEDIA_WAITING = setOf("stream_closed", "not_ready")
+
+/** The box of a staged item from the metadata measured on this device, so the row does not jump when it is sent. */
+private fun stagedAspect(staged: StagedMedia): Float {
+    val width = staged.width ?: return MediaAttachment.DEFAULT_RATIO
+    val height = staged.height ?: return MediaAttachment.DEFAULT_RATIO
+    if (width <= 0 || height <= 0) return MediaAttachment.DEFAULT_RATIO
+    return (width.toFloat() / height).coerceIn(MediaAttachment.MIN_RATIO, MediaAttachment.MAX_RATIO)
 }
 
 /** Status names of failures that mean "no live session"; such sends wait in the queue. */
@@ -1733,12 +1961,27 @@ private const val GALLERY_WINDOW = 2_000
 private const val GALLERY_BATCH = 30
 private const val GALLERY_PAGES_PER_LOAD = 5
 
-/** Media refusals the person can act on get their own words (design B22); others use the generic text. */
-private fun mediaFailure(problem: ClientProblem): UiText? = when (problem.statusName ?: problem.check) {
+/** Send refusals in the person's words (common rule table 4.3); null leaves the generic sentence. */
+private fun mediaFailure(problem: ClientProblem, maxDevices: Int): UiText? = when (problem.statusName ?: problem.check) {
     AUTHORITY_UNAVAILABLE -> uiText(R.string.chat_send_needs_card)
-    "recipient_limit" -> uiText(R.string.chat_media_recipient_limit)
+    "recipient_limit" -> uiText(R.string.chat_media_recipient_limit_count, UiText.Number(maxDevices.toLong()))
     "peer_upgrade_required" -> uiText(R.string.chat_media_peer_upgrade)
-    "file_too_large", "quota_exceeded", "disk_full" -> uiText(R.string.chat_media_too_large)
+    "file_too_large" -> uiText(R.string.chat_media_file_too_large)
+    "manifest_too_large" -> uiText(R.string.chat_media_manifest_too_large)
+    "quota_exceeded" -> uiText(R.string.chat_media_quota_exceeded)
+    "disk_full" -> uiText(R.string.chat_media_disk_full)
+    "expired" -> uiText(R.string.chat_media_expired)
+    "large_attachments" -> uiText(R.string.chat_media_not_enabled)
+    "integrity_failed" -> uiText(R.string.chat_media_integrity_failed)
+    else -> null
+}
+
+/** Download refusals in the person's words; the state's own text covers the rest. */
+private fun downloadFailure(code: String): UiText? = when (code) {
+    "disk_full" -> uiText(R.string.chat_media_disk_full)
+    "integrity_failed" -> uiText(R.string.chat_media_integrity_failed)
+    "large_attachments" -> uiText(R.string.chat_media_not_enabled)
+    "authority_unavailable", "stream_closed", "not_ready" -> uiText(R.string.chat_media_waiting_connection)
     else -> null
 }
 

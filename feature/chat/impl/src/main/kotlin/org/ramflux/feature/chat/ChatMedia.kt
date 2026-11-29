@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -27,6 +28,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -41,12 +43,14 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.ALBUM_TILES
@@ -57,7 +61,9 @@ import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitIconButton
 import org.ramflux.designsystem.kit.KitMediaBubble
+import org.ramflux.designsystem.kit.KitMediaControl
 import org.ramflux.designsystem.kit.KitMediaGlyph
+import org.ramflux.designsystem.kit.KitMediaScrubber
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
@@ -65,6 +71,7 @@ import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSegmented
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
+import org.ramflux.designsystem.kit.KitTransferRing
 import org.ramflux.designsystem.kit.KitZoomableImage
 import org.ramflux.designsystem.render
 import org.ramflux.feature.chat.impl.R
@@ -89,38 +96,142 @@ internal fun Attachments(items: List<AttachmentItem>, own: Boolean, time: String
     items.filter { it.kind == AttachmentKind.FILE }.forEach { FileAttachment(it, time, cap, onAction) }
 }
 
+/** A whole percent, floor, Western digits (common rule 4.1); null while the transfer has no byte count yet. */
+private fun percent(progress: Float?): Int? = progress?.let { (it.coerceIn(0f, 1f) * 100).toInt() }
+
 @Composable
-private fun statusText(item: AttachmentItem): String? = when (item.status) {
-    AttachmentStatus.HIDDEN -> stringResource(R.string.chat_media_hidden)
-    AttachmentStatus.AVAILABLE -> stringResource(R.string.chat_media_download)
-    AttachmentStatus.LOADING -> stringResource(R.string.chat_media_loading)
-    AttachmentStatus.READY -> null
-    AttachmentStatus.FAILED -> stringResource(R.string.chat_media_failed)
-    AttachmentStatus.EXPIRED -> stringResource(R.string.chat_media_expired)
-    AttachmentStatus.REVOKED -> stringResource(R.string.chat_media_revoked)
-    AttachmentStatus.NOT_ON_DEVICE -> stringResource(R.string.chat_media_not_on_device)
-    AttachmentStatus.SENDING -> stringResource(R.string.chat_media_sending)
-    AttachmentStatus.QUEUED -> stringResource(R.string.chat_media_queued)
-    AttachmentStatus.UNSENT -> stringResource(R.string.chat_media_unsent)
+private fun statusText(item: AttachmentItem): String? {
+    val percent = percent(item.progress)
+    return when (item.status) {
+        AttachmentStatus.HIDDEN -> stringResource(R.string.chat_media_hidden)
+        AttachmentStatus.AVAILABLE -> stringResource(R.string.chat_media_download)
+        AttachmentStatus.LOADING -> percent?.let { stringResource(R.string.chat_media_downloading_percent, it) }
+            ?: stringResource(R.string.chat_media_loading)
+        AttachmentStatus.READY -> null
+        AttachmentStatus.FAILED -> item.note?.render() ?: stringResource(R.string.chat_media_failed)
+        AttachmentStatus.EXPIRED -> stringResource(R.string.chat_media_expired)
+        AttachmentStatus.REVOKED -> stringResource(R.string.chat_media_revoked)
+        AttachmentStatus.NOT_ON_DEVICE -> stringResource(R.string.chat_media_not_on_device)
+        AttachmentStatus.SENDING -> percent?.let { stringResource(R.string.chat_media_sending_percent, it) }
+            ?: stringResource(R.string.chat_media_sending)
+        AttachmentStatus.QUEUED -> stringResource(R.string.chat_media_queued)
+        AttachmentStatus.UNSENT -> item.note?.render() ?: stringResource(R.string.chat_media_unsent)
+        AttachmentStatus.PREPARING -> percent?.let { stringResource(R.string.chat_media_preparing_percent, it) }
+            ?: stringResource(R.string.chat_media_preparing)
+        AttachmentStatus.PAUSED -> percent?.let { stringResource(R.string.chat_media_paused_percent, it) }
+            ?: stringResource(R.string.chat_media_paused)
+        AttachmentStatus.CANCELLED -> stringResource(R.string.chat_media_cancelled)
+        AttachmentStatus.WAITING -> stringResource(R.string.chat_media_waiting)
+    }
 }
 
 private fun statusIcon(item: AttachmentItem): String? = when (item.status) {
     AttachmentStatus.HIDDEN -> "eye"
     AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED -> if (item.kind == AttachmentKind.FILE) "download" else "image-down"
-    // The SDK reports no byte progress (R4, R5): an indeterminate mark, never a percentage.
-    AttachmentStatus.LOADING, AttachmentStatus.SENDING -> "loader-circle"
-    AttachmentStatus.QUEUED -> "clock-3"
+    AttachmentStatus.LOADING, AttachmentStatus.SENDING, AttachmentStatus.PREPARING -> "loader-circle"
+    AttachmentStatus.PAUSED -> "pause"
+    AttachmentStatus.QUEUED, AttachmentStatus.WAITING -> "clock-3"
     AttachmentStatus.UNSENT -> "circle-alert"
+    AttachmentStatus.CANCELLED -> "circle-x"
     AttachmentStatus.EXPIRED -> "timer-off"
     AttachmentStatus.REVOKED, AttachmentStatus.NOT_ON_DEVICE -> "ban"
     AttachmentStatus.READY -> null
 }
 
+/** A local send: its key names the local message, not an SDK message. */
+private val AttachmentItem.outgoing: Boolean get() = messageId.startsWith("local:")
+
 /** The decrypted or staged file may be decoded only when it is this device's own copy. */
 private val AttachmentItem.decodable: String?
-    get() = localPath?.takeIf {
-        status in setOf(AttachmentStatus.READY, AttachmentStatus.SENDING, AttachmentStatus.QUEUED, AttachmentStatus.UNSENT)
+    get() = localPath?.takeIf { status == AttachmentStatus.READY || outgoing }
+
+/** States that show the transfer ring over the media (common rule table 4.1, S1-S3 and D2-D5). */
+private val TRANSFERRING = setOf(
+    AttachmentStatus.PREPARING,
+    AttachmentStatus.SENDING,
+    AttachmentStatus.PAUSED,
+    AttachmentStatus.LOADING,
+    AttachmentStatus.WAITING
+)
+
+/** The ring's action: cancel while preparing or waiting, pause while moving, resume when paused. */
+private data class RingAction(val glyph: String, val label: Int, val action: (String) -> ChatAction)
+
+private fun ringAction(item: AttachmentItem): RingAction = when (item.status) {
+    AttachmentStatus.PREPARING, AttachmentStatus.WAITING -> RingAction("x", R.string.chat_transfer_cancel) { ChatAction.CancelTransfer(it) }
+    AttachmentStatus.PAUSED -> RingAction(if (item.outgoing) "arrow-up" else "download", R.string.chat_transfer_resume) {
+        ChatAction.ResumeTransfer(it)
     }
+    else -> RingAction("pause", R.string.chat_transfer_pause) { ChatAction.PauseTransfer(it) }
+}
+
+/** The size line of a download: "{done} of {total}" in plaintext bytes. */
+@Composable
+private fun sizeLine(item: AttachmentItem): String? {
+    if (item.outgoing || item.status !in setOf(AttachmentStatus.LOADING, AttachmentStatus.PAUSED)) return null
+    val fraction = item.progress ?: return null
+    val context = LocalContext.current
+    val done = android.text.format.Formatter.formatShortFileSize(context, (item.size * fraction).toLong())
+    val total = android.text.format.Formatter.formatShortFileSize(context, item.size)
+    return stringResource(R.string.chat_media_size_of, done, total)
+}
+
+/**
+ * The ring, plus a cancel control at the top end and, for a video that can stream, a play control at the bottom start.
+ * An album tile ([compact]) shows the percent only, and the corner controls only when the tile has room for them.
+ */
+@Composable
+private fun BoxScope.TransferOverlay(
+    item: AttachmentItem,
+    compact: Boolean,
+    onAction: (ChatAction) -> Unit,
+    edge: Dp = Dp.Infinity,
+    height: Dp = Dp.Infinity
+) {
+    val ring = ringAction(item)
+    val gap = LocalRFTheme.current.gap
+    val roomy = !compact || edge >= (gap * COMPACT_CONTROLS_GAPS).dp
+    // The text lines under the ring must stay clear of the time chip at the bottom, also at large text sizes.
+    val scale = LocalDensity.current.fontScale
+    val lines = (2 downTo 1).firstOrNull { count ->
+        height == Dp.Infinity || ringHeight(count, scale, gap) / 2 <= height / 2 - chipClearance(scale, gap)
+    } ?: 0
+    KitTransferRing(
+        item.progress,
+        ring.glyph,
+        stringResource(ring.label),
+        { onAction(ring.action(item.key)) },
+        // A small album tile keeps its ring at the top, clear of the album's time chip in the bottom corner.
+        Modifier.align(if (compact && edge < (gap * COMPACT_LABEL_GAPS).dp) Alignment.TopCenter else Alignment.Center),
+        label = when {
+            lines < 1 -> null
+            !compact -> statusText(item)
+            edge >= (gap * COMPACT_LABEL_GAPS).dp -> percent(item.progress)?.let { stringResource(R.string.chat_media_percent, it) }
+            else -> null
+        },
+        detail = if (compact || lines < 2) null else sizeLine(item),
+        tag = "transfer-" + item.key
+    )
+    if (!roomy) return
+    if (item.status != AttachmentStatus.PREPARING && item.status != AttachmentStatus.WAITING) {
+        KitMediaControl(
+            "x",
+            stringResource(R.string.chat_transfer_cancel),
+            { onAction(ChatAction.CancelTransfer(item.key)) },
+            Modifier.align(Alignment.TopEnd),
+            tag = "transfer-cancel-" + item.key
+        )
+    }
+    if (item.playable && item.kind == AttachmentKind.VIDEO) {
+        KitMediaControl(
+            "play",
+            stringResource(R.string.chat_viewer_play),
+            { onAction(ChatAction.OpenAttachment(item.key)) },
+            Modifier.align(Alignment.BottomStart),
+            tag = "transfer-play-" + item.key
+        )
+    }
+}
 
 private val AttachmentItem.animated: Boolean
     get() = kind == AttachmentKind.ANIMATED || mime == "image/webp"
@@ -138,16 +249,50 @@ private fun description(item: AttachmentItem) = stringResource(
 private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onAction: (ChatAction) -> Unit) {
     val status = statusText(item)
     val size = android.text.format.Formatter.formatShortFileSize(LocalContext.current, item.size)
-    KitBubble(
-        "",
-        Modifier.clickable { onAction(ChatAction.OpenAttachment(item.key)) }.testTag("attachment-" + item.key),
-        kind = KitBubbleKind.File,
-        time = time,
-        fileName = item.fileName.ifEmpty { stringResource(R.string.chat_attach_file) },
-        fileMeta = if (status == null) size else stringResource(R.string.chat_file_meta, size, status),
-        fileIcon = statusIcon(item) ?: "file-text",
-        maxWidth = cap
-    )
+    // A running download says how far it is with its size line alone, so the meta line stays short.
+    // A refusal reason goes on its own line under the row, where it may wrap without crowding the time.
+    val short = when (item.status) {
+        AttachmentStatus.UNSENT -> stringResource(R.string.chat_media_unsent)
+        AttachmentStatus.FAILED -> if (item.note != null) stringResource(R.string.chat_media_failed) else status
+        else -> status
+    }
+    val meta = when {
+        item.status == AttachmentStatus.LOADING -> sizeLine(item) ?: short
+        item.status == AttachmentStatus.PAUSED -> short
+        short == null -> size
+        else -> stringResource(R.string.chat_file_meta, size, short)
+    }
+    Column(horizontalAlignment = Alignment.End) {
+        KitBubble(
+            "",
+            Modifier.clickable { onAction(ChatAction.OpenAttachment(item.key)) }.testTag("attachment-" + item.key),
+            kind = KitBubbleKind.File,
+            time = time,
+            fileName = item.fileName.ifEmpty { stringResource(R.string.chat_attach_file) },
+            fileMeta = meta,
+            fileIcon = statusIcon(item) ?: "file-text",
+            maxWidth = cap
+        )
+        item.note?.let { note ->
+            val gap = LocalRFTheme.current.gap
+            KitMeta(note.render(), Modifier.widthIn(max = cap).padding(top = (gap * .125f).dp).testTag("attachment-note-" + item.key))
+        }
+        if (item.status in TRANSFERRING) {
+            // A file row has no picture to draw over: the transfer controls sit under it.
+            val ring = ringAction(item)
+            Row {
+                KitIconButton(ring.glyph, stringResource(ring.label), { onAction(ring.action(item.key)) }, tag = "transfer-" + item.key)
+                if (item.status != AttachmentStatus.PREPARING && item.status != AttachmentStatus.WAITING) {
+                    KitIconButton(
+                        "x",
+                        stringResource(R.string.chat_transfer_cancel),
+                        { onAction(ChatAction.CancelTransfer(item.key)) },
+                        tag = "transfer-cancel-" + item.key
+                    )
+                }
+            }
+        }
+    }
 }
 
 /** One picture, animation or video sized from message data; videos never play in the timeline. */
@@ -156,9 +301,12 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
     val target = with(LocalDensity.current) { cap.roundToPx() }
     val path = item.decodable
     val video = item.kind == AttachmentKind.VIDEO
-    val duration = if (video) rememberVideoDuration(path) else null
+    // The declared length shows before the file is here; the file's own length afterwards when none was declared.
+    val probed = if (video && item.durationMs == null) rememberVideoDuration(path) else null
+    val duration = item.durationMs ?: probed
     var share by remember { mutableFloatStateOf(0f) }
     val autoplay = rememberAutoplayAllowed()
+    val transferring = item.status in TRANSFERRING
     KitMediaBubble(
         when {
             path == null -> null
@@ -169,8 +317,8 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
         item.aspect,
         own,
         Modifier.onGloballyPositioned { share = visibleShare(it) },
-        icon = statusIcon(item),
-        status = statusText(item),
+        icon = if (transferring) null else statusIcon(item),
+        status = if (transferring) null else statusText(item),
         time = time,
         badge = duration?.let(::mediaClock),
         description = description(item),
@@ -180,6 +328,15 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
         glyph = if (video) "play" else null,
         content = if (path != null && item.animated && !video) {
             { MediaAnimatedImage(path, item.key, target, autoplay && share >= MediaMotion.VISIBLE_SHARE, Modifier.fillMaxSize()) }
+        } else {
+            null
+        },
+        overlay = if (transferring) {
+            {
+                BoxWithConstraints(Modifier.matchParentSize()) {
+                    TransferOverlay(item, compact = false, onAction = onAction, height = maxHeight)
+                }
+            }
         } else {
             null
         }
@@ -220,17 +377,23 @@ private fun AlbumTile(item: AttachmentItem, modifier: Modifier, edge: Dp, play: 
             .testTag("attachment-" + item.key),
         contentAlignment = Alignment.Center
     ) {
+        val transferring = item.status in TRANSFERRING
         when {
-            path == null -> statusIcon(item)?.let { KitMediaGlyph(it) }
+            path == null -> if (!transferring) statusIcon(item)?.let { KitMediaGlyph(it) }
             item.animated && !video -> MediaAnimatedImage(path, item.key, target, play, Modifier.fillMaxSize())
             else -> {
                 val image = if (video) rememberVideoPoster(path, target) else rememberMediaImage(path, target)
                 image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                if (video) KitMediaGlyph("play")
+                if (video && !transferring) KitMediaGlyph("play")
             }
         }
         if (path == null && item.status == AttachmentStatus.LOADING) {
             Box(Modifier.matchParentSize().background(theme.scrim))
+        }
+        if (transferring) {
+            BoxWithConstraints(Modifier.matchParentSize()) {
+                TransferOverlay(item, compact = true, onAction = onAction, edge = minOf(maxWidth, maxHeight), height = maxHeight)
+            }
         }
     }
 }
@@ -240,6 +403,17 @@ private fun visibleShare(coordinates: androidx.compose.ui.layout.LayoutCoordinat
     val height = coordinates.size.height
     return if (height <= 0) 0f else coordinates.boundsInWindow().height / height
 }
+
+/** The ring disc plus [lines] caption lines at text [scale], in units of the theme [gap]. */
+private fun ringHeight(lines: Int, scale: Float, gap: Float): Dp = (gap * (RING_GAPS + lines * scale)).dp
+
+/** Room kept below the centre for the time chip in the bottom corner. */
+private fun chipClearance(scale: Float, gap: Float): Dp = (gap * (scale + 1)).dp
+
+/** Album tiles from this many gaps on show the percent under the ring, and the corner controls from the larger size. */
+private const val COMPACT_LABEL_GAPS = 7f
+private const val COMPACT_CONTROLS_GAPS = 9.25f
+private const val RING_GAPS = 3.25f
 
 /** Media time is not text: Western digits, left to right, minutes and seconds (design 8). */
 fun mediaClock(ms: Long): String {
@@ -266,15 +440,23 @@ fun mediaClock(ms: Long): String {
  * window keeps its secure flag.
  */
 @Composable
-internal fun BoxScope.Viewer(item: AttachmentItem, position: ViewerPosition?, onAction: (ChatAction) -> Unit) {
+internal fun BoxScope.Viewer(
+    item: AttachmentItem,
+    position: ViewerPosition?,
+    onAction: (ChatAction) -> Unit,
+    stream: org.ramflux.data.ImportReader? = null
+) {
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.CloseViewer) }
     BoxWithConstraints(Modifier.matchParentSize().background(theme.bg).testTag("media-viewer")) {
         val target = with(LocalDensity.current) { (maxOf(maxWidth, maxHeight) * 2).roundToPx() }
         val path = item.localPath
+        // Where a stream stopped, so the finished file continues from there when the download completes.
+        val resumeAt = remember(item.key) { longArrayOf(0L) }
         when {
+            stream != null && item.kind == AttachmentKind.VIDEO -> StreamPane(item.key, stream, resumeAt, Modifier.fillMaxSize())
             path == null -> Unit
-            item.kind == AttachmentKind.VIDEO -> VideoPane(path, Modifier.fillMaxSize())
+            item.kind == AttachmentKind.VIDEO -> VideoPane(path, resumeAt, Modifier.fillMaxSize())
             item.animated -> {
                 var paused by remember(item.key) { mutableStateOf(false) }
                 MediaAnimatedImage(path, "viewer:" + item.key, target, !paused, Modifier.fillMaxSize())
@@ -292,13 +474,8 @@ internal fun BoxScope.Viewer(item: AttachmentItem, position: ViewerPosition?, on
             Modifier.align(Alignment.TopEnd).padding(theme.gap.dp),
             horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)
         ) {
-            KitIconButton("download", stringResource(R.string.chat_media_save), { onAction(ChatAction.SaveAttachment(item.key)) })
-            KitIconButton(
-                "forward",
-                stringResource(R.string.chat_action_forward),
-                { onAction(ChatAction.Forward(item.messageId, item.index)) }
-            )
-            KitIconButton("share-2", stringResource(R.string.chat_media_share), { onAction(ChatAction.ShareAttachment(item.key)) })
+            // Save, forward and share need the finished file; a stream offers only close.
+            if (item.status == AttachmentStatus.READY) MediaActions(item, onAction)
             KitIconButton("x", stringResource(R.string.chat_media_close), { onAction(ChatAction.CloseViewer) }, tag = "viewer-close")
         }
         position?.let {
@@ -316,38 +493,90 @@ internal fun BoxScope.Viewer(item: AttachmentItem, position: ViewerPosition?, on
 }
 
 @Composable
-private fun VideoPane(path: String, modifier: Modifier) {
-    val theme = LocalRFTheme.current
+private fun MediaActions(item: AttachmentItem, onAction: (ChatAction) -> Unit) {
+    KitIconButton("download", stringResource(R.string.chat_media_save), { onAction(ChatAction.SaveAttachment(item.key)) })
+    KitIconButton(
+        "forward",
+        stringResource(R.string.chat_action_forward),
+        { onAction(ChatAction.Forward(item.messageId, item.index)) }
+    )
+    KitIconButton("share-2", stringResource(R.string.chat_media_share), { onAction(ChatAction.ShareAttachment(item.key)) })
+}
+
+@Composable
+private fun VideoPane(path: String, resumeAt: LongArray, modifier: Modifier) {
     val player = rememberLocalVideoPlayer(path)
+    LaunchedEffect(player, player.durationMs) {
+        if (resumeAt[0] > 0 && player.durationMs > 0) {
+            player.seekTo(resumeAt[0])
+            resumeAt[0] = 0
+            player.toggle()
+        }
+    }
+    PlayerPane(player, modifier)
+}
+
+/** Plays a video while it downloads (common rule D4); seeking past the verified part buffers until it arrives. */
+@Composable
+private fun StreamPane(key: String, stream: org.ramflux.data.ImportReader, resumeAt: LongArray, modifier: Modifier) {
+    val player = org.ramflux.media.rememberRangeVideoPlayer(key, stream)
+    LaunchedEffect(player, player.positionMs) { resumeAt[0] = player.positionMs }
+    PlayerPane(player, modifier)
+}
+
+@Composable
+private fun PlayerPane(player: org.ramflux.media.LocalVideoPlayer, modifier: Modifier) {
+    val theme = LocalRFTheme.current
     Box(modifier) {
         if (player.failed) {
             KitTipBar(
                 stringResource(R.string.chat_viewer_video_failed),
                 "circle-alert",
-                Modifier.align(Alignment.Center).padding(theme.gap.dp)
+                Modifier.align(Alignment.Center).padding(theme.gap.dp).testTag("viewer-error")
             )
             return@Box
         }
         MediaVideoSurface(player, Modifier.fillMaxSize().testTag("viewer-video"))
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(theme.gap.dp),
-            horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            KitIconButton(
-                if (player.playing) "pause" else "play",
-                stringResource(if (player.playing) R.string.chat_viewer_pause else R.string.chat_viewer_play),
-                player::toggle,
-                tag = "viewer-play"
+        if (player.buffering) {
+            KitTipBar(
+                stringResource(R.string.chat_viewer_buffering),
+                "loader-circle",
+                Modifier.align(Alignment.Center).testTag("viewer-buffering")
             )
-            val elapsed = mediaClock(player.positionMs)
-            KitMeta(stringResource(R.string.chat_viewer_time, elapsed, mediaClock(player.durationMs)), Modifier.weight(1f))
-            KitIconButton(
-                if (player.muted) "volume-x" else "volume-2",
-                stringResource(if (player.muted) R.string.chat_viewer_unmute else R.string.chat_viewer_mute),
-                player::toggleMute,
-                tag = "viewer-mute"
-            )
+        }
+        // Media time and the scrubber run left to right with Western digits, also in right-to-left layouts (design 8).
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(theme.gap.dp)) {
+                val duration = player.durationMs
+                KitMediaScrubber(
+                    if (duration > 0) player.positionMs.toFloat() / duration else 0f,
+                    player.buffered,
+                    { fraction -> player.seekTo((fraction * duration).toLong()) },
+                    stringResource(R.string.chat_viewer_scrubber),
+                    Modifier.fillMaxWidth(),
+                    tag = "viewer-scrubber"
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KitIconButton(
+                        if (player.playing) "pause" else "play",
+                        stringResource(if (player.playing) R.string.chat_viewer_pause else R.string.chat_viewer_play),
+                        player::toggle,
+                        tag = "viewer-play"
+                    )
+                    val elapsed = mediaClock(player.positionMs)
+                    KitMeta(stringResource(R.string.chat_viewer_time, elapsed, mediaClock(duration)), Modifier.weight(1f))
+                    KitIconButton(
+                        if (player.muted) "volume-x" else "volume-2",
+                        stringResource(if (player.muted) R.string.chat_viewer_unmute else R.string.chat_viewer_mute),
+                        player::toggleMute,
+                        tag = "viewer-mute"
+                    )
+                }
+            }
         }
     }
 }

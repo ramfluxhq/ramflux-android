@@ -112,7 +112,11 @@ enum class LocalDelivery {
     /** "2 of 5" in the viewer when the message has more than one picture or video. */
     val viewerPosition: ViewerPosition? = null,
     /** The conversation gallery, while it is open. */
-    val gallery: GallerySheet? = null
+    val gallery: GallerySheet? = null,
+    /** The live import the viewer plays from while the video still downloads (common rule D4); null otherwise. */
+    val viewerStream: org.ramflux.data.ImportReader? = null,
+    /** The local send whose cancel waits for the "delete for everyone" confirmation (common rule 4.1). */
+    val cancelSend: String? = null
 ) {
     override fun toString() = "ChatState(<redacted>)"
 }
@@ -196,7 +200,19 @@ enum class AttachmentStatus {
     QUEUED,
 
     /** A local send the SDK refused; the message offers retry and discard. */
-    UNSENT
+    UNSENT,
+
+    /** A local send being staged and handed to the SDK (prepare chunks); it can be cancelled. */
+    PREPARING,
+
+    /** An upload or download the person paused; it keeps its percent and resumes from there. */
+    PAUSED,
+
+    /** A local send the person cancelled before it was sent; it offers retry and discard. */
+    CANCELLED,
+
+    /** A download waiting for a free slot (at most three run at once). */
+    WAITING
 }
 
 @Immutable data class AttachmentItem(
@@ -211,7 +227,15 @@ enum class AttachmentStatus {
     val status: AttachmentStatus,
     /** The decrypted file in app-private storage once [status] is READY. */
     val localPath: String? = null,
-    val mime: String = ""
+    val mime: String = "",
+    /** Determinate transfer progress (0-1) for PREPARING, SENDING, LOADING and PAUSED; null is indeterminate. */
+    val progress: Float? = null,
+    /** Video length the sender declared, for the duration chip before the file is here. */
+    val durationMs: Long? = null,
+    /** Why a send or download failed, in the person's words; null uses the state's own text. */
+    val note: UiText? = null,
+    /** A video that can play while it downloads (the viewer reads the verified part through the SDK). */
+    val playable: Boolean = false
 ) {
     val key: String get() = messageId + "/" + index
     override fun toString() = "AttachmentItem(<redacted>)"

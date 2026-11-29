@@ -570,6 +570,96 @@ class ChatViewModelTest {
         assertTrue(vm.state.value.rows.isEmpty())
     }
 
+    @Test fun anUploadShowsItsPercentPausesResumesAndCancelsAsADeleteForEveryone() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
+        val media = FakeChatMedia().apply { sendGate = kotlinx.coroutines.CompletableDeferred() }
+        val session = FakeChatSession()
+        val outbox = FakeChatOutbox()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            MediaTransfers(media, session, backgroundScope), FakeChatCards(), outbox
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        fun item() = (vm.state.value.rows.single() as MessageItem).attachments.single()
+        assertEquals(AttachmentStatus.SENDING, item().status)
+        assertEquals(.6f, item().progress)
+        val operation = outbox.stored["a/c"].orEmpty().single().operation
+        vm.onAction(ChatAction.PauseTransfer(item().key))
+        runCurrent()
+        assertEquals(AttachmentStatus.PAUSED, item().status)
+        assertEquals(.6f, item().progress)
+        // The pause survives a restart: it is kept, sealed, with the queued send and its percent.
+        assertTrue(outbox.stored["a/c"].orEmpty().single().paused)
+        assertEquals(.6f, outbox.stored["a/c"].orEmpty().single().fraction)
+        vm.onAction(ChatAction.ResumeTransfer(item().key))
+        runCurrent()
+        assertEquals(AttachmentStatus.SENDING, item().status)
+        assertEquals(listOf(operation to true, operation to false), media.pauses)
+        // Cancel once the SDK uploads is a delete for everyone, after the person confirms it.
+        vm.onAction(ChatAction.CancelTransfer(item().key))
+        runCurrent()
+        val local = vm.state.value.cancelSend
+        assertEquals((vm.state.value.rows.single() as MessageItem).id, local)
+        vm.onAction(ChatAction.ConfirmCancelSend)
+        runCurrent()
+        assertNull(vm.state.value.cancelSend)
+        assertEquals(listOf(operation), media.cancels)
+        assertEquals(listOf("sent-message" to MessageDeleteScope.EVERYONE), history.deleted)
+        assertTrue(media.purged.contains("sent-message"))
+        assertTrue(vm.state.value.rows.isEmpty())
+        assertTrue(outbox.stored["a/c"].isNullOrEmpty())
+    }
+
+    @Test fun aDownloadShowsItsPercentPausesResumesCancelsAndAVideoPlaysWhileItDownloads() = runTest(timeout = 5.seconds) {
+        val video = MediaAttachment("v", 0, MediaKind.VIDEO, "video/mp4", "clip.mp4", 2048, width = 1280, height = 720, durationMs = 30_000)
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            reading = { ClientResult.Ready(listOf(MessageSummary("v", "peer", false, false, "", 10, attachments = listOf(video)))) }
+        }
+        val media = FakeChatMedia().apply { downloadGate = kotlinx.coroutines.CompletableDeferred() }
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            MediaTransfers(media, session, backgroundScope), FakeChatCards(), FakeChatOutbox()
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+        fun item() = (vm.state.value.rows.single() as MessageItem).attachments.single()
+        // The box and the duration chip come from the declared metadata before anything is downloaded.
+        assertEquals(16f / 9f, item().aspect, .001f)
+        assertEquals(30_000L, item().durationMs)
+        vm.onAction(ChatAction.OpenAttachment("v/0"))
+        runCurrent()
+        assertEquals(AttachmentStatus.LOADING, item().status)
+        assertEquals(.4f, item().progress)
+        assertTrue(item().playable)
+        // Play during the download opens the viewer over the live import.
+        vm.onAction(ChatAction.OpenAttachment("v/0"))
+        runCurrent()
+        assertEquals("v/0", vm.state.value.viewer?.key)
+        assertSame(media.stream, vm.state.value.viewerStream)
+        vm.onAction(ChatAction.CloseViewer)
+        runCurrent()
+        assertNull(vm.state.value.viewerStream)
+        vm.onAction(ChatAction.PauseTransfer("v/0"))
+        runCurrent()
+        assertEquals(AttachmentStatus.PAUSED, item().status)
+        assertEquals(.4f, item().progress)
+        vm.onAction(ChatAction.ResumeTransfer("v/0"))
+        runCurrent()
+        assertEquals(AttachmentStatus.LOADING, item().status)
+        assertEquals(listOf("v" to true, "v" to false), media.pauses)
+        vm.onAction(ChatAction.CancelTransfer("v/0"))
+        runCurrent()
+        assertEquals(AttachmentStatus.AVAILABLE, item().status)
+        assertEquals(listOf("v"), media.cancels)
+    }
+
     @Test fun cameraCapturesGoThroughTheCameraStagingPath() = runTest(timeout = 5.seconds) {
         val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
         val media = FakeChatMedia()
@@ -697,7 +787,7 @@ class ChatViewModelTest {
         assertEquals(uiText(R.string.chat_media_video_too_long), vm.state.value.problem)
         vm.onAction(ChatAction.Picked(listOf("content://capture"), PickSource.CAMERA))
         runCurrent()
-        assertEquals(uiText(R.string.chat_media_recipient_limit), vm.state.value.problem)
+        assertEquals(uiText(R.string.chat_media_recipient_limit_count, UiText.Number(64)), vm.state.value.problem)
     }
 
     @Test fun theViewerStepsThroughTheReadyItemsOfAnAlbum() = runTest(timeout = 5.seconds) {

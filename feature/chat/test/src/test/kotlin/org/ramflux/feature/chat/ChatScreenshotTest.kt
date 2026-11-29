@@ -49,14 +49,18 @@ class ChatScreenshotTest(
     companion object {
         private val locales = listOf("en", "zh-CN", "en-XA", "ar-XB")
         private val kinds =
-            listOf("loading", "error", "empty", "rows", "group", "bidi", "board", "actions", "outbox", "media", "album", "gallery", "cards")
+            listOf(
+                "loading", "error", "empty", "rows", "group", "bidi", "board", "actions", "outbox", "media", "album", "gallery", "cards",
+                "downloads", "download-ends", "uploads", "unsent", "album-transfer", "viewer-error"
+            )
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-dark{1}-{2}-locale{3}-font{4}")
         fun cases(): List<Array<Any>> {
             val light = listOf(360, 393, 700).flatMap { width -> kinds.map { arrayOf<Any>(width, false, it, 1f) } }
             val dark = kinds.map { arrayOf<Any>(393, true, it, 1f) }
-            val large = listOf("rows", "bidi", "board", "actions", "outbox").map { arrayOf<Any>(360, false, it, 2f) }
+            val large = listOf("rows", "bidi", "board", "actions", "outbox", "downloads", "uploads", "album-transfer", "viewer-error")
+                .map { arrayOf<Any>(360, false, it, 2f) }
             return (light + dark + large).flatMap { row -> locales.map { tag -> arrayOf(row[0], row[1], row[2], tag, row[3]) } }
         }
 
@@ -135,6 +139,309 @@ class ChatScreenshotTest(
                             )
                         }.let { persistentListOf<AttachmentItem>().addAll(it) }
                     )
+                )
+            )
+            // Media M2 download states (common rule table 4.1): D1 video with the declared length, D3 playable at 40 %,
+            // D5 paused, a file downloading with its controls, D2 waiting.
+            "downloads" -> transfers(
+                MessageItem(
+                    "d1",
+                    "Peer",
+                    false,
+                    false,
+                    UiText.Data(""),
+                    at(10, 20),
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "d1",
+                            0,
+                            AttachmentKind.VIDEO,
+                            "clip.mp4",
+                            48_000_000,
+                            16f / 9f,
+                            AttachmentStatus.AVAILABLE,
+                            durationMs = 95_000
+                        )
+                    )
+                ),
+                MessageItem(
+                    "d3",
+                    "Peer",
+                    false,
+                    false,
+                    UiText.Data(""),
+                    at(10, 21),
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "d3", 0, AttachmentKind.VIDEO, "talk.mp4", 120_000_000, 16f / 9f, AttachmentStatus.LOADING,
+                            progress = .4f, durationMs = 1_830_000, playable = true
+                        )
+                    )
+                ),
+                MessageItem(
+                    "d5",
+                    "Peer",
+                    false,
+                    false,
+                    UiText.Data(""),
+                    at(10, 22),
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "d5",
+                            0,
+                            AttachmentKind.IMAGE,
+                            "photo.jpg",
+                            6_400_000,
+                            4f / 3f,
+                            AttachmentStatus.PAUSED,
+                            progress = .55f
+                        )
+                    )
+                ),
+                MessageItem(
+                    "df",
+                    "Peer",
+                    false,
+                    false,
+                    UiText.Data(""),
+                    at(10, 23),
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "df",
+                            0,
+                            AttachmentKind.FILE,
+                            "dataset.zip",
+                            300_000_000,
+                            4f / 3f,
+                            AttachmentStatus.LOADING,
+                            progress = .12f
+                        ),
+                        AttachmentItem("df", 1, AttachmentKind.FILE, "notes.pdf", 900_000, 4f / 3f, AttachmentStatus.WAITING)
+                    )
+                )
+            )
+            // D7 failed (integrity), D8 expired, D9 removed by sender, D10 not on this device.
+            "download-ends" -> transfers(
+                MessageItem(
+                    "e",
+                    "Peer",
+                    false,
+                    false,
+                    UiText.Data(""),
+                    at(10, 20),
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "e",
+                            0,
+                            AttachmentKind.VIDEO,
+                            "clip.mp4",
+                            48_000_000,
+                            16f / 9f,
+                            AttachmentStatus.FAILED,
+                            note = uiText(R.string.chat_media_integrity_failed)
+                        )
+                    )
+                ),
+                MessageItem(
+                    "f",
+                    "Peer",
+                    false,
+                    false,
+                    UiText.Data(""),
+                    at(10, 21),
+                    attachments = persistentListOf(
+                        AttachmentItem("f", 0, AttachmentKind.IMAGE, "a.jpg", 1_000_000, 1f, AttachmentStatus.EXPIRED),
+                        AttachmentItem("f", 1, AttachmentKind.IMAGE, "b.jpg", 1_000_000, 1f, AttachmentStatus.REVOKED)
+                    )
+                ),
+                MessageItem(
+                    "g",
+                    "Peer",
+                    false,
+                    false,
+                    UiText.Data(""),
+                    at(10, 22),
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "g",
+                            0,
+                            AttachmentKind.VIDEO,
+                            "c.mp4",
+                            2_000_000,
+                            4f / 3f,
+                            AttachmentStatus.NOT_ON_DEVICE,
+                            durationMs = 12_000
+                        )
+                    )
+                )
+            )
+            // Upload states: S1 preparing, S2 sending at 60 %, S3 paused, S6 cancelled.
+            "uploads" -> transfers(
+                MessageItem(
+                    "local:s1",
+                    "",
+                    true,
+                    false,
+                    UiText.Data(""),
+                    at(10, 20),
+                    delivery = LocalDelivery.SENDING,
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "local:s1",
+                            0,
+                            AttachmentKind.VIDEO,
+                            "VID_1.mp4",
+                            40_000_000,
+                            16f / 9f,
+                            AttachmentStatus.PREPARING,
+                            progress = .3f
+                        )
+                    )
+                ),
+                MessageItem(
+                    "local:s2",
+                    "",
+                    true,
+                    false,
+                    UiText.Data("From the offsite"),
+                    at(10, 21),
+                    delivery = LocalDelivery.SENDING,
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "local:s2",
+                            0,
+                            AttachmentKind.IMAGE,
+                            "IMG_2.jpg",
+                            3_000_000,
+                            4f / 3f,
+                            AttachmentStatus.SENDING,
+                            progress = .6f
+                        )
+                    )
+                ),
+                MessageItem(
+                    "local:s3",
+                    "",
+                    true,
+                    false,
+                    UiText.Data(""),
+                    at(10, 22),
+                    delivery = LocalDelivery.QUEUED,
+                    attachments = persistentListOf(
+                        AttachmentItem(
+                            "local:s3",
+                            0,
+                            AttachmentKind.FILE,
+                            "archive.zip",
+                            120_000_000,
+                            4f / 3f,
+                            AttachmentStatus.PAUSED,
+                            progress = .45f
+                        )
+                    )
+                ),
+                MessageItem(
+                    "local:s6",
+                    "",
+                    true,
+                    false,
+                    UiText.Data(""),
+                    at(10, 23),
+                    delivery = LocalDelivery.FAILED,
+                    attachments = persistentListOf(
+                        AttachmentItem("local:s6", 0, AttachmentKind.IMAGE, "IMG_3.jpg", 3_000_000, 3f / 4f, AttachmentStatus.CANCELLED)
+                    )
+                )
+            )
+            // S5 not sent, with the reason from the refusal table (common rule 4.3).
+            "unsent" -> transfers(
+                *listOf(
+                    uiText(R.string.chat_media_peer_upgrade),
+                    uiText(R.string.chat_media_recipient_limit_count, UiText.Number(64)),
+                    uiText(R.string.chat_media_manifest_too_large),
+                    uiText(R.string.chat_media_quota_exceeded)
+                ).mapIndexed { index, note ->
+                    MessageItem(
+                        "local:u$index",
+                        "",
+                        true,
+                        false,
+                        UiText.Data(""),
+                        at(10, 20 + index),
+                        delivery = LocalDelivery.FAILED,
+                        attachments = persistentListOf(
+                            AttachmentItem(
+                                "local:u$index",
+                                0,
+                                AttachmentKind.FILE,
+                                "report-$index.pdf",
+                                2_000_000,
+                                4f / 3f,
+                                AttachmentStatus.UNSENT,
+                                note = note
+                            )
+                        )
+                    )
+                }.toTypedArray()
+            )
+            // An album being sent: one tile paused, one sending, the others waiting with it.
+            "album-transfer" -> transfers(
+                MessageItem(
+                    "local:album",
+                    "",
+                    true,
+                    false,
+                    UiText.Data("Photos from the offsite."),
+                    at(10, 20),
+                    delivery = LocalDelivery.SENDING,
+                    attachments = (0 until 4).map { index ->
+                        AttachmentItem(
+                            "local:album",
+                            index,
+                            if (index == 3) AttachmentKind.VIDEO else AttachmentKind.IMAGE,
+                            "IMG_$index.jpg",
+                            2_000_000,
+                            4f / 3f,
+                            if (index == 0) AttachmentStatus.PAUSED else AttachmentStatus.SENDING,
+                            progress = if (index == 0) .45f else .6f
+                        )
+                    }.let { persistentListOf<AttachmentItem>().addAll(it) }
+                ),
+                MessageItem(
+                    "album-in",
+                    "Peer",
+                    false,
+                    false,
+                    UiText.Data(""),
+                    at(10, 21),
+                    attachments = (0 until 3).map { index ->
+                        AttachmentItem(
+                            "album-in",
+                            index,
+                            AttachmentKind.IMAGE,
+                            "in-$index.jpg",
+                            2_000_000,
+                            1f,
+                            listOf(AttachmentStatus.PAUSED, AttachmentStatus.LOADING, AttachmentStatus.WAITING)[index],
+                            progress = .2f + index * .2f
+                        )
+                    }.let { persistentListOf<AttachmentItem>().addAll(it) }
+                )
+            )
+            // The video viewer when the file cannot be played: the error line, the scrubber and the controls stay.
+            "viewer-error" -> ChatState(
+                conversationId = "conversation-id",
+                title = UiText.Data("Project"),
+                loaded = true,
+                viewer = AttachmentItem(
+                    "v",
+                    0,
+                    AttachmentKind.VIDEO,
+                    "clip.mp4",
+                    10,
+                    16f / 9f,
+                    AttachmentStatus.READY,
+                    localPath = "/nonexistent/clip.mp4"
                 )
             )
             // Media M3: the conversation gallery (board B29 to be drawn), media tab.
@@ -309,6 +616,13 @@ class ChatScreenshotTest(
     }
 
     private fun framed(kind: String) = kind == "board" || kind == "actions"
+
+    private fun transfers(vararg rows: MessageItem) = ChatState(
+        conversationId = "conversation-id",
+        title = UiText.Data("Project"),
+        loaded = true,
+        rows = persistentListOf<TimelineItem>().addAll(rows.toList())
+    )
 }
 
 private const val HEIGHT = 852

@@ -85,7 +85,7 @@
     <string name="chat_media_not_staged">The selected item could not be prepared for sending.</string>
     <!-- Status inside a media bubble that is not on this device yet; tapping downloads it. -->
     <string name="chat_media_download">Tap to download</string>
-    <!-- Status inside a media bubble while it downloads; the service reports no byte progress. -->
+    <!-- Status inside a media bubble while it downloads, before any percent is known. -->
     <string name="chat_media_loading">Downloading…</string>
     <!-- Status inside a media bubble whose download failed; tapping retries. -->
     <string name="chat_media_failed">Download failed · tap to retry</string>
@@ -145,12 +145,8 @@
     <string name="chat_media_video_too_long">This video is longer than 10 minutes. Send it as a file instead.</string>
     <!-- Shown when a compressed video is still larger than the 200 MB cap. -->
     <string name="chat_media_video_too_large">This video is still larger than 200 MB after compression. Send it as a file instead.</string>
-    <!-- Shown when a media send is refused because the group has more than 64 recipient devices. -->
-    <string name="chat_media_recipient_limit">Media cannot be sent to a group with more than 64 devices yet.</string>
     <!-- Shown when the recipient's devices are too old to receive encrypted media. -->
     <string name="chat_media_peer_upgrade">The recipient needs to update Ramflux to receive media.</string>
-    <!-- Shown when the attachment is too large for the relay quota or the device storage. -->
-    <string name="chat_media_too_large">The attachment is too large or storage is full.</string>
     <!-- Title of the send preview for picked photos and videos. -->
     <string name="chat_preview_title">Send media</string>
     <!-- Button that sends the previewed photos and videos as one message. -->
@@ -279,4 +275,58 @@
     <string name="chat_service_pin_removed">A message was unpinned</string>
     <string name="ui_try_again">Try again</string>
     <string name="ui_message_deleted_own">You deleted this message</string>
+    <!-- Media send refused: more recipient devices than the limit; %1$s is the device limit. -->
+    <string name="chat_media_recipient_limit_count">Too many devices to send media to (limit %1$s).</string>
+    <!-- Media send refused: the file is over the size limit. -->
+    <string name="chat_media_file_too_large">File is too large.</string>
+    <!-- Media send refused: too many items in one message. -->
+    <string name="chat_media_manifest_too_large">Too many items to send together. Send fewer at a time.</string>
+    <!-- Media send refused: the account's server storage is full. -->
+    <string name="chat_media_quota_exceeded">Your storage on the server is full.</string>
+    <!-- Media send or download refused: this device has no space left. -->
+    <string name="chat_media_disk_full">Not enough storage on this device.</string>
+    <!-- Media refused because attachments are not available for this account. -->
+    <string name="chat_media_not_enabled">Media is not available for this account yet.</string>
+    <!-- A downloaded file failed its integrity check; the person can retry. -->
+    <string name="chat_media_integrity_failed">Could not verify the file. Try again.</string>
+    <!-- A transfer waits for the connection and continues on its own. -->
+    <string name="chat_media_waiting_connection">Waiting for connection</string>
+    <!-- Status of a download; %1$d is the whole percent done. -->
+    <string name="chat_media_downloading_percent">Downloading %1$d%%</string>
+    <!-- Status of an own upload; %1$d is the whole percent done. -->
+    <string name="chat_media_sending_percent">Sending %1$d%%</string>
+    <!-- Status while an own attachment is handed to the service; %1$d is the whole percent done. -->
+    <string name="chat_media_preparing_percent">Preparing %1$d%%</string>
+    <!-- Status while an own attachment is prepared, before any percent is known. -->
+    <string name="chat_media_preparing">Preparing…</string>
+    <!-- Status of a paused transfer; %1$d is the whole percent done when it was paused. -->
+    <string name="chat_media_paused_percent">Paused · %1$d%%</string>
+    <!-- Status of a paused transfer whose percent is not known. -->
+    <string name="chat_media_paused">Paused</string>
+    <!-- Status of an own send cancelled before it was sent; retry and discard are offered. -->
+    <string name="chat_media_cancelled">Cancelled</string>
+    <!-- Status of a download waiting for a free slot. -->
+    <string name="chat_media_waiting">Waiting</string>
+    <!-- Compact transfer percent on an album tile; %1$d is the whole percent. -->
+    <string name="chat_media_percent">%1$d%%</string>
+    <!-- Size line of a download; %1$s is the size done, %2$s the total size. -->
+    <string name="chat_media_size_of">%1$s of %2$s</string>
+    <!-- Control that pauses an upload or download. -->
+    <string name="chat_transfer_pause">Pause</string>
+    <!-- Control that resumes a paused upload or download. -->
+    <string name="chat_transfer_resume">Resume</string>
+    <!-- Control that cancels an upload or download. -->
+    <string name="chat_transfer_cancel">Cancel</string>
+    <!-- Title of the confirmation before a send already being uploaded is cancelled. -->
+    <string name="chat_cancel_send_title">Delete for everyone?</string>
+    <!-- Body of the cancel-send confirmation. -->
+    <string name="chat_cancel_send_body">This message is already being sent. Cancelling deletes it for everyone.</string>
+    <!-- Confirm button of the cancel-send confirmation. -->
+    <string name="chat_cancel_send_confirm">Delete for everyone</string>
+    <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
+    <string name="chat_cancel_send_keep">Keep sending</string>
+    <!-- Shown over the video while it waits for data, as after a seek. -->
+    <string name="chat_viewer_buffering">Loading…</string>
+    <!-- Accessibility label of the video position slider. -->
+    <string name="chat_viewer_scrubber">Playback position</string>
 </resources>

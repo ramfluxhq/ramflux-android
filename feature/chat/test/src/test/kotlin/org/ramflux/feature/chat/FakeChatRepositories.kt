@@ -171,11 +171,44 @@ class FakeChatMedia : MediaRepository {
     val captions = mutableListOf<String>()
     val copied = mutableListOf<String>()
     var sendResult: ClientResult<SendReceipt> = ClientResult.Ready(SendReceipt("media"))
+
+    /** When set, sends report [sendProgress] and wait here; downloads report [downloadProgress] and wait on [downloadGate]. */
+    var sendGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    var sendProgress: TransferState = TransferState.Uploading(.6f)
+    var downloadGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    var downloadProgress: TransferState = TransferState.Playable(.4f)
+    val pauses = mutableListOf<Pair<String, Boolean>>()
+    val cancels = mutableListOf<String>()
+    val stream = object : ImportReader {
+        override val length = 10L
+        override suspend fun read(offset: Long, max: Int) = ByteArray(0)
+        override suspend fun verified(): Long? = 4L
+    }
     override fun localFile(account: String, attachment: MediaAttachment) = held[attachment.messageId + "/" + attachment.index]
     override suspend fun download(account: String, attachment: MediaAttachment, progress: (TransferState) -> Unit): TransferState {
         downloads.add(attachment.messageId)
+        downloadGate?.let {
+            progress(downloadProgress)
+            it.await()
+        }
         return downloadResult(attachment)
     }
+    override suspend fun pauseUpload(account: String, operationId: String, paused: Boolean): ClientResult<Unit> {
+        pauses += operationId to paused
+        return ClientResult.Ready(Unit)
+    }
+    override suspend fun pauseDownload(account: String, attachment: MediaAttachment, paused: Boolean): ClientResult<Unit> {
+        pauses += attachment.messageId to paused
+        return ClientResult.Ready(Unit)
+    }
+    override suspend fun cancelUpload(account: String, operationId: String): String? {
+        cancels += operationId
+        return "sent-message"
+    }
+    override suspend fun cancelDownload(account: String, attachment: MediaAttachment) {
+        cancels += attachment.messageId
+    }
+    override fun reader(account: String, attachment: MediaAttachment): ImportReader? = stream
     override suspend fun send(
         account: String,
         destination: MediaDestination,
@@ -187,6 +220,10 @@ class FakeChatMedia : MediaRepository {
         sent.add(items)
         destinations.add(destination)
         captions.add(caption)
+        sendGate?.let {
+            progress(sendProgress)
+            it.await()
+        }
         return sendResult
     }
     override suspend fun revoke(account: String, message: String): ClientResult<Unit> {
