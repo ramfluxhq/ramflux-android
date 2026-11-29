@@ -178,9 +178,12 @@ private fun RequestRow(index: Int, row: MlsRequestRowUi, state: MlsRequestsUi, o
             KitMeta(phaseText, Modifier.padding(horizontal = theme.gap.dp), tag = "mls-request-phase-$index")
         } else {
             Row(Modifier.padding(horizontal = theme.gap.dp), horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                // Each button takes half of the row: a kit button fills its width, so without weights Approve took the whole row and
+                // Decline was laid out with no width.
                 KitButton(
                     stringResource(R.string.group_requests_approve),
                     { onAction(MlsRequestsAction.AskApprove(row.requestId)) },
+                    Modifier.weight(1f),
                     kind = KitButtonKind.Primary,
                     size = KitButtonSize.Compact,
                     enabled = !row.expired && !state.busy && !state.paced,
@@ -189,6 +192,7 @@ private fun RequestRow(index: Int, row: MlsRequestRowUi, state: MlsRequestsUi, o
                 KitButton(
                     stringResource(R.string.group_requests_decline),
                     { onAction(MlsRequestsAction.AskDecline(row.requestId)) },
+                    Modifier.weight(1f),
                     kind = KitButtonKind.Secondary,
                     size = KitButtonSize.Compact,
                     enabled = !row.expired,
