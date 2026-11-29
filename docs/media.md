@@ -22,7 +22,7 @@ client does.
 | Kind | What leaves the device |
 |---|---|
 | Still image | Pixels re-encoded (JPEG 82, PNG with alpha), long edge 2,560 px, no EXIF, GPS or name |
-| GIF, animated WebP | The bytes, up to 15 MB; larger ones go as files |
+| GIF, animated WebP | Every frame's bytes, cleaned file to file of comments, profiles, EXIF, XMP and application blocks other than the loop count; named `IMG_<time>`; up to 15 MB as an animation, larger as a file; one that cannot be cleaned is not sent |
 | Video | MP4 (H.264, AAC), long edge 1,280 px, about 2.5 Mbit/s, no container metadata; refused above 10 minutes or 200 MB after compression |
 | File | The bytes, up to 2 GiB |
 | Camera photo | As a still image; the capture file is deleted after re-encoding |
@@ -47,8 +47,20 @@ while at least half visible, at most two at once, and not with animations remove
 
 Transfers show a whole percent from `attachment.transfer.changed` (uploaded or verified bytes over the total of the
 current generation, never decreasing), indeterminate until the first event. Uploads and downloads pause and resume
-(`attachment.transfer.pause/resume`). Cancel while preparing marks a send cancelled; cancel while uploading is a
-delete for everyone after confirmation (prepares cancelled, message deleted). Refusal codes map to their own words.
+(`attachment.transfer.pause/resume`). Only the person's pause holds: a send the core starts paused on its own (a lock
+drained it) is resumed at once while the account is open, and Resume always reaches the core. Nothing is resumed,
+listed or sent for an account that is locked, signing out or being removed.
+
+Cancel while preparing marks a send cancelled. Cancel while uploading is a delete for everyone after confirmation: the
+choice is sealed in the outbox entry with the send's prepare ids and its staged files are erased at once. A send still
+running here is stopped and its own result decides (delivered: deleted for everyone with that message id; refused: never
+sent). Otherwise the prepare states decide: any prepare before `granted` means nothing was delivered (the prepares are
+cancelled); only when every prepare is `admitted` is the send replayed with its key to learn the message id, which is then
+deleted for everyone and its grants revoked; `granted`, or cancelled prepares without a known result, cannot be decided
+by the client: the prepares are cancelled (which retires the grants) and the row says "Not deleted for everyone." with
+Retry. A delete interrupted by a lock or restart finishes when the account and conversation are open again. Refusal codes
+map to their own words; `authority_unavailable` on a send waits and goes again, and the contact-card hint appears only
+after a second refusal while connected.
 
 ## Storage and eviction
 
@@ -60,12 +72,18 @@ Decrypted files live under `noBackupFilesDir/media/<account>/media/<conversation
   message is erased or revoked, or the account is removed;
 - staged outgoing files older than 24 hours (the prepare hard deadline) are removed;
 - decoded images and poster frames live only in a memory cache bounded by bytes and are dropped on lock;
-- hand-over copies for sharing and camera captures are removed the next time those folders are used.
+- hand-over copies for sharing and camera captures are removed the next time those folders are used, and on sign-out and
+  account removal.
+
+Sign-out and removal first stop the account's transfers in the queue and wait for them, cancel every download the core
+still holds for it (live handles, download markers and `attachment.transfer.list`), then erase its media folder; until
+the account is admitted again nothing recreates a folder of it.
 
 ## Background transfer
 
 Imports and uploads run over the SDK's live gateway session inside the app process. Both keep durable SDK records:
-a pending download leaves a marker beside its store file (hashed name, protected storage) and starts again after unlock
+a pending download leaves a marker beside its store file (hashed name, sealed with a Keystore key, protected storage)
+and starts again after unlock
 under the same operation id, keeping its verified segments (an expired one-hour import lease starts once more under a
 new one); a send waits in the sealed outbox with its operation id, its pause and its percent. WorkManager cannot
 continue them after the session closes, because nothing can open the account without the person.
