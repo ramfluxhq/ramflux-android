@@ -82,7 +82,7 @@ data class AppLockReading(
     /** True only when an unlocked account was read: only then does the foreground lifecycle call have a target. */
     val foreground: Boolean = false,
     /**
-     * LOCKED for the only account on the phone, which no account presented in this process holds (lead decision 17, row 7):
+     * LOCKED for the only account on the phone, which no account presented in this process holds:
      * the account's own lock page at the root of the app, with "Add another account", not a cover over the window.
      */
     val page: Boolean = false,
@@ -122,7 +122,7 @@ private const val RESTORE_WAIT_MS = 30_000L
 private fun AccountCatalog.restoring(): Boolean = accounts.any { it.state == RESTORE_PENDING_STATE }
 
 /**
- * The presented account ("P" of lead decision 17): the one person account the window shows. It is set when the user opens
+ * The presented account ("P" of the lock rule): the one person account the window shows. It is set when the user opens
  * an account (switch, unlock of a picked account, a new account) and by the lock rule ([lockRoute]); it never moves because
  * P became held by its app lock. Memory only: a new process chooses P afresh.
  */
@@ -130,7 +130,7 @@ internal class PresentedAccount {
     @Volatile var id: String? = null
 }
 
-/** One listed account as the lock rule reads it (lead decision 17, "facts per listed account"). */
+/** One listed account as the lock rule reads it. */
 internal data class LockFacts(
     val id: String,
     /** The session is open (`account.list` state `unlocked`). */
@@ -143,7 +143,7 @@ internal data class LockFacts(
     val engaged: Boolean? = null,
 )
 
-/** Where the window stands for the accounts (lead decision 17, the table rows). */
+/** Where the window stands for the accounts. */
 internal sealed interface LockRoute {
     /** Row 1: the presented account is held by its app lock: the cover, bound to it only. */
     data class Cover(val account: String) : LockRoute
@@ -162,7 +162,7 @@ internal sealed interface LockRoute {
 }
 
 /**
- * Lead decision 17 applied to the facts of every listed account, the presented account [presented] and the SDK's active
+ * The lock rule applied to the facts of every listed account, the presented account [presented] and the SDK's active
  * account [active]. A closed account with the app lock on is held only when it is the presented one and core does not
  * report it as merely closed (`engaged` false: never opened since the core started); any other closed account never covers.
  * An `engaged` that is missing or unread counts as held (fails closed).
@@ -227,7 +227,7 @@ internal fun lockReading(facts: List<LockFacts>, presented: PresentedAccount, ac
 
 /**
  * Reads the app lock for the session. A failed account list is an unknown state, not "no account". An empty catalog is
- * the only "nothing to lock" answer. Every row's app lock is read, and lead decision 17 ([lockRoute]) decides: only the
+ * the only "nothing to lock" answer. Every row's app lock is read, and the lock rule ([lockRoute]) decides: only the
  * presented account covers the window; a closed account never covers an open one; with no open account the session stays
  * open for the account picker, or the only account's lock page shows.
  */

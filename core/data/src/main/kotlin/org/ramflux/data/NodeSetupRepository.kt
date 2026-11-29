@@ -8,6 +8,8 @@ data class SavedNode(val id: String, val url: String, val publicKey: String, val
     val pinSource: String? = null, val builtin: Boolean = false)
 data class DiscoveredNode(val node: SavedNode, val fingerprint: String)
 interface NodeSetupRepository {
+    /** Emits when a background probe changed what [list] returns; the listener reads the list again. */
+    val revisions: kotlinx.coroutines.flow.Flow<Unit> get() = kotlinx.coroutines.flow.emptyFlow()
     suspend fun list(): ClientResult<List<SavedNode>>
     suspend fun discover(address: String): ClientResult<DiscoveredNode>
     suspend fun confirm(candidate: DiscoveredNode, operatorKey: String): ClientResult<Unit>

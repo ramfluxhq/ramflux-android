@@ -72,6 +72,18 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
+    // A built-in node's key warning is probed in the background; when core's answer changes the list, it is shown without
+    // disturbing a running operation.
+    private val nodeRevisions = viewModelScope.launch {
+        nodes.revisions.collect {
+            val rows = (nodes.list() as? ClientResult.Ready)?.value ?: return@collect
+            savedNodes = rows
+            local.update { state ->
+                if (state.nodesLoaded) state.copy(nodes = rows.map { row -> row.item() }.toPersistentList()) else state
+            }
+        }
+    }
+
     /** Opens create or the existing local unlock when this screen was pushed from startup. */
     fun requestEntry(create: Boolean, unlockId: String) {
         requestedCreate = create

@@ -39,7 +39,7 @@ data class ClientSnapshot(
     /** The account the cover unlocks while LOCKED (never the active account: a locked account is not active). */
     val appLockAccount: String? = null,
     /**
-     * While LOCKED: the lock is the only account's own lock page at the root of the app (lead decision 17, row 7), not a
+     * While LOCKED: the lock is the only account's own lock page at the root of the app, not a
      * cover over the window; no account is open, and the page offers "Add another account".
      */
     val appLockPage: Boolean = false,
@@ -55,7 +55,7 @@ fun ClientSnapshot.appLockCovers(): Boolean =
     (phase == ClientPhase.OPEN && appLock != AppLockPhase.OPEN && !appLockPageShown()) ||
         ((phase == ClientPhase.FAILED || phase == ClientPhase.OPENING) && lockHeld)
 
-/** Whether the only account's own lock page shows at the root of the app (lead decision 17, row 7). */
+/** Whether the only account's own lock page shows at the root of the app. */
 fun ClientSnapshot.appLockPageShown(): Boolean = phase == ClientPhase.OPEN && appLock == AppLockPhase.LOCKED && appLockPage
 
 /**
