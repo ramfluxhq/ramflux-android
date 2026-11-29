@@ -245,7 +245,7 @@ class LockFamilyScreenshotTest(
             }
             "recovery-refused" -> compose.onNodeWithTag("app-lock-notice").performScrollTo().assertExists()
             "recovery-onboarding", "recovery-onboarding-320", "recovery-onboarding-refused" -> {
-                // P1-4: every row keeps a readable name column and its short id next to the compact Recover.
+                // Every row keeps a readable name column and its short id next to the compact Recover.
                 for (id in listOf(ID_A, ID_B)) {
                     compose.onNodeWithTag("recover-$id", useUnmergedTree = true).assertExists()
                     compose.onNodeWithText(shortAccountId(id), substring = true, useUnmergedTree = true).assertExists()
