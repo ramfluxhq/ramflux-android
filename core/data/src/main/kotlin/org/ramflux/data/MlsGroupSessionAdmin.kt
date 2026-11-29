@@ -38,7 +38,7 @@ fun MlsGroupSession.requests(account: String, group: String): Flow<MlsRequestsSt
 
 /**
  * The first page of requests (200 rows), when the info of an owner or admin of an approval group opens or the requests screen
- * opens or "Try again" is tapped. The rows stay until the page arrives; a page of an older generation is dropped (R2-M1).
+ * opens or "Try again" is tapped. The rows stay until the page arrives; a page of an older generation is dropped.
  */
 fun MlsGroupSession.loadRequests(account: String, group: String) = launchFor(account) { epoch ->
     val gen = txn(account, epoch) { a ->
@@ -509,7 +509,7 @@ internal suspend fun MlsGroupSession.reloadAfterRejoin(account: String, epoch: L
         if (group !in a.opened) {
             a to null
         } else {
-            // The generation is read inside the guard, together with the reset (R3-F1).
+            // The generation is read inside the guard, together with the reset.
             val window = (a.groups[group] ?: MlsGroupData()).timeline.window.reset()
             a.withGroup(group) { it.copy(timeline = it.timeline.copy(window = window, loaded = false, loading = true, failure = null)) } to window.gen
         }

@@ -301,8 +301,8 @@ class GroupsViewModelTest {
         assertEquals(listOf(GroupsEvent.Back), events)
     }
 
-    // ---- MLS group screens: nothing survives a lock (F-1), the create form across accounts (F-2), a screen opened while its
-    // account is purged (F-3), and no stale Back for a screen that is not shown (F-4).
+    // ---- MLS group screens: nothing survives a lock, the create form across accounts, a screen opened while its
+    // account is purged, and no stale Back for a screen that is not shown.
 
     private class MlsRepo : MlsGroupRepository by UnavailableMlsGroups {
         var lists = 0

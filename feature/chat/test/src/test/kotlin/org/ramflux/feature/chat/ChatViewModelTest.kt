@@ -1445,7 +1445,7 @@ class ChatViewModelTest {
         assertEquals("m", vm.state.value.actionTarget)
     }
 
-    // ---- the MLS group chat and the lock (F-1, F-3, F-4) -----------------------------------------------------------------
+    // ---- the MLS group chat and the lock -----------------------------------------------------------------
 
     private fun <T> TestScope.mlsTaking(flow: Flow<T>): MutableList<T> {
         val got = mutableListOf<T>()

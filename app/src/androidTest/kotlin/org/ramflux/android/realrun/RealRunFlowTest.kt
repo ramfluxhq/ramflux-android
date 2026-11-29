@@ -1943,7 +1943,7 @@ class RealRunFlowTest {
             " (${if (dark) "dark" else "light"}); screenshots mls-m3-*"
     }
 
-    // Flow 22: an app-locked account whose code attempts are exhausted (G10b, RECOVER-LOCKED-01), on the lock cover. The
+    // Flow 22: an app-locked account whose code attempts are exhausted, on the lock cover. The
     // recovery phrase and the account code exist only in this process (secure fields, nothing in the accessibility tree),
     // so the flow creates its own throwaway account, keeps the phrase and the code in memory only (never logged, saved or
     // shown on a screenshot) and runs the whole path in one process: 10 wrong codes with the escalating waits (30, 60, 120,
