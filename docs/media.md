@@ -27,16 +27,28 @@ client does.
 | File | The bytes, up to 2 GiB |
 | Camera photo | As a still image; the capture file is deleted after re-encoding |
 
+Each photo, animated image and video carries its pixel size, its length (video), the animated flag and a JPEG
+thumbnail of at most 320 px and 16 KiB made on this phone from the bytes that leave it (`attachment.prepare.finish`).
+The thumbnails of one message fit the budget `attachment.limits` publishes (encoded ceiling less the caption and 1 KiB
+per item; 96 KiB before the method exists); the largest are dropped first.
+
 Up to 16 items form one message (album). Forwarding imports each item if needed and prepares it again
 for the new conversation; keys and grants are never reused. Group conversations are
 offered when their directory row carries `group_id`, which the attachment prepare needs.
 
 ## Receiving and playback
 
-Nothing from untrusted senders is downloaded or decoded until tapped. Videos download completely before
-they play (the SDK has no range reads) and never play in the timeline. Animated images play only while
-at least half visible, at most two at once, and not with animations removed or battery saver on.
-Transfers show an indeterminate mark: the SDK reports no byte progress (requests R4, R5).
+Nothing from untrusted senders is downloaded or decoded until tapped. Received boxes take their shape from the
+declared size and show the declared length. Videos never play in the timeline; in the viewer a video plays while it
+downloads: `ImportDataSource` serves Media3 from `attachment.import.read` spans of at most 512 KiB (no cache data source,
+no file), a seek past the verified part buffers until the core fetches that segment, and the scrubber shows the
+verified prefix. A finished download is written into the store by `attachment.import.export`. Animated images play only
+while at least half visible, at most two at once, and not with animations removed or battery saver on.
+
+Transfers show a whole percent from `attachment.transfer.changed` (uploaded or verified bytes over the total of the
+current generation, never decreasing), indeterminate until the first event. Uploads and downloads pause and resume
+(`attachment.transfer.pause/resume`). Cancel while preparing marks a send cancelled; cancel while uploading is a
+delete for everyone after confirmation (prepares cancelled, message deleted). Refusal codes map to their own words.
 
 ## Storage and eviction
 
@@ -52,7 +64,10 @@ Decrypted files live under `noBackupFilesDir/media/<account>/media/<conversation
 
 ## Background transfer
 
-Imports and uploads run over the SDK's live gateway session inside the app process. WorkManager cannot
+Imports and uploads run over the SDK's live gateway session inside the app process. Both keep durable SDK records:
+a pending download leaves a marker beside its store file (hashed name, protected storage) and starts again after unlock
+under the same operation id, keeping its verified segments (an expired one-hour import lease starts once more under a
+new one); a send waits in the sealed outbox with its operation id, its pause and its percent. WorkManager cannot
 continue them after the session closes, because nothing can open the account without the person.
 Downloads and uploads therefore run in the application queue (`MediaTransfers`): they continue when the
 chat closes and end when the session locks or closes. `MediaTransferService` (a `dataSync` foreground
