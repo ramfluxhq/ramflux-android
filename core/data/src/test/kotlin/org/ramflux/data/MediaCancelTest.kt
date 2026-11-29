@@ -312,6 +312,19 @@ class MediaCancelTest {
         queue.openAccount("a")
         assertEquals(NewKey.STAY, queue.retireForNewKey("a", "op", { listOf("p1") }) {})
         assertEquals(1, mock.count("attachment.prepare.cancel"))
+        // A holder whose task is cancelled by the seal (a local cancel waiting in its mark) releases the lock too.
+        val marking = CompletableDeferred<Unit>()
+        val cancel = scope.backgroundScope.async { queue.cancelPending("a", "op2") { marking.complete(Unit); CompletableDeferred<Unit>().await(); PendingMark.MARKED } }
+        marking.await()
+        val queued = scope.backgroundScope.async { queue.retireForNewKey("a", "op2", { emptyList() }) {} }
+        settle()
+        queue.closeAccount("a")
+        assertEquals(PendingMark.LOCKED, cancel.await())
+        // The waiter queued behind it gets the lock, sees the closed account, and makes no call.
+        assertNull(queued.await())
+        queue.openAccount("a")
+        assertEquals(NewKey.ALLOWED, queue.retireForNewKey("a", "op2", { emptyList() }) {})
+        assertEquals(0, queue.locks.size())
     }
 
     @Test fun failingCommitWriteSendsNothingAndASameKeyRetryReusesThePrepares() = engine {
