@@ -300,6 +300,8 @@
     <string name="group_chat_error_unavailable">Groups aren\'t available in this version of Ramflux yet.</string>
     <string name="group_chat_error_generic">Something went wrong. Try again.</string>
     <string name="group_state_removed">You were removed from this group.</string>
+    <string name="group_chat_history_unavailable">Messages from this group can\'t be loaded because you\'re no longer a member.</string>
+    <string name="group_chat_history_unavailable_not_member">Messages from this group can\'t be loaded because you\'re not a member.</string>
     <string name="group_state_banned">You were banned from this group.</string>
     <string name="group_state_left">You left this group.</string>
     <string name="group_delete_action">Delete for everyone</string>

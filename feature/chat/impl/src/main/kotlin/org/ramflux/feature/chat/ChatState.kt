@@ -235,6 +235,11 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER }
 /** The extras of an MLS group chat; null for a direct chat and for the old group chat. */
 @Immutable data class MlsChatUi(
     val readOnly: GroupReadOnly? = null,
+    /**
+     * This account is out of the group and no row is in memory: the body shows this one centred line instead of a blank area
+     * (rows that are in memory stay visible with the footer notice).
+     */
+    val historyUnavailable: UiText? = null,
     /** The composer is off until this unix-ms time (a daily limit). */
     val limitedUntil: Long? = null,
     val refreshing: Boolean = false,

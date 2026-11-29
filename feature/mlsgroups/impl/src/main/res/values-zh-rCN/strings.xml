@@ -244,4 +244,6 @@
     <string name="group_member_done_admin">%1$s 已成为管理员</string>
     <string name="group_member_done_member">%1$s 已成为普通成员</string>
     <string name="group_member_sent_not_shown">你的更改已发送，但成员列表尚未更新。</string>
+    <string name="group_member_sent_not_shown_for">你对 %1$s 的更改已发送，但成员列表尚未更新。</string>
+    <string name="group_member_sent_refresh">刷新</string>
 </resources>

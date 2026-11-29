@@ -443,7 +443,18 @@ class MlsGroupSession(
                 // A refusal as a non-member is not an error line: the not-member notice replaces it.
                 result.isNotMember() -> a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued.third)
                     .withGroup(group) { it.copy(info = it.info.copy(loading = false)) }
-                else -> a.withGroup(group) { it.copy(info = it.info.copy(loading = false, failure = failure(result))) }
+                // Any other failure: the reads waiting for this probe fail with it, so their screens show the failure and "Try
+                // again" instead of waiting for good (a retry queues the read again and starts one new probe).
+                else -> a.withGroup(group) { g ->
+                    val f = failure(result)
+                    val waiting = if (g.membership == MlsMembership.UNKNOWN && g.membershipVersion == issued.third) g.wanted else emptySet()
+                    g.copy(
+                        info = g.info.copy(loading = false, failure = f),
+                        wanted = g.wanted - waiting,
+                        members = if (MlsDeferredRead.MEMBERS in waiting) g.members.copy(failure = f) else g.members,
+                        invites = if (MlsDeferredRead.INVITES in waiting) g.invites.copy(failure = f) else g.invites,
+                    )
+                }
             }
         }
         afterMembership(account, epoch, moves)
@@ -589,6 +600,9 @@ class MlsGroupSession(
         } ?: return
         membersPage(account, epoch, group, null, replace = true, issued)
     }
+
+    /** An explicit tap asks for the loaded member list again: one read of the first page, through the read gate, rows kept meanwhile. */
+    fun refreshMembers(account: String, group: String) = launchFor(account) { epoch -> rereadMembers(account, epoch, group) }
 
     /** The next page, or the retry of a failed one (an explicit tap). One page at a time. */
     fun loadMoreMembers(account: String, group: String) = launchFor(account) { epoch ->
@@ -793,12 +807,15 @@ class MlsGroupSession(
     /**
      * Reloads the newest page of a window that lost its newest rows (they hold out the posts of others), when [minNewest] is
      * not above the window's newest row: the newest row of the window is on screen, or the caller does not know (null).
-     * True when the reload ran.
+     * True when the reload ran. When the read gate refuses the history read (this account is out of the group), the window in
+     * memory is kept untouched: clearing it would leave nothing on screen, because the read that refills it is refused too.
      */
     private suspend fun reloadIfTrimmed(account: String, epoch: Long, group: String, minNewest: Long? = null): Boolean {
         val trimmed = txn(account, epoch) { a ->
             val t = (a.groups[group] ?: MlsGroupData()).timeline
-            if (group in a.opened && t.window.trimmedNewest && (minNewest == null || minNewest >= t.window.newest)) {
+            if (a.gate(group, MlsGroupCall.HISTORY) != MlsGate.ALLOW) {
+                a to false
+            } else if (group in a.opened && t.window.trimmedNewest && (minNewest == null || minNewest >= t.window.newest)) {
                 a.withGroup(group) { it.copy(timeline = it.timeline.copy(window = it.timeline.window.reset(), loaded = false, loading = true, failure = null)) } to true
             } else {
                 a to false
@@ -1353,10 +1370,18 @@ class MlsGroupSession(
         return g.membership == MlsMembership.MEMBER || (g.membership == MlsMembership.UNKNOWN && g.membershipVersion == issued)
     }
 
-    /** Records [read] as waiting for the info read; the second value is true when no info read is in flight, so one must start. */
+    /**
+     * Records [read] as waiting for the info read, clearing a failure an earlier probe handed it; the second value is true when no
+     * info read is in flight, so one must start.
+     */
     internal fun MlsAccountData.defer(group: String, read: MlsDeferredRead): Pair<MlsAccountData, Boolean> {
         val g = groups[group] ?: MlsGroupData()
-        return withGroup(group) { it.copy(wanted = it.wanted + read) } to !g.info.loading
+        return withGroup(group) {
+            when (read) {
+                MlsDeferredRead.MEMBERS -> it.copy(wanted = it.wanted + read, members = it.members.copy(failure = null))
+                MlsDeferredRead.INVITES -> it.copy(wanted = it.wanted + read, invites = it.invites.copy(failure = null))
+            }
+        } to !g.info.loading
     }
 
     /** Every group of a list page that was UNKNOWN is a member; a list row never ends an exit state. */

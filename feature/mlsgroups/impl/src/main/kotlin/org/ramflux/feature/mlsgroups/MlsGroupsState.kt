@@ -165,6 +165,8 @@ data class MlsInviteUi(
     val creating: Boolean = false,
     val confirmRevoke: String? = null,
     val failure: MlsFailure? = null,
+    /** The invite list could not be read (nor the membership check it waits for): the failure with "Try again" replaces the list. */
+    val listFailure: MlsFailure? = null,
     /** The one-time `host_ip_visible` notice, after the panel of a new group. */
     val hostNotice: String? = null
 ) {
@@ -187,6 +189,9 @@ sealed interface MlsInviteAction {
     data object CancelRevoke : MlsInviteAction
     data object ConfirmRevoke : MlsInviteAction
     data object NoticeSeen : MlsInviteAction
+
+    /** "Try again" on a list that could not be read: one new read (behind the membership check while that is unknown). */
+    data object Retry : MlsInviteAction
     data object Back : MlsInviteAction
 }
 
@@ -296,9 +301,18 @@ data class MlsMembersUi(
     /** The last member action this screen confirmed has completed. */
     val done: MlsMemberDoneUi? = null,
     /** The last confirmed action was committed, but the list did not show it within the bound: the neutral sent notice. */
-    val pendingExpired: Boolean = false
+    val pendingExpired: MlsMemberSentUi? = null
 ) {
     override fun toString() = "MlsMembersUi(<redacted>)"
+}
+
+/**
+ * The sent notice of an expired wait: [target] is the person the action was for (null for an action without one, which keeps
+ * the sentence without a name), [display] that person's name (peer data; null for an unnamed person).
+ */
+@Immutable
+data class MlsMemberSentUi(val target: String?, val display: String?) {
+    override fun toString() = "MlsMemberSentUi(<redacted>)"
 }
 
 sealed interface MlsMembersAction {
@@ -313,6 +327,9 @@ sealed interface MlsMembersAction {
     data object CancelConfirm : MlsMembersAction
     data object DismissDone : MlsMembersAction
     data object DismissSent : MlsMembersAction
+
+    /** "Refresh" on the sent notice: one read of the member list, only on this tap; the notice goes with the tap. */
+    data object RefreshSent : MlsMembersAction
     data object Back : MlsMembersAction
 }
 

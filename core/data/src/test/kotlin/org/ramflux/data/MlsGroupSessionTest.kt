@@ -1644,6 +1644,111 @@ class MlsGroupSessionTest {
         assertEquals(0, fake.count("invites"))
     }
 
+    @Test fun aFailedInfoProbeHandsItsFailureToTheWaitingReads() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.clearAccount(account)
+        s.admit(account)
+        val members = fake.count("members")
+        fake.info = ClientResult.Unavailable(ClientFeature.GROUPS)
+        s.loadMembers(account, group)
+        runCurrent()
+        advanceTimeBy(120_000)
+        runCurrent()
+        val g = s.groupNow()
+        assertEquals(MlsMembership.UNKNOWN, g.membership)
+        assertTrue("nothing stays queued", g.wanted.isEmpty())
+        assertFalse(g.members.loading)
+        assertFalse(g.members.loaded)
+        assertTrue("the member read shows the probe's failure", g.members.failure != null)
+        assertEquals(members, fake.count("members"))
+    }
+
+    @Test fun aFailedInfoProbeHandsItsFailureToTheWaitingInviteRead() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.clearAccount(account)
+        s.admit(account)
+        fake.info = refusedWith("host_unreachable")
+        s.loadInvites(account, group)
+        runCurrent()
+        val g = s.groupNow()
+        assertTrue(g.wanted.isEmpty())
+        assertFalse(g.invites.loaded)
+        assertEquals("host_unreachable", g.invites.failure?.code)
+        assertEquals(0, fake.count("invites"))
+    }
+
+    @Test fun aRetryAfterAFailedProbeSendsOneInfoReadAndThenTheQueuedReadsOnce() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.clearAccount(account)
+        s.admit(account)
+        fake.info = ClientResult.Unavailable(ClientFeature.GROUPS)
+        s.loadMembers(account, group)
+        s.loadInvites(account, group)
+        runCurrent()
+        val infos = fake.count("info")
+        val members = fake.count("members")
+        val invites = fake.count("invites")
+        fake.info = ClientResult.Ready(testGroup(group))
+        val gate = CompletableDeferred<ClientResult<MlsGroup>>()
+        fake.infoGate = gate
+        // Both screens tap "Try again" while the one new probe is out.
+        s.loadMembers(account, group)
+        s.loadInvites(account, group)
+        runCurrent()
+        assertEquals("exactly one new info read", infos + 1, fake.count("info"))
+        assertTrue("the retried reads wait again, their failure cleared", s.groupNow().members.failure == null && s.groupNow().invites.failure == null)
+        assertEquals(members, fake.count("members"))
+        gate.complete(ClientResult.Ready(testGroup(group)))
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s.membershipNow(account, group))
+        assertEquals(infos + 1, fake.count("info"))
+        assertEquals("the queued member read goes out once", members + 1, fake.count("members"))
+        assertEquals("the queued invite read goes out once", invites + 1, fake.count("invites"))
+        assertTrue(s.groupNow().members.loaded)
+    }
+
+    @Test fun anExitStateKeepsATrimmedWindowInMemory() = runTest {
+        val fake = Member()
+        fake.history = page(*(951L..1000L).map { post(it) }.toTypedArray(), more = true)
+        val s = memberSession(fake)
+        s.openGroup(account, group)
+        runCurrent()
+        repeat(12) {
+            val oldest = s.timelineNow().window.oldest ?: return@repeat
+            fake.history = olderPage(oldest)
+            s.loadOlder(account, group)
+            runCurrent()
+        }
+        val before = s.timelineNow().window
+        assertTrue(before.trimmedNewest)
+        assertEquals(600, before.posts.size)
+        fake.events.tryEmit(own(2000, MlsGroupChangeKind.REMOVED))
+        runCurrent()
+        assertEquals(MlsMembership.REMOVED, s.membershipNow(account, group))
+        val history = fake.count("history")
+        advanceTimeBy(6_000)
+        s.onForeground(account, group)
+        runCurrent()
+        assertEquals("the window in memory stays on screen", 600, s.timelineNow().window.posts.size)
+        s.refreshGroup(account, group)
+        runCurrent()
+        assertEquals("Refresh and Jump to newest keep it", 600, s.timelineNow().window.posts.size)
+        s.markRead(account, group, before.newest)
+        runCurrent()
+        assertEquals("marking the newest row read keeps it", 600, s.timelineNow().window.posts.size)
+        fake.events.tryEmit(MlsGroupSignal.Resync)
+        runCurrent()
+        val after = s.timelineNow()
+        assertEquals("a resync keeps it", 600, after.window.posts.size)
+        assertEquals(before.posts, after.window.posts)
+        assertTrue(after.loaded)
+        assertFalse(after.loading)
+        assertEquals("no history read went out", history, fake.count("history"))
+    }
+
     @Test fun aGroupInTheListIsAMemberWithoutAProbe() = runTest {
         val fake = Member()
         fake.listRows = listOf(testGroup(group))

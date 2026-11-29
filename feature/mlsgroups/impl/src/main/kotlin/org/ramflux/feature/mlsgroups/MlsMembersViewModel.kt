@@ -52,6 +52,9 @@ class MlsMembersViewModel(
 
     /** The awaited action expired: its target and that person's row when it did (any change to the row clears the notice). */
     private val expired = MutableStateFlow<Pair<String, org.ramflux.data.MlsGroupMember?>?>(null)
+
+    /** The name of the person the expired action was for, kept from the confirmation (the row may be gone from the list). */
+    private var expiredDisplay: String? = null
     private var wasOut = false
     private val clock: () -> Long = System::currentTimeMillis
     private val channel = MlsScreenEvents<MlsMembersEvent>()
@@ -66,7 +69,12 @@ class MlsMembersViewModel(
         val inGroup = shown.value.removal == null
         when (action) {
             is MlsMembersAction.Open -> open(action.account, action.groupId)
-            MlsMembersAction.LoadMore, MlsMembersAction.Retry -> if (a != null && g != null && inGroup) session.loadMoreMembers(a, g)
+            MlsMembersAction.LoadMore -> if (a != null && g != null && inGroup) session.loadMoreMembers(a, g)
+            // Before the first page is loaded "Try again" reads the first page (behind one new membership check while that is
+            // unknown); afterwards it reads the failed next page.
+            MlsMembersAction.Retry -> if (a != null && g != null && inGroup) {
+                if (shown.value.loaded) session.loadMoreMembers(a, g) else session.loadMembers(a, g)
+            }
             is MlsMembersAction.Search -> {
                 query.value = action.query
                 if (action.query.isNotBlank() && a != null && g != null && shown.value.hasMore && inGroup) {
@@ -76,11 +84,17 @@ class MlsMembersViewModel(
             is MlsMembersAction.OpenMenu -> {
                 if (a != null && g != null) session.clearAdminFailure(a, g)
                 done.value = null
-                expired.value = null
+                // The sent notice stays while the menu of the person it names is open; another person's menu clears it.
+                if (expired.value?.first != action.anchor) expired.value = null
                 menu.value = action.anchor
             }
             MlsMembersAction.DismissDone -> done.value = null
             MlsMembersAction.DismissSent -> expired.value = null
+            // The notice's one action: a single read of the member list, only on this tap; the list itself then tells.
+            MlsMembersAction.RefreshSent -> if (a != null && g != null && inGroup && expired.value != null) {
+                expired.value = null
+                session.refreshMembers(a, g)
+            }
             MlsMembersAction.CloseMenu -> menu.value = null
             is MlsMembersAction.Choose -> {
                 val anchor = menu.value
@@ -147,6 +161,7 @@ class MlsMembersViewModel(
                 if (shows) MlsMemberDoneUi(wait.kind, wait.display).also { done.value = it } else null
             }
             MlsAdminResult.EXPIRED -> {
+                expiredDisplay = wait.display
                 expired.value = wait.anchor to row
                 null
             }
@@ -263,7 +278,7 @@ class MlsMembersViewModel(
                     removal = removal,
                     // A member who is no longer in the group is told that, never that an action of theirs completed.
                     done = if (readOnly) null else finished ?: doneLine,
-                    pendingExpired = removal == null && sentNotice != null
+                    pendingExpired = sentNotice?.takeIf { removal == null }?.let { (anchor, _) -> MlsMemberSentUi(anchor, expiredDisplay) }
                 )
             }.collect { shown.value = it }
         }

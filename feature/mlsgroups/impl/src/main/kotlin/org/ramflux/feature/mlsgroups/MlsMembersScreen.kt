@@ -95,13 +95,14 @@ fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, 
                 tag = "mls-members-header"
             )
             state.removal?.let { MlsRemovalNotice(it, Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp)) }
-            if (state.pendingExpired) {
+            state.pendingExpired?.let { sent ->
+                // The one action re-reads the list once; the notice goes with that tap, or when the person's row changes.
                 KitTipBar(
-                    stringResource(R.string.group_member_sent_not_shown),
+                    sentText(sent),
                     "info",
                     Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
-                    action = stringResource(R.string.group_join_close),
-                    onAction = { onAction(MlsMembersAction.DismissSent) },
+                    action = stringResource(R.string.group_member_sent_refresh),
+                    onAction = { onAction(MlsMembersAction.RefreshSent) },
                     tag = "mls-member-sent-not-shown"
                 )
             }
@@ -257,6 +258,15 @@ private fun ErrorRow(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit) 
             tag = "mls-members-retry"
         )
     }
+}
+
+/** The sent notice of an expired wait, naming the person the change was for (peer data, isolated) when it had one. */
+@Composable
+private fun sentText(sent: MlsMemberSentUi): String {
+    if (sent.target == null) return stringResource(R.string.group_member_sent_not_shown)
+    val name = sent.display?.let { Bidi.isolate(it.take(NAME_DISPLAY), UntrustedKind.Name) }
+        ?: stringResource(R.string.group_member_unnamed)
+    return stringResource(R.string.group_member_sent_not_shown_for, name)
 }
 
 /** The line that confirms a completed member action, with the person's name (peer data, isolated). */

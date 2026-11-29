@@ -153,6 +153,11 @@ class MlsGroupChatViewModel(
             loadingOlder = t.loadingOlder,
             mls = MlsChatUi(
                 readOnly = readOnly,
+                historyUnavailable = when {
+                    readOnly == null || rows.isNotEmpty() -> null
+                    readOnly == GroupReadOnly.NOT_MEMBER -> UiText.Resource(R.string.group_chat_history_unavailable_not_member)
+                    else -> UiText.Resource(R.string.group_chat_history_unavailable)
+                },
                 limitedUntil = limited,
                 refreshing = false,
                 trimmed = t.window.trimmedNewest,

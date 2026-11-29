@@ -355,7 +355,15 @@ private fun ChatHeader(state: ChatState, rooted: Boolean, onAction: (ChatAction)
 private fun EmptyTimeline(state: ChatState, onAction: (ChatAction) -> Unit, modifier: Modifier) {
     val problem = state.problem
     val unavailable = state.unavailable
+    val noHistory = state.mls?.historyUnavailable
     when {
+        // Out of the group with nothing in memory: one centred line says why, never a blank body.
+        noHistory != null -> KitMeta(
+            noHistory.render(),
+            modifier.fillMaxWidth().padding(LocalRFTheme.current.gap.dp),
+            centered = true,
+            tag = "mls-history-unavailable"
+        )
         problem != null -> KitEmpty(
             "circle-alert",
             stringResource(R.string.ui_unable_to_continue),

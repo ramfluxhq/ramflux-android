@@ -256,4 +256,6 @@
     <string name="group_member_done_admin">%1$s is now an admin</string>
     <string name="group_member_done_member">%1$s is now a regular member</string>
     <string name="group_member_sent_not_shown">Your change was sent, but the member list hasn\'t updated yet.</string>
+    <string name="group_member_sent_not_shown_for">Your change for %1$s was sent, but the member list hasn\'t updated yet.</string>
+    <string name="group_member_sent_refresh">Refresh</string>
 </resources>

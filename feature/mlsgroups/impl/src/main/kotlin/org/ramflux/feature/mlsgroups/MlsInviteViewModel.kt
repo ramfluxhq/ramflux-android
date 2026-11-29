@@ -72,6 +72,8 @@ class MlsInviteViewModel(
                 if (a != null && g != null) notices.markHostIpSeen(a, g)
                 local.value = copy(noticePending = false)
             }
+            // The list is read again; while the membership is unknown that starts one new membership check first.
+            MlsInviteAction.Retry -> if (a != null && g != null) session.loadInvites(a, g)
             MlsInviteAction.Back -> channel.send(MlsInviteEvent.Back)
         }
     }
@@ -136,10 +138,12 @@ class MlsInviteViewModel(
                     ttlDays = local.days,
                     maxUses = local.uses,
                     approval = info.group?.approval,
-                    loading = invites.loading,
+                    // While the membership is unknown the invite read waits for the info read: the list is loading meanwhile.
+                    loading = invites.loading || (!invites.loaded && info.group == null && info.loading),
                     creating = invites.creating,
                     confirmRevoke = local.confirm,
-                    failure = invites.failure,
+                    failure = invites.failure?.takeIf { invites.loaded },
+                    listFailure = invites.failure?.takeIf { !invites.loaded },
                     hostNotice = if (local.noticePending && info.group != null) info.group?.hostNode.orEmpty() else null
                 )
             }

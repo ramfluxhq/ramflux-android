@@ -114,7 +114,19 @@ fun MlsInviteScreen(
                     tag = "mls-invite-new"
                 )
                 KitMeta(stringResource(R.string.group_invite_list), tag = "mls-invite-list-title")
-                if (state.rows.isEmpty() && !state.loading) KitMeta(stringResource(R.string.group_invite_none), tag = "mls-invite-none")
+                val listFailure = state.listFailure
+                when {
+                    // The list was never read: its failure and "Try again", never "No links".
+                    listFailure != null && !state.loading -> KitTipBar(
+                        failureText(listFailure),
+                        "circle-alert",
+                        // "Try again" cannot help a version that has no groups.
+                        action = if (listFailure.unavailable) null else stringResource(R.string.group_members_retry),
+                        onAction = { onAction(MlsInviteAction.Retry) },
+                        tag = "mls-invite-retry"
+                    )
+                    state.rows.isEmpty() && !state.loading -> KitMeta(stringResource(R.string.group_invite_none), tag = "mls-invite-none")
+                }
                 state.rows.forEach { row -> InviteRow(row, onAction) }
             }
         }

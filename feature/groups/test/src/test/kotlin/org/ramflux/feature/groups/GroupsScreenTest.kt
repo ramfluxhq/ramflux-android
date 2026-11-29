@@ -18,6 +18,14 @@ import org.ramflux.designsystem.*
 import org.ramflux.feature.groups.impl.R
 import org.ramflux.feature.mlsgroups.MlsInfoScreen
 import org.ramflux.feature.mlsgroups.MlsInfoUi
+import org.ramflux.feature.mlsgroups.MlsInviteAction
+import org.ramflux.feature.mlsgroups.MlsInviteScreen
+import org.ramflux.feature.mlsgroups.MlsInviteUi
+import org.ramflux.feature.mlsgroups.MlsLinkActions
+import org.ramflux.feature.mlsgroups.MlsMemberSentUi
+import org.ramflux.feature.mlsgroups.MlsMembersAction
+import org.ramflux.feature.mlsgroups.MlsMembersScreen
+import org.ramflux.feature.mlsgroups.MlsMembersUi
 import org.ramflux.feature.mlsgroups.MlsRequestRowUi
 import org.ramflux.feature.mlsgroups.MlsRequestsScreen
 import org.ramflux.feature.mlsgroups.MlsRequestsUi
@@ -39,6 +47,42 @@ class GroupsScreenTest {
             compose.onNodeWithTag("mls-info-members-entry", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("mls-removal-notice", useUnmergedTree = true).assertExists()
         }
+    }
+
+    @Test fun theSentNoticeNamesThePersonAndItsRefreshEmitsOneAction() {
+        val actions = mutableListOf<MlsMembersAction>()
+        val state = MlsMembersUi(loaded = true, pendingExpired = MlsMemberSentUi("a-dana", "Dana"))
+        compose.setContent { RamfluxTheme { MlsMembersScreen(state, actions::add) } }
+        compose.onNodeWithTag("mls-member-sent-not-shown", useUnmergedTree = true).assertExists()
+        val text = compose.onNodeWithText("Your change for", substring = true, useUnmergedTree = true).fetchSemanticsNode().config
+            .getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }
+            ?.joinToString("") { line -> line.text }.orEmpty().filterNot { it == '\u2068' || it == '\u2069' }
+        assertTrue(text, text.startsWith("Your change for Dana was sent, but the member list hasn't updated yet."))
+        compose.onNodeWithText("Refresh").performClick()
+        assertEquals(listOf<MlsMembersAction>(MlsMembersAction.RefreshSent), actions)
+    }
+
+    @Test fun aFailedFirstPageShowsTheFailureRowWithTryAgain() {
+        val actions = mutableListOf<MlsMembersAction>()
+        compose.setContent { RamfluxTheme { MlsMembersScreen(MlsMembersUi(failure = MlsFailure("host_unreachable")), actions::add) } }
+        compose.onNodeWithTag("mls-members-error", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(listOf<MlsMembersAction>(MlsMembersAction.Retry), actions)
+    }
+
+    @Test fun aListThatCouldNotBeReadIsNotShownAsNoLinks() {
+        val actions = mutableListOf<MlsInviteAction>()
+        val links = object : MlsLinkActions {
+            override fun copy(link: String) = Unit
+            override fun share(link: String) = Unit
+            override fun paste(): String? = null
+        }
+        val state = MlsInviteUi(listFailure = MlsFailure("host_unreachable"))
+        compose.setContent { RamfluxTheme { MlsInviteScreen(state, actions::add, links, {}) } }
+        compose.onNodeWithTag("mls-invite-none", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("mls-invite-retry", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Try again").performScrollTo().performClick()
+        assertEquals(listOf<MlsInviteAction>(MlsInviteAction.Retry), actions)
     }
 
     @Test fun aPaceSaysWhyOnEveryGreyedApproveAndAShortWaitHasNoClockTime() {

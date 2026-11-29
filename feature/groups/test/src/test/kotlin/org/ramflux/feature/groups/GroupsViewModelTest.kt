@@ -26,6 +26,7 @@ import org.ramflux.feature.mlsgroups.MlsInviteEvent
 import org.ramflux.feature.mlsgroups.MlsInviteViewModel
 import org.ramflux.feature.mlsgroups.MlsMemberActionKind
 import org.ramflux.feature.mlsgroups.MlsMemberDoneUi
+import org.ramflux.feature.mlsgroups.MlsMemberSentUi
 import org.ramflux.feature.mlsgroups.MlsMembersAction
 import org.ramflux.feature.mlsgroups.MlsMembersEvent
 import org.ramflux.feature.mlsgroups.MlsMembersUi
@@ -491,14 +492,23 @@ class GroupsViewModelTest {
         var inviteReads = 0
         var myRole = role
         var notMember = false
+
+        /** When set, the info read answers with this failure (a transport error, an unavailable version). */
+        var infoFailure: ClientResult<MlsGroup>? = null
         var infoGate: CompletableDeferred<Unit>? = null
         var requestExpiry: Long? = null
         var remove: ClientResult<MlsGroupCommit> = ClientResult.Ready(MlsGroupCommit(10))
         var name: ClientResult<MlsGroupCommit> = ClientResult.Ready(MlsGroupCommit(11))
         override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> {
             infoReads += 1
-            infoGate?.let { g -> infoGate = null; g.await() }
-            if (notMember) return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "not_member"))
+            infoGate?.let { g ->
+                infoGate = null
+                g.await()
+            }
+            if (notMember) {
+                return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "not_member"))
+            }
+            infoFailure?.let { return it }
             return ClientResult.Ready(
                 MlsGroup(
                     groupId, "Design", 2, 0, true, myRole, "node.example", true, MlsGroupPush.ALL, MlsGroupCatchUp.IDLE, 0, 0, false, null,
@@ -546,6 +556,9 @@ class GroupsViewModelTest {
         }
         override fun events(account: String): Flow<MlsGroupSignal> = bus
     }
+
+    private fun unreachable(): ClientResult<MlsGroup> =
+        ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "host_unreachable"))
 
     private fun membership(seq: Long, change: MlsGroupChangeKind, anchor: String, me: Boolean = false, role: MlsGroupRole? = null) =
         MlsGroupSignal.Service(
@@ -778,7 +791,8 @@ class GroupsViewModelTest {
         val first = seen.first { it.done != null }
         assertEquals(MlsMemberDoneUi(MlsMemberActionKind.REMOVE, "Dana"), first.done)
         assertFalse("the row left in the same frame", first.rows.any { it.anchor == "a-dana" })
-        assertTrue("no frame shows the row gone without the line", seen.none { it.done == null && it.rows.none { r -> r.anchor == "a-dana" } && it.loaded })
+        val gapless = seen.none { it.done == null && it.rows.none { r -> r.anchor == "a-dana" } && it.loaded }
+        assertTrue("no frame shows the row gone without the line", gapless)
     }
 
     @Test fun anExpiredWaitShowsTheSentNoticeAndNoBusyRow() = runTest(timeout = 5.seconds) {
@@ -788,13 +802,102 @@ class GroupsViewModelTest {
         advanceTimeBy(MlsAdminRules.PENDING_BOUND_MS + 1)
         runCurrent()
         val state = vm.state.value
-        assertTrue(state.pendingExpired)
+        assertEquals("the notice names the person", MlsMemberSentUi("a-dana", "Dana"), state.pendingExpired)
         assertTrue(state.rows.none { it.updating })
         assertFalse(state.busy)
         assertNull(state.done)
+        // The menu of the same person keeps the explanation; another person's menu clears it.
         vm.onAction(MlsMembersAction.OpenMenu("a-dana"))
         runCurrent()
-        assertFalse(vm.state.value.pendingExpired)
+        assertEquals(MlsMemberSentUi("a-dana", "Dana"), vm.state.value.pendingExpired)
+        vm.onAction(MlsMembersAction.CloseMenu)
+        vm.onAction(MlsMembersAction.OpenMenu("a-me"))
+        runCurrent()
+        assertNull(vm.state.value.pendingExpired)
+    }
+
+    @Test fun refreshOnTheSentNoticeSendsOneMemberRead() = runTest(timeout = 5.seconds) {
+        val repo = AdminRepo()
+        val vm = removingDana(repo)
+        advanceTimeBy(MlsAdminRules.PENDING_BOUND_MS + 1)
+        runCurrent()
+        assertNotNull(vm.state.value.pendingExpired)
+        val reads = repo.memberReads
+        val infos = repo.infoReads
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals("no read before the tap", reads, repo.memberReads)
+        vm.onAction(MlsMembersAction.RefreshSent)
+        vm.onAction(MlsMembersAction.RefreshSent)
+        runCurrent()
+        assertEquals("one read of the member list", reads + 1, repo.memberReads)
+        assertEquals("and nothing else", infos, repo.infoReads)
+        assertNull("the notice goes with the tap", vm.state.value.pendingExpired)
+        assertEquals(2, vm.state.value.rows.size)
+        vm.onAction(MlsMembersAction.RefreshSent)
+        runCurrent()
+        assertEquals("without the notice the action does nothing", reads + 1, repo.memberReads)
+    }
+
+    @Test fun aFailedMembershipCheckShowsTheFailureRowAndTryAgainReadsTheFirstPage() = runTest(timeout = 5.seconds) {
+        // The check is out while the screen opens (a real call suspends), then fails with a transport error.
+        val first = CompletableDeferred<Unit>()
+        val repo = AdminRepo().apply {
+            infoFailure = unreachable()
+            infoGate = first
+        }
+        val vm = membersOf(MlsGroupSession(repo, backgroundScope))
+        first.complete(Unit)
+        advanceTimeBy(120_000)
+        runCurrent()
+        val failed = vm.state.value
+        assertEquals("host_unreachable", failed.failure?.code)
+        assertFalse(failed.loading)
+        assertFalse(failed.loaded)
+        assertNull(failed.removal)
+        assertEquals(1 to 0, repo.infoReads to repo.memberReads)
+        // "Try again" starts exactly one new membership check; once it answers, the queued member read goes out once.
+        repo.infoFailure = null
+        val gate = CompletableDeferred<Unit>()
+        repo.infoGate = gate
+        vm.onAction(MlsMembersAction.Retry)
+        vm.onAction(MlsMembersAction.Retry)
+        runCurrent()
+        assertEquals(2 to 0, repo.infoReads to repo.memberReads)
+        assertTrue("the loading row while the check runs", vm.state.value.loading)
+        assertNull(vm.state.value.failure)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2 to 1, repo.infoReads to repo.memberReads)
+        assertTrue(vm.state.value.loaded)
+        assertEquals(2, vm.state.value.rows.size)
+    }
+
+    @Test fun aFailedMembershipCheckShowsAFailureOnTheInviteScreenNotAnEmptyList() = runTest(timeout = 5.seconds) {
+        val first = CompletableDeferred<Unit>()
+        val repo = AdminRepo().apply {
+            infoFailure = unreachable()
+            infoGate = first
+        }
+        val vm = MlsInviteViewModel(MlsGroupSession(repo, backgroundScope), InMemoryMlsGroupNotices())
+        taking(vm.state)
+        vm.onAction(MlsInviteAction.Open("a", "g", fromCreate = false))
+        runCurrent()
+        assertTrue("the list is loading while the check runs", vm.state.value.loading)
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(1, repo.infoReads)
+        val failed = vm.state.value
+        assertEquals("host_unreachable", failed.listFailure?.code)
+        assertNull("not the line under New link", failed.failure)
+        assertFalse(failed.loading)
+        assertEquals(0, repo.inviteReads)
+        repo.infoFailure = null
+        vm.onAction(MlsInviteAction.Retry)
+        runCurrent()
+        assertEquals(2, repo.infoReads)
+        assertEquals(1, repo.inviteReads)
+        assertNull(vm.state.value.listFailure)
     }
 
     @Test fun anOwnRemovalEmptiesTheRosterOnAnOpenMembersScreen() = runTest(timeout = 5.seconds) {
@@ -824,7 +927,10 @@ class GroupsViewModelTest {
 
     @Test fun aMembersScreenRestoredAfterAClearForAGroupThisAccountLeftSendsNoMemberRead() = runTest(timeout = 5.seconds) {
         val gate = CompletableDeferred<Unit>()
-        val repo = AdminRepo().apply { notMember = true; infoGate = gate }
+        val repo = AdminRepo().apply {
+            notMember = true
+            infoGate = gate
+        }
         val vm = membersOf(MlsGroupSession(repo, backgroundScope))
         vm.onAction(MlsMembersAction.Search("da"))
         vm.onAction(MlsMembersAction.LoadMore)
@@ -841,7 +947,10 @@ class GroupsViewModelTest {
 
     @Test fun anInviteScreenRestoredForANonMemberSendsNoInviteList() = runTest(timeout = 5.seconds) {
         val gate = CompletableDeferred<Unit>()
-        val repo = AdminRepo().apply { notMember = true; infoGate = gate }
+        val repo = AdminRepo().apply {
+            notMember = true
+            infoGate = gate
+        }
         val vm = MlsInviteViewModel(MlsGroupSession(repo, backgroundScope), InMemoryMlsGroupNotices())
         taking(vm.state)
         vm.onAction(MlsInviteAction.Open("a", "g", fromCreate = false))

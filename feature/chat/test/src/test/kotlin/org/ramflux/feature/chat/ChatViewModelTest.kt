@@ -1484,4 +1484,89 @@ class ChatViewModelTest {
         assertEquals(emptyList<ChatEvent>(), events)
         assertEquals("", vm.state.value.draft)
     }
+
+    // ---- the MLS group chat after this account's own exit -------------------------------------------------------
+
+    /** A group whose history holds [rows] (or refuses as a non-member), with events through [bus]. */
+    private class ExitRepo(val rows: List<MlsGroupPost>, val notMember: Boolean = false) : MlsGroupRepository by UnavailableMlsGroups {
+        val bus = MutableSharedFlow<MlsGroupSignal>(extraBufferCapacity = 16)
+
+        private fun refusal() =
+            ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "not_member"))
+
+        override fun events(account: String): Flow<MlsGroupSignal> = bus
+
+        override suspend fun history(
+            account: String,
+            groupId: String,
+            afterLogSeq: Long?,
+            beforeLogSeq: Long?,
+            limit: Int
+        ): ClientResult<MlsGroupHistory> {
+            if (notMember) return refusal()
+            return ClientResult.Ready(MlsGroupHistory(if (afterLogSeq == null) rows else emptyList(), 1, rows.size.toLong(), false))
+        }
+
+        override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> =
+            if (notMember) refusal() else ClientResult.Unavailable(ClientFeature.GROUPS)
+    }
+
+    private fun textPost(seq: Long) = MlsGroupPost(
+        seq, "p$seq", MlsGroupAuthor("a-ana", "Ana", false, false), 100L + seq, MlsGroupPostKind.TEXT, "t$seq", null, emptyList(),
+        MlsGroupPostState.Sent(seq), emptyList(), null, null, null
+    )
+
+    private fun ownRemoval(seq: Long) = MlsGroupSignal.Service(
+        "g",
+        MlsGroupPost(
+            seq, "p$seq", null, 1L, MlsGroupPostKind.MEMBERSHIP, null, null, emptyList(), MlsGroupPostState.Sent(seq),
+            listOf(MlsGroupChange(MlsGroupChangeKind.REMOVED, "a-me", null, false, null, true)), null, null, null
+        )
+    )
+
+    @Test fun aGroupLeftWithNoRowsInMemoryShowsWhyTheBodyIsEmpty() = runTest(timeout = 5.seconds) {
+        // The removal arrives while the chat is not open; the chat opens afterwards and may not read the history.
+        val repo = ExitRepo(listOf(textPost(1), textPost(2)))
+        val session = MlsGroupSession(repo, backgroundScope)
+        session.watch("a")
+        runCurrent()
+        repo.bus.emit(ownRemoval(3))
+        runCurrent()
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+        mlsTaking(vm.state)
+        vm.onAction(ChatAction.Load("a", "g", "g", null))
+        runCurrent()
+        val state = vm.state.value
+        assertTrue(state.rows.isEmpty())
+        assertEquals(GroupReadOnly.REMOVED, state.mls?.readOnly)
+        assertEquals(UiText.Resource(R.string.group_chat_history_unavailable), state.mls?.historyUnavailable)
+    }
+
+    @Test fun aNonMemberWithNoRowsInMemoryShowsTheNotMemberLine() = runTest(timeout = 5.seconds) {
+        val session = MlsGroupSession(ExitRepo(emptyList(), notMember = true), backgroundScope)
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+        mlsTaking(vm.state)
+        vm.onAction(ChatAction.Load("a", "g", "g", null))
+        runCurrent()
+        val state = vm.state.value
+        assertTrue(state.rows.isEmpty())
+        assertEquals(GroupReadOnly.NOT_MEMBER, state.mls?.readOnly)
+        assertEquals(UiText.Resource(R.string.group_chat_history_unavailable_not_member), state.mls?.historyUnavailable)
+    }
+
+    @Test fun rowsInMemoryStayVisibleAfterTheRemovalWithoutTheLine() = runTest(timeout = 5.seconds) {
+        val repo = ExitRepo(listOf(textPost(1), textPost(2)))
+        val session = MlsGroupSession(repo, backgroundScope)
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+        mlsTaking(vm.state)
+        vm.onAction(ChatAction.Load("a", "g", "g", null))
+        runCurrent()
+        assertTrue(vm.state.value.rows.isNotEmpty())
+        repo.bus.emit(ownRemoval(3))
+        runCurrent()
+        val state = vm.state.value
+        assertEquals(GroupReadOnly.REMOVED, state.mls?.readOnly)
+        assertTrue("the rows in memory stay on screen", state.rows.any { it.id == "l1" } && state.rows.any { it.id == "l2" })
+        assertNull(state.mls?.historyUnavailable)
+    }
 }

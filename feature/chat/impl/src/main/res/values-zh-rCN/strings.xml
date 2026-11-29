@@ -292,6 +292,8 @@
     <string name="group_chat_error_unavailable">此版本的 Ramflux 暂不支持群组。</string>
     <string name="group_chat_error_generic">出了点问题。请重试。</string>
     <string name="group_state_removed">你已被移出此群组。</string>
+    <string name="group_chat_history_unavailable">你已不是此群组的成员，因此无法加载群组消息。</string>
+    <string name="group_chat_history_unavailable_not_member">你不是此群组的成员，因此无法加载群组消息。</string>
     <string name="group_state_banned">你已被此群组封禁。</string>
     <string name="group_state_left">你已退出此群组。</string>
     <string name="group_delete_action">为所有人删除</string>
