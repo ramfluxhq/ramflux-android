@@ -70,6 +70,7 @@ import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSegmented
+import org.ramflux.designsystem.kit.KitStatusGlyph
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.KitTransferRing
@@ -139,7 +140,8 @@ private fun statusText(item: AttachmentItem): String? {
         AttachmentStatus.CANCELLED -> stringResource(R.string.chat_media_cancelled)
         AttachmentStatus.WAITING -> stringResource(R.string.chat_media_waiting)
         AttachmentStatus.DELETING -> stringResource(R.string.chat_media_deleting)
-        AttachmentStatus.DELETE_FAILED -> stringResource(R.string.chat_delete_everyone_failed)
+        // The line under the bubble says it, with its actions; the bubble does not repeat it.
+        AttachmentStatus.DELETE_FAILED -> null
     }
 }
 
@@ -178,16 +180,30 @@ private val TRANSFERRING = setOf(
     AttachmentStatus.WAITING
 )
 
-/** The ring's action: cancel while preparing or waiting, pause while moving, resume when paused. */
-private data class RingAction(val glyph: String, val label: Int, val action: (String) -> ChatAction)
+/** The ring's action: cancel while preparing or waiting, pause while moving, resume when paused; [label] names it. */
+private data class RingAction(val glyph: String, val label: String, val action: (String) -> ChatAction)
 
-private fun ringAction(item: AttachmentItem): RingAction = when (item.status) {
-    AttachmentStatus.PREPARING, AttachmentStatus.WAITING -> RingAction("x", R.string.chat_transfer_cancel) { ChatAction.CancelTransfer(it) }
-    AttachmentStatus.PAUSED -> RingAction(if (item.outgoing) "arrow-up" else "download", R.string.chat_transfer_resume) {
+@Composable
+private fun ringAction(item: AttachmentItem, name: String): RingAction = when (item.status) {
+    AttachmentStatus.PREPARING, AttachmentStatus.WAITING -> RingAction("x", cancelLabel(item, name)) { ChatAction.CancelTransfer(it) }
+    AttachmentStatus.PAUSED -> RingAction(
+        if (item.outgoing) "arrow-up" else "download",
+        stringResource(R.string.chat_media_resume_of, name)
+    ) {
         ChatAction.ResumeTransfer(it)
     }
-    else -> RingAction("pause", R.string.chat_transfer_pause) { ChatAction.PauseTransfer(it) }
+    else -> RingAction("pause", stringResource(R.string.chat_media_pause_of, name)) { ChatAction.PauseTransfer(it) }
 }
+
+/** "Cancel sending Image" for an own send, "Cancel download of Image" for a received item. */
+@Composable
+private fun cancelLabel(item: AttachmentItem, name: String) =
+    stringResource(if (item.outgoing) R.string.chat_media_cancel_sending_of else R.string.chat_media_cancel_download_of, name)
+
+/** What a control names: the file name of a file, else the kind ("Image", "Video"). */
+@Composable
+private fun nameOf(item: AttachmentItem) =
+    if (item.kind == AttachmentKind.FILE && item.fileName.isNotEmpty()) item.fileName else description(item)
 
 /** The size line of a download: "{done} of {total}" in plaintext bytes. */
 @Composable
@@ -211,9 +227,12 @@ private fun BoxScope.TransferOverlay(
     onAction: (ChatAction) -> Unit,
     edge: Dp = Dp.Infinity,
     height: Dp = Dp.Infinity,
-    controls: Boolean = true
+    controls: Boolean = true,
+    /** A tile of an own album: the album's row pauses and cancels the send as one, so the tile only shows progress. */
+    progressOnly: Boolean = false
 ) {
-    val ring = ringAction(item)
+    val name = nameOf(item)
+    val ring = ringAction(item, name)
     val gap = LocalRFTheme.current.gap
     val roomy = controls && (!compact || edge >= (gap * COMPACT_CONTROLS_GAPS).dp)
     // The text lines under the ring must stay clear of the time chip at the bottom, also at large text sizes.
@@ -224,8 +243,8 @@ private fun BoxScope.TransferOverlay(
     KitTransferRing(
         item.progress,
         ring.glyph,
-        stringResource(ring.label),
-        { onAction(ring.action(item.key)) },
+        ring.label,
+        if (progressOnly) null else ({ onAction(ring.action(item.key)) }),
         // A small album tile keeps its ring at the top, clear of the album's time chip in the bottom corner.
         Modifier.align(if (compact && edge < (gap * COMPACT_LABEL_GAPS).dp) Alignment.TopCenter else Alignment.Center),
         label = when {
@@ -235,13 +254,14 @@ private fun BoxScope.TransferOverlay(
             else -> null
         },
         detail = if (compact || lines < 2) null else sizeLine(item),
-        tag = "transfer-" + item.key
+        tag = "transfer-" + item.key,
+        state = statusText(item)
     )
-    if (!roomy) return
+    if (!roomy || progressOnly) return
     if (item.status != AttachmentStatus.PREPARING && item.status != AttachmentStatus.WAITING) {
         KitMediaControl(
             "x",
-            stringResource(R.string.chat_transfer_cancel),
+            cancelLabel(item, name),
             { onAction(ChatAction.CancelTransfer(item.key)) },
             Modifier.align(Alignment.TopEnd),
             tag = "transfer-cancel-" + item.key
@@ -312,13 +332,14 @@ private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onActio
         }
         if (transferring) {
             // A file row has no picture to draw over: the transfer controls sit under it.
-            val ring = ringAction(item)
+            val name = nameOf(item)
+            val ring = ringAction(item, name)
             Row {
-                KitIconButton(ring.glyph, stringResource(ring.label), { onAction(ring.action(item.key)) }, tag = "transfer-" + item.key)
+                KitIconButton(ring.glyph, ring.label, { onAction(ring.action(item.key)) }, tag = "transfer-" + item.key)
                 if (item.status != AttachmentStatus.PREPARING && item.status != AttachmentStatus.WAITING) {
                     KitIconButton(
                         "x",
-                        stringResource(R.string.chat_transfer_cancel),
+                        cancelLabel(item, name),
                         { onAction(ChatAction.CancelTransfer(item.key)) },
                         tag = "transfer-cancel-" + item.key
                     )
@@ -382,12 +403,10 @@ private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap:
     val extra = items.size - ALBUM_TILES
     var share by remember { mutableFloatStateOf(0f) }
     val autoplay = rememberAutoplayAllowed()
-    val gap = LocalRFTheme.current.gap
     val edge = cap / 2
-    // One send moves its album as a whole, so its controls sit in one status row under the grid. A received album
-    // keeps per-tile controls while the tiles have room for them, and falls back to the same row when they do not.
+    // Every album in transfer has one status row under the grid, sent or received, at every width. A send moves as a
+    // whole, so its tiles only show progress; a received tile keeps its own controls where its real size has room.
     val outgoing = items.first().outgoing
-    val roomy = edge >= (gap * COMPACT_CONTROLS_GAPS).dp
     val moving = items.filter { it.status in TRANSFERRING }
     Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
         KitAlbumGrid(
@@ -400,9 +419,9 @@ private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap:
             tag = "album-" + items.first().messageId
         ) { index, modifier ->
             val item = items[index]
-            AlbumTile(item, modifier, edge, autoplay && share >= MediaMotion.VISIBLE_SHARE, onAction, controls = roomy && !outgoing)
+            AlbumTile(item, modifier, edge, autoplay && share >= MediaMotion.VISIBLE_SHARE, onAction, progressOnly = outgoing)
         }
-        if (moving.isNotEmpty() && (outgoing || !roomy)) AlbumStatus(moving, outgoing, cap, onAction)
+        if (moving.isNotEmpty()) AlbumStatus(moving, outgoing, cap, onAction)
     }
 }
 
@@ -423,19 +442,20 @@ private fun AlbumStatus(moving: List<AttachmentItem>, outgoing: Boolean, cap: Dp
     }
     val lead = moving.first().copy(status = status, progress = fraction)
     val targets = if (outgoing) listOf(moving.first()) else moving
-    val ring = ringAction(lead)
+    val name = stringResource(R.string.chat_media_the_album)
+    val ring = ringAction(lead, name)
     Row(
         Modifier.widthIn(max = cap).testTag("album-status-" + lead.messageId),
         verticalAlignment = Alignment.CenterVertically
     ) {
         KitMeta(statusText(lead).orEmpty(), Modifier.weight(1f, fill = false))
-        KitIconButton(ring.glyph, stringResource(ring.label), {
+        KitIconButton(ring.glyph, ring.label, {
             targets.forEach { onAction(ring.action(it.key)) }
         }, tag = "album-transfer-" + lead.messageId)
         if (lead.status != AttachmentStatus.PREPARING && lead.status != AttachmentStatus.WAITING) {
             KitIconButton(
                 "x",
-                stringResource(R.string.chat_transfer_cancel),
+                cancelLabel(lead, name),
                 { targets.forEach { onAction(ChatAction.CancelTransfer(it.key)) } },
                 tag = "album-cancel-" + lead.messageId
             )
@@ -453,7 +473,7 @@ private fun AlbumTile(
     edge: Dp,
     play: Boolean,
     onAction: (ChatAction) -> Unit,
-    controls: Boolean = true
+    progressOnly: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val target = with(LocalDensity.current) { edge.roundToPx() }
@@ -462,7 +482,7 @@ private fun AlbumTile(
     val kind = description(item)
     val state = if (item.status in TERMINAL) statusText(item) else null
     val label = state?.let { stringResource(R.string.chat_media_tile_state, kind, it) } ?: kind
-    val cancelLabel = stringResource(R.string.chat_transfer_cancel)
+    val cancelLabel = cancelLabel(item, kind)
     val transferring = item.status in TRANSFERRING
     Box(
         modifier
@@ -489,7 +509,7 @@ private fun AlbumTile(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp)
                     ) {
-                        KitMediaGlyph(glyph)
+                        KitStatusGlyph(glyph)
                         // Words under the glyph when the tile is large enough for them at the current text size, so they
                         // never run into the album's time chip; TalkBack always hears them.
                         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -517,7 +537,7 @@ private fun AlbumTile(
                     onAction = onAction,
                     edge = minOf(maxWidth, maxHeight),
                     height = maxHeight,
-                    controls = controls
+                    progressOnly = progressOnly
                 )
             }
         }
@@ -572,6 +592,19 @@ internal fun BoxScope.Viewer(
     onAction: (ChatAction) -> Unit,
     stream: org.ramflux.data.ImportReader? = null
 ) {
+    // The viewer is dark in both themes, as media viewers are on Android, so a picture never sits on white.
+    androidx.compose.runtime.CompositionLocalProvider(LocalRFTheme provides org.ramflux.generated.RFDesign.dark) {
+        ViewerContent(item, position, onAction, stream)
+    }
+}
+
+@Composable
+private fun BoxScope.ViewerContent(
+    item: AttachmentItem,
+    position: ViewerPosition?,
+    onAction: (ChatAction) -> Unit,
+    stream: org.ramflux.data.ImportReader?
+) {
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.CloseViewer) }
     BoxWithConstraints(Modifier.matchParentSize().background(theme.bg).testTag("media-viewer")) {
@@ -582,7 +615,9 @@ internal fun BoxScope.Viewer(
         when {
             stream != null && item.kind == AttachmentKind.VIDEO -> StreamPane(item.key, stream, resumeAt, Modifier.fillMaxSize())
             path == null -> Unit
-            item.kind == AttachmentKind.VIDEO -> VideoPane(path, resumeAt, Modifier.fillMaxSize())
+            item.kind == AttachmentKind.VIDEO -> VideoPane(path, resumeAt, Modifier.fillMaxSize()) {
+                onAction(ChatAction.OpenElsewhere(item.key))
+            }
             item.animated -> {
                 var paused by remember(item.key) { mutableStateOf(false) }
                 MediaAnimatedImage(path, "viewer:" + item.key, target, !paused, Modifier.fillMaxSize())
@@ -630,7 +665,7 @@ private fun MediaActions(item: AttachmentItem, onAction: (ChatAction) -> Unit) {
 }
 
 @Composable
-private fun VideoPane(path: String, resumeAt: LongArray, modifier: Modifier) {
+private fun VideoPane(path: String, resumeAt: LongArray, modifier: Modifier, openElsewhere: () -> Unit) {
     val player = rememberLocalVideoPlayer(path)
     LaunchedEffect(player, player.durationMs) {
         if (resumeAt[0] > 0 && player.durationMs > 0) {
@@ -639,7 +674,7 @@ private fun VideoPane(path: String, resumeAt: LongArray, modifier: Modifier) {
             player.toggle()
         }
     }
-    PlayerPane(player, modifier)
+    PlayerPane(player, modifier, openElsewhere)
 }
 
 /** Plays a video while it downloads; seeking past the verified part buffers until it arrives. */
@@ -651,21 +686,34 @@ private fun StreamPane(key: String, stream: org.ramflux.data.ImportReader, resum
 }
 
 @Composable
-private fun PlayerPane(player: org.ramflux.media.LocalVideoPlayer, modifier: Modifier) {
+private fun PlayerPane(player: org.ramflux.media.LocalVideoPlayer, modifier: Modifier, openElsewhere: (() -> Unit)? = null) {
     val theme = LocalRFTheme.current
     // Nothing plays behind the lock cover: leaving the foreground stops the player; the person starts it again.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { player.pause() }
     Box(modifier) {
         if (player.failed) {
-            KitTipBar(
-                stringResource(R.string.chat_viewer_video_failed),
-                "circle-alert",
-                Modifier.align(Alignment.Center).padding(theme.gap.dp).testTag("viewer-error")
-            )
+            // The way on when this device cannot play it: another app may.
+            Column(
+                Modifier.align(Alignment.Center).padding(theme.gap.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)
+            ) {
+                KitTipBar(stringResource(R.string.chat_viewer_video_failed), "circle-alert", Modifier.testTag("viewer-error"))
+                openElsewhere?.let {
+                    org.ramflux.designsystem.kit.KitButton(
+                        stringResource(R.string.chat_media_open_elsewhere),
+                        it,
+                        kind = org.ramflux.designsystem.kit.KitButtonKind.Secondary,
+                        tag = "viewer-open-elsewhere"
+                    )
+                }
+            }
             return@Box
         }
         MediaVideoSurface(player, Modifier.fillMaxSize().testTag("viewer-video"))
-        if (player.buffering) {
+        // Before the first frame the length is unknown: the viewer says it is loading and the scrubber waits.
+        val loading = player.durationMs <= 0
+        if (player.buffering || loading) {
             KitTipBar(
                 stringResource(R.string.chat_viewer_buffering),
                 "loader-circle",
@@ -679,7 +727,7 @@ private fun PlayerPane(player: org.ramflux.media.LocalVideoPlayer, modifier: Mod
                 KitMediaScrubber(
                     if (duration > 0) player.positionMs.toFloat() / duration else 0f,
                     player.buffered,
-                    { fraction -> player.seekTo((fraction * duration).toLong()) },
+                    { fraction -> if (!loading) player.seekTo((fraction * duration).toLong()) },
                     stringResource(R.string.chat_viewer_scrubber),
                     Modifier.fillMaxWidth(),
                     tag = "viewer-scrubber"

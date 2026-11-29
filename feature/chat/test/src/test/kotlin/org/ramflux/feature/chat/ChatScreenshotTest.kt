@@ -52,12 +52,15 @@ class ChatScreenshotTest(
             listOf(
                 "loading", "error", "empty", "rows", "group", "bidi", "board", "actions", "outbox", "media", "album", "gallery", "cards",
                 "downloads", "download-files", "download-ends", "download-single", "uploads", "upload-files", "unsent",
-                "album-transfer", "viewer-error"
+                "album-transfer", "album-paused", "delete-picture", "delete-album", "viewer-error"
             )
 
         /** Media transfer states also captured in the dark theme at 360 dp, at 100 % and 200 % text. */
         private val darkMedia =
-            listOf("downloads", "download-files", "download-ends", "uploads", "upload-files", "album-transfer", "unsent")
+            listOf(
+                "downloads", "download-files", "download-ends", "uploads", "upload-files", "album-transfer", "album-paused",
+                "delete-picture", "delete-album", "unsent"
+            )
 
         @JvmStatic
         @ParameterizedRobolectricTestRunner.Parameters(name = "{0}-dark{1}-{2}-locale{3}-font{4}")
@@ -66,7 +69,7 @@ class ChatScreenshotTest(
             val dark = kinds.map { arrayOf<Any>(393, true, it, 1f) }
             val large = listOf(
                 "rows", "bidi", "board", "actions", "outbox", "downloads", "download-files", "uploads", "upload-files", "album-transfer",
-                "viewer-error"
+                "album-paused", "delete-picture", "delete-album", "viewer-error"
             ).map { arrayOf<Any>(360, false, it, 2f) }
             val darkSmall = darkMedia.flatMap { listOf(arrayOf<Any>(360, true, it, 1f), arrayOf<Any>(360, true, it, 2f)) }
             // The real cancel-send confirmation over the chat, at the narrowest phone width.
@@ -387,9 +390,32 @@ class ChatScreenshotTest(
                                 progress = progress
                             )
                         ),
-                        failure = if (status == AttachmentStatus.DELETE_FAILED) uiText(R.string.chat_delete_everyone_failed) else null
+                        failure = if (status == AttachmentStatus.DELETE_FAILED) uiText(R.string.chat_delete_everyone_failed) else null,
+                        failureDetail = if (status == AttachmentStatus.DELETE_FAILED) {
+                            uiText(
+                                R.string.chat_delete_everyone_maybe_reached
+                            )
+                        } else {
+                            null
+                        },
+                        local = when (status) {
+                            AttachmentStatus.CANCELLED -> LocalRow.CANCELLED
+                            AttachmentStatus.DELETING -> LocalRow.DELETING
+                            AttachmentStatus.DELETE_FAILED -> LocalRow.UNDECIDED
+                            else -> LocalRow.SENT_MAYBE
+                        }
                     )
                 }.toTypedArray()
+            )
+            // A picture being deleted for everyone, and one whose delete could not be decided (Retry, Remove).
+            "delete-picture" -> transfers(
+                deleting("local:d0", 1, AttachmentStatus.DELETING, at(10, 20)),
+                deleting("local:d1", 1, AttachmentStatus.DELETE_FAILED, at(10, 21), undecided = true)
+            )
+            // The same on an album: deleting, and not deleted with its id known (Retry, Remove; no second line).
+            "delete-album" -> transfers(
+                deleting("local:a0", 3, AttachmentStatus.DELETING, at(10, 20)),
+                deleting("local:a1", 4, AttachmentStatus.DELETE_FAILED, at(10, 21))
             )
             // The real confirmation of a cancel while sending, over the chat.
             "cancel-dialog" -> transfers(
@@ -446,7 +472,8 @@ class ChatScreenshotTest(
                     )
                 }.toTypedArray()
             )
-            // An album being sent: one tile paused, one sending, the others waiting with it.
+            // An album being sent moves as one: every tile shows the same progress, the row holds Pause and Cancel. Under it,
+            // a received album downloads: the row "Downloading" with Pause and Cancel at every width.
             "album-transfer" -> transfers(
                 MessageItem(
                     "local:album",
@@ -464,8 +491,8 @@ class ChatScreenshotTest(
                             "IMG_$index.jpg",
                             2_000_000,
                             4f / 3f,
-                            if (index == 0) AttachmentStatus.PAUSED else AttachmentStatus.SENDING,
-                            progress = if (index == 0) .45f else .6f
+                            AttachmentStatus.SENDING,
+                            progress = .56f
                         )
                     }.let { persistentListOf<AttachmentItem>().addAll(it) }
                 ),
@@ -488,6 +515,31 @@ class ChatScreenshotTest(
                             progress = .2f + index * .2f
                         )
                     }.let { persistentListOf<AttachmentItem>().addAll(it) }
+                )
+            )
+            // An album send paused as a whole: "Paused · 45%" with Resume and Cancel.
+            "album-paused" -> transfers(
+                MessageItem(
+                    "local:album",
+                    "",
+                    true,
+                    false,
+                    UiText.Data("Photos from the offsite."),
+                    at(10, 20),
+                    delivery = LocalDelivery.QUEUED,
+                    attachments = (0 until 4).map { index ->
+                        AttachmentItem(
+                            "local:album",
+                            index,
+                            AttachmentKind.IMAGE,
+                            "IMG_$index.jpg",
+                            2_000_000,
+                            4f / 3f,
+                            AttachmentStatus.PAUSED,
+                            progress = .45f
+                        )
+                    }.let { persistentListOf<AttachmentItem>().addAll(it) },
+                    local = LocalRow.SENT_MAYBE
                 )
             )
             // The video viewer when the file cannot be played: the error line, the scrubber and the controls stay.
@@ -694,6 +746,26 @@ class ChatScreenshotTest(
     }
 
     private fun framed(kind: String) = kind == "board" || kind == "actions"
+
+    /** An own media send under a delete for everyone: [count] pictures, deleting or not deleted. */
+    private fun deleting(id: String, count: Int, status: AttachmentStatus, sentAt: Long?, undecided: Boolean = false): MessageItem {
+        val failed = status == AttachmentStatus.DELETE_FAILED
+        return MessageItem(
+            id,
+            "",
+            true,
+            false,
+            UiText.Data(""),
+            sentAt,
+            delivery = if (failed) LocalDelivery.FAILED else LocalDelivery.SENDING,
+            attachments = (0 until count).map { index ->
+                AttachmentItem(id, index, AttachmentKind.IMAGE, "IMG_$index.jpg", 2_000_000, 4f / 3f, status)
+            }.let { persistentListOf<AttachmentItem>().addAll(it) },
+            failure = if (failed) uiText(R.string.chat_delete_everyone_failed) else null,
+            failureDetail = if (undecided) uiText(R.string.chat_delete_everyone_maybe_reached) else null,
+            local = if (failed) LocalRow.UNDECIDED else LocalRow.DELETING
+        )
+    }
 
     private fun transfers(vararg rows: MessageItem) = ChatState(
         conversationId = "conversation-id",

@@ -61,6 +61,9 @@ sealed interface ChatAction {
     /** Drops a failed local message whose request never left this device. */
     data class Discard(val id: String) : ChatAction
 
+    /** Hands a ready attachment to another app (after the confirmation), when this device cannot show it. */
+    data class OpenElsewhere(val key: String) : ChatAction
+
     /** Asks to delete for everyone a local media send whose request may have left (it opens the confirmation). */
     data class DeleteSend(val id: String) : ChatAction
 

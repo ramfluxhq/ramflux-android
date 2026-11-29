@@ -361,4 +361,5 @@
     <string name="chat_media_pause_of">Pause %1$s</string>
     <string name="chat_media_resume_of">Resume %1$s</string>
     <string name="chat_media_the_album">the album</string>
+    <string name="chat_media_open_elsewhere">Open in another app</string>
 </resources>

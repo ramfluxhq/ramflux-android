@@ -365,6 +365,7 @@ class ChatViewModel @Inject constructor(
             ChatAction.DismissCancelSend -> local.update { it.copy(cancelSend = null) }
             is ChatAction.SaveAttachment -> handOver(action.key, FileUse.SAVE)
             is ChatAction.ShareAttachment -> handOver(action.key, FileUse.SHARE)
+            is ChatAction.OpenElsewhere -> handOver(action.key, FileUse.OPEN)
             is ChatAction.Pick -> if (target != null && local.value.canSend) {
                 viewModelScope.launch { channel.send(ChatEvent.Pick(action.source)) }
             }

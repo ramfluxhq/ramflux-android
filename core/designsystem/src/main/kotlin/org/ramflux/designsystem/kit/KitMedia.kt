@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -99,12 +100,18 @@ fun KitMediaBubble(
             } else {
                 val tone = if (own) theme.outgoing_meta else theme.secondary
                 Column(
+                    // The status keeps the bubble's side inset, and its wrapped lines stay centred.
+                    Modifier.padding(horizontal = dp(RfMetrics.bubblePadH)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap))
                 ) {
                     if (icon != null) KitIcon(icon, RfMetrics.fileGlyph, tone)
                     if (!status.isNullOrEmpty()) {
-                        KitText(status, style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, tone, RfMetrics.lineTitle))
+                        KitText(
+                            status,
+                            style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, tone, RfMetrics.lineTitle)
+                                .copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        )
                     }
                 }
             }
@@ -138,6 +145,15 @@ fun KitMediaBubble(
     }
 }
 
+/**
+ * A state mark on an empty tile (expired, removed, unavailable): the glyph alone in the secondary tone, never on the
+ * dark disc that actions use, so it never reads as a button.
+ */
+@Composable
+fun KitStatusGlyph(glyph: String, modifier: Modifier = Modifier) {
+    KitIcon(glyph, RfMetrics.fileGlyph, LocalRFTheme.current.secondary, modifier)
+}
+
 /** A play or pause mark over a picture, on a scrim disc so it reads on any frame; it never mirrors. */
 @Composable
 fun KitMediaGlyph(glyph: String, modifier: Modifier = Modifier) {
@@ -153,18 +169,20 @@ fun KitMediaGlyph(glyph: String, modifier: Modifier = Modifier) {
 /**
  * Transfer progress over media: a disc with a ring that fills with [fraction] (a spinning mark while
  * it is null), the action [glyph] in the middle, and [label] (and [detail], the size line) under it. Tapping the disc
- * runs [onClick]. Percent text uses Western digits and never mirrors.
+ * runs [onClick]; without [onClick] the disc only shows progress (no glyph, no tap). Screen readers hear the progress
+ * and [state] ("Downloading 40%") also when the label does not fit, and the named [actionLabel] of the tap.
  */
 @Composable
 fun KitTransferRing(
     fraction: Float?,
     glyph: String,
     actionLabel: String,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     label: String? = null,
     detail: String? = null,
-    tag: String? = null
+    tag: String? = null,
+    state: String? = null
 ) {
     val theme = LocalRFTheme.current
     Column(
@@ -177,8 +195,16 @@ fun KitTransferRing(
                 .size(dp(RfMetrics.hit))
                 .clip(CircleShape)
                 .background(MediaScrim)
-                .clickable(role = Role.Button, onClick = onClick)
-                .semantics { contentDescription = actionLabel }
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .semantics {
+                    if (onClick != null) contentDescription = actionLabel
+                    progressBarRangeInfo = if (fraction == null) {
+                        androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate
+                    } else {
+                        androidx.compose.ui.semantics.ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                    }
+                    state?.let { stateDescription = it }
+                }
                 .kitTag(tag),
             contentAlignment = Alignment.Center
         ) {
@@ -202,7 +228,7 @@ fun KitTransferRing(
                     }
                 )
             }
-            KitIcon(glyph, RfMetrics.fileGlyph * GLYPH_SCALE, theme.onScrim)
+            if (onClick != null) KitIcon(glyph, RfMetrics.fileGlyph * GLYPH_SCALE, theme.onScrim)
         }
         val lines = listOfNotNull(label, detail).filter { it.isNotEmpty() }
         if (lines.isNotEmpty()) {

@@ -490,15 +490,15 @@ private fun FailedLine(row: MessageItem, onAction: (ChatAction) -> Unit) {
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp)
     ) {
-        val first = when {
-            cancelled -> stringResource(R.string.chat_media_cancelled)
-            else -> row.failure?.render() ?: stringResource(R.string.chat_not_sent)
-        }
+        val first = row.failure?.render() ?: stringResource(R.string.chat_not_sent)
         val detail = row.failureDetail?.render()
-        // Read as one element: "Not deleted for everyone. It may have reached the chat."
-        Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.End) {
-            KitMeta(first, tone = tone)
-            if (detail != null) KitMeta(detail, tone = tone)
+        // Read as one element: "Not deleted for everyone. It may have reached the chat." A cancelled row already says
+        // "Cancelled" on the item, so only its actions follow.
+        if (!cancelled) {
+            Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.End) {
+                KitMeta(first, tone = tone)
+                if (detail != null) KitMeta(detail, tone = tone)
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp), verticalAlignment = Alignment.CenterVertically) {
             KitMeta(
@@ -742,7 +742,7 @@ private fun actionsFor(row: MessageItem): List<MessageAction> = buildList {
     if (row.delivery != null) {
         // A local message the SDK has not accepted: it can be copied, and dropped only while its request never left; a
         // media send that may have left is deleted for everyone, and an undecided delete is removed from this phone.
-        if (row.content is UiText.Data && (row.content as UiText.Data).value.isNotBlank()) add(MessageAction.COPY)
+        if ((row.content as? UiText.Data)?.value?.isNotBlank() == true) add(MessageAction.COPY)
         when (row.local) {
             LocalRow.LOCAL, LocalRow.CANCELLED -> if (row.delivery != LocalDelivery.SENDING) add(MessageAction.DISCARD)
             LocalRow.SENT_MAYBE -> add(MessageAction.DELETE_SEND)
