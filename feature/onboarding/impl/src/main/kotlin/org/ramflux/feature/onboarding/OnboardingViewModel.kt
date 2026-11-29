@@ -836,8 +836,12 @@ internal fun codeText(refusal: AccountCodeRefusal, retryAfterSecs: Long?): UiTex
 private fun mismatchText(state: OnboardingState, accountId: String): UiText {
     val label = state.accounts.firstOrNull { it.id == accountId }?.label.orEmpty()
     val name = if (label.isBlank()) uiText(R.string.ui_account_name_fallback) else UiText.Untrusted(label)
-    return uiText(R.string.ui_recover_phrase_mismatch_named, name, UiText.Code(shortAccountId(accountId)))
+    // The short id is one unit in the sentence: its groups never break across two lines.
+    val short = shortAccountId(accountId).replace(' ', NO_BREAK_SPACE)
+    return uiText(R.string.ui_recover_phrase_mismatch_named, name, UiText.Code(short))
 }
+
+private val NO_BREAK_SPACE = Char(0x00A0)
 
 private fun ClientResult<*>.notice(unlock: Boolean = false): OnboardingNotice? = when (this) {
     is ClientResult.Ready -> null

@@ -210,13 +210,16 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
         for (account in state.accounts) {
             val begin = { onAction(OnboardingAction.BeginRecover(account.id)) }
             // The account list's row with a compact "Recover": the name and short id keep the width, the action its own.
-            AccountListRow(
-                account,
-                { if (!state.busy) begin() },
-                "recover-row-" + account.id,
-                KitRowAction(stringResource(R.string.ui_recover), begin, enabled = !state.busy, tag = "recover-" + account.id)
-            )
-            if (refused?.accountId == account.id) StatusLine(refused.message.render(), tag = "recovery-notice", announce = refused)
+            val here = refused?.takeIf { it.accountId == account.id }
+            RefusalGroup(here) {
+                AccountListRow(
+                    account,
+                    { if (!state.busy) begin() },
+                    "recover-row-" + account.id,
+                    KitRowAction(stringResource(R.string.ui_recover), begin, enabled = !state.busy, tag = "recover-" + account.id)
+                )
+                here?.let { StatusLine(it.message.render(), tag = "recovery-notice", announce = it) }
+            }
         }
         return
     }

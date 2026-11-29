@@ -626,13 +626,15 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                             )
                             // The recovery's wrong code (the one further try after an accepted phrase) is one status line
                             // directly above Recover; it clears when the recovery starts again.
-                            ui.notice?.let { StatusLine(it.render(), tag = "app-lock-notice", announce = ui.refusals) }
-                            KitButton(
-                                stringResource(R.string.app_lock_restore),
-                                { vm.startRecovery() },
-                                Modifier.fillMaxWidth(),
-                                tag = "app-lock-restore"
-                            )
+                            RefusalGroup(ui.notice?.let { StatusEvent.Refusal(ui.refusals) }) {
+                                ui.notice?.let { StatusLine(it.render(), tag = "app-lock-notice", announce = ui.refusals) }
+                                KitButton(
+                                    stringResource(R.string.app_lock_restore),
+                                    { vm.startRecovery() },
+                                    Modifier.fillMaxWidth(),
+                                    tag = "app-lock-restore"
+                                )
+                            }
                             KitButton(
                                 stringResource(R.string.app_lock_remove),
                                 { vm.requestRemove() },
@@ -810,15 +812,17 @@ fun LockRecoveryScreen(
             )
             if (state.busy) Text(stringResource(R.string.ui_please_wait), style = MaterialTheme.typography.bodyMedium)
             if (state.recovery != null) RecoverPage(state, entry, onAction, showAccount = false)
-            notice?.let { StatusLine(it.render(), tag = "app-lock-notice", announce = refusals) }
-            if (state.recovery != null) {
-                KitButton(
-                    stringResource(R.string.ui_recover_account_action),
-                    { onAction(OnboardingAction.ConfirmRecover(entry.phrase, entry.code)) },
-                    Modifier.fillMaxWidth(),
-                    enabled = !state.busy && entry.ready(),
-                    tag = "confirm-recovery"
-                )
+            RefusalGroup(notice?.let { StatusEvent.Refusal(refusals) }) {
+                notice?.let { StatusLine(it.render(), tag = "app-lock-notice", announce = refusals) }
+                if (state.recovery != null) {
+                    KitButton(
+                        stringResource(R.string.ui_recover_account_action),
+                        { onAction(OnboardingAction.ConfirmRecover(entry.phrase, entry.code)) },
+                        Modifier.fillMaxWidth(),
+                        enabled = !state.busy && entry.ready(),
+                        tag = "confirm-recovery"
+                    )
+                }
             }
             KitButton(
                 stringResource(R.string.ui_back),
@@ -847,7 +851,9 @@ internal fun StatusLine(text: String, tag: String? = null, announce: Any? = Unit
         val style = MaterialTheme.typography.bodyMedium
         val line = style.lineHeight.takeIf { it.isSp } ?: (style.fontSize * STATUS_LINE)
         Box(Modifier.heightIn(min = with(LocalDensity.current) { line.toDp() })) {
-            KitIcon("circle-alert", STATUS_ICON, theme.danger, Modifier.align(Alignment.Center))
+            // The icon keeps its share of the text size (18 dp at the 14 sp body), so it stays balanced at large text.
+            val icon = with(LocalDensity.current) { style.fontSize.toDp().value } * STATUS_ICON_SHARE
+            KitIcon("circle-alert", maxOf(STATUS_ICON, icon), theme.danger, Modifier.align(Alignment.Center))
         }
         key(announce) {
             val first = remember { text }
@@ -864,6 +870,9 @@ internal fun StatusLine(text: String, tag: String? = null, announce: Any? = Unit
 }
 
 private const val STATUS_ICON = 18f
+
+/** The status icon's size as a share of the body text size. */
+private const val STATUS_ICON_SHARE = 18f / 14f
 
 /** The body line height as a share of its font size, when the style leaves it unspecified. */
 private const val STATUS_LINE = 1.4f
@@ -885,8 +894,6 @@ internal fun UnlockFormBody(
     onUnlock: () -> Unit,
     statusKey: Any? = null
 ) {
-    val theme = LocalRFTheme.current
-    val shown = remember { BringIntoViewRequester() }
     Text(stringResource(R.string.app_lock_body), style = MaterialTheme.typography.bodyLarge)
     AccountCodeField(
         code,
@@ -896,11 +903,22 @@ internal fun UnlockFormBody(
         helper = stringResource(R.string.ui_account_code_explanation),
         onEdited = onEdited
     )
-    Column(Modifier.bringIntoViewRequester(shown), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+    RefusalGroup(statusKey) {
         status()
         KitButton(stringResource(R.string.ui_unlock), onUnlock, Modifier.fillMaxWidth(), enabled = enabled, tag = unlockTag)
     }
-    LaunchedEffect(statusKey) { if (statusKey != null) shown.bringIntoView() }
+}
+
+/**
+ * A status line and the action it refers to. Each new [key] (a refusal, the start of a wait) brings both into view, so at
+ * the largest text in landscape the line is never left below the fold of a scrolling page.
+ */
+@Composable
+internal fun RefusalGroup(key: Any?, content: @Composable () -> Unit) {
+    val theme = LocalRFTheme.current
+    val shown = remember { BringIntoViewRequester() }
+    Column(Modifier.bringIntoViewRequester(shown), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) { content() }
+    LaunchedEffect(key) { if (key != null) shown.bringIntoView() }
 }
 
 /** What brought a status line on: the start of a wait, or a refusal; each new one is announced and brought into view. */

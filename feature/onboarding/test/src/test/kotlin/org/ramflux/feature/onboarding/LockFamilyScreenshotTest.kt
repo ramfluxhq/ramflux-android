@@ -196,7 +196,11 @@ class LockFamilyScreenshotTest(
         val refused = onboarding.copy(
             page = OnboardingPage.RECOVER,
             notice = OnboardingNotice(
-                uiText(R.string.ui_recover_phrase_mismatch_named, UiText.Untrusted("Work"), UiText.Code(shortAccountId(ID_A))),
+                uiText(
+                    R.string.ui_recover_phrase_mismatch_named,
+                    UiText.Untrusted("Work"),
+                    UiText.Code(shortAccountId(ID_A).replace(' ', Char(0x00A0)))
+                ),
                 accountId = ID_A
             )
         )

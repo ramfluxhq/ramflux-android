@@ -111,7 +111,8 @@ fun KitButton(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = dp(RfMetrics.buttonPadH), vertical = if (wrapping) dp(WRAP_PAD_V) else dp(0f))
+                // The vertical inset only shows once a wrapped label outgrows the button's frame: it keeps air above and below.
+                modifier = Modifier.padding(horizontal = dp(RfMetrics.buttonPadH), vertical = if (wrapping) dp(WRAP_PAD_V) else dp(RfMetrics.headerGap))
             ) {
                 if (loading) KitSpinner(RfMetrics.tileGlyph, labelColor, Modifier.kitTag(tag?.let { "$it-spinner" }))
                 // A label that wraps (large text, a narrow window) stays centred in the button.
