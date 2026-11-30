@@ -167,4 +167,35 @@ class ChatOutboxCoordinatorTest {
         sending.await()
         assertTrue(loading.await().single().blocked)
     }
+
+    @Test fun anEditOrUpdateThatWritesARefusedOperationStoresItBlocked() = runTest(timeout = 5.seconds) {
+        val store = Store()
+        val coordinator = coordinator(store)
+        coordinator.send("a", "c", "l-1", "op-1") { refused() }
+        // A write that lands after the refusal (a snapshot taken before it) never stores the refused key unblocked.
+        coordinator.edit("a", "c") { it + row() }
+        assertTrue(store.stored["a/c"].orEmpty().single().blocked)
+        store.stored["a/c"] = listOf(row())
+        coordinator.update("a", "c") { it.map { r -> r.copy(text = "edited") } }
+        assertTrue(store.stored["a/c"].orEmpty().single().blocked)
+        assertTrue(coordinator.load("a", "c").single().blocked)
+    }
+
+    @Test fun aDeliveredSendLeavesTheStoreBeforeItAnswers() = runTest(timeout = 5.seconds) {
+        val store = Store().apply { stored["a/c"] = listOf(row(), row(id = "l-2", operation = "op-2")) }
+        val coordinator = coordinator(store)
+        val result = coordinator.send("a", "c", "l-1", "op-1") { accepted() }
+        assertTrue(result is ClientResult.Ready)
+        assertEquals(listOf("l-2"), store.stored["a/c"].orEmpty().map { it.id })
+    }
+
+    @Test fun aRowStoredBlockedRefusesItsKeyEvenWhenThisProcessNeverLoadedIt() = runTest(timeout = 5.seconds) {
+        val store = Store().apply { stored["a/c"] = listOf(row(blocked = true)) }
+        val coordinator = coordinator(store)
+        var calls = 0
+        val result = coordinator.send("a", "c", "l-1", "op-1") { calls++; accepted() }
+        assertEquals(0, calls)
+        assertEquals(SendBlock.IDENTITY_CHANGE_PENDING, (result as ClientResult.Failed).problem.statusName)
+        assertTrue(store.stored["a/c"].orEmpty().single().blocked)
+    }
 }

@@ -390,4 +390,36 @@ class MediaTransfersTest {
     }
 
     private val DELETES = setOf("delete", "continuation")
+
+    /** A repository that lists [listed] as paused uploads at each opening and records which of them the pass resumes. */
+    private class ListedMedia(private val listed: Set<String>) : MediaRepository by UnavailableMediaRepository() {
+        val resumed = CompletableDeferred<List<String>>()
+        override suspend fun refreshListed(account: String, epoch: Long): Set<String> = listed
+        override suspend fun resumeListed(account: String, epoch: Long, prepares: Collection<String>, held: (String) -> Boolean) {
+            resumed.complete(prepares.filterNot(held))
+        }
+    }
+
+    @Test fun theOpeningPassNeverResumesTheUploadOfASendBlockedByAReview() = runTest(timeout = 5.seconds) {
+        val root = java.nio.file.Files.createTempDirectory("held").toFile()
+        try {
+            val key = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val store = EncryptedChatOutboxRepository(root, AesGcmDraftCipher { key })
+            store.save(
+                "a",
+                "c",
+                listOf(
+                    QueuedSend("local:1", "op-1", "", 1, prepares = listOf("p-blocked"), generations = listOf(1), body = "{}", blocked = true),
+                    QueuedSend("local:2", "op-2", "", 2, prepares = listOf("p-free"), generations = listOf(1), body = "{}")
+                )
+            )
+            val media = ListedMedia(setOf("p-blocked", "p-free"))
+            // The queue reads the one outbox of the process: the store behind its gate.
+            MediaTransfers(media, Session(), backgroundScope, ChatOutboxCoordinator(store, backgroundScope))
+            runCurrent()
+            assertEquals(listOf("p-free"), media.resumed.await())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

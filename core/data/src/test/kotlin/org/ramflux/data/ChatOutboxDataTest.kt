@@ -169,4 +169,24 @@ class ChatOutboxDataTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun aBlockedFlagSurvivesAStaleSaveAndItsPreparesAreHeld() = runTest {
+        val root = Files.createTempDirectory("outbox").toFile()
+        try {
+            val outbox = EncryptedChatOutboxRepository(root, AesGcmDraftCipher { key })
+            val issued = QueuedSend("local:1", "op-1", "", 1, prepares = listOf("p1"), generations = listOf(1), body = "{}")
+            assertTrue(outbox.save("a", "c", listOf(issued.copy(blocked = true))) is ClientResult.Ready)
+            assertEquals("a blocked send's prepares are held like a paused one's", setOf("p1"), outbox.heldPrepares("a"))
+            // A stale whole-list save of a reopened chat (without the flag) never clears it.
+            assertTrue(outbox.save("a", "c", listOf(issued)) is ClientResult.Ready)
+            assertTrue(outbox.load("a", "c").single().blocked)
+            assertEquals(setOf("p1"), outbox.heldPrepares("a"))
+            // A new key, written by the new-key procedure after the review, starts unblocked and is not held.
+            assertTrue(outbox.save("a", "c", listOf(QueuedSend("local:1", "op-2", "", 1))) is ClientResult.Ready)
+            assertFalse(outbox.load("a", "c").single().blocked)
+            assertTrue(outbox.heldPrepares("a").isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

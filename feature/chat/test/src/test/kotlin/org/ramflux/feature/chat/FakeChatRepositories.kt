@@ -158,6 +158,15 @@ class FakeChatOutbox : ChatOutboxRepository {
 
     /** When set, a save suspends until it completes (a slow store). */
     var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
+    /** When set, held prepares come from the stored rows (paused or blocked, not deleting), as the sealed store indexes them. */
+    var heldFromRows = false
+    override suspend fun heldPrepares(account: String): Set<String> = if (!heldFromRows) {
+        emptySet()
+    } else {
+        stored.filterKeys { it.startsWith("$account/") }.values.flatten()
+            .filter { (it.paused || it.blocked) && !it.deleting }.flatMap { it.prepares }.toSet()
+    }
     val deletes = mutableMapOf<String, List<DeleteJob>>()
 
     /** When it answers true for the list a write would store, that write is refused with a storage failure. */
@@ -266,6 +275,14 @@ class FakeChatMedia : MediaRepository {
     /** Whether a stop leaves every prepare `fenced`, and whether a cancel before a new key finds one `fenced`. */
     var stopProof = true
     var retire = NewKey.STAY
+
+    /** Prepares the SDK lists as paused at an unlock pass, and the ones that pass asked to resume. */
+    var listed: Set<String> = emptySet()
+    val resumedListed = mutableListOf<String>()
+    override suspend fun refreshListed(account: String, epoch: Long): Set<String>? = listed
+    override suspend fun resumeListed(account: String, epoch: Long, prepares: Collection<String>, held: (String) -> Boolean) {
+        resumedListed += prepares.filterNot(held)
+    }
     val retired = mutableListOf<List<String>>()
 
     /** Sends asked to stop; a send waiting at [prepareGate] goes on to its next checkpoint and stops there. */
