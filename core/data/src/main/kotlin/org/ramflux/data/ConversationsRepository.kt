@@ -27,6 +27,8 @@ interface ConversationsRepository {
     suspend fun messageReceive(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageSubmit(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationSend(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun conversationSendPending(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
+    suspend fun conversationSendStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun conversationEdit(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationReact(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationReply(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -104,6 +106,12 @@ class DefaultConversationsRepository(transport: RepositoryTransport) : SdkReposi
 
     override suspend fun conversationSend(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("conversation.send", "conversation", context, body)
+
+    override suspend fun conversationSendPending(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("conversation.send.pending", "conversation", context, SecretBody.publicJson("conversation.send.pending", body))
+
+    override suspend fun conversationSendStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("conversation.send.status", "conversation", context, SecretBody.publicJson("conversation.send.status", body))
 
     override suspend fun conversationEdit(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("conversation.edit", "conversation", context, body)

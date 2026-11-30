@@ -22,6 +22,7 @@ interface AgentsRepository {
     suspend fun agentJobSession(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentJobSessions(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentProgress(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
+    suspend fun agentTurnStop(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentCreate(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentCreationDecide(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentGet(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
@@ -77,6 +78,9 @@ class DefaultAgentsRepository(transport: RepositoryTransport) : SdkRepository(tr
 
     override suspend fun agentProgress(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
         execute("agent.progress", "agent", context, body)
+
+    override suspend fun agentTurnStop(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
+        execute("agent.turn.stop", "agent", context, body)
 
     override suspend fun agentCreate(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
         execute("agent.create", "agent", context, body)

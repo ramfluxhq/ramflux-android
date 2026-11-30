@@ -65,6 +65,7 @@ object SdkMethodPolicy {
         "agent.job.session" to MethodPolicy(false, false, false, false, true, "agent"),
         "agent.job.sessions" to MethodPolicy(false, false, false, false, true, "agent"),
         "agent.progress" to MethodPolicy(false, false, false, false, true, "agent"),
+        "agent.turn.stop" to MethodPolicy(false, false, false, false, true, "agent"),
         "agent.create" to MethodPolicy(false, false, false, true, true, "agent"),
         "agent.creation.decide" to MethodPolicy(false, false, false, true, true, "agent"),
         "agent.get" to MethodPolicy(false, false, false, false, true, "agent"),
@@ -225,6 +226,8 @@ object SdkMethodPolicy {
         "message.receive" to MethodPolicy(true, true, false, false, true, "message"),
         "message.submit" to MethodPolicy(true, true, false, false, true, "raw_message"),
         "conversation.send" to MethodPolicy(true, true, false, false, true, "conversation"),
+        "conversation.send.pending" to MethodPolicy(false, true, false, false, true, "conversation"),
+        "conversation.send.status" to MethodPolicy(false, true, false, false, true, "conversation"),
         "conversation.edit" to MethodPolicy(true, true, false, false, true, "conversation"),
         "conversation.react" to MethodPolicy(true, true, false, false, true, "conversation"),
         "conversation.reply" to MethodPolicy(true, true, false, false, true, "conversation"),
@@ -287,6 +290,10 @@ object SdkMethodPolicy {
         "username.resolve" to MethodPolicy(false, true, false, false, true, "username"),
         "username.contact.add" to MethodPolicy(true, true, false, false, true, "username"),
         "profile.update" to MethodPolicy(true, true, false, false, true, "profile"),
+        "profile.avatar.set" to MethodPolicy(true, false, false, false, true, "profile"),
+        "profile.avatar.remove" to MethodPolicy(false, false, false, false, true, "profile"),
+        "profile.avatar.get" to MethodPolicy(false, true, false, false, true, "profile"),
+        "contact.avatar.get" to MethodPolicy(false, true, false, false, true, "contact"),
     )
 }
 
@@ -294,6 +301,6 @@ object ContactVerifyCas {
     const val CONTRACT = "CONTACT-VERIFY-CAS-01"
     const val REQUEST_TYPE = "ramflux.message.v1.ContactSafetyVerifyRequest"
     const val RESPONSE_TYPE = "ramflux.message.v1.ContactSafetyVerifyResult"
-    const val MESSAGE_DESCRIPTOR = "296ab9f5bcaa4dc6b5ca2811ae8baecf3e438c83eca8f9003a53b9504bb5eeb7"
-    const val PRODUCT_PIN = "ed0ed41271dc9f0f87ee709973e73eed00c39130"
+    const val MESSAGE_DESCRIPTOR = "5eb1832c8daa94136f65d27f3ebec8c27e706440b9d0ad95d82d7b599816ff6c"
+    const val PRODUCT_PIN = "a45c9acf4ee34f070f07eae14c214c242e49bd97"
 }
