@@ -76,9 +76,13 @@ data class DeviceProfile(
         ): DeviceProfile {
             if (override.isNotBlank()) {
                 return ALL.firstOrNull { it.name.equals(override.trim(), ignoreCase = true) }
-                    ?: if (override.trim().equals(GENERIC.name, ignoreCase = true)) GENERIC else throw IllegalArgumentException(
-                        "unknown device profile '$override'; known: ${(ALL + GENERIC).joinToString { it.name }}"
-                    )
+                    ?: if (override.trim().equals(GENERIC.name, ignoreCase = true)) {
+                        GENERIC
+                    } else {
+                        throw IllegalArgumentException(
+                            "unknown device profile '$override'; known: ${(ALL + GENERIC).joinToString { it.name }}"
+                        )
+                    }
             }
             ALL.firstOrNull { serial.isNotBlank() && serial in it.serials }?.let { return it }
             val names = setOf(brand.lowercase(), manufacturer.lowercase())
