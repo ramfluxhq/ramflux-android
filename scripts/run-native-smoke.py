@@ -51,4 +51,4 @@ try:
     instrument('custody-reinstall-absent', 'org.ramflux.android.CustodyReinstallAbsentTest')
 finally:
     run('runtime-logcat', ['logcat', '-d', '-t', '4000', '-s', 'RamfluxNativeSmoke:I', 'RamfluxCustody:I', 'AndroidRuntime:E', 'linker:E', 'nativeloader:D'])
-print('NATIVE_RUNTIME_OK: packaged System.loadLibrary + negotiated SDK open/node.list/close + keystore custody')
+print('NATIVE_RUNTIME_OK: packaged System.loadLibrary + negotiated SDK (open/node.list/close in hardware custody mode, custody-refused open on software keystores) + keystore custody')
