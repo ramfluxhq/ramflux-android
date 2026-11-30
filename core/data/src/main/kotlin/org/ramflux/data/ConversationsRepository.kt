@@ -14,6 +14,7 @@ interface ConversationsRepository {
     suspend fun conversationDirectory(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun conversationDisappearingExpire(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationDisappearingSet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun conversationDmId(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun conversationList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun conversationMute(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageAck(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -64,6 +65,9 @@ class DefaultConversationsRepository(transport: RepositoryTransport) : SdkReposi
 
     override suspend fun conversationDisappearingSet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("conversation.disappearing.set", "conversation", context, body)
+
+    override suspend fun conversationDmId(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("conversation.dm.id", "conversation", context, SecretBody.publicJson("conversation.dm.id", body))
 
     override suspend fun conversationList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
         executeSecret("conversation.list", "conversation", context, SecretBody.publicJson("conversation.list", body))

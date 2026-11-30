@@ -144,6 +144,7 @@ object SdkMethodPolicy {
         "conversation.directory" to MethodPolicy(false, true, false, false, true, "conversation"),
         "conversation.disappearing.expire" to MethodPolicy(true, true, false, false, true, "conversation"),
         "conversation.disappearing.set" to MethodPolicy(true, true, false, false, true, "conversation"),
+        "conversation.dm.id" to MethodPolicy(false, true, false, false, true, "conversation"),
         "conversation.list" to MethodPolicy(false, true, false, false, true, "conversation"),
         "conversation.mute" to MethodPolicy(true, true, false, false, true, "conversation"),
         "daemon.status" to MethodPolicy(false, false, false, false, true, "daemon"),
@@ -293,6 +294,6 @@ object ContactVerifyCas {
     const val CONTRACT = "CONTACT-VERIFY-CAS-01"
     const val REQUEST_TYPE = "ramflux.message.v1.ContactSafetyVerifyRequest"
     const val RESPONSE_TYPE = "ramflux.message.v1.ContactSafetyVerifyResult"
-    const val MESSAGE_DESCRIPTOR = "fabd913fb438e9731585b825c5ef39e4f042952d5731b8d77f8f030cc3a942d0"
-    const val PRODUCT_PIN = "43bcbd863e836f07a08da22e0812e73f90bd9fea"
+    const val MESSAGE_DESCRIPTOR = "296ab9f5bcaa4dc6b5ca2811ae8baecf3e438c83eca8f9003a53b9504bb5eeb7"
+    const val PRODUCT_PIN = "ed0ed41271dc9f0f87ee709973e73eed00c39130"
 }
