@@ -42,6 +42,8 @@ data class BackupJob(
  * an archive to restore is copied in with [import] under [MAX_IMPORT_BYTES], checked before and during the
  * copy, and removed by [discard] when its job ends. [account] is null on a fresh install (no account yet):
  * jobs then follow the SDK's account-less backup-job stream.
+ * [verify] and [install] are sent without an account header whatever [account] is: they are global, and
+ * the SDK admits them while another account is app-locked only without one.
  */
 interface BackupRepository {
     suspend fun jobs(account: String?): ClientResult<List<BackupJob>>

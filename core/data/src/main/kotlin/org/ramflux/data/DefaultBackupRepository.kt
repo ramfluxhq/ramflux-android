@@ -86,7 +86,7 @@ internal class DefaultBackupRepository(
         try {
             if (!valid(account) || archive.isBlank()) return invalid()
             val body = SecretBody.fields { publicText("input_path", archive); chars("passphrase", passphrase) }
-            val result = jobOf(accounts.accountRestoreVerify(context(account), body))
+            val result = jobOf(accounts.accountRestoreVerify(restoreContext(), body))
             if (result !is ClientResult.Ready) files.delete(archive)
             return result
         } finally { passphrase.fill('\u0000') }
@@ -103,7 +103,7 @@ internal class DefaultBackupRepository(
                 publicText("job_id", job)
                 if (newCode != null) chars("passphrase", newCode)
             }
-            return jobOf(accounts.accountRestoreInstall(context(account), body))
+            return jobOf(accounts.accountRestoreInstall(restoreContext(), body))
         } finally { newCode?.fill('\u0000') }
     }
 
@@ -137,6 +137,12 @@ internal class DefaultBackupRepository(
     }
 
     private fun context(account: String?) = RepositoryContext(account, UUID.randomUUID().toString())
+
+    /**
+     * Restore verify and install are global: the SDK resolves the target account from the archive and job, ignores
+     * an account header for scoping, and admits them while another account is app-locked only without one.
+     */
+    private fun restoreContext() = RepositoryContext(null, UUID.randomUUID().toString())
     private fun valid(account: String?) = account == null || (account.isNotBlank() && account.length <= 128)
     private fun invalid() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
     private fun refusedPassphrase() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = WEAK_PASSPHRASE))

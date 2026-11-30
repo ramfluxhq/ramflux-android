@@ -77,6 +77,12 @@ class BackupDataTest {
             assertEquals("258036", abi.submitted.last()["body"]!!.jsonObject["passphrase"]?.jsonPrimitive?.content)
             assertTrue((repo.install("acct", "r1", null) as ClientResult.Ready).value.state == BackupJobState.INSTALLING)
             assertFalse("a merge sends no code", abi.submitted.last()["body"]!!.jsonObject.containsKey("passphrase"))
+            assertNull("a merge install carries no account header", abi.submitted.last()["account_id"]?.takeIf { it !is JsonNull })
+
+            abi.completionBody = job("r2", "verified", kind = "restore", path = "/private/backups/10.rfbackup",
+                extra = ""","archive":{"local_account_id":"acct","account_label":"Lin","created_at":1700000000,"merge":true}""")
+            assertTrue(repo.verify("acct", "/private/backups/10.rfbackup", "a long archive passphrase".toCharArray()) is ClientResult.Ready)
+            assertNull("restore verify never carries the active account header", abi.submitted.last()["account_id"]?.takeIf { it !is JsonNull })
 
             abi.completionBody = job("r1", "cancelled", kind = "restore", path = "/private/backups/9.rfbackup")
             assertEquals(BackupJobState.CANCELLED, (repo.cancel(null, "r1") as ClientResult.Ready).value.state)
