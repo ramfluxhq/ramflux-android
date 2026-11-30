@@ -681,7 +681,7 @@ class RealRunFlowTest {
             fail("the upload never showed a percent of at least 10; ${ui.screen()}")
         }
         val transferTag = java.util.regex.Pattern.compile("transfer-local:.+")
-        (ui.device.findObject(By.res(transferTag)) ?: fail("no pause control on the upload")).click()
+        (ui.device.findObject(By.res(transferTag)) ?: fail("no pause control on the upload")).press()
         val paused = ui.str("chat_media_paused_percent").substringBefore("%1")
         if (!ui.eventually(10_000, 500) { ui.hasText(paused) }) fail("the upload did not show Paused; ${ui.screen()}")
         val held = rowText(ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: fail("no upload row"))
@@ -689,7 +689,7 @@ class RealRunFlowTest {
         val later = rowText(ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: fail("no upload row"))
         if (held != later) fail("the paused upload moved: '$held' then '$later'")
         clean("large-paused")
-        (ui.device.findObject(By.res(java.util.regex.Pattern.compile("transfer-local:.+"))) ?: fail("no resume control")).click()
+        (ui.device.findObject(By.res(java.util.regex.Pattern.compile("transfer-local:.+"))) ?: fail("no resume control")).press()
         val large = waitForAliceMedia(conversation, setOf(seen), 600_000) ?: fail("alice never received the large file; ${ui.screen()}")
         val out = control.freshPath("alice-m2-large.bin")
         val imported = control.rf(
@@ -716,7 +716,7 @@ class RealRunFlowTest {
         if (!inWindow) {
             notes += "delete while paused: not exercised (the upload never showed 10 to 90 %)"
         } else {
-            (ui.device.findObject(By.res(transferTag)) ?: fail("no pause control on the upload")).click()
+            (ui.device.findObject(By.res(transferTag)) ?: fail("no pause control on the upload")).press()
             var stable = ""
             val holding = ui.eventually(20_000, 500) {
                 val before = uploadRow() ?: return@eventually false
@@ -839,7 +839,7 @@ class RealRunFlowTest {
         val incoming = By.res(java.util.regex.Pattern.compile("attachment-(?!local:).+")).hasDescendant(By.textContains("rr-m2-incoming"))
         val card = ui.device.wait(Until.findObject(incoming), 30_000) ?: fail("alice's file card is not shown; ${ui.screen()}")
         clean("download-available")
-        card.click()
+        card.press()
         val loading = ui.str("chat_media_loading")
         val downloading = ui.str("chat_media_downloading_percent").substringBefore("%1")
         val done = ui.eventually(120_000, 1_000) {
@@ -875,7 +875,7 @@ class RealRunFlowTest {
     /** Cancel on the outgoing row, then "Delete for everyone" in the real confirmation. */
     private fun deleteForEveryoneOnTheRow() {
         val cancelTag = java.util.regex.Pattern.compile("transfer-cancel-local:.+")
-        (ui.device.findObject(By.res(cancelTag)) ?: fail("no cancel control on the upload")).click()
+        (ui.device.findObject(By.res(cancelTag)) ?: fail("no cancel control on the upload")).press()
         ui.need("cancel-send-confirm", Ui.SHORT, "delete for everyone confirmation")
         if (!ui.hasText(ui.str("chat_cancel_send_title"))) fail("the confirmation does not ask to delete for everyone; ${ui.screen()}")
         ui.shot("08b-cancel-confirm")
