@@ -42,7 +42,7 @@ class SettingsScreenshotTest(
                 }
             // The pairing invitation as a QR code (a fixture token, not a real invitation).
             for (dark in listOf(false, true)) add(arrayOf(SettingsPage.PAIRING, dark, "en", 400, "invited"))
-            // The removal confirmation, portrait and landscape, light and dark (an account without a known name
+            // the removal confirmation, portrait and landscape, light and dark (an account without a known name
             // too: the person glyph on the tone of its id, as on the lock pages).
             for (dark in listOf(false, true)) for (locale in listOf("en", "zh-CN")) {
                 for (width in listOf(400, 900)) add(arrayOf(SettingsPage.ACCOUNT, dark, locale, width, "remove"))
@@ -60,7 +60,7 @@ class SettingsScreenshotTest(
             page = page,
             accountLabel = "Work",
             selectedTheme = if (dark) "dark" else "light",
-            devices = persistentListOf(SettingsDevice("local-device", true), SettingsDevice("other-device", false)),
+            devices = persistentListOf(SettingsDevice("local-device", true, "Pixel 9"), SettingsDevice("other-device", false)),
             devicesLoaded = true,
             status = SettingsStatus(
                 uiText(R.string.settings_session_ready),

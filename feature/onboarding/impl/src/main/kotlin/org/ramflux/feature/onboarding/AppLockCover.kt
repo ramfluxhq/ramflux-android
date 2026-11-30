@@ -110,7 +110,7 @@ data class AppLockCoverState(
     val phraseAccepted: Boolean = false,
     /**
      * The next code is the one try core granted after the accepted phrase: a wrong code there is the recovery's wrong code
-     * and shows its notice above the exhausted title (D-4 "Recovery failed: code"). Ends with that try or with the lock.
+     * and shows its notice above the exhausted title. Ends with that try or with the lock.
      */
     val grantedTry: Boolean = false,
     /** The locked account's own display name, read for [nameFor] only; [name] is null while it is unread or not this lock's. */
@@ -129,7 +129,7 @@ data class AppLockCoverState(
 /**
  * The app-lock cover. It follows the session's app-lock phase: nothing while OPEN, a blank cover with a retry while
  * the lock state is UNKNOWN, and the account-code lock screen while LOCKED. It shows the locked account's own display name,
- * initial and short id line and nothing else of the account (the cover shows no other account data): the
+ * initial and short id line and nothing else of the account: the
  * name is read from the account list for the lock's account id only, bound to that id, and never logged. It has no skip
  * action: only the six-digit account code opens it, or the confirmed removal of the locked account from this device.
  */
@@ -254,9 +254,9 @@ class AppLockViewModel @Inject constructor(
 
     /**
      * Reads the display name of the locked account from the account list. Only the row whose id is [account] is used, and
-     * the result is stored with that id, so a lock that moved to another account meanwhile never shows this name. Core
-     * leaves the name out of an app-locked account's row (and the list can fail while the lock changes), so the name
-     * this process last listed for that same id stands in; after a fresh start with no such read the name stays unknown.
+     * the result is stored with that id, so a lock that moved to another account meanwhile never shows this name. The list
+     * asks core for the app-locked row's own name; when the list fails while the lock changes, the name this process last
+     * listed for that same id stands in.
      */
     private suspend fun readName(account: String) {
         val listed = (accounts.list() as? ClientResult.Ready)?.value?.accounts?.firstOrNull { it.id == account }?.label
@@ -409,12 +409,13 @@ class AppLockViewModel @Inject constructor(
         clientDebugEvent("app_lock.unlock.failed:$refusal")
         when (refusal) {
             AccountCodeRefusal.WRONG_CODE -> {
-                // One text for an ordinary wrong code and for the granted try (D-4).
-                local.update { it.copy(notice = uiText(R.string.app_lock_code_wrong)) }
+                // One text for an ordinary wrong code and for the granted try, with the attempts left when core
+                // reports them on the refusal.
+                local.update { it.copy(notice = wrongCodeText(problem.codeAttemptsLeft)) }
                 readThrottle(account)
                 // The wrong code that spent the last of the ten tries shows the plain exhausted page (no stale line from the
                 // code form). The granted try after the accepted phrase is the recovery's code check: its wrong code shows the
-                // recovery's wrong-code notice above the exhausted title, so the person sees the code was refused (D-4).
+                // recovery's wrong-code notice above the exhausted title, so the person sees the code was refused.
                 if (local.value.exhausted) {
                     local.update { it.copy(notice = if (granted) uiText(R.string.app_lock_code_wrong) else null) }
                 }
@@ -464,6 +465,11 @@ class AppLockViewModel @Inject constructor(
         }
     }
 }
+
+/** The wrong-code line; with [attemptsLeft] (core's count before exhaustion, above zero) it says how many tries remain. */
+internal fun wrongCodeText(attemptsLeft: Long?): UiText =
+    attemptsLeft?.takeIf { it > 0L }?.let { UiText.Quantity(R.plurals.app_lock_code_wrong_attempts, it.toULong()) }
+        ?: uiText(R.string.app_lock_code_wrong)
 
 private fun ClientSnapshot.coverPhase(): AppLockPhase = when {
     phase == ClientPhase.OPEN -> appLock
@@ -742,7 +748,7 @@ fun LockRecoveryScreen(
     val theme = LocalRFTheme.current
     CoverSurface {
         Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp), modifier = Modifier.testTag("app-lock-recovery")) {
-            // Every recovery step names the account it recovers, with its short id line.
+            // every recovery step names the account it recovers, with its short id line.
             AccountIdentity(
                 name,
                 status = stringResource(R.string.app_lock_recover_title),

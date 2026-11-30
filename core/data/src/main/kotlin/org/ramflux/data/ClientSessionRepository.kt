@@ -22,6 +22,8 @@ data class ClientProblem(
     val retryAfterSecs: Long? = null,
     /** A number a typed refusal carries: `max_bytes` of `too_large`, `retry_at` (unix ms) of `paced`. */
     val detail: Long? = null,
+    /** Account-code attempts left before exhaustion, as a wrong-code refusal reports them; null when not reported. */
+    val codeAttemptsLeft: Long? = null,
 )
 /**
  * [suspended] is true while the app is in the background: the open client has released its files and network but
@@ -45,6 +47,8 @@ data class ClientSnapshot(
     val appLockPage: Boolean = false,
     /** Set when an open session failed (resume or suspend) while the lock was on, engaged or unread: the cover stays up. */
     val lockHeld: Boolean = false,
+    /** While [appLock] is OPEN: the account the window shows, read with the lock. Media work opens only for it. */
+    val shownAccount: String? = null,
 )
 /**
  * Whether the app-lock cover is up: the session is open and its lock is on or its state is unread, or the session failed

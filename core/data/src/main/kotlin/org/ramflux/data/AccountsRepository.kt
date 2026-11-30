@@ -35,6 +35,7 @@ interface AccountsRepository {
     suspend fun accountList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun accountLock(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun accountPassphraseRotate(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun accountPresenceNote(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun accountRecoverBegin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun accountRecoverCancel(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun accountRecoverConfirm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -123,6 +124,9 @@ class DefaultAccountsRepository(transport: RepositoryTransport) : SdkRepository(
 
     override suspend fun accountPassphraseRotate(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("account.passphrase.rotate", "account", context, body)
+
+    override suspend fun accountPresenceNote(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
+        execute("account.presence.note", "account", context, body)
 
     override suspend fun accountRecoverBegin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("account.recover.begin", "account", context, body)

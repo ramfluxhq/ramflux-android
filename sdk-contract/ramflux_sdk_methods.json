@@ -293,6 +293,15 @@
       "bridge_allowed": true,
       "capability": "account",
       "key_export": false,
+      "name": "account.presence.note",
+      "secret_input": false,
+      "secret_output": false,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "account",
+      "key_export": false,
       "name": "account.recover.begin",
       "secret_input": true,
       "secret_output": true,
@@ -635,6 +644,15 @@
       "bridge_allowed": true,
       "capability": "account",
       "key_export": false,
+      "name": "attachment.import.export",
+      "secret_input": true,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "account",
+      "key_export": false,
       "name": "attachment.import.finish",
       "secret_input": true,
       "secret_output": true,
@@ -656,6 +674,15 @@
       "name": "attachment.import.status",
       "secret_input": false,
       "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "account",
+      "key_export": false,
+      "name": "attachment.limits",
+      "secret_input": false,
+      "secret_output": false,
       "show_once": false
     },
     {
@@ -826,6 +853,60 @@
       "key_export": false,
       "name": "call.list",
       "secret_input": false,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.media.audio_active",
+      "secret_input": true,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.media.audio_route",
+      "secret_input": true,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.media.close",
+      "secret_input": true,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.media.open",
+      "secret_input": true,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.media.set_muted",
+      "secret_input": true,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.media.status",
+      "secret_input": true,
       "secret_output": true,
       "show_once": false
     },
@@ -1095,9 +1176,9 @@
       "capability": "contact.verify.cas",
       "contract": "CONTACT-VERIFY-CAS-01",
       "key_export": false,
-      "message_descriptor_blake3": "4592908138d7d8c4663410190eb494c646b94994b579388f4bff8b4a41bc1546",
+      "message_descriptor_blake3": "fabd913fb438e9731585b825c5ef39e4f042952d5731b8d77f8f030cc3a942d0",
       "name": "contact.verify",
-      "product_pin": "9434d71db5b24728720a3762303fa467b7b99284",
+      "product_pin": "43bcbd863e836f07a08da22e0812e73f90bd9fea",
       "request_type": "ramflux.message.v1.ContactSafetyVerifyRequest",
       "response_type": "ramflux.message.v1.ContactSafetyVerifyResult",
       "secret_input": true,
@@ -1252,6 +1333,15 @@
       "bridge_allowed": true,
       "capability": "device",
       "key_export": false,
+      "name": "device.pair.compare",
+      "secret_input": false,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "device",
+      "key_export": false,
       "name": "device.pair.confirm",
       "secret_input": true,
       "secret_output": true,
@@ -1316,6 +1406,15 @@
       "capability": "device",
       "key_export": false,
       "name": "device.refresh",
+      "secret_input": true,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "device",
+      "key_export": false,
+      "name": "device.rename",
       "secret_input": true,
       "secret_output": true,
       "show_once": false
@@ -1928,6 +2027,15 @@
       "capability": "node",
       "key_export": false,
       "name": "node.set_enabled",
+      "secret_input": false,
+      "secret_output": false,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "notification",
+      "key_export": false,
+      "name": "notification.items",
       "secret_input": false,
       "secret_output": false,
       "show_once": false

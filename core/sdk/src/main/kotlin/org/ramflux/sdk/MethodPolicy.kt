@@ -42,6 +42,7 @@ object SdkMethodPolicy {
         "account.list" to MethodPolicy(false, true, false, false, true, "account"),
         "account.lock" to MethodPolicy(true, true, false, false, true, "account"),
         "account.passphrase.rotate" to MethodPolicy(true, true, false, false, true, "account"),
+        "account.presence.note" to MethodPolicy(false, false, false, false, true, "account"),
         "account.recover.begin" to MethodPolicy(true, true, false, false, true, "account"),
         "account.recover.cancel" to MethodPolicy(false, false, false, false, true, "account"),
         "account.recover.confirm" to MethodPolicy(true, true, false, false, true, "account"),
@@ -80,9 +81,11 @@ object SdkMethodPolicy {
         "attachment.enable" to MethodPolicy(true, true, false, false, true, "account"),
         "attachment.import.begin" to MethodPolicy(true, true, false, false, true, "account"),
         "attachment.import.cancel" to MethodPolicy(true, true, false, false, true, "account"),
+        "attachment.import.export" to MethodPolicy(true, true, false, false, true, "account"),
         "attachment.import.finish" to MethodPolicy(true, true, false, false, true, "account"),
         "attachment.import.read" to MethodPolicy(true, true, false, false, true, "account"),
         "attachment.import.status" to MethodPolicy(false, true, false, false, true, "account"),
+        "attachment.limits" to MethodPolicy(false, false, false, false, true, "account"),
         "attachment.prepare.begin" to MethodPolicy(true, true, false, false, true, "account"),
         "attachment.prepare.cancel" to MethodPolicy(true, true, false, false, true, "account"),
         "attachment.prepare.chunk" to MethodPolicy(true, true, false, false, true, "account"),
@@ -102,6 +105,12 @@ object SdkMethodPolicy {
         "call.hangup" to MethodPolicy(true, true, false, false, true, "call"),
         "call.invite" to MethodPolicy(true, true, false, false, true, "call"),
         "call.list" to MethodPolicy(false, true, false, false, true, "call"),
+        "call.media.audio_active" to MethodPolicy(true, true, false, false, true, "call"),
+        "call.media.audio_route" to MethodPolicy(true, true, false, false, true, "call"),
+        "call.media.close" to MethodPolicy(true, true, false, false, true, "call"),
+        "call.media.open" to MethodPolicy(true, true, false, false, true, "call"),
+        "call.media.set_muted" to MethodPolicy(true, true, false, false, true, "call"),
+        "call.media.status" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.session" to MethodPolicy(true, true, false, false, false, "call"),
         "call.reject" to MethodPolicy(true, true, false, false, true, "call"),
         "card.session.dispose" to MethodPolicy(false, true, false, false, true, "card"),
@@ -148,6 +157,7 @@ object SdkMethodPolicy {
         "device.pair.approve" to MethodPolicy(true, true, false, false, true, "device"),
         "device.pair.begin" to MethodPolicy(true, true, false, false, true, "device"),
         "device.pair.cancel" to MethodPolicy(true, true, false, false, true, "device"),
+        "device.pair.compare" to MethodPolicy(false, true, false, false, true, "device"),
         "device.pair.confirm" to MethodPolicy(true, true, false, false, true, "device"),
         "device.pair.join" to MethodPolicy(true, true, false, false, true, "device"),
         "device.pair.status" to MethodPolicy(false, true, false, false, true, "device"),
@@ -156,6 +166,7 @@ object SdkMethodPolicy {
         "device.push_route.test" to MethodPolicy(true, true, false, false, true, "device"),
         "push.keyset.get" to MethodPolicy(false, true, false, false, true, "push"),
         "device.refresh" to MethodPolicy(true, true, false, false, true, "device"),
+        "device.rename" to MethodPolicy(true, true, false, false, true, "device"),
         "device.revoke" to MethodPolicy(true, true, false, false, true, "device"),
         "device.sync.export" to MethodPolicy(true, true, false, true, true, "device"),
         "device.transfer.affirm" to MethodPolicy(true, true, false, false, true, "device"),
@@ -224,6 +235,7 @@ object SdkMethodPolicy {
         "node.remove" to MethodPolicy(false, false, false, false, true, "node"),
         "node.set_default" to MethodPolicy(false, false, false, false, true, "node"),
         "node.set_enabled" to MethodPolicy(false, false, false, false, true, "node"),
+        "notification.items" to MethodPolicy(false, false, false, false, true, "notification"),
         "object.delete" to MethodPolicy(true, true, false, false, true, "object"),
         "object.directory" to MethodPolicy(false, true, false, false, true, "object"),
         "object.fetch" to MethodPolicy(true, true, false, false, true, "object"),
@@ -281,6 +293,6 @@ object ContactVerifyCas {
     const val CONTRACT = "CONTACT-VERIFY-CAS-01"
     const val REQUEST_TYPE = "ramflux.message.v1.ContactSafetyVerifyRequest"
     const val RESPONSE_TYPE = "ramflux.message.v1.ContactSafetyVerifyResult"
-    const val MESSAGE_DESCRIPTOR = "4592908138d7d8c4663410190eb494c646b94994b579388f4bff8b4a41bc1546"
-    const val PRODUCT_PIN = "9434d71db5b24728720a3762303fa467b7b99284"
+    const val MESSAGE_DESCRIPTOR = "fabd913fb438e9731585b825c5ef39e4f042952d5731b8d77f8f030cc3a942d0"
+    const val PRODUCT_PIN = "43bcbd863e836f07a08da22e0812e73f90bd9fea"
 }

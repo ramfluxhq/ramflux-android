@@ -129,7 +129,8 @@ class FakeChatAccounts : AccountAccessRepository {
     override suspend fun setup(action: AccountSetupAction): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.ONBOARDING)
 }
 class FakeChatSession : ClientSessionRepository {
-    override val status = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, 1))
+    /** Account "a" is shown and its app lock reads open, so media work may act for it. */
+    override val status = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, 1, appLock = AppLockPhase.OPEN, shownAccount = "a"))
     override suspend fun foreground() {}
     override suspend fun background() {
         status.value = status.value.copy(phase = ClientPhase.CLOSED)
@@ -157,9 +158,46 @@ class FakeChatOutbox : ChatOutboxRepository {
 
     /** When set, a save suspends until it completes (a slow store). */
     var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
-    override suspend fun load(account: String, conversation: String): List<QueuedSend> = stored["$account/$conversation"].orEmpty()
+    val deletes = mutableMapOf<String, List<DeleteJob>>()
+
+    /** When it answers true for the list a write would store, that write is refused with a storage failure. */
+    var refuseWhen: (List<QueuedSend>) -> Boolean = { false }
+
+    /** Runs before each load, by its number (from 1); a test can hold one there. */
+    var beforeLoad: suspend (Int) -> Unit = {}
+    var loads = 0
+
+    /** Every store write in order, for tests that check what was stored before the screen changed. */
+    val log = mutableListOf<String>()
+
+    /** Runs before each one-step edit, by its number (from 1); a test can hold one there. */
+    var beforeEdit: suspend (Int) -> Unit = {}
+    var edits = 0
+    override suspend fun edit(
+        account: String,
+        conversation: String,
+        change: (List<QueuedSend>) -> List<QueuedSend>?
+    ): ClientResult<Boolean> {
+        beforeEdit(++edits)
+        return super.edit(account, conversation, change)
+    }
+    override suspend fun loadDeletes(account: String): List<DeleteJob> = deletes[account].orEmpty()
+
+    /** Runs before each write of the delete journal; a test can hold one there. */
+    var beforeSaveDeletes: suspend () -> Unit = {}
+    override suspend fun saveDeletes(account: String, jobs: List<DeleteJob>): ClientResult<Unit> {
+        beforeSaveDeletes()
+        if (jobs.isEmpty()) deletes.remove(account) else deletes[account] = jobs
+        return ClientResult.Ready(Unit)
+    }
+    override suspend fun load(account: String, conversation: String): List<QueuedSend> {
+        beforeLoad(++loads)
+        return stored["$account/$conversation"].orEmpty()
+    }
     override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
         gate?.await()
+        if (refuseWhen(sends)) return ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
+        log += "stored:" + sends.joinToString(",") { it.id + (if (it.cancelled) "+cancelled" else "") + (if (it.issued) "+issued" else "") }
         if (sends.isEmpty()) stored.remove("$account/$conversation") else stored["$account/$conversation"] = sends
         return ClientResult.Ready(Unit)
     }
@@ -169,6 +207,7 @@ class FakeChatOutbox : ChatOutboxRepository {
 }
 
 class FakeChatMedia : MediaRepository {
+    override val gate = MediaGate()
     val held = mutableMapOf<String, java.io.File>()
     var downloadResult: (MediaAttachment) -> TransferState = { TransferState.Ready(java.io.File("/tmp/" + it.messageId)) }
     val downloads = mutableListOf<String>()
@@ -180,29 +219,143 @@ class FakeChatMedia : MediaRepository {
     val copied = mutableListOf<String>()
     var sendResult: ClientResult<SendReceipt> = ClientResult.Ready(SendReceipt("media"))
 
-    /** When set, a media send suspends until it completes. */
+    /** When set, sends report [sendProgress] and wait here; downloads report [downloadProgress] and wait on [downloadGate]. */
     var sendGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
-    val sentOperations = mutableListOf<String>()
+    var sendProgress: TransferState = TransferState.Uploading(.6f)
+    var downloadGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    var downloadProgress: TransferState = TransferState.Playable(.4f)
+    val pauses = mutableListOf<Pair<String, Boolean>>()
+    val cancels = mutableListOf<String>()
+
+    /** Prepare ids a send reports once prepared; empty for a send that never reaches `conversation.send`. */
+    var prepareIds: (String) -> List<String> = { listOf("p-$it") }
+
+    /** How a run of the delete procedure ends; the procedure itself is tested in the data layer against a core fake. */
+    var deleteEnd: (DeleteJob) -> DeleteEnd = { DeleteEnd.NEVER_DELIVERED }
+    val ran = mutableListOf<DeleteJob>()
+    val hidden = mutableListOf<String>()
+
+    /** The exact request a send reports with its prepares. */
+    fun bodyOf(operationId: String) = """{"conversation_id":"c","text":"","prepares":[{"prepare_id":"p-$operationId"}]}"""
+
+    /** When set, a send reports preparing and waits here before its prepares are recorded. */
+    var prepareGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    val stream = object : ImportReader {
+        override val length = 10L
+        override suspend fun read(offset: Long, max: Int) = ByteArray(0)
+        override suspend fun verified(): Long? = 4L
+    }
     override fun localFile(account: String, attachment: MediaAttachment) = held[attachment.messageId + "/" + attachment.index]
     override suspend fun download(account: String, attachment: MediaAttachment, progress: (TransferState) -> Unit): TransferState {
         downloads.add(attachment.messageId)
+        downloadGate?.let {
+            progress(downloadProgress)
+            it.await()
+        }
         return downloadResult(attachment)
     }
+    override suspend fun pauseUpload(account: String, operationId: String, paused: Boolean): ClientResult<Unit> {
+        pauses += operationId to paused
+        return ClientResult.Ready(Unit)
+    }
+    override suspend fun pauseDownload(account: String, attachment: MediaAttachment, paused: Boolean): ClientResult<Unit> {
+        pauses += attachment.messageId to paused
+        return ClientResult.Ready(Unit)
+    }
+
+    /** Whether a stop leaves every prepare `fenced`, and whether a cancel before a new key finds one `fenced`. */
+    var stopProof = true
+    var retire = NewKey.STAY
+    val retired = mutableListOf<List<String>>()
+
+    /** Sends asked to stop; a send waiting at [prepareGate] goes on to its next checkpoint and stops there. */
+    val stopping = mutableSetOf<String>()
+    private val running = mutableSetOf<String>()
+    override fun requestStop(account: String, operationId: String): SendStop? {
+        if (operationId !in running) return null
+        stopping += operationId
+        prepareGate?.complete(Unit)
+        return object : SendStop {
+            override suspend fun settle(): Boolean {
+                cancels += operationId
+                return stopProof
+            }
+        }
+    }
+    override fun stopRequested(account: String, operationId: String) = operationId in stopping
+
+    /** When set, the new-key decision waits here after it read the prepares, holding the send's lock. */
+    var retireGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    override suspend fun retireForNewKey(account: String, prepares: List<String>): NewKey {
+        retired += prepares
+        retireGate?.await()
+        return retire
+    }
+    override suspend fun runDelete(job: DeleteJob, epoch: Long, known: () -> String?, learn: suspend (String) -> Unit): DeleteEnd {
+        if (!gate.isOpen(job.account, epoch)) return DeleteEnd.STOPPED
+        ran += job.copy(messageId = known() ?: job.messageId)
+        return deleteEnd(job)
+    }
+    override suspend fun deleteLocally(account: String, conversation: String, message: String, operationId: String): Boolean {
+        hidden += message
+        return true
+    }
+    override suspend fun cancelDownload(account: String, attachment: MediaAttachment) {
+        cancels += attachment.messageId
+    }
+    override fun reader(account: String, attachment: MediaAttachment): ImportReader? = stream
     override suspend fun send(
         account: String,
         destination: MediaDestination,
         caption: String,
         items: List<StagedMedia>,
         operationId: String,
+        prepared: suspend (PreparedSend) -> ClientResult<Unit>,
+        delivered: (String) -> Unit,
         progress: (TransferState) -> Unit
     ): ClientResult<SendReceipt> {
         sent.add(items)
         destinations.add(destination)
         captions.add(caption)
-        sentOperations.add(operationId)
-        sendGate?.await()
-        return sendResult
+        operations.add(operationId)
+        running += operationId
+        try {
+            prepareGate?.let {
+                progress(TransferState.Preparing(.3f))
+                it.await()
+            }
+            if (operationId in stopping) {
+                return ClientResult.Failed(
+                    ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = MediaTransfers.STOPPED_HERE)
+                )
+            }
+            val ids = prepareIds(operationId)
+            if (ids.isNotEmpty()) {
+                // The request goes only once the commit point stored the prepares and the request.
+                when (val stored = prepared(PreparedSend(ids, ids.map { 1L }, bodyOf(operationId)))) {
+                    is ClientResult.Ready -> Unit
+                    is ClientResult.Failed -> return stored
+                    is ClientResult.Unavailable -> return stored
+                }
+            }
+            requests.add(operationId)
+            sendGate?.let {
+                progress(sendProgress)
+                it.await()
+            }
+            (sendResult as? ClientResult.Ready)?.let { delivered(it.value.messageId) }
+            return sendResult
+        } finally {
+            running -= operationId
+        }
     }
+
+    /** Operations whose `conversation.send` was issued (after a successful commit). */
+    val requests = mutableListOf<String>()
+    val operations = mutableListOf<String>()
+
+    /** Every operation a send was started with, in order (the same list as [operations]). */
+    val sentOperations: List<String> get() = operations
     override suspend fun revoke(account: String, message: String): ClientResult<Unit> {
         revoked.add(message)
         return ClientResult.Ready(Unit)
@@ -211,7 +364,7 @@ class FakeChatMedia : MediaRepository {
         purged.add(message)
     }
     val purgedAccounts = mutableListOf<String>()
-    override suspend fun purgeAccount(account: String) {
+    override suspend fun purgeAccount(account: String, prepares: Map<String, Long>) {
         purgedAccounts.add(account)
     }
     override suspend fun usage(account: String): Long = 0
@@ -224,6 +377,9 @@ class FakeChatMedia : MediaRepository {
 
 class FakeChatStager : MediaStager {
     var dropped = 0
+
+    /** A real staged file for camera and image picks, for tests that restore the outbox from its files. */
+    var imageFile: (() -> java.io.File)? = null
     val captures = mutableListOf<String>()
     val visuals = mutableListOf<String>()
     var visualResult: (String) -> StageResult = { uri ->
@@ -243,7 +399,8 @@ class FakeChatStager : MediaStager {
     /** When set, staged images are real files in this directory, so a restored outbox keeps them. */
     var directory: java.io.File? = null
     override suspend fun image(account: String, uri: String): StagedMedia {
-        val file = directory?.let { java.io.File(it, "staged-" + uri.hashCode()).also { f -> f.writeText("x") } }
+        val file = imageFile?.invoke()
+            ?: directory?.let { java.io.File(it, "staged-" + uri.hashCode()).also { f -> f.writeText("x") } }
             ?: java.io.File("/tmp/staged-" + uri.hashCode())
         return StagedMedia(file, "IMG_1.jpg", "image/jpeg")
     }

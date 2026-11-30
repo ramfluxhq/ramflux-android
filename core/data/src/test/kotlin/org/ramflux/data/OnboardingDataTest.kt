@@ -6,6 +6,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.*
@@ -62,6 +63,39 @@ class OnboardingDataTest {
         val secure = DiscoveredNode(SavedNode("node", "https://node.example", "reviewed-key", false, false, true), "a".repeat(64))
         assertTrue(repo.confirm(secure, "") is ClientResult.Ready)
         assertEquals("tofu", transport.calls.last().body["pin_source"]?.jsonPrimitive?.content)
+    }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun aBuiltInNodeWithAChangedKeyIsProbedOncePerProcessInTheBackground() = runTest(timeout = 5.seconds) {
+        var cleared = false
+        val transport = PublicTransport().apply {
+            answer = { request ->
+                when (request.method) {
+                    "node.probe" -> { cleared = true; reply(buildJsonObject {}) }
+                    else -> reply(buildJsonObject {
+                        put("nodes", buildJsonArray { add(JsonObject(node(changed = !cleared) + ("builtin" to JsonPrimitive(true)))) })
+                    })
+                }
+            }
+        }
+        val repo = DefaultNodeSetupRepository(transport, backgroundScope)
+        val revisions = mutableListOf<Unit>()
+        backgroundScope.launch { repo.revisions.collect { revisions.add(it) } }
+        runCurrent()
+        // The list returns at once with the stored state; the probe has not run on the caller's path.
+        val first = (repo.list() as ClientResult.Ready).value
+        assertTrue(first.single().keyChanged)
+        assertEquals(listOf("node.list"), transport.calls.map { it.method })
+        // The probe runs in the background, asks core about the node only, and the list changes.
+        runCurrent()
+        assertEquals(listOf("node.list", "node.probe", "node.list"), transport.calls.map { it.method })
+        assertEquals("node", transport.calls[1].body["node_id"]?.jsonPrimitive?.content)
+        assertEquals(1, revisions.size)
+        assertFalse((repo.list() as ClientResult.Ready).value.single().keyChanged)
+        // A node that is still warned is not probed again in this process.
+        cleared = false
+        assertTrue((repo.list() as ClientResult.Ready).value.single().keyChanged)
+        runCurrent()
+        assertEquals(1, transport.calls.count { it.method == "node.probe" })
     }
     @Test fun selectingNodeRechecksSafetyAndNeverWritesChangedKey() = runTest(timeout = 5.seconds) {
         val transport = PublicTransport().apply { answer = { reply(buildJsonObject { put("nodes", buildJsonArray { add(node(true)) }) }) } }

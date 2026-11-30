@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -64,6 +66,7 @@ import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.designsystem.appLockWindowContext
+import org.ramflux.designsystem.kit.KitActionTone
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitBubble
@@ -86,6 +89,7 @@ import org.ramflux.designsystem.kit.KitReactionBar
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSecurityWarning
+import org.ramflux.designsystem.kit.KitTextAction
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.KitUnreadDivider
 import org.ramflux.designsystem.kit.KitWarningTone
@@ -216,7 +220,33 @@ fun ChatScreen(
             if (attachMenu) {
                 AttachMenu(showCamera, onAction) { attachMenu = false }
             }
-            state.viewer?.let { Viewer(it, state.viewerPosition, onAction) }
+            state.viewer?.let { Viewer(it, state.viewerPosition, onAction, state.viewerStream) }
+            if (state.cancelSend != null) {
+                // Cancelling a send the SDK is already uploading deletes it for everyone.
+                org.ramflux.designsystem.kit.KitConfirmDialog(
+                    stringResource(R.string.chat_cancel_send_title),
+                    stringResource(R.string.chat_cancel_send_body),
+                    stringResource(R.string.chat_cancel_send_confirm),
+                    stringResource(R.string.chat_cancel_send_keep),
+                    { onAction(ChatAction.ConfirmCancelSend) },
+                    { onAction(ChatAction.DismissCancelSend) },
+                    tag = "cancel-send",
+                    destructive = true
+                )
+            }
+            if (state.removeSend != null) {
+                // Giving up an undecided delete for everyone: local only, so it is confirmed first.
+                org.ramflux.designsystem.kit.KitConfirmDialog(
+                    stringResource(R.string.chat_remove_from_phone_title),
+                    stringResource(R.string.chat_remove_from_phone_body),
+                    stringResource(R.string.chat_remove),
+                    stringResource(R.string.ui_cancel),
+                    { onAction(ChatAction.ConfirmRemove) },
+                    { onAction(ChatAction.DismissRemove) },
+                    tag = "remove-send",
+                    destructive = true
+                )
+            }
             if (chatMenu) ChatMenu(showDetails, showStorage, state.mls != null, onAction) { chatMenu = false }
             if (state.mls?.confirmDelete == true) GroupDeleteConfirm(onAction)
             if (state.mls?.confirmSkip == true) MlsSkipDialog(onAction)
@@ -559,8 +589,12 @@ private fun Message(
     Box(modifier, contentAlignment = if (own) Alignment.CenterEnd else Alignment.CenterStart) {
         Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (row.delivery == LocalDelivery.FAILED || row.groupDelivery?.kind == GroupDeliveryKind.NOT_SENT) {
-                    KitFailedMark(stringResource(R.string.chat_not_sent))
+                if ((row.delivery == LocalDelivery.FAILED && row.local != LocalRow.CANCELLED) ||
+                    row.groupDelivery?.kind == GroupDeliveryKind.NOT_SENT
+                ) {
+                    // The one alert mark. Its name is "Not sent" only where no line under the bubble says more; the line
+                    // of a stopped or undecided send is read once, there.
+                    KitFailedMark(if (row.failure == null) stringResource(R.string.chat_not_sent) else null)
                     Spacer(Modifier.width((LocalRFTheme.current.gap * .5f).dp))
                 }
                 val press = Modifier.onGloballyPositioned { bubble[0] = it }.then(
@@ -594,7 +628,7 @@ private fun Message(
             if (row.groupDelivery != null) {
                 GroupStateLine(row, state.mls?.limitedUntil != null, onAction)
             } else if (row.delivery == LocalDelivery.FAILED) {
-                FailedLine(row.id, onAction)
+                FailedLine(row, onAction)
             }
         }
     }
@@ -639,30 +673,85 @@ private fun Reactions(reactions: List<ReactionCount>) {
     }
 }
 
+/**
+ * The line under a local row that did not go: what happened, then its actions as real buttons (never joined to the
+ * sentence). A cancelled send is neutral ("Send again", "Delete"); an undecided delete for everyone adds its second line
+ * and "Remove from this phone"; a stopped send offers "Delete for everyone" and "Remove from this phone"; a send that
+ * did not go offers Retry. The buttons flow to the next line when they do not fit beside each other, aligned to the end.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FailedLine(id: String, onAction: (ChatAction) -> Unit) {
+private fun FailedLine(row: MessageItem, onAction: (ChatAction) -> Unit) {
     val theme = LocalRFTheme.current
-    Row(
-        Modifier.padding(top = (theme.gap * .25f).dp),
-        horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        KitMeta(stringResource(R.string.chat_not_sent), tone = theme.danger)
-        KitMeta(stringResource(R.string.chat_meta_separator), tone = theme.danger)
-        KitMeta(
-            stringResource(R.string.chat_retry),
-            Modifier.clickable { onAction(ChatAction.Retry(id)) }.testTag("chat-retry"),
-            tone = theme.danger
-        )
+    val cancelled = row.local == LocalRow.CANCELLED
+    val first = row.failure?.render() ?: stringResource(R.string.chat_not_sent)
+    val detail = row.failureDetail?.render()
+    val actions = failedActions(row)
+    // Read as one element: "Not deleted for everyone. It may have reached the chat." A cancelled row already says
+    // "Cancelled" on the item, so only its actions follow.
+    val status: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.End) {
+            KitMeta(first, tone = theme.danger)
+            if (detail != null) KitMeta(detail, tone = theme.danger)
+        }
+    }
+    Column(Modifier.padding(top = (theme.gap * .25f).dp), horizontalAlignment = Alignment.End) {
+        // A two-line status keeps its own line; a one-line "Not sent" shares the line with Retry when both fit.
+        if (!cancelled && detail != null) status(Modifier)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp, Alignment.End),
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (!cancelled && detail == null) status(Modifier.align(Alignment.CenterVertically))
+            actions.forEach { action ->
+                KitTextAction(
+                    stringResource(action.label),
+                    { onAction(action.action(row.id)) },
+                    Modifier.align(Alignment.CenterVertically),
+                    tone = action.tone,
+                    tag = action.tag
+                )
+            }
+        }
+    }
+}
+
+private class FailedAction(val label: Int, val tone: KitActionTone, val tag: String, val action: (String) -> ChatAction)
+
+/** The actions of a local row that did not go, in visual order (start to end) as the contract sets it. */
+private fun failedActions(row: MessageItem): List<FailedAction> = buildList {
+    val retry = FailedAction(R.string.chat_retry, KitActionTone.Accent, "chat-retry") { ChatAction.Retry(it) }
+    val remove = FailedAction(R.string.chat_remove_from_phone, KitActionTone.Danger, "chat-remove") { ChatAction.RemoveFromPhone(it) }
+    when (row.local) {
+        // A stopped send is never sent again: it is deleted for everyone or removed from this phone.
+        LocalRow.STOPPED -> {
+            add(FailedAction(R.string.ui_delete_for_everyone, KitActionTone.Danger, "chat-delete-everyone") { ChatAction.DeleteSend(it) })
+            add(remove)
+        }
+        LocalRow.UNDECIDED -> {
+            add(retry)
+            add(remove)
+        }
+        LocalRow.CANCELLED -> {
+            if (row.canRetry) add(FailedAction(R.string.chat_send_again, KitActionTone.Accent, "chat-retry") { ChatAction.Retry(it) })
+            add(FailedAction(R.string.chat_delete, KitActionTone.Quiet, "chat-delete") { ChatAction.Discard(it) })
+        }
+        LocalRow.LOCAL, LocalRow.SENT_MAYBE -> if (row.canRetry) add(retry)
+        LocalRow.DELETING -> Unit
     }
 }
 
 @Composable
 private fun Bubble(row: MessageItem, own: Boolean, group: Boolean, stamps: Stamps, cap: Dp?, modifier: Modifier = Modifier) {
-    val status = when (row.delivery) {
-        LocalDelivery.QUEUED -> stringResource(R.string.chat_queued)
-        LocalDelivery.SENDING -> stringResource(R.string.chat_sending)
-        LocalDelivery.FAILED, null -> stamps.time(row.sentAt)
+    val paused = row.attachments.isNotEmpty() && row.attachments.all { it.status == AttachmentStatus.PAUSED }
+    val status = when {
+        // A paused media send says the same in its footer as in its status row.
+        paused -> stringResource(R.string.chat_media_paused)
+        else -> when (row.delivery) {
+            LocalDelivery.QUEUED -> stringResource(R.string.chat_queued)
+            LocalDelivery.SENDING -> stringResource(R.string.chat_sending)
+            LocalDelivery.FAILED, null -> stamps.time(row.sentAt)
+        }
     }
     KitBubble(
         row.content.render(),
@@ -675,7 +764,9 @@ private fun Bubble(row: MessageItem, own: Boolean, group: Boolean, stamps: Stamp
         pending = row.delivery == LocalDelivery.QUEUED || row.delivery == LocalDelivery.SENDING ||
             (row.groupDelivery != null && row.groupDelivery.kind != GroupDeliveryKind.NOT_SENT),
         read = row.receipt == Receipt.READ,
-        failed = row.delivery == LocalDelivery.FAILED || row.groupDelivery?.kind == GroupDeliveryKind.NOT_SENT,
+        // The mark beside the media is a media send's one alert mark; a cancelled send is neutral.
+        failed = (row.delivery == LocalDelivery.FAILED && row.attachments.isEmpty() && row.local != LocalRow.CANCELLED) ||
+            row.groupDelivery?.kind == GroupDeliveryKind.NOT_SENT,
         quote = row.replyPreview?.render(),
         // A deleted message is a tombstone: quiet outline, italic text, the time stays, no ticks or edit mark.
         tombstone = row.deleted,
@@ -876,7 +967,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ForwardChooser(sheet: Fo
 }
 
 /** The actions the read model and the SDK support for a message; nothing else is offered. */
-private enum class MessageAction { REPLY, FORWARD, COPY, EDIT, DELETE_FOR_ME, DELETE_FOR_EVERYONE, DISCARD }
+private enum class MessageAction { REPLY, FORWARD, COPY, EDIT, DELETE_FOR_ME, DELETE_FOR_EVERYONE, DISCARD, DELETE_SEND, REMOVE }
 
 private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAction> = buildList {
     if (group) {
@@ -896,9 +987,19 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
         return@buildList
     }
     if (row.delivery != null) {
-        // A local message the SDK has not accepted: it can be copied or dropped, nothing else.
-        if (row.content is UiText.Data) add(MessageAction.COPY)
-        if (row.delivery != LocalDelivery.SENDING) add(MessageAction.DISCARD)
+        // A local message the SDK has not accepted: it can be copied, and dropped only while its request never left; a
+        // media send that may have left is deleted for everyone, and an undecided delete is removed from this phone.
+        if ((row.content as? UiText.Data)?.value?.isNotBlank() == true) add(MessageAction.COPY)
+        when (row.local) {
+            LocalRow.LOCAL, LocalRow.CANCELLED -> if (row.delivery != LocalDelivery.SENDING) add(MessageAction.DISCARD)
+            LocalRow.SENT_MAYBE -> add(MessageAction.DELETE_SEND)
+            LocalRow.UNDECIDED -> add(MessageAction.REMOVE)
+            LocalRow.STOPPED -> {
+                add(MessageAction.DELETE_SEND)
+                add(MessageAction.REMOVE)
+            }
+            LocalRow.DELETING -> Unit
+        }
         return@buildList
     }
     if (!row.deleted && !row.placeholder) add(MessageAction.REPLY)
@@ -952,6 +1053,18 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
                 danger = true
             )
             MessageAction.DISCARD -> KitMenuEntry(stringResource(R.string.chat_discard), "trash-2", danger = true, groupBefore = true)
+            MessageAction.DELETE_SEND -> KitMenuEntry(
+                stringResource(R.string.ui_delete_for_everyone),
+                "trash-2",
+                danger = true,
+                groupBefore = true
+            )
+            MessageAction.REMOVE -> KitMenuEntry(
+                stringResource(R.string.chat_remove_from_phone),
+                "trash-2",
+                danger = true,
+                groupBefore = true
+            )
         }
     }
     val reactionLabels = QUICK_REACTIONS.map { stringResource(R.string.chat_react_with, it) }
@@ -999,6 +1112,8 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
                     MessageAction.DELETE_FOR_ME -> ChatAction.DeleteForMe
                     MessageAction.DELETE_FOR_EVERYONE -> ChatAction.DeleteForEveryone
                     MessageAction.DISCARD -> ChatAction.Discard(row.id)
+                    MessageAction.DELETE_SEND -> ChatAction.DeleteSend(row.id)
+                    MessageAction.REMOVE -> ChatAction.RemoveFromPhone(row.id)
                 }
             )
         }, tag = "message-menu")

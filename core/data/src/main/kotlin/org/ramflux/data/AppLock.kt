@@ -43,7 +43,12 @@ enum class AppLockState {
 /**
  * One reading of `account.app_lock.state` for one account. [timeoutMs] is zero for "immediately". [codeRetryAfterSecs] is
  * the wait the account-code throttle holds now (null when none), and [codeAttemptsExhausted] is set once the code
- * attempts are used up. Both come from core, so a host shows the wait before it asks for a code.
+ * attempts are used up. Both come from core, so a host shows the wait before it asks for a code. [codeAttemptsLeft] is
+ * core's `code_attempts_before_exhausted` (null when core did not send it).
+ *
+ * [engaged] is core's `engaged`: true only when this run of the core authenticated the account and the app lock has
+ * closed it since (`manual` or `timeout`); false for an account merely not opened since the core started (`cold_start`)
+ * and while the lock is open or off. Null when the reply has no such field, which the lock rule reads as engaged.
  */
 data class AppLockStatus(
     val enabled: Boolean,
@@ -51,6 +56,8 @@ data class AppLockStatus(
     val state: AppLockState,
     val codeRetryAfterSecs: Long? = null,
     val codeAttemptsExhausted: Boolean = false,
+    val codeAttemptsLeft: Long? = null,
+    val engaged: Boolean? = null,
 ) {
     companion object {
         /** Decodes the SDK reply; a missing field or an unknown state is no reading at all (null). */
@@ -60,7 +67,9 @@ data class AppLockStatus(
             val state = AppLockState.parse((body["state"] as? JsonPrimitive)?.contentOrNull) ?: return null
             val retry = (body["code_retry_after_secs"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0L }
             val exhausted = (body["code_attempts_exhausted"] as? JsonPrimitive)?.booleanOrNull ?: false
-            return AppLockStatus(enabled, timeout, state, retry, exhausted)
+            val left = (body["code_attempts_before_exhausted"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it >= 0L }
+            val engaged = (body["engaged"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+            return AppLockStatus(enabled, timeout, state, retry, exhausted, left, engaged)
         }
     }
 }
@@ -117,7 +126,7 @@ private const val RESTORE_WAIT_MS = 30_000L
 private fun AccountCatalog.restoring(): Boolean = accounts.any { it.state == RESTORE_PENDING_STATE }
 
 /**
- * The presented account: the one person account the window shows. It is set when the user opens
+ * The presented account ("P" of the lock rule): the one person account the window shows. It is set when the user opens
  * an account (switch, unlock of a picked account, a new account) and by the lock rule ([lockRoute]); it never moves because
  * P became held by its app lock. Memory only: a new process chooses P afresh.
  *
@@ -154,7 +163,7 @@ internal class PresentedAccount(private val stores: AccountScopedStores? = null)
     }
 }
 
-/** One listed account as the lock rule reads it (facts per listed account). */
+/** One listed account as the lock rule reads it. */
 internal data class LockFacts(
     val id: String,
     /** The session is open (`account.list` state `unlocked`). */
@@ -163,9 +172,11 @@ internal data class LockFacts(
     val lockOn: Boolean?,
     /** The phase its `account.app_lock.state` gives; null when it could not be read. */
     val phase: AppLockPhase?,
+    /** Core's `engaged` for the account ([AppLockStatus.engaged]); null when unread or not sent, which counts as engaged. */
+    val engaged: Boolean? = null,
 )
 
-/** Where the window stands for the accounts (the lock rule's table rows). */
+/** Where the window stands for the accounts. */
 internal sealed interface LockRoute {
     /** Row 1: the presented account is held by its app lock: the cover, bound to it only. */
     data class Cover(val account: String) : LockRoute
@@ -185,8 +196,9 @@ internal sealed interface LockRoute {
 
 /**
  * The lock rule applied to the facts of every listed account, the presented account [presented] and the SDK's active
- * account [active]. This client does not read the app lock's `reason`, so it uses the rule's fallback clause: a closed
- * account with the app lock on is held only when it is the presented one; any other closed account never covers.
+ * account [active]. A closed account with the app lock on is held only when it is the presented one and core does not
+ * report it as merely closed (`engaged` false: never opened since the core started); any other closed account never covers.
+ * An `engaged` that is missing or unread counts as held (fails closed).
  *
  * Row 17d (agents never cover, bind or hide the picker) does not apply on phones at this core: `account.list` gives the
  * phone no account kind (an app-locked row is reduced to its id and state), and agents are not local accounts here, so
@@ -197,7 +209,7 @@ internal fun lockRoute(rows: List<LockFacts>, presented: String?, active: String
     if (p != null) {
         // P's session is open but its app lock reads locked, or P was closed while its app lock is on: P is held.
         if (p.sessionOpen && p.phase == AppLockPhase.LOCKED) return LockRoute.Cover(p.id)
-        if (!p.sessionOpen && p.lockOn == true) return LockRoute.Cover(p.id)
+        if (!p.sessionOpen && p.lockOn == true && p.engaged != false) return LockRoute.Cover(p.id)
         // A closed P whose app lock cannot be read may be held: fail closed.
         if (!p.sessionOpen && p.lockOn == null) return LockRoute.Unread
     }
@@ -281,7 +293,7 @@ internal class AppLockReader(
 
     private suspend fun survey(catalog: AccountCatalog): List<LockFacts> = catalog.accounts.map { row ->
         val status = (security.appLockState(row.id) as? ClientResult.Ready)?.value
-        LockFacts(row.id, row.state == LISTED_UNLOCKED, status?.enabled, status?.let { it.state.phase(it.enabled) })
+        LockFacts(row.id, row.state == LISTED_UNLOCKED, status?.enabled, status?.let { it.state.phase(it.enabled) }, status?.engaged)
     }
 
     private suspend fun listed(): AccountCatalog? = (accounts.list() as? ClientResult.Ready)?.value

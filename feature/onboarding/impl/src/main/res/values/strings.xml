@@ -125,8 +125,8 @@
     <string name="ui_recover_with_phrase">Recover with recovery phrase</string>
     <!-- Refusal with a wait: the service reports how many seconds remain before the next code try. -->
     <plurals name="ui_code_retry_later">
-        <item quantity="one">Too many wrong codes. Try again in %d second.</item>
-        <item quantity="other">Too many wrong codes. Try again in %d seconds.</item>
+        <item quantity="one">Too many wrong codes. Try again in %1$s second.</item>
+        <item quantity="other">Too many wrong codes. Try again in %1$s seconds.</item>
     </plurals>
     <!-- Backup and restore page title. -->
     <string name="backup_title">Backup and restore</string>
@@ -240,6 +240,11 @@
     <string name="app_lock_recover_title">Recover this account</string>
     <string name="app_lock_phrase_wrong">The recovery phrase does not match this account.</string>
     <string name="app_lock_code_wrong">That account code is not right.</string>
+    <!-- A wrong account code on a lock page when core reports how many attempts are left before the account is locked out. -->
+    <plurals name="app_lock_code_wrong_attempts">
+        <item quantity="one">That account code is not right. %1$s attempt left.</item>
+        <item quantity="other">That account code is not right. %1$s attempts left.</item>
+    </plurals>
     <string name="app_lock_phrase_accepted">Recovery phrase accepted. You can enter your account code in %1$s.</string>
     <string name="app_lock_recovery_expired">The recovery took too long. Start again.</string>
     <string name="app_lock_remove_failed">The account could not be removed. Try again.</string>

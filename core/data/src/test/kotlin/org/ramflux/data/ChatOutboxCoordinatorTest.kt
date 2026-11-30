@@ -43,13 +43,13 @@ class ChatOutboxCoordinatorTest {
 
     private fun TestScope.coordinator(store: Store) = ChatOutboxCoordinator(store, backgroundScope)
 
-    @Test fun aRefusedSendMarksTheStoredRowBlockedAndALaterUnblockedPersistKeepsIt() = runTest(timeout = 5.seconds) {
+    @Test fun aRefusedSendMarksTheStoredRowBlockedAndALaterUnblockedSaveKeepsIt() = runTest(timeout = 5.seconds) {
         val store = Store().apply { stored["a/c"] = listOf(row()) }
         val coordinator = coordinator(store)
         val result = coordinator.send("a", "c", "l-1", "op-1") { refused() }
         assertTrue(result is ClientResult.Failed)
         assertTrue(store.stored["a/c"].orEmpty().single().blocked)
-        coordinator.persist("a", "c", listOf(row(blocked = false)))
+        coordinator.save("a", "c", listOf(row(blocked = false)))
         runCurrent()
         assertTrue("a stale unblocked snapshot never undoes the refusal", store.stored["a/c"].orEmpty().single().blocked)
     }
@@ -121,7 +121,7 @@ class ChatOutboxCoordinatorTest {
         val store = Store().apply { stored["a/c"] = listOf(row()) }
         val coordinator = coordinator(store)
         coordinator.send("a", "c", "l-1", "op-1") { refused() }
-        coordinator.persist("a", "c", listOf(row(operation = "op-2")))
+        coordinator.save("a", "c", listOf(row(operation = "op-2")))
         runCurrent()
         val saved = store.stored["a/c"].orEmpty().single()
         assertEquals("op-2", saved.operation)

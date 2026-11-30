@@ -61,7 +61,7 @@
     <!-- Action next to "Not sent" that sends the same message again. -->
     <string name="chat_retry">重试</string>
     <!-- Message action that removes an unsent local message from this device. -->
-    <string name="chat_discard">丢弃</string>
+    <string name="chat_discard">删除</string>
     <!-- Status inside an own bubble that waits for a connection before it is sent. -->
     <string name="chat_queued">待发送</string>
     <string name="chat_sending">发送中</string>
@@ -85,13 +85,13 @@
     <string name="chat_media_download">点按下载</string>
     <string name="chat_media_loading">正在下载…</string>
     <!-- Status inside a media bubble whose download failed; tapping retries. -->
-    <string name="chat_media_failed">下载失败 · 点按重试</string>
+    <string name="chat_media_failed">下载失败，点按重试</string>
     <!-- Status of an attachment whose 24-hour access window has passed. -->
     <string name="chat_media_expired">已不可用</string>
     <!-- Status of an attachment the sender removed. -->
-    <string name="chat_media_revoked">发送者已移除</string>
+    <string name="chat_media_revoked">已被发送者删除</string>
     <!-- Status of an attachment this device holds no key for (paired after it was sent). -->
-    <string name="chat_media_not_on_device">本设备无法查看</string>
+    <string name="chat_media_not_on_device">在本设备上不可用</string>
     <!-- Status of an attachment from an untrusted sender; nothing is shown until tapped. -->
     <string name="chat_media_hidden">点按显示</string>
     <!-- Status inside an own media bubble while it is prepared and uploaded. -->
@@ -142,12 +142,8 @@
     <string name="chat_media_video_too_long">此视频超过 10 分钟，请改为以文件发送。</string>
     <!-- Shown when a compressed video is still larger than the 200 MB cap. -->
     <string name="chat_media_video_too_large">压缩后此视频仍超过 200 MB，请改为以文件发送。</string>
-    <!-- Shown when a media send is refused because the group has more than 64 recipient devices. -->
-    <string name="chat_media_recipient_limit">暂不支持向超过 64 台设备的群组发送媒体。</string>
     <!-- Shown when the recipient's devices are too old to receive encrypted media. -->
     <string name="chat_media_peer_upgrade">对方需要更新 Ramflux 才能接收媒体。</string>
-    <!-- Shown when the attachment is too large for the relay quota or the device storage. -->
-    <string name="chat_media_too_large">附件过大或存储空间已满。</string>
     <!-- Title of the send preview for picked photos and videos. -->
     <string name="chat_preview_title">发送媒体</string>
     <!-- Button that sends the previewed photos and videos as one message. -->
@@ -389,4 +385,87 @@
     <string name="group_timeline_banned_you">你已被封禁</string>
     <string name="ui_try_again">重试</string>
     <string name="ui_message_deleted_own">你删除了此消息</string>
+    <!-- Media send refused: more recipient devices than the limit; %1$s is the device limit. -->
+    <string name="chat_media_recipient_limit_count">接收设备过多，无法发送媒体（上限 %1$s 台）。</string>
+    <!-- Media send refused: the file is over the size limit. -->
+    <string name="chat_media_file_too_large">文件过大，无法发送。</string>
+    <!-- Media send refused: too many items in one message. -->
+    <string name="chat_media_manifest_too_large">一次发送的项目过多，请分批发送。</string>
+    <!-- Media send refused: the account's server storage is full. -->
+    <string name="chat_media_quota_exceeded">你在服务器上的存储空间已满。</string>
+    <!-- Media send or download refused: this device has no space left. -->
+    <string name="chat_media_disk_full">此设备存储空间不足。</string>
+    <!-- Media refused because attachments are not available for this account. -->
+    <string name="chat_media_not_enabled">此账户暂时无法使用媒体。</string>
+    <!-- A downloaded file failed its integrity check; the person can retry. -->
+    <string name="chat_media_integrity_failed">无法验证此文件，请重试。</string>
+    <!-- A transfer waits for the connection and continues on its own. -->
+    <string name="chat_media_waiting_connection">正在等待网络连接</string>
+    <!-- Status of a download; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_downloading_percent">正在下载 %1$s</string>
+    <!-- Status of an own upload; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_sending_percent">正在发送 %1$s</string>
+    <!-- Status while an own attachment is handed to the service; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_preparing_percent">正在准备 %1$s</string>
+    <!-- Status while an own attachment is prepared, before any percent is known. -->
+    <string name="chat_media_preparing">正在准备…</string>
+    <!-- Status of a paused transfer; %1$d is the whole percent done, formatted for the locale when it was paused. -->
+    <string name="chat_media_paused_percent">已暂停 · %1$s</string>
+    <!-- Status of a paused transfer whose percent is not known. -->
+    <string name="chat_media_paused">已暂停</string>
+    <!-- Status of an own send cancelled before it was sent; retry and discard are offered. -->
+    <string name="chat_media_cancelled">已取消</string>
+    <!-- Status of a download waiting for a free slot. -->
+    <string name="chat_media_waiting">等待中</string>
+    <!-- Compact transfer percent on an album tile; %1$s is the whole percent, formatted for the locale. -->
+    <string name="chat_media_percent">%1$s</string>
+    <!-- Size line of a download; %1$s is the size done, %2$s the total size. -->
+    <string name="chat_media_size_of">%1$s / %2$s</string>
+    <!-- Control that pauses an upload or download. -->
+    <string name="chat_transfer_pause">暂停</string>
+    <!-- Control that resumes a paused upload or download. -->
+    <string name="chat_transfer_resume">继续</string>
+    <!-- Control that cancels an upload or download. -->
+    <string name="chat_transfer_cancel">取消</string>
+    <!-- Title of the confirmation before a send already being uploaded is cancelled. -->
+    <string name="chat_cancel_send_title">要为所有人删除吗？</string>
+    <!-- Body of the cancel-send confirmation. -->
+    <string name="chat_cancel_send_body">上传将停止，该消息将为聊天中的所有人移除。</string>
+    <!-- Confirm button of the cancel-send confirmation. -->
+    <string name="chat_cancel_send_confirm">为所有人删除</string>
+    <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
+    <string name="chat_cancel_send_keep">继续发送</string>
+    <!-- Shown over the video while it waits for data, as after a seek. -->
+    <string name="chat_viewer_buffering">正在加载…</string>
+    <!-- Accessibility label of the video position slider. -->
+    <string name="chat_viewer_scrubber">播放位置</string>
+    <!-- Send refusal naming the other person (%1$s, their display name) whose app is too old for media. -->
+    <string name="chat_media_peer_upgrade_named">%1$s 需要更新 Ramflux 才能接收媒体。</string>
+    <!-- Row text while a send the person cancelled is being deleted for everyone. -->
+    <string name="chat_media_deleting">正在为所有人删除</string>
+    <!-- Failure line of a send whose delete for everyone did not go through; Retry follows it. -->
+    <string name="chat_delete_everyone_failed">未能为所有人删除。</string>
+    <!-- Shown when an animated image could not be cleaned of its metadata, so it was not sent. -->
+    <string name="chat_media_metadata_not_removed">这张图片未发送，无法移除其中的位置等信息。</string>
+    <!-- File row of a running download: percent, then "{done} of {total}". -->
+    <string name="chat_media_percent_size">%1$s · %2$s</string>
+    <!-- Accessibility label of an album tile with its state, as in "Image, removed by sender". -->
+    <string name="chat_media_tile_state">%1$s，%2$s</string>
+    <string name="chat_delete_everyone_maybe_reached">聊天中的其他人可能已收到。</string>
+    <string name="chat_remove_from_phone">从此手机移除</string>
+    <string name="chat_remove_from_phone_title">要从此手机移除吗？</string>
+    <string name="chat_remove_from_phone_body">已收到的人仍会保留它。</string>
+    <string name="chat_remove">移除</string>
+    <string name="chat_send_again">重新发送</string>
+    <string name="chat_delete">删除</string>
+    <string name="chat_media_send_failed">无法发送。</string>
+    <string name="chat_media_download_size">点按下载，%1$s</string>
+    <string name="chat_media_cancel_download_of">取消下载 %1$s</string>
+    <string name="chat_media_cancel_sending_of">取消发送 %1$s</string>
+    <string name="chat_media_delete_sending_of">为所有人删除：%1$s</string>
+    <string name="chat_media_pause_of">暂停 %1$s</string>
+    <string name="chat_media_resume_of">继续 %1$s</string>
+    <string name="chat_media_the_album">此相册</string>
+    <string name="chat_media_open_elsewhere">在其他应用中打开</string>
+    <string name="chat_media_send_stopped">发送已中止。</string>
 </resources>

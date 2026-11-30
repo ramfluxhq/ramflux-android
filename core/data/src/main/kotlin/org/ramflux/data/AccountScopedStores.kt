@@ -10,6 +10,12 @@ import kotlinx.coroutines.withContext
 /** A host store that keeps data scoped to one account outside the SDK, such as drafts or a media cache. */
 fun interface AccountScopedStore {
     suspend fun purgeAccount(account: String)
+
+    /** The account is about to lock: work the store runs for it stops and nothing new starts until [admit]. */
+    fun seal(account: String) = Unit
+
+    /** The account was admitted again on purpose (unlock, switch, sign-in), or its lock or sign-out did not complete. */
+    fun admit(account: String) = Unit
 }
 
 /**
@@ -74,7 +80,14 @@ class AccountScopedStores {
     }
 
     fun admit(account: String) {
+        for (store in stores) store.admit(account)
         for (listener in admissions) listener(account)
+    }
+
+    /** Runs before an account locks, so no store acts for it while the SDK fences it. */
+    fun seal(account: String) {
+        if (account.isEmpty()) return
+        for (store in stores) store.seal(account)
     }
 
     fun register(store: AccountScopedStore) {

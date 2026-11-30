@@ -109,6 +109,21 @@ class WireContractTest {
         }
     }
 
+    @Test fun connectionFramesDecodeWithAnyGenerationAndSubscriptionFramesStayFiltered() {
+        fun decode(frame: String, account: String? = "acct") =
+            ReplyCodec.decodeEvent(NativeReply(0, frame.toByteArray()), account, 7u)
+        for (method in listOf("account.app_lock.changed", "account.session.changed")) {
+            val zero = decode("""{"method":"$method","subscription_generation":"0","account_id":"other"}""")
+            assertNotNull((zero as CoreResult.Success).value)
+            val bare = decode("""{"method":"$method","account_id":"other"}""")
+            assertNotNull((bare as CoreResult.Success).value)
+        }
+        val wrong = decode("""{"method":"message.new","subscription_generation":"8","account_id":"acct"}""")
+        assertNull((wrong as CoreResult.Success).value)
+        val missing = decode("""{"method":"message.new","account_id":"acct"}""")
+        assertTrue(missing is CoreResult.Failure)
+    }
+
     @Test fun requestLoggingRedactsSecretBody() {
         val request = CoreRequest("account.unlock", "account", "account", "key", buildJsonObject { put("passphrase", "private-secret") })
         assertFalse(request.toString().contains("private-secret"))

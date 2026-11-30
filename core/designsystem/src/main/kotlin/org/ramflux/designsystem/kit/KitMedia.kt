@@ -6,10 +6,13 @@ package org.ramflux.designsystem.kit
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,16 +33,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.initialFocus
+import org.ramflux.designsystem.requestInitialFocus
 
 /**
  * An image, animated image or video bubble. The box size comes only from [aspect] (message data, clamped
@@ -61,7 +73,14 @@ fun KitMediaBubble(
     onClick: (() -> Unit)? = null,
     tag: String? = null,
     glyph: String? = null,
-    content: (@Composable () -> Unit)? = null
+    content: (@Composable () -> Unit)? = null,
+    /** Transfer controls drawn over the picture (progress ring, pause, cancel); they never change the box size. */
+    overlay: (@Composable BoxScope.() -> Unit)? = null,
+    /**
+     * The picture is the person's own copy of a send that is being deleted, or did not go: drawn under the media scrim,
+     * with [icon] and [status] (when given) over it in the scrim's tone.
+     */
+    dimmed: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val shape = shapeOf(theme.radius_bubble)
@@ -86,22 +105,49 @@ fun KitMediaBubble(
             } else {
                 val tone = if (own) theme.outgoing_meta else theme.secondary
                 Column(
+                    // The status keeps the bubble's side inset, and its wrapped lines stay centred.
+                    Modifier.padding(horizontal = dp(RfMetrics.bubblePadH)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap))
                 ) {
                     if (icon != null) KitIcon(icon, RfMetrics.fileGlyph, tone)
                     if (!status.isNullOrEmpty()) {
-                        KitText(status, style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, tone, RfMetrics.lineTitle))
+                        KitText(
+                            status,
+                            style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, tone, RfMetrics.lineTitle)
+                                .copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        )
                     }
                 }
             }
-            if (glyph != null && (image != null || content != null)) KitMediaGlyph(glyph)
+            val drawn = image != null || content != null
+            if (dimmed && drawn) {
+                Box(Modifier.matchParentSize().background(MediaScrim))
+                if (icon != null || !status.isNullOrEmpty()) {
+                    Column(
+                        Modifier.padding(horizontal = dp(RfMetrics.bubblePadH)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap))
+                    ) {
+                        if (icon != null) KitIcon(icon, RfMetrics.fileGlyph, theme.onScrim)
+                        if (!status.isNullOrEmpty()) {
+                            KitText(
+                                status,
+                                style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, theme.onScrim, RfMetrics.lineTitle)
+                                    .copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            )
+                        }
+                    }
+                }
+            }
+            if (glyph != null && drawn && overlay == null && !dimmed) KitMediaGlyph(glyph)
+            overlay?.invoke(this)
             if (!badge.isNullOrEmpty() || !time.isNullOrEmpty()) {
                 Row(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(dp(RfMetrics.bubblePadV))
-                        .background(theme.scrim, shapeOf(theme.radius_chip))
+                        .background(MediaScrim, shapeOf(theme.radius_chip))
                         .padding(horizontal = dp(RfMetrics.chipPadH)),
                     horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)),
                     verticalAlignment = Alignment.CenterVertically
@@ -112,7 +158,7 @@ fun KitMediaBubble(
                             style = kitStyle(
                                 theme.size_mobile_caption,
                                 FontWeight.Normal,
-                                theme.surface_white,
+                                theme.onScrim,
                                 RfMetrics.lineTitle,
                                 RfFonts.latin
                             )
@@ -124,17 +170,227 @@ fun KitMediaBubble(
     }
 }
 
+/**
+ * A state mark on an empty tile (expired, removed, unavailable): the glyph alone in the secondary tone, never on the
+ * dark disc that actions use, so it never reads as a button.
+ */
+@Composable
+fun KitStatusGlyph(glyph: String, modifier: Modifier = Modifier) {
+    KitIcon(glyph, RfMetrics.fileGlyph, LocalRFTheme.current.secondary, modifier)
+}
+
 /** A play or pause mark over a picture, on a scrim disc so it reads on any frame; it never mirrors. */
 @Composable
 fun KitMediaGlyph(glyph: String, modifier: Modifier = Modifier) {
     val theme = LocalRFTheme.current
     Box(
-        modifier.size(dp(RfMetrics.hit)).background(theme.scrim, CircleShape),
+        modifier.size(dp(RfMetrics.hit)).background(MediaScrim, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        KitIcon(glyph, RfMetrics.fileGlyph, theme.surface_white)
+        KitIcon(glyph, RfMetrics.fileGlyph, theme.onScrim)
     }
 }
+
+/**
+ * Transfer progress over media: a disc with a ring that fills with [fraction] (a spinning mark while
+ * it is null), the action [glyph] in the middle, and [label] (and [detail], the size line) under it. Tapping the disc
+ * runs [onClick]; without [onClick] the disc only shows progress (no glyph, no tap). Screen readers hear the progress
+ * and [state] ("Downloading 40%") also when the label does not fit, and the named [actionLabel] of the tap.
+ */
+@Composable
+fun KitTransferRing(
+    fraction: Float?,
+    glyph: String,
+    actionLabel: String,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    detail: String? = null,
+    tag: String? = null,
+    state: String? = null
+) {
+    val theme = LocalRFTheme.current
+    Column(
+        modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap * 4))
+    ) {
+        Box(
+            Modifier
+                .size(dp(RfMetrics.hit))
+                .clip(CircleShape)
+                .background(MediaScrim)
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .semantics {
+                    if (onClick != null) contentDescription = actionLabel
+                    progressBarRangeInfo = if (fraction == null) {
+                        androidx.compose.ui.semantics.ProgressBarRangeInfo.Indeterminate
+                    } else {
+                        androidx.compose.ui.semantics.ProgressBarRangeInfo(fraction.coerceIn(0f, 1f), 0f..1f)
+                    }
+                    state?.let { stateDescription = it }
+                }
+                .kitTag(tag),
+            contentAlignment = Alignment.Center
+        ) {
+            if (fraction == null) {
+                KitSpinner(RfMetrics.hit - RING_INSET, theme.onScrim.copy(alpha = RING_TRACK_ALPHA * 2))
+            } else {
+                val track = theme.onScrim.copy(alpha = RING_TRACK_ALPHA)
+                val fill = theme.onScrim
+                Box(
+                    Modifier.size(dp(RfMetrics.hit - RING_INSET)).drawBehind {
+                        val stroke = RING_STROKE.dp.toPx()
+                        val inset = stroke / 2
+                        val arc = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
+                        val origin = Offset(inset, inset)
+                        val style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            stroke,
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
+                        drawArc(track, 0f, 360f, false, origin, arc, style = style)
+                        drawArc(fill, -90f, 360f * fraction.coerceIn(0f, 1f), false, origin, arc, style = style)
+                    }
+                )
+            }
+            if (onClick != null) KitIcon(glyph, RfMetrics.fileGlyph * GLYPH_SCALE, theme.onScrim)
+        }
+        val lines = listOfNotNull(label, detail).filter { it.isNotEmpty() }
+        if (lines.isNotEmpty()) {
+            Column(
+                Modifier.background(MediaScrim, shapeOf(theme.radius_chip)).padding(horizontal = dp(RfMetrics.chipPadH)),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                lines.forEach {
+                    KitText(
+                        it,
+                        style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, theme.onScrim, RfMetrics.lineTitle),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A determinate ring of [size] that fills with [fraction], on a faint track; no glyph and no tap of its own. */
+@Composable
+fun KitProgressArc(fraction: Float, size: Float, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(dp(size)).drawBehind {
+            val stroke = RING_STROKE.dp.toPx()
+            val inset = stroke / 2
+            val arc = androidx.compose.ui.geometry.Size(this.size.width - stroke, this.size.height - stroke)
+            val origin = Offset(inset, inset)
+            val style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawArc(color.copy(alpha = RING_TRACK_ALPHA), 0f, 360f, false, origin, arc, style = style)
+            drawArc(color, -90f, 360f * fraction.coerceIn(0f, 1f), false, origin, arc, style = style)
+        }
+    )
+}
+
+/** A small control over media (cancel, play while downloading): a scrim disc with a white mark, a full touch target. */
+@Composable
+fun KitMediaControl(icon: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tag: String? = null) {
+    val theme = LocalRFTheme.current
+    Box(
+        modifier
+            .size(dp(RfMetrics.hit))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .kitTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.size(dp(RfMetrics.hit - RING_INSET * 2)).background(MediaScrim, CircleShape), contentAlignment = Alignment.Center) {
+            KitIcon(icon, RfMetrics.fileGlyph * GLYPH_SCALE, theme.onScrim)
+        }
+    }
+}
+
+/**
+ * The video scrubber: the played part, the verified (buffered) part of a download behind it, and a thumb. A tap or a
+ * drag seeks to that point, anywhere on the track; it always runs left to right, also in right-to-left layouts.
+ */
+@Composable
+fun KitMediaScrubber(
+    position: Float,
+    buffered: Float,
+    onSeek: (Float) -> Unit,
+    description: String,
+    modifier: Modifier = Modifier,
+    tag: String? = null
+) {
+    val theme = LocalRFTheme.current
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val shown = (dragging ?: position).coerceIn(0f, 1f)
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+    ) {
+        Box(
+            modifier
+                .height(dp(RfMetrics.hit))
+                .semantics {
+                    contentDescription = description
+                    progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(shown, 0f..1f)
+                    setProgress { target ->
+                        onSeek(target.coerceIn(0f, 1f))
+                        true
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset -> if (size.width > 0) onSeek((offset.x / size.width).coerceIn(0f, 1f)) }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> dragging = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                        onDragEnd = {
+                            dragging?.let(onSeek)
+                            dragging = null
+                        },
+                        onDragCancel = { dragging = null },
+                        onHorizontalDrag = { change, _ -> dragging = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f) }
+                    )
+                }
+                .drawBehind {
+                    val stroke = SCRUB_TRACK.dp.toPx()
+                    val y = size.height / 2
+                    val cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    drawLine(theme.onScrim.copy(alpha = RING_TRACK_ALPHA), Offset(0f, y), Offset(size.width, y), stroke, cap)
+                    drawLine(
+                        theme.onScrim.copy(alpha = RING_TRACK_ALPHA * 2),
+                        Offset(0f, y),
+                        Offset(size.width * buffered.coerceIn(0f, 1f), y),
+                        stroke,
+                        cap
+                    )
+                    drawLine(theme.onScrim, Offset(0f, y), Offset(size.width * shown, y), stroke, cap)
+                    drawCircle(theme.onScrim, SCRUB_THUMB.dp.toPx(), Offset(size.width * shown, y))
+                }
+                .kitTag(tag)
+        )
+    }
+}
+
+/**
+ * Marks drawn over pictures sit on the black scrim in both themes, so they take the light token of the theme: the
+ * card white in the light theme, the text colour in the dark one (where the card token is dark).
+ */
+private val org.ramflux.generated.RFTheme.onScrim: androidx.compose.ui.graphics.Color
+    get() = if (text.luminance() > surface_white.luminance()) text else surface_white
+
+/**
+ * The backing of marks drawn over pictures (rings, chips, controls, the time chip): black at 60 % in both themes, so
+ * white labels keep their contrast over light pictures and the light placeholder. The theme's general scrim stays lighter.
+ */
+private val MediaScrim = androidx.compose.ui.graphics.Color.Black.copy(alpha = .6f)
+
+private const val RING_INSET = 8f
+private const val RING_STROKE = 3f
+private const val RING_TRACK_ALPHA = .3f
+private const val GLYPH_SCALE = .8f
+private const val SCRUB_TRACK = 4f
+private const val SCRUB_THUMB = 7f
 
 /**
  * An album of 2 to 16 items in one bubble (media design 4.6, board B23 to be drawn). Heights depend
@@ -195,9 +451,9 @@ fun KitAlbumGrid(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(dp(RfMetrics.bubblePadV))
-                        .background(theme.scrim, shapeOf(theme.radius_chip))
+                        .background(MediaScrim, shapeOf(theme.radius_chip))
                         .padding(horizontal = dp(RfMetrics.chipPadH)),
-                    style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, theme.surface_white, RfMetrics.lineTitle, RfFonts.latin)
+                    style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, theme.onScrim, RfMetrics.lineTitle, RfFonts.latin)
                 )
             }
         }
@@ -207,8 +463,8 @@ fun KitAlbumGrid(
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.AlbumMore(more: String) {
     val theme = LocalRFTheme.current
-    Box(Modifier.matchParentSize().background(theme.scrim), contentAlignment = Alignment.Center) {
-        KitText(more, style = kitStyle(theme.size_title, FontWeight.SemiBold, theme.surface_white, RfMetrics.lineTitle))
+    Box(Modifier.matchParentSize().background(MediaScrim), contentAlignment = Alignment.Center) {
+        KitText(more, style = kitStyle(theme.size_title, FontWeight.SemiBold, theme.onScrim, RfMetrics.lineTitle))
     }
 }
 
@@ -258,24 +514,109 @@ fun KitConfirmDialog(
     dismiss: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    tag: String? = null
+    tag: String? = null,
+    /** The confirm action cannot be undone (delete, erase): it takes the destructive style. */
+    destructive: Boolean = false
+) {
+    org.ramflux.designsystem.HostConfirmationDialog(onDismissRequest = onDismiss) {
+        KitConfirmPanel(title, body, confirm, dismiss, onConfirm, onDismiss, tag, destructive)
+    }
+}
+
+/** The panel of [KitConfirmDialog], drawn inside the dialog window (and on its own in layout tests). */
+@Composable
+internal fun KitConfirmPanel(
+    title: String,
+    body: String,
+    confirm: String,
+    dismiss: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    tag: String? = null,
+    destructive: Boolean = false
 ) {
     val theme = LocalRFTheme.current
-    org.ramflux.designsystem.HostConfirmationDialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(theme.overlay, shapeOf(theme.radius_menu))
-                .padding(dp(theme.gap))
-                .kitTag(tag),
-            verticalArrangement = Arrangement.spacedBy(dp(theme.gap))
-        ) {
-            KitSheetTitle(title)
-            KitSheetBody(body)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(dp(theme.gap), Alignment.End)) {
-                KitButton(dismiss, onDismiss, kind = KitButtonKind.Text, size = KitButtonSize.Compact)
-                KitButton(confirm, onConfirm, size = KitButtonSize.Compact, tag = tag?.let { "$it-confirm" })
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(theme.overlay, shapeOf(theme.radius_menu))
+            .padding(dp(theme.gap))
+            .kitTag(tag),
+        verticalArrangement = Arrangement.spacedBy(dp(theme.gap))
+    ) {
+        KitSheetTitle(title)
+        KitSheetBody(body)
+        // A destructive confirmation starts on its dismiss button, so a keyboard or switch user never lands on the
+        // irreversible action first.
+        val start = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+        ConfirmButtons(dp(theme.gap), listOf(dismiss, confirm)) {
+            KitButton(
+                dismiss,
+                onDismiss,
+                modifier = if (destructive) Modifier.initialFocus(start) else Modifier,
+                kind = KitButtonKind.Text,
+                size = KitButtonSize.Compact,
+                tag = tag?.let { "$it-dismiss" },
+                wrapping = true
+            )
+            KitButton(
+                confirm,
+                onConfirm,
+                kind = if (destructive) KitButtonKind.Destructive else KitButtonKind.Primary,
+                size = KitButtonSize.Compact,
+                tag = tag?.let { "$it-confirm" },
+                wrapping = true
+            )
+        }
+        if (destructive) androidx.compose.runtime.LaunchedEffect(Unit) { start.requestInitialFocus() }
+    }
+}
+
+/**
+ * The two dialog buttons (dismiss, then confirm): side by side at the end when both labels fit on one line at the
+ * current width and font scale, else stacked full width with the confirm button on top (Material dialog guidance).
+ * Kit buttons fill the width they are given, so each one gets its own measured width: a long label never squeezes the
+ * other button to nothing.
+ */
+@Composable
+private fun ConfirmButtons(gap: Dp, labels: List<String>, content: @Composable () -> Unit) {
+    val theme = LocalRFTheme.current
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle)
+    androidx.compose.ui.layout.Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val space = gap.roundToPx()
+        val padding = (dp(RfMetrics.buttonPadH) * 2).roundToPx()
+        val width = constraints.maxWidth
+        // A margin covers the script fonts the label may be drawn with.
+        val naturals = labels.map { label ->
+            (measurer.measure(label, style.forScript(label), maxLines = 1, density = this).size.width * LABEL_MARGIN).toInt() + padding
+        }
+        val fits = naturals.sum() + space * (naturals.size - 1).coerceAtLeast(0) <= width
+        if (fits) {
+            val placeables = measurables.mapIndexed { index, measurable ->
+                measurable.measure(androidx.compose.ui.unit.Constraints(naturals[index], naturals[index], 0, constraints.maxHeight))
+            }
+            val height = placeables.maxOfOrNull { it.height } ?: 0
+            layout(width, height) {
+                var x = width
+                placeables.asReversed().forEach { placeable ->
+                    x -= placeable.width
+                    placeable.placeRelative(x, (height - placeable.height) / 2)
+                    x -= space
+                }
+            }
+        } else {
+            val stacked = measurables.map { it.measure(constraints.copy(minWidth = width, minHeight = 0)) }.asReversed()
+            val height = stacked.sumOf { it.height } + space * (stacked.size - 1).coerceAtLeast(0)
+            layout(width, height) {
+                var y = 0
+                stacked.forEach { placeable ->
+                    placeable.placeRelative(0, y)
+                    y += placeable.height + space
+                }
             }
         }
     }
 }
+
+private const val LABEL_MARGIN = 1.08f

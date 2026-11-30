@@ -50,6 +50,13 @@ data class TimelineAttachment(
     val size: Long,
     val thumbnail: TimelineThumbnail?,
     val expiresAt: Long?,
+    /** Pixel size of the sent picture or video, when the sender declared it (both or neither). */
+    val width: Int? = null,
+    val height: Int? = null,
+    /** Video length in milliseconds, when the sender declared it. */
+    val durationMs: Long? = null,
+    /** True for an animated image, false for a still one; absent for video and files. */
+    val animated: Boolean? = null,
 ) {
     override fun toString() = "TimelineAttachment(<redacted>)"
 }
@@ -88,6 +95,9 @@ object MessageHistoryMetadataReader {
     private const val MAX_SECONDS = 253_402_300_799L
     private const val MAX_CURSOR = 8192
     const val MAX_ATTACHMENTS = 16
+    private const val MAX_DIMENSION = 32_768L
+    /** A declared length beyond a day is not a real clip; the chip is hidden instead of drawing a giant clock. */
+    private const val MAX_DURATION_MS = 24L * 60 * 60 * 1000
 
     /** Generation-1 read model only. An unknown kind is a placeholder and never fails the page. */
     fun read(reply: SecretReply): CoreResult<List<TimelineMetadata>> = when (val page = page(reply)) {
@@ -221,7 +231,20 @@ object MessageHistoryMetadataReader {
             val expires = manifest?.let { numberOf(fields, it, "expiresAt", "expires_at") }?.takeIf { it > 0 }
             val thumbnail = (fields.field(item, "inlineThumbnail") ?: fields.field(item, "inline_thumbnail"))
                 ?.takeIf { it.kind == 123 }?.let { thumbnail(fields, it) }
-            TimelineAttachment(index, mime, name, size, thumbnail, expires)
+            // Declared metadata is untrusted layout input: out-of-range values drop the field, never the item.
+            val width = numberOf(fields, item, "width")?.takeIf { it in 1..MAX_DIMENSION }?.toInt()
+            val height = numberOf(fields, item, "height")?.takeIf { it in 1..MAX_DIMENSION }?.toInt()
+            val sized = width != null && height != null
+            val duration = numberOf(fields, item, "durationMs", "duration_ms")?.takeIf { it in 1..MAX_DURATION_MS }
+            val animated = try {
+                fields.optionalBoolean(item, "animated")
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            TimelineAttachment(
+                index, mime, name, size, thumbnail, expires,
+                width.takeIf { sized }, height.takeIf { sized }, duration, animated,
+            )
         }
     }
 

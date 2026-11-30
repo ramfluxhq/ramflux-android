@@ -80,6 +80,12 @@ class StartupModel @Inject constructor(
                 if (session.status.value.phase == ClientPhase.OPEN) refresh()
             }
         }
+        // A background probe of a built-in node's changed key ended with a different list.
+        viewModelScope.launch {
+            nodes.revisions.collect {
+                if (session.status.value.phase == ClientPhase.OPEN) refresh()
+            }
+        }
     }
 
     private suspend fun refresh() {

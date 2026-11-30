@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
 import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
@@ -127,9 +128,10 @@ class RealRunFlowTest {
         ui.shot("01-address")
         ui.tap("review-address")
         ui.tap("verify-origin")
-        // The first node step: discovery over HTTP from the phone.
-        val reached = ui.first("confirm-node", "review-address", timeout = Ui.LONG)
-        if (reached != "confirm-node") {
+        // The first node step: discovery over HTTP from the phone. A node this install pinned already (an account was removed
+        // from it earlier) is offered with "use" instead of "trust".
+        val reached = ui.first("confirm-node", "use-trusted-node", "review-address", timeout = Ui.LONG)
+        if (reached != "confirm-node" && reached != "use-trusted-node") {
             ui.shot("01-node-unreachable")
             blocked("node discovery at ${args.nodeOrigin} failed from the phone: ${ui.screen()}")
         }
@@ -150,10 +152,14 @@ class RealRunFlowTest {
         ui.shot("01-identity")
         // A node already pinned with this key offers "use" instead of "trust".
         ui.tap(if (alreadyTrusted) "use-trusted-node" else "confirm-node")
-        if (ui.first("choose-saved", "CREATE", "display-name", timeout = Ui.LONG) == "choose-saved") {
-            ui.tap("choose-saved")
-            ui.tap(args.nodeId)
-            ui.tap("use-node")
+        // A saved node is offered for choosing; a node this install already saved goes straight to its "use" page.
+        when (ui.first("choose-saved", "use-node", "CREATE", "display-name", timeout = Ui.LONG)) {
+            "choose-saved" -> {
+                ui.tap("choose-saved")
+                ui.tap(args.nodeId)
+                ui.tap("use-node")
+            }
+            "use-node" -> ui.tap("use-node")
         }
         when (ui.first("display-name", "CREATE", "startup-create", timeout = Ui.LONG)) {
             "CREATE" -> ui.tap("CREATE")
@@ -211,7 +217,7 @@ class RealRunFlowTest {
 
     @Test fun f02_lockAndUnlock() = flow("02-lock-unlock") {
         ensureShell()
-        lockNowFromSettings()
+        val switchedOn = lockNowFromSettings()
         val locked = ui.first(
             "app-lock-code",
             "startup-unlock-header",
@@ -229,8 +235,10 @@ class RealRunFlowTest {
         val reopened = ui.find("account-security", 3_000) != null || ui.find("lock-account", 1_000) != null
         ui.shot("02-unlocked")
         ensureShell()
+        val restored = restoreAppLockOff(switchedOn)
         "Lock now (account.app_lock.lock) from the App lock page showed '$locked'" + (if (named) " naming the account" else "") +
-            "; unlocked with the six-digit code" + (if (reopened) "; the settings screen open before the lock came back" else "")
+            "; unlocked with the six-digit code" + (if (reopened) "; the settings screen open before the lock came back" else "") +
+            restored
     }
 
     // Flow 1 (continued): every invocation starts a new app process (the script stops the previous one first), so this
@@ -495,6 +503,7 @@ class RealRunFlowTest {
             // rf dm send --attach declares the sniffed media type: the PNG arrives as an image tile (no file name drawn),
             // the text file as a file card named by its stem.
             val pending = listOf(ui.str("chat_media_download"), ui.str("chat_media_loading"))
+            val failed = ui.str("chat_media_failed")
             val incoming = java.util.regex.Pattern.compile("attachment-(?!local:).+")
             for (file in listOf("rr-image.png", "rr-file.txt")) {
                 // The file name is drawn with bidi isolates around its extension: match the stem on the attachment card.
@@ -517,11 +526,19 @@ class RealRunFlowTest {
                 }
                 if (!ui.eventually(30_000) { card() != null }) fail("the attachment card of $file is not shown; ${ui.screen()}")
                 card()?.press()
+                // Downloaded means opened, or a card that is neither pending nor failed ("Download failed, tap to retry");
+                // a failed card ends the wait at once (eventually swallows exceptions, so the failure is checked after it).
+                var state = ""
                 val downloaded = ui.eventually(90_000, 2_000) {
-                    ui.hasText(ui.str("chat_media_open_title")) || ui.find("media-viewer", 300) != null ||
-                        card()?.let { label -> pending.none { rowText(label).contains(it) } } == true
+                    if (ui.hasText(ui.str("chat_media_open_title")) || ui.find("media-viewer", 300) != null) {
+                        state = "opened"
+                        return@eventually true
+                    }
+                    val text = card()?.let { rowText(it) } ?: return@eventually false
+                    state = text
+                    pending.none { text.contains(it) }
                 }
-                val state = card()?.let { rowText(it) } ?: "opened"
+                if (state.contains(failed)) fail("the phone's download of $file failed ($state); ${notes.joinToString("; ")}")
                 notes += if (downloaded) {
                     "phone downloaded $file ($state)"
                 } else {
@@ -578,6 +595,285 @@ class RealRunFlowTest {
         if (!same) fail(notes.joinToString("; "))
         receiveBlocked?.let { blocked("receive: $it; send: ${notes.joinToString("; ")}") }
         notes.joinToString("; ")
+    }
+
+    // Flow 8b: media against alice. Photo metadata and thumbnail on finish, determinate upload progress with pause and
+    // resume of a large file, deletes for everyone of a paused and of a running send, a lock during an upload that
+    // continues after unlock, and a download from alice with determinate progress. Every step checks that the page it
+    // reaches shows no failure text and captures it.
+    @Test fun f08b_mediaM2() = flow("08b-media-m2") {
+        val conversation = aliceConversation()
+        ensureShell()
+        RunState["commitment"] ?: blocked("needs flow 04 (contact with alice)")
+        val notes = mutableListOf<String>()
+        val failures = listOf(
+            "chat_media_unsent",
+            "chat_media_failed",
+            "chat_media_not_enabled",
+            "chat_media_integrity_failed",
+            "chat_send_needs_card",
+            "chat_media_disk_full",
+            "chat_delete_everyone_failed",
+            "chat_media_metadata_not_removed"
+        ).map { ui.str(it) }
+        fun clean(step: String) {
+            failures.firstOrNull { ui.hasText(it) }?.let { fail("$step shows '$it'; ${ui.screen()}") }
+            ui.shot("08b-$step")
+        }
+        openConversation(conversation)
+
+        // The first media action enables attachments; the photo carries its size and a thumbnail.
+        val photo = File(ui.targetContext.cacheDir, "media-capture").apply { mkdirs() }.resolve("rr-m2-photo.png")
+        photo.writeBytes(testPng())
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-photo.png"), ui.str("chat_attach_photo"), preview = true)
+        val photoRow = waitForAliceMedia(conversation, emptySet()) ?: fail("alice never received the phone's photo; ${ui.screen()}")
+        val media = photoRow.optJSONObject("content")?.optJSONObject("message")?.optJSONArray("media")?.optJSONObject(0)
+            ?: fail("alice's row of the photo has no media item: ${photoRow.toString().take(300)}")
+        if (!media.has("width") || !media.has("height")) fail("the photo arrived without width and height")
+        if (!media.has("inlineThumbnail") && !media.has("inline_thumbnail")) fail("the photo arrived without a thumbnail")
+        notes += "photo arrived with ${media.opt("width")}x${media.opt("height")} and a thumbnail"
+        clean("photo-sent")
+
+        // A large file shows its upload percent, holds it while paused and completes after resume.
+        val big = File(ui.targetContext.cacheDir, "media-capture").resolve("rr-m2-large.bin")
+        big.outputStream().use { out ->
+            val block = ByteArray(1 shl 20) { (it % 251).toByte() }
+            repeat(LARGE_MB) { index ->
+                block[0] = index.toByte()
+                out.write(block)
+            }
+        }
+        val expected = sha256(big.readBytes())
+        val seen = photoRow.optString("id")
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
+        // "Sending 37%": the words before the number, then the number.
+        val sending = Regex(Regex.escape(ui.str("chat_media_sending_percent").substringBefore("%1")) + "(\\d+)")
+        var percent = -1
+        if (!ui.eventually(120_000, 500) {
+                percent = outgoingPercent(sending)
+                percent >= 10
+            }
+        ) {
+            fail("the upload never showed a percent of at least 10; ${ui.screen()}")
+        }
+        val transferTag = java.util.regex.Pattern.compile("transfer-local:.+")
+        (ui.device.findObject(By.res(transferTag)) ?: fail("no pause control on the upload")).press()
+        val paused = ui.str("chat_media_paused_percent").substringBefore("%1")
+        if (!ui.eventually(10_000, 500) { ui.hasText(paused) }) fail("the upload did not show Paused; ${ui.screen()}")
+        val held = rowText(ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: fail("no upload row"))
+        Thread.sleep(PAUSE_HOLD_MS)
+        val later = rowText(ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: fail("no upload row"))
+        if (held != later) fail("the paused upload moved: '$held' then '$later'")
+        clean("large-paused")
+        (ui.device.findObject(By.res(java.util.regex.Pattern.compile("transfer-local:.+"))) ?: fail("no resume control")).press()
+        val large = waitForAliceMedia(conversation, setOf(seen), 600_000) ?: fail("alice never received the large file; ${ui.screen()}")
+        val out = control.freshPath("alice-m2-large.bin")
+        val imported = control.rf(
+            "alice", "attachment", "import", "--message",
+            large.optString(
+                "id"
+            ),
+            "--index", "0", "--output", out, timeoutSecs = 600
+        )
+        if (imported.optInt("exit") != 0) fail("alice could not import the large file: ${imported.optString("stderr").takeLast(300)}")
+        if (control.fileInfo(out).optString("sha256") != expected) fail("alice imported different bytes of the large file")
+        notes += "paused at $percent %, held for ${PAUSE_HOLD_MS / 1000} s, resumed; alice imported identical bytes"
+        clean("large-sent")
+
+        // Delete for everyone of a send while it is held paused: nothing can race the confirm, so alice must never have it.
+        // Alice "has it" when her list holds a media row from the phone that was not there before this step.
+        val beforePaused = aliceMessages(conversation).map { it.optString("id") }.toSet()
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
+        var heldAt = -1
+        val inWindow = ui.eventually(120_000, 300) {
+            heldAt = outgoingPercent(sending)
+            heldAt in 10..90
+        }
+        if (!inWindow) {
+            notes += "delete while paused: not exercised (the upload never showed 10 to 90 %)"
+        } else {
+            (ui.device.findObject(By.res(transferTag)) ?: fail("no pause control on the upload")).press()
+            var stable = ""
+            val holding = ui.eventually(20_000, 500) {
+                val before = uploadRow() ?: return@eventually false
+                Thread.sleep(PAUSE_STABLE_MS)
+                val after = uploadRow() ?: return@eventually false
+                stable = after
+                ui.hasText(paused) && before == after
+            }
+            if (!holding) {
+                notes += "delete while paused: not exercised (the paused percent did not hold for ${PAUSE_STABLE_MS / 1000} s)"
+            } else {
+                ui.shot("08b-delete-paused-before")
+                deleteForEveryoneOnTheRow()
+                if (!ui.eventually(30_000, 500) { uploadRow() == null }) {
+                    fail("delete while paused: the row is still shown after 30 s (${stable.length} characters on it); ${ui.screen()}")
+                }
+                clean("delete-paused-gone")
+                if (waitForAliceMedia(conversation, beforePaused, CANCEL_WATCH_MS * 2) != null) {
+                    fail("delete while paused: peer received the deleted message: 1")
+                }
+                notes += "delete while paused: row gone, alice never had it in ${CANCEL_WATCH_MS * 2 / 1000} s"
+            }
+        }
+        // A delete after a relaunch needs the app stopped between invocations of the suite; it is not run in this process.
+        notes += "delete after relaunch: not exercised in this process (needs the app stopped between invocations)"
+
+        // Delete for everyone while the upload runs: the end state must agree with alice, whatever the network did.
+        val beforeRunning = aliceMessages(conversation).map { it.optString("id") }.toSet()
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
+        if (!ui.eventually(120_000, 300) { outgoingPercent(sending) in 20..60 }) {
+            notes += "delete while running: not exercised (the upload never showed 20 to 60 %)"
+        } else {
+            deleteForEveryoneOnTheRow()
+            val undecided = ui.str("chat_delete_everyone_maybe_reached")
+            val deleting = ui.str("chat_media_deleting")
+            var end = "working"
+            ui.eventually(60_000, 1_000) {
+                end = when {
+                    uploadRow() == null -> "gone"
+                    ui.hasText(undecided) -> "undecided"
+                    ui.hasText(deleting) -> "working"
+                    else -> "other"
+                }
+                end != "working"
+            }
+            ui.shot("08b-delete-running-end")
+            if (end == "working") fail("delete while running: still deleting after 60 s; ${ui.screen()}")
+            val reached = waitForAliceMedia(conversation, beforeRunning, CANCEL_WATCH_MS)
+            when (end) {
+                // Gone is never delivered or deleted for everyone: alice holds no live row of it.
+                "gone" -> if (reached != null && reached.optBoolean("deleted") != true && reached.optString("state") != "deleted") {
+                    fail("delete while running: the row went but peer still has the message: 1")
+                }
+                "undecided" -> notes += "delete while running: undecided, not exercised strictly (alice has it: ${reached != null})"
+                else -> fail("delete while running: unexpected end state; ${ui.screen()}")
+            }
+            if (end == "undecided") {
+                // Clear the row so the next steps start clean: Remove from this phone, after its confirmation.
+                ui.tapText(ui.str("chat_remove_from_phone"))
+                ui.tap("remove-send-confirm", Ui.SHORT)
+            }
+            notes += "delete while running: end state $end"
+        }
+
+        // Lock during an upload: the SDK stops it; after unlock it continues and alice imports identical bytes.
+        val beforeLock = aliceMessages(conversation).map { it.optString("id") }.toSet()
+        sendPicked(Uri.parse("content://${ui.packageName}.chatmedia/capture/rr-m2-large.bin"), ui.str("chat_attach_file"), preview = false)
+        if (!ui.eventually(120_000, 500) { outgoingPercent(sending) >= 10 }) fail("the third upload never showed a percent; ${ui.screen()}")
+        val lockedAt = outgoingPercent(sending)
+        lockNowFromSettings()
+        ui.shot("08b-locked-during-upload")
+        unlock()
+        returnToChat(conversation)
+        clean("unlocked-upload")
+        val afterLock = waitForAliceMedia(conversation, beforeLock, 600_000)
+            ?: fail("the upload did not finish after unlock; ${ui.screen()}")
+        val lockedOut = control.freshPath("alice-m2-locked.bin")
+        val lockedImport = control.rf(
+            "alice", "attachment", "import", "--message",
+            afterLock.optString(
+                "id"
+            ),
+            "--index", "0", "--output", lockedOut, timeoutSecs = 600
+        )
+        if (lockedImport.optInt("exit") != 0) {
+            fail(
+                "alice could not import the file sent across the lock: ${lockedImport.optString("stderr").takeLast(300)}"
+            )
+        }
+        if (control.fileInfo(lockedOut).optString("sha256") != expected) {
+            fail(
+                "alice imported different bytes of the file sent across the lock"
+            )
+        }
+        notes += "locked at $lockedAt %, unlocked, the upload continued; alice imported identical bytes"
+        clean("unlocked-sent")
+
+        // alice sends a file; the phone shows its size, downloads with a percent and reaches the file.
+        val made = control.makeFile("rr-m2-incoming.txt", "text", PEER_FILE_BYTES)
+        val alice = control.config().getJSONObject("peers").getJSONObject("alice")
+        val id = "rr-msg-" + token()
+        val caption = "rr-m2-incoming-" + token()
+        val phoneDevice = phoneDevice()
+        val commitment = RunState["commitment"].orEmpty()
+        val targetJson = JSONArray(listOf(commitment, phoneDevice)).toString().toByteArray()
+        val target = "root~" + Base64.getUrlEncoder().withoutPadding().encodeToString(targetJson)
+        val sent = control.rf(
+            "alice", "dm", "send", "--conversation", conversation, "--message", id, "--envelope", id,
+            "--source-principal", alice.getString("principal_id"), "--sender", alice.getString("device_id"),
+            "--recipient-device", phoneDevice, "--recipient-principal-commitment", commitment, "--target", target,
+            "--body", caption, "--attach", made.getString("path"), timeoutSecs = 120
+        )
+        if (sent.optInt("exit") != 0) {
+            blocked(
+                "alice could not send the file: ${sent.optString("stderr").takeLast(300)}; ${notes.joinToString("; ")}"
+            )
+        }
+        returnToChat(conversation)
+        ui.text(caption, 90_000) ?: fail("alice's file message did not appear")
+        val incoming = By.res(java.util.regex.Pattern.compile("attachment-(?!local:).+")).hasDescendant(By.textContains("rr-m2-incoming"))
+        val card = ui.device.wait(Until.findObject(incoming), 30_000) ?: fail("alice's file card is not shown; ${ui.screen()}")
+        clean("download-available")
+        card.press()
+        val loading = ui.str("chat_media_loading")
+        val downloading = ui.str("chat_media_downloading_percent").substringBefore("%1")
+        val done = ui.eventually(120_000, 1_000) {
+            val row = ui.device.findObject(incoming)?.let { rowText(it) } ?: return@eventually false
+            !row.contains(loading) && !row.contains(downloading) && !row.contains(ui.str("chat_media_download"))
+        }
+        if (!done) fail("the download did not finish within 120 s; ${ui.screen()}")
+        notes += "alice's file downloaded"
+        clean("download-ready")
+        notes.joinToString("; ")
+    }
+
+    /** Answers the next picker with [uri] and sends it from the attach menu entry [entry]. */
+    private fun sendPicked(uri: Uri, entry: String, preview: Boolean) {
+        val monitor = ui.stubPicker(setOf(MediaStore.ACTION_PICK_IMAGES, Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_GET_CONTENT), uri)
+        try {
+            (ui.desc(ui.str("ui_attach"), Ui.SHORT) ?: fail("no attach control in the composer")).press()
+            ui.need("attach-menu")
+            ui.tapText(entry)
+            if (!ui.eventually(10_000, 500) { monitor.hits > 0 }) fail("the app did not request the picker")
+            if (preview) ui.tap("preview-send", 20_000)
+        } finally {
+            ui.removeMonitor(monitor)
+        }
+    }
+
+    /** The text of the outgoing attachment row, or null when none is shown. */
+    private fun uploadRow(): String? {
+        val row = ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: return null
+        return rowText(row)
+    }
+
+    /** Cancel on the outgoing row, then "Delete for everyone" in the real confirmation. */
+    private fun deleteForEveryoneOnTheRow() {
+        val cancelTag = java.util.regex.Pattern.compile("transfer-cancel-local:.+")
+        (ui.device.findObject(By.res(cancelTag)) ?: fail("no cancel control on the upload")).press()
+        ui.need("cancel-send-confirm", Ui.SHORT, "delete for everyone confirmation")
+        if (!ui.hasText(ui.str("chat_cancel_send_title"))) fail("the confirmation does not ask to delete for everyone; ${ui.screen()}")
+        ui.shot("08b-cancel-confirm")
+        ui.tap("cancel-send-confirm")
+    }
+
+    /** The newest media row the phone sent that alice can read, other than [seen]. */
+    private fun waitForAliceMedia(conversation: String, seen: Set<String>, timeout: Long = 150_000): JSONObject? {
+        var found: JSONObject? = null
+        ui.eventually(timeout, 5_000) {
+            found = aliceMessages(conversation).lastOrNull { row ->
+                !row.optBoolean("is_own", true) && row.optString("id") !in seen && row.toString().contains("media")
+            }
+            found != null
+        }
+        return found
+    }
+
+    /** The whole percent an outgoing attachment row shows, or -1. */
+    private fun outgoingPercent(pattern: Regex): Int {
+        val row = ui.device.findObject(By.res(java.util.regex.Pattern.compile("attachment-local:.+"))) ?: return -1
+        return pattern.find(rowText(row))?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
     }
 
     // Flow 5: groups with alice and bob.
@@ -648,7 +944,10 @@ class RealRunFlowTest {
         notes += "alice lists the group"
         // Phone sends; alice and bob read it. The members page's own back control returns to the group's detail.
         ui.find("groups-header-back", 5_000)?.press() ?: ui.device.pressBack()
-        ui.tap("groups-open-chat", Ui.LONG)
+        // The detail re-reads the group after the members page: a tap while that read runs is dropped, so tap again
+        // while the detail is still shown without the chat.
+        ui.open("groups-open-chat", "composer", Ui.LONG)
+        ui.need("composer", Ui.LONG, "group chat composer")
         val fromPhone = "rr-gphone-" + token()
         send(fromPhone)
         for (peer in listOf("alice", "bob")) {
@@ -734,8 +1033,7 @@ class RealRunFlowTest {
         }
         ui.shot("10-language")
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("change-code")
         ui.need("code-form", Ui.LONG, "change code form")
         val old = RunCode.load() ?: blocked("no saved run code")
@@ -756,10 +1054,10 @@ class RealRunFlowTest {
         ui.shot("10-code-changed")
         notes += "account.passphrase.rotate accepted"
         ensureShell()
-        lockNowFromSettings()
+        val switchedOn = lockNowFromSettings()
         unlock()
         ensureShell()
-        notes += "lock and unlock with the new code work"
+        notes += "lock and unlock with the new code work" + restoreAppLockOff(switchedOn)
         notes.joinToString("; ")
     }
 
@@ -808,8 +1106,7 @@ class RealRunFlowTest {
         ui.shot("12-calls")
         notes += "Calls: ${ui.texts().take(120)}"
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("privacy")
         Thread.sleep(3_000)
         ui.shot("12-privacy")
@@ -920,15 +1217,27 @@ class RealRunFlowTest {
 
     @Test fun f14_signOutAndBack() = flow("14-sign-out") {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         if (!reach("sign-out")) fail("Account and security has no Sign out row: ${ui.screen()}")
         ui.tap("sign-out")
         if (!reach("confirm-exit")) fail("Sign out asked for no confirmation: ${ui.screen()}")
         ui.shot("14-sign-out-confirm")
         ui.tap("confirm-exit")
-        val locked = ui.first("onboarding-header", "startup-unlock-header", "unlock-account-name", "shell-locked", timeout = Ui.LONG)
-            ?: fail("no signed-out state after Sign out: ${ui.screen()}")
+        // Signed out, the only account's own lock page shows at the root (its "Add another account" row tells
+        // it from the window cover), or the account chooser. A sign-out never raises the app-lock cover.
+        val locked = ui.first(
+            "app-lock-add-account",
+            "onboarding-header",
+            "startup-unlock-header",
+            "unlock-account-name",
+            "shell-locked",
+            timeout = Ui.LONG
+        )
+            ?: if (ui.find("app-lock-code", 500) != null) {
+                fail("Sign out raised the app-lock cover instead of the signed-out lock page or the account chooser: ${ui.screen()}")
+            } else {
+                fail("no signed-out state after Sign out: ${ui.screen()}")
+            }
         ui.shot("14-signed-out")
         unlock()
         // After an unlock the app reopens the screens that were open: here Account and security.
@@ -945,8 +1254,7 @@ class RealRunFlowTest {
     @Test fun f15_removeFromPhone() = flow("15-remove-local") {
         ensureShell()
         val name = RunState["name"] ?: blocked("needs the display name flow f01 stores: $NO_ACCOUNT")
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         if (!reach("remove-account")) fail("Account and security has no Remove from this phone row: ${ui.screen()}")
         ui.tap("remove-account")
         if (!reach("confirm-exit")) fail("Remove from this phone asked for no confirmation: ${ui.screen()}")
@@ -971,6 +1279,10 @@ class RealRunFlowTest {
         val stillListed = ui.eventually(5_000) { ui.hasExactText(name) || ui.hasExactText(short) }
         ui.shot("15-removed")
         if (stillListed) fail("the removed account '$name' ($short) is still offered: ${ui.screen()}")
+        // The run's account is gone from this install: flows after this one report BLOCKED (no account) instead of failing
+        // on the onboarding screen, and the flows that create their own accounts (f22, f23) start clean.
+        RunCode.erase()
+        RunState.clear()
         if (!toast) fail("the removed notice '$removedText' was not shown (the app went to '$after')")
         "account.remove_local accepted after 'I understand'; the removal notice named the account; " +
             "the app returned to '$after' and no longer offers '$name'"
@@ -1072,8 +1384,7 @@ class RealRunFlowTest {
 
     @Test fun f18_usernames() = flow("18-usernames") {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("privacy")
         if (!reach("username")) fail("Privacy has no username row: ${ui.screen()}")
         val row = ui.need("username", Ui.LONG, "username row")
@@ -1189,8 +1500,7 @@ class RealRunFlowTest {
     /** Settings > Privacy > App lock, from the settings root. */
     private fun openAppLockPage() {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("privacy")
         ui.tap("app-lock")
     }
@@ -1262,7 +1572,7 @@ class RealRunFlowTest {
             fail("the shorter timeout did not apply: ${ui.screen()}")
         }
         ensureShell()
-        return "G05f: a longer timeout asked for the code; cancel changed nothing and showed nothing; a wrong code was refused " +
+        return "a longer timeout asked for the code; cancel changed nothing and showed nothing; a wrong code was refused " +
             "with the wrong-code text; the right code applied 15 minutes; Immediately again asked for no code"
     }
 
@@ -1311,8 +1621,7 @@ class RealRunFlowTest {
         notes += "lock off by default: relaunch opened the chat with no lock form"
         // 2. Settings > Privacy > App lock: on, timeout Immediately; the biometric row is disabled.
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("privacy")
         ui.tap("app-lock")
         ui.tap("app-lock-switch", Ui.LONG)
@@ -1341,7 +1650,7 @@ class RealRunFlowTest {
             wrong.fill('\u0000')
         }
         ui.tap("app-lock-unlock")
-        if (!ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text == ui.str("app_lock_code_wrong") }) {
+        if (!ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text in wrongCodeTexts() }) {
             fail("a wrong code was not refused with the wrong-code text: ${ui.screen()}")
         }
         notes += "lock form names only its own account; a wrong code is refused"
@@ -1494,8 +1803,7 @@ class RealRunFlowTest {
     /** The phone's own contact card text, read through Share on My contact card (the sheet never opens). */
     private fun ownCard(): String {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("my-card")
         ui.need("my-card-text", Ui.LONG, "contact card text")
         if (!ui.scrollTo("my-card-share")) fail("My contact card has no Share action: ${ui.screen()}")
@@ -1632,6 +1940,17 @@ class RealRunFlowTest {
     }
 
     /**
+     * Settings > Account and security. Settings may reopen on this page; from the root the row is tapped again while the
+     * root is still shown (a tap that lands while the root's first read is still running is lost: see [Ui.open]).
+     */
+    private fun openAccountSecurity() {
+        openSettings()
+        if (ui.find("change-code", 1_500) != null) return
+        ui.open("account-security", "change-code")
+        ui.need("change-code", Ui.SHORT, "Account and security")
+    }
+
+    /**
      * The phone pins [peer]'s home node from the peer's card: the SDK refuses media to a contact known only by a lookup
      * (typed authority_unavailable) until the sender has imported that contact's card (contact.add with the card).
      */
@@ -1654,8 +1973,7 @@ class RealRunFlowTest {
      */
     private fun exchangeCards(peer: String, shot: String? = null): String {
         ensureShell()
-        openSettings()
-        ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("my-card")
         ui.need("my-card-text", Ui.LONG, "contact card text")
         shot?.let(ui::shot)
@@ -1916,23 +2234,23 @@ class RealRunFlowTest {
             if (retapped) "; Run was tapped a second time (first tap had no effect)" else ""
     }
 
-    // Flows 24 to 27: the phone walk of the MLS M3 states on the realrun MLS gallery (fixtures F3-1 to F3-15, no node and no account
+    // Flows 25 to 28: the phone walk of the MLS M3 states on the realrun MLS gallery (fixtures F3-1 to F3-15, no node and no account
     // needed). Each flow walks its half (admin: W3-1 to W3-6; edge: W3-7 to W3-15) in one theme and both languages (en, zh-CN; the gallery
     // takes the language from its intent), keeps a screenshot per state as screenshots/mls-m3-<walk>-<state>-<language>-<theme>.png and
     // writes the call counters of every fixture to the control log. A step whose target is missing fails the flow.
-    @Test fun f24_mlsGroupsAdminLight() = flow("24-mls-groups-admin-light", needsAccount = false) {
+    @Test fun f25_mlsGroupsAdminLight() = flow("25-mls-groups-admin-light", needsAccount = false) {
         mlsWalk(MlsWalkPart.ADMIN, dark = false)
     }
 
-    @Test fun f25_mlsGroupsAdminDark() = flow("25-mls-groups-admin-dark", needsAccount = false) {
+    @Test fun f26_mlsGroupsAdminDark() = flow("26-mls-groups-admin-dark", needsAccount = false) {
         mlsWalk(MlsWalkPart.ADMIN, dark = true)
     }
 
-    @Test fun f26_mlsGroupsEdgeLight() = flow("26-mls-groups-edge-light", needsAccount = false) {
+    @Test fun f27_mlsGroupsEdgeLight() = flow("27-mls-groups-edge-light", needsAccount = false) {
         mlsWalk(MlsWalkPart.EDGE, dark = false)
     }
 
-    @Test fun f27_mlsGroupsEdgeDark() = flow("27-mls-groups-edge-dark", needsAccount = false) {
+    @Test fun f28_mlsGroupsEdgeDark() = flow("28-mls-groups-edge-dark", needsAccount = false) {
         mlsWalk(MlsWalkPart.EDGE, dark = true)
     }
 
@@ -1985,8 +2303,8 @@ class RealRunFlowTest {
                         waitOutPhraseAcceptedWait()
                         ui.keys("app-lock-code", wrong)
                         submitCoverCode()
-                        // The granted try is the recovery's code check: its wrong code reads as the recovery's (D-4).
-                        val wrongTexts = setOf(ui.str("app_lock_code_wrong"))
+                        // The granted try is the recovery's code check: its wrong code reads as the recovery's.
+                        val wrongTexts = wrongCodeTexts()
                         val refused = ui.eventually(Ui.LONG) { ui.find("app-lock-notice", 300)?.text in wrongTexts }
                         if (!refused) {
                             fail(
@@ -2047,6 +2365,209 @@ class RealRunFlowTest {
             secrets.code.fill('\u0000')
         }
         notes.joinToString("; ")
+    }
+
+    // Flow 24: a fresh account that never turns the app lock on must never show an unlock page: after the background, Recents,
+    // a cold start and the screen off and on, the shell opens with no lock page, code field or locked account row. It runs
+    // in two app processes on a fresh install: steps 1 to 4 in the first, the cold start, the screen off and the clean-up
+    // in the next (the suite cannot force-stop its own process). Every step writes its own row (ids 24a to 24f). The suite
+    // has no locale switch: the checks use test tags, and texts in a detail are quoted as the phone shows them.
+
+    @Test fun f24_noAppLockNoUnlockPage() = flow("24-no-app-lock-no-unlock", needsAccount = false) {
+        val phase = RunState[F24_PHASE]
+        if (phase != null && !coldProcess) {
+            throw FlowStop(
+                "NOT RUN",
+                "the cold-start steps of f24 resume in a new app process (phase '$phase'): run f24 alone in its own invocation " +
+                    "(scripts/realrun.sh --skip-build --no-install --tests \"f24\"); ${RunState[F24_NOTES].orEmpty()}"
+            )
+        }
+        when (phase) {
+            null -> noLockUntilColdStart()
+            F24_COLD -> noLockFromColdStart()
+            else -> fail("unknown f24 phase '$phase'")
+        }
+    }
+
+    /** Steps 1 to 4: account without app lock, the app lock page, Home with a wait, Recents. Hands the rest to a new process. */
+    private fun noLockUntilColdStart(): Nothing {
+        val name = "Phone NoLock " + token()
+        val secrets = createThrowawayAccount(name) {
+            blocked("run f24 alone on a fresh install (scripts/realrun.sh … --tests f24 without --no-install, after uninstall)")
+        }
+        // The code is never needed again: the app lock stays off and the account is removed without it.
+        secrets.phrase.fill('\u0000')
+        secrets.code.fill('\u0000')
+        RunState[F24_NAME] = name
+        try {
+            var shownTimeout: Long? = null
+            val settings = stepRow(F24_ROW_SETTINGS) { appLockOffByDefault { shownTimeout = it } }
+            val homeWaitMs = homeWaitMillis(shownTimeout)
+            val home = stepRow(F24_ROW_HOME) {
+                ui.device.pressHome()
+                Thread.sleep(homeWaitMs)
+                ui.launch()
+                assertNoUnlockPage("after Home and ${homeWaitMs / 1000} s", "24-after-home") +
+                    "; relaunched through the launcher intent with the process kept"
+            }
+            val recents = stepRow(F24_ROW_RECENTS) {
+                ui.device.pressRecentApps()
+                Thread.sleep(RECENTS_HOLD_MILLIS)
+                if (!ui.foreground()) ui.launch()
+                assertNoUnlockPage("after Recents", "24-after-recents") + "; returned from Recents through the launcher intent"
+            }
+            RunState[F24_NOTES] = "settings: $settings; home: $home; recents: $recents"
+        } catch (error: Throwable) {
+            removeAfterFailure(name)
+            throw error
+        }
+        RunState[F24_PHASE] = F24_COLD
+        throw FlowStop(
+            "NOT RUN",
+            "steps 1 to 4 PASS (${RunState[F24_NOTES]}); the cold start, the screen off and the clean-up need a new app process: " +
+                "run f24 alone in its own invocation (scripts/realrun.sh --skip-build --no-install --tests \"f24\")"
+        )
+    }
+
+    /** Steps 5 to 7 in the new process: cold start, screen off and on, removal of the account. */
+    private fun noLockFromColdStart(): String {
+        val name = RunState[F24_NAME] ?: blocked("the account name of the first phase is lost; run f24 again on a fresh install")
+        val earlier = RunState[F24_NOTES].orEmpty()
+        try {
+            val cold = stepRow(F24_ROW_COLD) {
+                ui.launch()
+                assertNoUnlockPage("after a force-stop and cold start", "24-cold-start") + "; a new app process opened the shell"
+            }
+            val screen = screenOffAndOn()
+            val removed = stepRow(F24_ROW_REMOVE) { removeUnlockedAccount(name) }
+            clearF24State()
+            return "$earlier; cold start: $cold; screen off: $screen; clean-up: $removed"
+        } catch (error: Throwable) {
+            removeAfterFailure(name)
+            throw error
+        }
+    }
+
+    /** Runs [block] as the row [id]: PASS with the detail it returns, or the failure it throws. Returns the detail. */
+    private fun stepRow(id: String, block: () -> String): String {
+        val detail = try {
+            block()
+        } catch (stop: FlowStop) {
+            control.result(id, stop.status, stop.message.orEmpty())
+            throw stop
+        } catch (error: Throwable) {
+            control.result(id, "FAIL", "${error.javaClass.simpleName}: ${error.message.orEmpty().take(600)}")
+            throw error
+        }
+        control.result(id, "PASS", detail)
+        return detail
+    }
+
+    /** Step 2: Settings > Privacy > App lock reads off on a new account. [onShown] gets the timeout the page marks, if readable. */
+    private fun appLockOffByDefault(onShown: (Long?) -> Unit): String {
+        openAppLockPageWithoutUnlock()
+        ui.need("app-lock-switch", Ui.LONG, "app lock switch")
+        // The page draws the switch before the lock state is read: wait for the read, not the first frame.
+        if (!ui.eventually(Ui.LONG, 300) { ui.find("app-lock-switch", 300)?.isEnabled == true }) {
+            fail("the app lock page never finished reading the lock state: ${ui.screen()}")
+        }
+        if (ui.find("app-lock-switch", Ui.SHORT)?.isChecked != false) fail("the app lock switch is on for a new account: ${ui.screen()}")
+        val shown = shownTimeoutMillis()
+        onShown(shown)
+        ui.shot("24-app-lock-page")
+        ui.dump("24-app-lock-page")
+        leaveToShell()
+        return "the app lock switch is off by default on a new account; default timeout " +
+            (shown?.let { "read from the page: ${it / 1000} s" } ?: "not readable from the page while the lock is off")
+    }
+
+    /** How long to stay in the background: 90 s, or the default timeout plus 30 s when that is longer, at most ten minutes. */
+    private fun homeWaitMillis(shownTimeout: Long?): Long {
+        val shown = shownTimeout?.takeIf { it > 0 } ?: return HOME_WAIT_MILLIS
+        return maxOf(HOME_WAIT_MILLIS, shown + 30_000L).coerceAtMost(HOME_WAIT_CAP_MILLIS)
+    }
+
+    /**
+     * The timeout the page marks as chosen: the one row whose subtree is larger than the others' (the check mark), or null
+     * when no row stands out.
+     */
+    private fun shownTimeoutMillis(): Long? {
+        val sizes = APP_LOCK_TIMEOUTS_MS.associateWith { timeout ->
+            ui.find("app-lock-timeout:$timeout", 500)?.let { subtreeSize(it) } ?: return null
+        }
+        val top = sizes.maxByOrNull { it.value } ?: return null
+        return top.key.takeIf { sizes.count { it.value == top.value } == 1 }
+    }
+
+    private fun subtreeSize(node: UiObject2): Int = 1 + node.children.sumOf { subtreeSize(it) }
+
+    /** Every tag the unlock and cover screens carry; none may show for an account without an app lock. */
+    private fun lockTagsShown(): List<String> =
+        F24_LOCK_TAGS.filter { ui.find(it, 100) != null } + (if (lockedAccountRow() != null) listOf("account row") else emptyList())
+
+    /**
+     * The conversation list shell is shown, with no lock page, code field or locked account row, at once and again after 3 s.
+     * Keeps a screenshot and a view dump of the settled screen. Returns the detail.
+     */
+    private fun assertNoUnlockPage(step: String, shot: String): String {
+        val first = ui.first("shell-tabs", *F24_LOCK_TAGS.toTypedArray(), timeout = Ui.LONG)
+        if (first != "shell-tabs") fail("$step: ${first ?: "no screen"} instead of the shell: ${ui.screen()}")
+        lockTagsShown().let { if (it.isNotEmpty()) fail("$step: lock screens shown at once: $it: ${ui.screen()}") }
+        ui.shot(shot)
+        ui.dump(shot)
+        Thread.sleep(F24_SETTLE_MILLIS)
+        if (ui.find("shell-tabs", Ui.SHORT) == null) fail("$step: the shell left the screen within 3 s: ${ui.screen()}")
+        lockTagsShown().let { if (it.isNotEmpty()) fail("$step: lock screens shown after 3 s: $it: ${ui.screen()}") }
+        ui.shot("$shot-after-3s")
+        ui.dump("$shot-after-3s")
+        return "the conversation list was shown at once and after 3 s with no lock page, code field or locked row"
+    }
+
+    /** Step 6: screen off and on. NOT RUN (a row, not a failure) when the phone has a screen lock the suite cannot dismiss. */
+    private fun screenOffAndOn(): String {
+        val keyguard = ui.targetContext.getSystemService(android.app.KeyguardManager::class.java)
+        if (keyguard == null || keyguard.isDeviceSecure) {
+            val reason = "the phone has a screen lock set (or its state is unknown), so the suite cannot dismiss it after the screen is on"
+            control.result(F24_ROW_SCREEN, "NOT RUN", reason)
+            return "NOT RUN ($reason)"
+        }
+        return stepRow(F24_ROW_SCREEN) {
+            ui.device.sleep()
+            Thread.sleep(F24_SCREEN_OFF_MILLIS)
+            ui.device.wakeUp()
+            ui.device.executeShellCommand("wm dismiss-keyguard")
+            ui.device.waitForIdle()
+            if (!ui.foreground()) ui.launch()
+            assertNoUnlockPage("after the screen was off for ${F24_SCREEN_OFF_MILLIS / 1000} s", "24-screen-on") +
+                "; the screen was switched off and on"
+        }
+    }
+
+    /** Step 7: removes the account through Settings > Account and security, as the account-removal flow does. */
+    private fun removeUnlockedAccount(name: String): String {
+        ensureShell()
+        openAccountSecurity()
+        if (!reach("remove-account")) fail("Account and security has no Remove from this phone row: ${ui.screen()}")
+        ui.tap("remove-account")
+        if (!reach("confirm-exit")) fail("Remove from this phone asked for no confirmation: ${ui.screen()}")
+        ui.tap("remove-understand")
+        if (!ui.eventually(Ui.SHORT, 300) { ui.find("confirm-exit", 300)?.isEnabled == true }) {
+            fail("confirm-exit did not enable after 'I understand': ${ui.screen()}")
+        }
+        ui.tap("confirm-exit")
+        val after = ui.first("startup-gateway", "startup-welcome", "onboarding-header", timeout = Ui.LONG)
+            ?: fail("no start state after the removal: ${ui.screen()}")
+        if (ui.eventually(5_000) { ui.hasExactText(name) }) fail("the removed account '$name' is still offered: ${ui.screen()}")
+        return "the account was removed from this phone; the app went to '$after' and no longer offers it"
+    }
+
+    private fun removeAfterFailure(name: String) {
+        runCatching { removeUnlockedAccount(name) }
+        clearF24State()
+    }
+
+    private fun clearF24State() {
+        listOf(F24_PHASE, F24_NAME, F24_NOTES).forEach { RunState[it] = "" }
     }
 
     // Flow 23: two accounts with the app lock. Creating or switching to a second account, and returning from the
@@ -2156,7 +2677,7 @@ class RealRunFlowTest {
             // The flow runs in the instrumentation process and cannot read the app's private trace file.
             notes += "app_lock_unauthorized absence is NOT asserted by the flow (the app trace is not readable here): the runner " +
                 "must grep app-trace.txt for app_lock_unauthorized and expect none"
-            notes += "NOT exercised: B, or a switch, while A's lock is engaged (no route to the chooser until G05e-B)"
+            notes += "NOT exercised: B, or a switch, while A's lock is engaged (no route to the chooser)"
             // The cold-start steps need both codes in the next app processes: sealed on the phone until the flow ends.
             ThrowawayCodes.save(F23_CODE_A, a.code)
             ThrowawayCodes.save(F23_CODE_B, b.code)
@@ -2306,17 +2827,19 @@ class RealRunFlowTest {
 
     /**
      * Settings > Account and security > Privacy > App lock > Lock now (`account.app_lock.lock`). The row is enabled only while
-     * the app lock is on, so the flow switches the app lock on first when it is off (turning it on needs no code); that is
-     * the one side effect, and it stays on for the rest of the run. The app-lock cover comes up over the open screen: the
-     * helper returns once its code form shows. Unlock it with [unlock].
+     * the app lock is on, so the flow switches the app lock on first when it is off (turning it on needs no code). The
+     * app-lock cover comes up over the open screen: the helper returns once its code form shows. Unlock it with [unlock],
+     * then hand the result to [restoreAppLockOff]: the app lock is off by default, and every later flow expects it off.
+     * Returns whether this helper switched the app lock on.
      */
-    private fun lockNowFromSettings() {
-        openSettings()
-        if (ui.find("privacy", 1_500) == null) ui.tap("account-security") // Settings may reopen on this page
+    private fun lockNowFromSettings(): Boolean {
+        openAccountSecurity()
         ui.tap("privacy")
         ui.tap("app-lock")
         val lockSwitch = ui.need("app-lock-switch", Ui.LONG, "app lock switch")
-        if (!lockSwitch.isChecked) {
+        // The page draws the switch before account.app_lock.state answers: give the read a moment before judging it off.
+        val wasOn = ui.eventually(3_000, 300) { ui.find("app-lock-switch", 300)?.isChecked == true } || lockSwitch.isChecked
+        if (!wasOn) {
             ui.tap("app-lock-switch", Ui.LONG)
             if (!ui.eventually(Ui.LONG, 300) { ui.find("app-lock-switch", 300)?.isChecked == true }) {
                 fail("the app lock did not switch on for Lock now: ${ui.screen()}")
@@ -2324,12 +2847,22 @@ class RealRunFlowTest {
         }
         ui.tap("lock-account", Ui.SHORT)
         lockForm()
+        return !wasOn
+    }
+
+    /**
+     * After Lock now and the unlock: turns the app lock off again with the run's code when [switchedOn] (Lock now switched it
+     * on), so the flows after this one start from the default (off). Returns the note for the flow detail.
+     */
+    private fun restoreAppLockOff(switchedOn: Boolean): String {
+        if (!switchedOn) return ""
+        val asked = turnAppLockOffWithRunCode(requireOn = true)
+        return "; the app lock Lock now switched on was turned off again (the code was ${if (asked) "asked" else "not asked"})"
     }
 
     /** Settings > Account and security > Sign out leaves the open account and shows the account chooser. */
     private fun openAccountChooser() {
-        openSettings()
-        if (ui.find("sign-out", 1_500) == null) ui.tap("account-security") // Settings may reopen on this page
+        openAccountSecurity()
         ui.tap("sign-out", Ui.SHORT)
         ui.need("confirm-exit", Ui.LONG, "sign-out confirmation")
         ui.tap("confirm-exit")
@@ -2456,8 +2989,7 @@ class RealRunFlowTest {
             if (ui.find("shell-tabs", 1_500) != null) return@repeat
             ui.device.pressBack()
         }
-        openSettings()
-        if (ui.find("privacy", 1_500) == null) ui.tap("account-security") // Settings may reopen on this page
+        openAccountSecurity()
         ui.tap("privacy")
         ui.tap("app-lock")
     }
@@ -2473,6 +3005,14 @@ class RealRunFlowTest {
         ui.device.pressHome()
         Thread.sleep(BACKGROUND_WAIT)
         ui.launch()
+    }
+
+    /** The wrong-code line, plain or with the attempts left core reports (one to ten). */
+    private fun wrongCodeTexts(): Set<String> {
+        val res = ui.targetContext.resources
+        val id = res.getIdentifier("app_lock_code_wrong_attempts", "plurals", ui.packageName)
+        if (id == 0) throw FlowStop("FAIL", "the app has no plurals resource app_lock_code_wrong_attempts")
+        return setOf(ui.str("app_lock_code_wrong")) + (1..EXHAUST_ATTEMPTS).map { res.getQuantityString(id, it, it.toString()) }
     }
 
     /** The countdown the cover shows, in seconds, or null when none is shown. */
@@ -2519,6 +3059,9 @@ class RealRunFlowTest {
      */
     private fun exhaustWithWrongCodes(code: CharArray, detailed: Boolean, notes: MutableList<String>): Long {
         val waits = mutableListOf<String>()
+        // The error and countdown texts as the cover shows them (no secret in them); the lock screen blocks screenshots, so
+        // each step also keeps a view dump.
+        val shownTexts = mutableListOf<String>()
         var failedAt = 0L
         for (attempt in 1..EXHAUST_ATTEMPTS) {
             if (!ui.eventually(
@@ -2539,10 +3082,13 @@ class RealRunFlowTest {
             when {
                 attempt < WAIT_FROM_ATTEMPT -> {
                     val refused = ui.eventually(Ui.LONG, 300) {
-                        ui.find("app-lock-notice", 300)?.text == ui.str("app_lock_code_wrong") &&
+                        ui.find("app-lock-notice", 300)?.text in wrongCodeTexts() &&
                             ui.find("app-lock-unlock", 300)?.isEnabled == true
                     }
                     if (!refused) fail("attempt $attempt was not refused with the wrong-code text and an enabled form: ${ui.screen()}")
+                    shownTexts += "attempt $attempt error: \"${ui.find("app-lock-notice", 500)?.text.orEmpty()}\""
+                    ui.shot("22-attempt-$attempt")
+                    ui.dump("22-attempt-$attempt")
                 }
                 attempt < EXHAUST_ATTEMPTS -> {
                     val expected = EXHAUST_WAITS_SECS[attempt - WAIT_FROM_ATTEMPT]
@@ -2554,6 +3100,10 @@ class RealRunFlowTest {
                         fail("no countdown after failure $attempt: ${ui.screen()}")
                     }
                     val shown = shownWaitSecs() ?: fail("the countdown vanished after failure $attempt")
+                    shownTexts += "attempt $attempt error: \"${ui.find("app-lock-notice", 500)?.text.orEmpty()}\", " +
+                        "countdown: \"${ui.find("app-lock-wait", 500)?.text.orEmpty()}\""
+                    ui.shot("22-attempt-$attempt")
+                    ui.dump("22-attempt-$attempt")
                     if (shown > expected || shown < expected - WAIT_READ_SLACK_SECS) {
                         fail("after failure $attempt the countdown shows $shown s, expected $expected s")
                     }
@@ -2591,6 +3141,10 @@ class RealRunFlowTest {
             }
         }
         notes += "10 wrong codes: refused with the wrong-code text up to the 4th; waits after failures 5 to 9 ${waits.joinToString(", ")}"
+        if (shownTexts.isNotEmpty()) {
+            notes += "texts on screen: ${shownTexts.joinToString("; ")}"
+            control.log("f22 texts on screen: ${shownTexts.joinToString("; ")}")
+        }
         return failedAt
     }
 
@@ -2883,8 +3437,7 @@ class RealRunFlowTest {
     /** The contact-card share sheet starts in its own task (FLAG_ACTIVITY_NEW_TASK); the sheet itself is intercepted. */
     private fun coverCheckShareTask(): String {
         ensureShell()
-        openSettings()
-        if (ui.find("my-card", 1_500) == null) ui.tap("account-security")
+        openAccountSecurity()
         ui.tap("my-card")
         ui.need("my-card-text", Ui.LONG, "contact card text")
         if (!ui.scrollTo("my-card-share")) fail("My contact card has no Share action: ${ui.screen()}")
@@ -3042,6 +3595,27 @@ class RealRunFlowTest {
         private const val F23_COLD_ONE_HELD = "cold-one-held"
         private const val F23_COLD_BOTH_HELD = "cold-both-held"
 
+        /** Flow 24's phase in [RunState] (the cold start waits for a new app process), the account name and the notes so far. */
+        private const val F24_PHASE = "f24-phase"
+        private const val F24_NAME = "f24-name"
+        private const val F24_NOTES = "f24-notes"
+        private const val F24_COLD = "cold"
+        private const val F24_ROW_SETTINGS = "24a-app-lock-off"
+        private const val F24_ROW_HOME = "24b-home-wait"
+        private const val F24_ROW_RECENTS = "24c-recents"
+        private const val F24_ROW_COLD = "24d-cold-start"
+        private const val F24_ROW_SCREEN = "24e-screen-off"
+        private const val F24_ROW_REMOVE = "24f-remove-account"
+        private const val HOME_WAIT_MILLIS = 90_000L
+        private const val HOME_WAIT_CAP_MILLIS = 600_000L
+        private const val RECENTS_HOLD_MILLIS = 3_000L
+        private const val F24_SETTLE_MILLIS = 3_000L
+        private const val F24_SCREEN_OFF_MILLIS = 5_000L
+        private val F24_LOCK_TAGS = listOf(
+            "app-lock-code", "app-lock-retry", "app-lock-exhausted", "app-lock-wait", "app-lock-unlock", "unlock-code",
+            "startup-unlock-header", "startup-details-header", "startup-info-header", "unlock-account-name", "shell-locked"
+        )
+
         /** [ThrowawayCodes] names of flow 23's two accounts. */
         private const val F23_CODE_A = "f23-a"
         private const val F23_CODE_B = "f23-b"
@@ -3070,3 +3644,16 @@ class RealRunFlowTest {
         }
     }
 }
+
+/** Size of the phone's large upload in the media flow (megabytes) and how long a paused upload must hold. */
+private const val LARGE_MB = 120
+private const val PAUSE_HOLD_MS = 5_000L
+
+/** How long alice is watched for a message the phone deleted while sending. */
+private const val CANCEL_WATCH_MS = 30_000L
+
+/** How long a paused upload's percent must hold before a delete counts as racing nothing. */
+private const val PAUSE_STABLE_MS = 3_000L
+
+/** The peer harness makes files of at most 4 MiB. */
+private const val PEER_FILE_BYTES = 4 * 1024 * 1024

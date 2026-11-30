@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.ramflux.data.AccountScopedStore
+import org.ramflux.data.AesGcmDraftCipher
 import org.ramflux.data.AttachmentHost
 import org.ramflux.data.ChatDraftRepository
 import org.ramflux.data.ChatOutboxCoordinator
@@ -45,36 +46,70 @@ object ChatDataModule {
     @Provides @Singleton @IntoSet
     fun draftStore(drafts: ChatDraftRepository): AccountScopedStore = AccountScopedStore { drafts.clearAccount(it) }
 
+    /**
+     * The one chat outbox of the process: the sealed store behind its gate ([ChatOutboxCoordinator]). The chats, the media
+     * queue and the account purge all use this instance, and outbox sends run in the application scope, not a screen's.
+     */
     @Provides @Singleton
-    fun outbox(@ApplicationContext context: Context): ChatOutboxRepository = EncryptedChatOutboxRepository(context)
+    fun outbox(@ApplicationContext context: Context): ChatOutboxRepository =
+        ChatOutboxCoordinator(EncryptedChatOutboxRepository(context), CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
 
-    /** The only owner of the outbox store and of send outcomes; sends run in the application scope, not a screen's. */
-    @Provides @Singleton
-    fun outboxCoordinator(store: ChatOutboxRepository): ChatOutboxCoordinator =
-        ChatOutboxCoordinator(store, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
-
-    /** Queued sends sealed for an account are erased before the account leaves this device. */
+    /**
+     * Before an account leaves this device its running transfers are stopped and waited for, the SDK's downloads of it
+     * and the prepares of its queued and deleting sends are cancelled, its media files are erased, together with the
+     * transient hand-over and camera copies, and then its sealed outbox and delete journal are erased (the outbox gate also
+     * forgets the account's refused operations). The outbox goes last, in this one store, because the media purge reads it
+     * first. A lock stops the account's transfers before the SDK drains them; unlock admits it again.
+     */
     @Provides @Singleton @IntoSet
-    fun outboxStore(coordinator: ChatOutboxCoordinator): AccountScopedStore = AccountScopedStore { coordinator.clearAccount(it) }
+    fun mediaStore(@ApplicationContext context: Context, transfers: MediaTransfers, outbox: ChatOutboxRepository): AccountScopedStore =
+        object : AccountScopedStore {
+            override suspend fun purgeAccount(account: String) {
+                try {
+                    transfers.purgeAccount(account)
+                    ChatFileHandover.purge(context.applicationContext)
+                } finally {
+                    outbox.clearAccount(account)
+                }
+            }
 
-    /** Media files decrypted for an account are erased before the account leaves this device. */
-    @Provides @Singleton @IntoSet
-    fun mediaStore(media: MediaRepository): AccountScopedStore = AccountScopedStore { media.purgeAccount(it) }
+            override fun seal(account: String) = transfers.seal(account)
+
+            override fun admit(account: String) = transfers.admit(account)
+        }
 
     /** Media shares the message repository's SDK transport; without it media is the typed unavailable state. */
     @Provides @Singleton
     fun media(@ApplicationContext context: Context, history: MessageHistoryRepository): MediaRepository =
         (history as? AttachmentHost)?.let {
-            DefaultMediaRepository(it.repositoryTransport(), context.applicationContext.noBackupFilesDir, { Blake3PlaintextDigest() })
+            DefaultMediaRepository(
+                it.repositoryTransport(),
+                context.applicationContext.noBackupFilesDir,
+                { Blake3PlaintextDigest() },
+                AesGcmDraftCipher.keystore(MEDIA_MARKER_KEY)
+            )
         } ?: UnavailableMediaRepository()
 
-    /** One queue per process; its downloads end with the unlocked session (see [MediaTransfers]). */
+    /** One queue per process; its work runs only while its account is open (see [MediaTransfers]). */
     @Provides @Singleton
-    fun transfers(@ApplicationContext context: Context, media: MediaRepository, session: ClientSessionRepository): MediaTransfers {
+    fun transfers(
+        @ApplicationContext context: Context,
+        media: MediaRepository,
+        session: ClientSessionRepository,
+        outbox: ChatOutboxRepository
+    ): MediaTransfers {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        return MediaTransfers(media, session, scope).also { MediaTransferServiceController(context.applicationContext, it).start(scope) }
+        // The outbox store keeps the sealed delete journal and the paused-send index the queue reads at each open.
+        return MediaTransfers(
+            media,
+            session,
+            scope,
+            outbox
+        ).also { MediaTransferServiceController(context.applicationContext, it).start(scope) }
     }
 
     @Provides @Singleton
     fun stager(@ApplicationContext context: Context, media: MediaRepository): MediaStager = AndroidMediaStager(context, media)
+
+    private const val MEDIA_MARKER_KEY = "org.ramflux.media.markers.v1"
 }

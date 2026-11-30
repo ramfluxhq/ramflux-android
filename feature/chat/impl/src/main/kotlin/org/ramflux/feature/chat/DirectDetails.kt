@@ -257,7 +257,7 @@ fun BoxScope.DirectDetails(
             }
             KitRow(stringResource(R.string.gallery_title), onGallery, icon = "images", testTag = "direct-details-gallery")
             state.storageBytes?.let { bytes ->
-                val size = android.text.format.Formatter.formatShortFileSize(LocalContext.current, bytes)
+                val size = sizeText(LocalContext.current, bytes)
                 KitRow(
                     stringResource(R.string.direct_details_storage),
                     {},

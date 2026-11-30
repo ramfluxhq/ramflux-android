@@ -33,6 +33,13 @@ FLOWS = [
     ("20-app-lock", "2 App lock (G05): off by default; on with timeout Immediately; lock form; wrong and right code; BACK; relocks; menu under the cover; force-stop; turned off"),
     ("21-card-gallery", "Cards (G10) test build: the gallery draws every fixture and scenario from the card runtime; Run conformance checks A to C with no FAIL; card-conformance.json is kept in artifacts/"),
     ("22-exhaust-recover-remove", "2 App lock lock states (G10b): throttle waits, exhausted page, recover from the phrase, remove from this device (the dialog and the toast name the account)"),
+    ("24-no-app-lock-no-unlock", "2 Fresh account without app lock: no unlock page after background, Recents, cold start, screen off (whole flow; steps below)"),
+    ("24a-app-lock-off", "2 f24 step 1-2: account created with no app lock; the app lock page shows the switch off"),
+    ("24b-home-wait", "2 f24 step 3: Home, wait, relaunch with the process kept: conversation list, no lock page, at once and after 3 s"),
+    ("24c-recents", "2 f24 step 4: Recents and back into the app: same check"),
+    ("24d-cold-start", "2 f24 step 5: force-stop and cold start: same check"),
+    ("24e-screen-off", "2 f24 step 6: screen off and on: same check (NOT RUN when the phone has a screen lock)"),
+    ("24f-remove-account", "2 f24 step 7: the account is removed from the phone"),
 ]
 
 

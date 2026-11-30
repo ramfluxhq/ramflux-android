@@ -109,8 +109,8 @@ class AppLockReaderTest {
     }
 
     /**
-     * Every cell of the lock rule's state table that this client can tell apart (it reads no `reason`, so a closed
-     * account with the lock on is held only when it is the presented one): two accounts, presented account
+     * Every cell of the state table of the lock rule that this client can tell apart (a closed account with the lock on
+     * is held only when it is the presented one and core does not report `engaged` false): two accounts, presented account
      * A, B or none, with the route, the session's reading and the presented account after the read.
      */
     @Test fun theLockRuleHoldsInEveryCellOfItsTable() {
@@ -120,6 +120,9 @@ class AppLockReaderTest {
         val closedLockOn = Cls(false, true, AppLockPhase.LOCKED)
         val closed = Cls(false, false, AppLockPhase.OPEN)
         val closedUnread = Cls(false, null, null)
+        // The lock is on but core says the account was never opened since it started (`engaged` false): merely closed.
+        val closedColdStart = Cls(false, true, AppLockPhase.LOCKED, engaged = false)
+        val closedEngaged = Cls(false, true, AppLockPhase.LOCKED, engaged = true)
         val openUnread = Cls(true, null, null)
         val a = "a"
         val b = "b"
@@ -135,7 +138,7 @@ class AppLockReaderTest {
             Cell(open, open, active = b, want = shown(b)),
             Cell(open, open, want = shown(a)),
             Cell(openLockOn, open, presented = a, want = shown(a)),
-            // Row 17b: a closed account with its lock on (a cold start, or held and not presented) never covers an open one.
+            // a closed account with its lock on (a cold start, or held and not presented) never covers an open one.
             Cell(closedLockOn, openLockOn, presented = b, want = shown(b)),
             Cell(closedLockOn, openLockOn, want = shown(b)),
             Cell(open, closedLockOn, presented = a, want = shown(a)),
@@ -143,19 +146,24 @@ class AppLockReaderTest {
             Cell(open, closedUnread, presented = a, want = shown(a)),
             // The presented account merely closed (lock off) gives way to the open one.
             Cell(open, closed, presented = b, want = shown(a)),
-            // Row 1: the presented account is held: the cover, bound to it, whatever the other account is.
+            // the presented account is held: the cover, bound to it, whatever the other account is.
             Cell(open, closedLockOn, presented = b, want = cover(b)),
             Cell(open, engaged, presented = b, want = cover(b)),
             Cell(engaged, closed, presented = a, want = cover(a)),
             Cell(engaged, engaged, presented = b, want = cover(b)),
             Cell(closedLockOn, closedLockOn, presented = a, want = cover(a)),
             Cell(closedLockOn, closedUnread, presented = a, want = cover(a)),
-            // Row 6: nothing open and two accounts: the list, never a retry-only cover (two held after a cold start).
+            Cell(open, closedEngaged, presented = b, want = cover(b)),
+            // The presented account merely closed after a core restart (`engaged` false) gives way like a closed one.
+            Cell(open, closedColdStart, presented = b, want = shown(a)),
+            Cell(closedColdStart, closedColdStart, presented = a, want = list(listOf(a, b))),
+            Cell(closedColdStart, null, presented = a, want = page(a)),
+            // nothing open and two accounts: the list, never a retry-only cover (two held after a cold start).
             Cell(closedLockOn, closedLockOn, want = list(listOf(a, b))),
             Cell(closedLockOn, closedUnread, want = list(listOf(a, b))),
             Cell(closed, closedLockOn, want = list(listOf(a, b))),
             Cell(closed, closed, presented = a, want = list(listOf(a, b))),
-            // Row 7: one account: its own lock page when its lock is on or unreadable; else the start screens.
+            // one account: its own lock page when its lock is on or unreadable; else the start screens.
             Cell(closedLockOn, null, want = page(a)),
             Cell(closedUnread, null, want = page(a)),
             Cell(closed, null, want = list(listOf(a))),
@@ -163,11 +171,11 @@ class AppLockReaderTest {
             // No open account but a session its lock holds: the shell would open on it, so it is presented and covered.
             Cell(engaged, null, want = cover(a)),
             Cell(engaged, closedLockOn, want = cover(a)),
-            // Row 2: an open account's lock is unread, or the presented closed account's lock is unreadable: fail closed.
+            // an open account's lock is unread, or the presented closed account's lock is unreadable: fail closed.
             Cell(openUnread, closed, want = unread(null)),
             Cell(open, openUnread, presented = a, want = unread(a)),
             Cell(closedUnread, open, presented = a, want = unread(a)),
-            // Row 17d (agents) is not applicable on phones at this core: account.list gives no account kind.
+            // An agent account is not applicable on phones at this core: account.list gives no account kind.
         )
         for (cell in cells) {
             val facts = buildList {
@@ -182,13 +190,13 @@ class AppLockReaderTest {
             assertEquals("page: $label", cell.want.page, reading.page)
             assertEquals("presented after: $label", cell.want.after, after)
         }
-        // Row 8: no account.
+        // no account.
         assertEquals(LockRoute.NoAccount, lockRoute(emptyList(), "a", null))
     }
 
     /** A class of account for the table: session open, app lock on (null: unreadable) and the phase its state gives. */
-    private data class Cls(val sessionOpen: Boolean, val lockOn: Boolean?, val phase: AppLockPhase?) {
-        fun facts(id: String) = LockFacts(id, sessionOpen, lockOn, phase)
+    private data class Cls(val sessionOpen: Boolean, val lockOn: Boolean?, val phase: AppLockPhase?, val engaged: Boolean? = null) {
+        fun facts(id: String) = LockFacts(id, sessionOpen, lockOn, phase, engaged)
     }
 
     private data class Want(val route: LockRoute, val phase: AppLockPhase, val account: String?, val page: Boolean, val after: String?)

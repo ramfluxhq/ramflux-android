@@ -72,7 +72,7 @@ class PeerControl(private val base: String) {
         post("/rf", JSONObject().put("peer", peer).put("args", JSONArray(args.toList())).put("timeout", timeoutSecs), timeoutSecs + 15)
 
     fun result(flow: String, status: String, detail: String) {
-        runCatching { post("/result", JSONObject().put("flow", flow).put("status", status).put("detail", detail.take(1800))) }
+        runCatching { post("/result", JSONObject().put("flow", flow).put("status", status).put("detail", detail.take(3800))) }
     }
 
     fun log(line: String) {
@@ -225,11 +225,14 @@ class Ui(private val control: PeerControl) {
 
     fun foreground(): Boolean = device.currentPackageName == packageName
 
-    /** A string of the app in the phone's language, by resource name (the suite runs in any locale). */
+    /**
+     * A string of the app in the phone's language, by resource name (the suite runs in any locale). Without [args] the
+     * raw text comes back, format specifiers included: `getString(id, *emptyArray())` would format and throw on `%1$s`.
+     */
     fun str(name: String, vararg args: Any): String {
         val id = targetContext.resources.getIdentifier(name, "string", packageName)
         if (id == 0) throw FlowStop("FAIL", "the app has no string resource $name")
-        return targetContext.getString(id, *args)
+        return if (args.isEmpty()) targetContext.getString(id) else targetContext.getString(id, *args)
     }
 
     fun text(fragment: String, timeout: Long = SHORT): UiObject2? =
@@ -442,7 +445,9 @@ class Ui(private val control: PeerControl) {
     fun tapWindowNode(tag: String, timeout: Long = SHORT): Boolean {
         val end = System.currentTimeMillis() + timeout
         while (true) {
-            val node = windowNode(tag)
+            // The accessibility cache can hand back a node whose enabled state predates the last key press: refresh it
+            // first, or a confirm button the keypad just enabled still reads disabled.
+            val node = windowNode(tag)?.takeIf { it.refresh() }
             if (node != null && node.isEnabled) {
                 val bounds = Rect()
                 node.getBoundsInScreen(bounds)
@@ -578,11 +583,26 @@ class Ui(private val control: PeerControl) {
     fun shot(name: String) {
         // Only the app's own screens: never the shared phone's launcher or another app.
         if (!foreground()) return
-        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        if (bitmap == null) {
+            noteBlockedShot(name)
+            return
+        }
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         bitmap.recycle()
         control.screenshot(name, out.toByteArray())
+    }
+
+    /**
+     * The phone returned no image: the lock screen is a secure window and blocks screenshots. The name is logged and added to
+     * the "screenshots-blocked" row of the flow table, so a missing picture is visible there.
+     */
+    private fun noteBlockedShot(name: String) {
+        blockedShots += name
+        control.log("screenshot blocked: $name (the window is secure; a view dump may exist instead)")
+        val names = blockedShots.joinToString(", ")
+        control.result("screenshots-blocked", "PASS", "screenshot blocked (secure window), no image kept: $names")
     }
 
     /** The window hierarchy as UiAutomator sees it (texts and test tags), only while the app is in front. */
@@ -715,6 +735,7 @@ class Ui(private val control: PeerControl) {
     companion object {
         const val SHORT = 15_000L
         const val LONG = 60_000L
+        private val blockedShots = mutableListOf<String>()
         const val POLL = 300L
         private const val OPEN_ATTEMPTS = 3
         private const val OPEN_WAIT = 5_000L
@@ -766,6 +787,11 @@ object RunCode {
     }
 
     fun save(digits: CharArray) = seal(file, digits)
+
+    /** Forgets the run's code once its account was removed from this install. */
+    fun erase() {
+        file.delete()
+    }
 
     /** Seals [digits] into [target] with the run's Keystore key. */
     internal fun seal(target: File, digits: CharArray) {

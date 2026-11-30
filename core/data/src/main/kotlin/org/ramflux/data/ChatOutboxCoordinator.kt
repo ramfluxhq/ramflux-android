@@ -8,21 +8,26 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * The one process-wide owner of the chat outbox store and of the outcome of every outbox send. A send runs in [scope], not in
- * a screen's scope, so it and the bookkeeping of its refusal go on when the chat closes, the account locks or the screen is
- * recreated. A send refused with a pending identity change is marked blocked in the store before its result is returned to
- * anyone, and its operation is never sent again by this process: only an explicit user resend, under a new operation id,
- * sends it after the change was accepted.
+ * The chat outbox of the process and the one gate of its sends. Every read and write of the outbox store goes through it,
+ * the view models' and the media queue's alike, and every send of an outbox entry runs through [send] in [scope], not in a
+ * screen's scope, so the send and the bookkeeping of its outcome go on when the chat closes, the account locks or the screen
+ * is recreated.
  *
- * The [Mutex] serialises every store access of the process; it is never held across the send call itself.
+ * A send refused until an identity or membership review ([SendBlock]) is marked blocked in the store before its result is
+ * returned to anyone, and its operation is never sent again by any path of this process: [send] refuses it without calling,
+ * every write keeps the mark (a stale unblocked snapshot never undoes it), and a load reports it blocked. Only the person's
+ * resend after the review sends the entry again, under a new operation id. A delivered send leaves the store here, whether
+ * or not its chat is still open.
+ *
+ * The [Mutex] serialises the store accesses that read or apply the refused operations; it is never held across the send call
+ * itself, and nothing under it waits for a send lock.
  */
-class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val scope: CoroutineScope) {
+class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val scope: CoroutineScope) : ChatOutboxRepository by store {
     private data class Key(val account: String, val conversation: String, val operation: String)
 
     private val guard = Mutex()
@@ -33,40 +38,41 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
      * The rows of the conversation under the lock. A row is blocked when it is stored blocked or its operation was refused in
      * this process. Blocked rows seed the refused set.
      */
-    suspend fun load(account: String, conversation: String): List<QueuedSend> = guard.withLock {
-        store.load(account, conversation).map { row ->
-            val key = Key(account, conversation, row.operation)
-            if (row.blocked) remember(key)
-            if (!row.blocked && key in refused) row.copy(blocked = true) else row
-        }
+    override suspend fun load(account: String, conversation: String): List<QueuedSend> = guard.withLock {
+        store.load(account, conversation).also { rows -> rows.filter { it.blocked }.forEach { remember(Key(account, conversation, it.operation)) } }
+            .let { rows -> applyRefused(account, conversation, rows) }
     }
 
     /**
-     * Writes the screen's snapshot under the lock. The write is launched undispatched, so the order of the lock equals the
-     * order of the calls. A row stays blocked when the stored row with the same id and operation is blocked, or its operation
-     * was refused in this process: a stale unblocked snapshot never undoes a refusal.
+     * A whole-list write under the lock. A row stays blocked when the stored row with the same id and operation is blocked,
+     * or its operation was refused in this process.
      */
-    fun persist(account: String, conversation: String, sends: List<QueuedSend>) {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable) {
-                guard.withLock {
-                    val stored = store.load(account, conversation)
-                    val merged = sends.map { send ->
-                        val blocked = send.blocked ||
-                            stored.any { it.id == send.id && it.operation == send.operation && it.blocked } ||
-                            Key(account, conversation, send.operation) in refused
-                        if (blocked == send.blocked) send else send.copy(blocked = blocked)
-                    }
-                    store.save(account, conversation, merged)
-                }
-            }
+    override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> = guard.withLock {
+        val stored = store.load(account, conversation)
+        val merged = applyRefused(account, conversation, sends).map { send ->
+            if (!send.blocked && stored.any { it.id == send.id && it.operation == send.operation && it.blocked }) send.copy(blocked = true) else send
+        }
+        store.save(account, conversation, merged)
+    }
+
+    override suspend fun update(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>): ClientResult<Unit> =
+        guard.withLock { store.update(account, conversation) { applyRefused(account, conversation, change(it)) } }
+
+    override suspend fun edit(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>?): ClientResult<Boolean> =
+        guard.withLock { store.edit(account, conversation) { list -> change(list)?.let { applyRefused(account, conversation, it) } } }
+
+    /** Removes the stored sends of [account] and forgets its refused operations. */
+    override suspend fun clearAccount(account: String) {
+        guard.withLock {
+            store.clearAccount(account)
+            refused.removeAll { it.account == account }
         }
     }
 
     /**
-     * Runs [call] in [scope] for the operation. A refused operation returns its refusal without calling; an operation in flight
-     * joins the running call. A refusal result is recorded (refused set and stored flag) before this returns, for every caller
-     * and even when the caller went away.
+     * Runs [call] in [scope] for the entry [id] under [operation]. A refused or stored-blocked operation returns its refusal
+     * without calling; an operation in flight joins the running call. A refusal is recorded (refused set and stored flag), and a
+     * delivered entry removed from the store, before this returns, for every caller and even when the caller went away.
      */
     suspend fun send(
         account: String,
@@ -79,6 +85,10 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         var fresh = false
         val running = guard.withLock {
             if (key in refused) return refusal()
+            if (store.load(account, conversation).any { it.operation == operation && it.blocked }) {
+                remember(key)
+                return refusal()
+            }
             inflight[key] ?: scope.async(start = CoroutineStart.LAZY) { run(key, id, call) }.also {
                 inflight[key] = it
                 fresh = true
@@ -88,29 +98,29 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         return running.await()
     }
 
-    /** Removes the stored sends of [account] and forgets its refused operations. */
-    suspend fun clearAccount(account: String) {
-        guard.withLock {
-            store.clearAccount(account)
-            refused.removeAll { it.account == account }
-        }
+    /** True when [operation] of the conversation was refused for a review in this process or is stored blocked. */
+    suspend fun blocked(account: String, conversation: String, operation: String): Boolean = guard.withLock {
+        Key(account, conversation, operation) in refused || store.load(account, conversation).any { it.operation == operation && it.blocked }
     }
 
     private suspend fun run(key: Key, id: String, call: suspend () -> ClientResult<SendReceipt>): ClientResult<SendReceipt> {
         try {
             val result = call()
-            if (result is ClientResult.Failed && SendBlock.of(result.problem) != null) {
-                withContext(NonCancellable) {
+            withContext(NonCancellable) {
+                if (result is ClientResult.Failed && SendBlock.of(result.problem) != null) {
                     guard.withLock {
                         remember(key)
-                        val stored = store.load(key.account, key.conversation)
-                        if (stored.any { it.id == id && it.operation == key.operation }) {
-                            store.save(
-                                key.account,
-                                key.conversation,
+                        store.edit(key.account, key.conversation) { stored ->
+                            if (stored.none { it.id == id && it.operation == key.operation && !it.blocked }) {
+                                null
+                            } else {
                                 stored.map { if (it.id == id && it.operation == key.operation) it.copy(blocked = true) else it }
-                            )
+                            }
                         }
+                    }
+                } else if (result is ClientResult.Ready) {
+                    guard.withLock {
+                        store.update(key.account, key.conversation) { stored -> stored.filterNot { it.id == id && it.operation == key.operation } }
                     }
                 }
             }
@@ -118,6 +128,10 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         } finally {
             withContext(NonCancellable) { guard.withLock { inflight.remove(key) } }
         }
+    }
+
+    private fun applyRefused(account: String, conversation: String, rows: List<QueuedSend>): List<QueuedSend> = rows.map { row ->
+        if (!row.blocked && Key(account, conversation, row.operation) in refused) row.copy(blocked = true) else row
     }
 
     private fun remember(key: Key) {

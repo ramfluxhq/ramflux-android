@@ -162,7 +162,7 @@ class Harness:
         if status not in STATUSES:
             raise ValueError("bad status")
         with self.lock:
-            self.results[flow] = {"status": status, "detail": detail[:2000], "at": time.strftime("%H:%M:%S")}
+            self.results[flow] = {"status": status, "detail": detail[:4000], "at": time.strftime("%H:%M:%S")}
             (self.out / "results.json").write_text(json.dumps(self.results, indent=2) + "\n")
 
 

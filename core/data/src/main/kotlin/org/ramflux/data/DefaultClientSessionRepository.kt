@@ -19,6 +19,9 @@ internal class DefaultClientSessionRepository(
      * (or cannot be read) and when a later read finds the lock open again. A refusal alone never clears it: the read decides.
      */
     private val stores: AccountScopedStores = AccountScopedStores(),
+    /** Waits before the suspend is asked again while the SDK answers that a call is still unfinished (`AccountBusy`). */
+    private val busyWaits: List<Long> = listOf(250L, 500L, 1_000L, 2_000L),
+    private val wait: suspend (Long) -> Unit = { delay(it) },
 ) : ClientSessionRepository {
     private val transitions = Mutex()
     private val mutable = MutableStateFlow(ClientSnapshot())
@@ -110,11 +113,19 @@ internal class DefaultClientSessionRepository(
                 suspendCards()
                 // Best effort: the SDK arms the deadline on suspend as well.
                 driver.appLockLifecycle(APP_LOCK_BACKGROUND)
-                val suspended = driver.suspend()
+                var suspended = driver.suspend()
+                // `AccountBusy`: a call is still unfinished, or the suspend raced a resume. Asked again, never shown.
+                for (pause in busyWaits) {
+                    if ((suspended as? ClientResult.Failed)?.problem?.code != ACCOUNT_BUSY) break
+                    wait(pause)
+                    suspended = driver.suspend()
+                }
                 mutable.update {
                     when (suspended) {
                         is ClientResult.Ready -> it.copy(suspended = true)
-                        is ClientResult.Failed -> it.copy(phase = ClientPhase.FAILED, problem = suspended.problem, lockHeld = held)
+                        // Still busy after every retry: the client stays open and resumes as it is; no error is shown.
+                        is ClientResult.Failed -> if (suspended.problem.code == ACCOUNT_BUSY) it
+                            else it.copy(phase = ClientPhase.FAILED, problem = suspended.problem, lockHeld = held)
                         is ClientResult.Unavailable -> it.copy(phase = ClientPhase.FAILED, lockHeld = held,
                             problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
                     }
@@ -179,6 +190,7 @@ internal class DefaultClientSessionRepository(
                     appLock = phase,
                     appLockEnabled = reading.enabled,
                     appLockAccount = reading.account.takeIf { phase == AppLockPhase.LOCKED },
+                    shownAccount = reading.account.takeIf { phase == AppLockPhase.OPEN },
                     appLockPage = reading.page && phase == AppLockPhase.LOCKED,
                     generation = if (released) it.generation + 1 else it.generation,
                 )
@@ -236,6 +248,9 @@ internal class DefaultClientSessionRepository(
         else if (feature in setOf(ClientFeature.ONBOARDING, ClientFeature.CONVERSATIONS, ClientFeature.SETTINGS, ClientFeature.CONTACTS, ClientFeature.GROUPS, ClientFeature.CALLS, ClientFeature.AGENTS, ClientFeature.TASKS, ClientFeature.CARDS)) ClientResult.Ready(Unit)
         else ClientResult.Unavailable(feature)
 }
+
+/** The SDK status of a suspend refused while a call of the account is unfinished. */
+private const val ACCOUNT_BUSY = 18
 
 /** Hosts without card sessions: nothing to suspend or resume. */
 private object NoCardLifecycle : CardLifecycleHooks {

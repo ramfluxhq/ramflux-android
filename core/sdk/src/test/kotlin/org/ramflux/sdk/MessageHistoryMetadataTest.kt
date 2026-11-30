@@ -149,7 +149,10 @@ class MessageHistoryMetadataTest {
             if (index == 0) {
                 """{"mimeType":"image/png","size":"2048","fileName":"a.png",""" +
                     """"inlineThumbnail":{"mimeType":"image/png","width":4,"height":3,"encodedImage":"$thumb"},""" +
-                    """"largeManifest":{"expiresAt":"1700000000"}}"""
+                    """"largeManifest":{"expiresAt":"1700000000"},"width":1280,"height":720,"durationMs":"30500","animated":false}"""
+            } else if (index == 1) {
+                // A width without a height, a malformed flag and a length beyond a day drop those fields and keep the item.
+                """{"mime_type":"application/pdf","size":7,"file_name":"f$index.pdf","width":9,"animated":"yes","durationMs":"86400001"}"""
             } else {
                 """{"mime_type":"application/pdf","size":7,"file_name":"f$index.pdf"}"""
             }
@@ -167,7 +170,15 @@ class MessageHistoryMetadataTest {
         assertEquals(2048L, first.attachments[0].size)
         assertEquals(1_700_000_000L, first.attachments[0].expiresAt)
         assertEquals(4, first.attachments[0].thumbnail?.width)
+        assertEquals(1280, first.attachments[0].width)
+        assertEquals(720, first.attachments[0].height)
+        assertEquals(30_500L, first.attachments[0].durationMs)
+        assertEquals(false, first.attachments[0].animated)
         assertEquals("f1.pdf", first.attachments[1].fileName)
+        assertNull(first.attachments[1].width)
+        assertNull(first.attachments[1].height)
+        assertNull(first.attachments[1].animated)
+        assertNull(first.attachments[1].durationMs)
         assertEquals(7L, first.attachments[1].size)
         assertTrue((page.rows[1] as MessageHistoryEntry).attachments.isEmpty())
         assertTrue(raw.all { it == 0.toByte() })

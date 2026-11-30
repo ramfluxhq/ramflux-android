@@ -44,6 +44,27 @@ enum class Receipt { SENT, DELIVERED, READ }
 enum class ComposerMode { SEND, REPLY, EDIT }
 
 /** A message this device has not yet handed to the SDK, shown at the end of the timeline. */
+/** What a local row is, which decides the actions it offers. */
+enum class LocalRow {
+    /** A send whose request never left this device: it can be sent again or discarded. */
+    LOCAL,
+
+    /** Cancelled by the person before its request left: shown neutral, with "Send again" and "Delete". */
+    CANCELLED,
+
+    /** A media send whose request may have left: Retry, or delete for everyone; never dropped here alone. */
+    SENT_MAYBE,
+
+    /** A delete for everyone in progress: no action. */
+    DELETING,
+
+    /** A delete for everyone that did not finish: Retry, or remove from this phone after a confirmation. */
+    UNDECIDED,
+
+    /** A send this device stopped without proof that it never left: delete for everyone, or remove from this phone. */
+    STOPPED
+}
+
 enum class LocalDelivery {
     /** Waiting for a live session; it is sent when the connection returns (board MOB-B08). */
     QUEUED,
@@ -135,7 +156,15 @@ enum class GroupReason {
     /** An MLS group row whose change a later `void` row undid: it shows the "Undone" mark. */
     val undone: Boolean = false,
     /** An own, posted MLS group row: "Delete for everyone" is offered. */
-    val deletable: Boolean = false
+    val deletable: Boolean = false,
+    /** What failed, when it is not the send itself (a delete for everyone that did not go through); null is "Not sent". */
+    val failure: UiText? = null,
+    /** A second line under [failure] ("It may have reached the chat."). */
+    val failureDetail: UiText? = null,
+    /** For a local row: what it is, which decides the actions it offers. */
+    val local: LocalRow = LocalRow.LOCAL,
+    /** For a local row: whether Retry or "Send again" is offered (not when the files to send are gone). */
+    val canRetry: Boolean = true
 ) : TimelineItem {
     override fun toString() = "MessageItem(<redacted>)"
 }
@@ -188,7 +217,13 @@ enum class GroupReason {
     /** The identity change sheet, while it is open. */
     val review: IdentityReviewState? = null,
     /** The MLS group chat extras; null for every other chat. */
-    val mls: MlsChatUi? = null
+    val mls: MlsChatUi? = null,
+    /** The live import the viewer plays from while the video still downloads; null otherwise. */
+    val viewerStream: org.ramflux.data.ImportReader? = null,
+    /** The local send whose cancel waits for the "delete for everyone" confirmation. */
+    val cancelSend: String? = null,
+    /** The undecided delete whose "Remove from this phone" waits for confirmation. */
+    val removeSend: String? = null
 ) {
     override fun toString() = "ChatState(<redacted>)"
 }
@@ -346,7 +381,28 @@ enum class AttachmentStatus {
     QUEUED,
 
     /** A local send the SDK refused; the message offers retry and discard. */
-    UNSENT
+    UNSENT,
+
+    /** A local send being staged and handed to the SDK (prepare chunks); it can be cancelled. */
+    PREPARING,
+
+    /** An upload or download the person paused; it keeps its percent and resumes from there. */
+    PAUSED,
+
+    /** A local send the person cancelled before it was sent; it offers retry and discard. */
+    CANCELLED,
+
+    /** A download waiting for a free slot (at most three run at once). */
+    WAITING,
+
+    /** A local send the person deletes for everyone; the delete is running. */
+    DELETING,
+
+    /** That delete did not go through; Retry tries it again. */
+    DELETE_FAILED,
+
+    /** A send this device stopped without proof that it never left; the line under it says so. */
+    STOPPED
 }
 
 @Immutable data class AttachmentItem(
@@ -361,7 +417,17 @@ enum class AttachmentStatus {
     val status: AttachmentStatus,
     /** The decrypted file in app-private storage once [status] is READY. */
     val localPath: String? = null,
-    val mime: String = ""
+    val mime: String = "",
+    /** Determinate transfer progress (0-1) for PREPARING, SENDING, LOADING and PAUSED; null is indeterminate. */
+    val progress: Float? = null,
+    /** Video length the sender declared, for the duration chip before the file is here. */
+    val durationMs: Long? = null,
+    /** Why a send or download failed, in the person's words; null uses the state's own text. */
+    val note: UiText? = null,
+    /** A video that can play while it downloads (the viewer reads the verified part through the SDK). */
+    val playable: Boolean = false,
+    /** An own send whose request may have left: its cancel control is the delete for everyone. */
+    val issued: Boolean = false
 ) {
     val key: String get() = messageId + "/" + index
     override fun toString() = "AttachmentItem(<redacted>)"

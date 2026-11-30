@@ -61,14 +61,40 @@ sealed interface ChatAction {
     /** Sends a failed or queued local message again. */
     data class Retry(val id: String) : ChatAction
 
-    /** Drops a failed local message. */
+    /** Drops a failed local message whose request never left this device. */
     data class Discard(val id: String) : ChatAction
+
+    /** Hands a ready attachment to another app (after the confirmation), when this device cannot show it. */
+    data class OpenElsewhere(val key: String) : ChatAction
+
+    /** Asks to delete for everyone a local media send whose request may have left (it opens the confirmation). */
+    data class DeleteSend(val id: String) : ChatAction
+
+    /** Asks to remove an undecided delete for everyone from this phone only (it opens the confirmation). */
+    data class RemoveFromPhone(val id: String) : ChatAction
+    data object ConfirmRemove : ChatAction
+    data object DismissRemove : ChatAction
     data object Details : ChatAction
     data object Call : ChatAction
 
     /** Downloads, opens or views the attachment with [key] depending on its state. */
     data class OpenAttachment(val key: String) : ChatAction
     data object CloseViewer : ChatAction
+
+    /** Pauses the upload or download of the attachment with [key] (a local send pauses as a whole). */
+    data class PauseTransfer(val key: String) : ChatAction
+
+    /** Resumes a paused upload or download from where it stopped. */
+    data class ResumeTransfer(val key: String) : ChatAction
+
+    /** Cancels the transfer; a send that already reached the SDK asks to delete it for everyone first. */
+    data class CancelTransfer(val key: String) : ChatAction
+
+    /** The person confirmed deleting the cancelled send for everyone. */
+    data object ConfirmCancelSend : ChatAction
+
+    /** The person kept the send after all. */
+    data object DismissCancelSend : ChatAction
     data class SaveAttachment(val key: String) : ChatAction
     data class ShareAttachment(val key: String) : ChatAction
 

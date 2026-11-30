@@ -124,7 +124,7 @@
     <!-- Button shown after the code attempts are exhausted. -->
     <string name="ui_recover_with_phrase">用恢复短语恢复</string>
     <plurals name="ui_code_retry_later">
-        <item quantity="other">输错次数过多。请在 %d 秒后重试。</item>
+        <item quantity="other">输错次数过多。请在 %1$s 秒后重试。</item>
     </plurals>
     <!-- Backup and restore page title. -->
     <string name="backup_title">数据备份与恢复</string>
@@ -233,6 +233,10 @@
     <string name="app_lock_recover_title">恢复此账户</string>
     <string name="app_lock_phrase_wrong">恢复短语与此账户不匹配。</string>
     <string name="app_lock_code_wrong">账户码不正确。</string>
+    <!-- A wrong account code on a lock page when core reports how many attempts are left before the account is locked out. -->
+    <plurals name="app_lock_code_wrong_attempts">
+        <item quantity="other">账户码不正确。还可尝试 %1$s 次。</item>
+    </plurals>
     <string name="app_lock_phrase_accepted">恢复短语已确认。请在 %1$s 后输入账户码。</string>
     <string name="app_lock_recovery_expired">恢复超时，请重新开始。</string>
     <string name="app_lock_remove_failed">无法移除此账户。请重试。</string>

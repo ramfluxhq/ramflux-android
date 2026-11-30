@@ -8,6 +8,7 @@ import android.graphics.ImageDecoder
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
@@ -80,6 +81,20 @@ object MediaImages {
 
 /** A decoded image for [path] at [targetPx] on the long edge; null until decoded or when not an image. */
 @Composable
-fun rememberMediaImage(path: String?, targetPx: Int): ImageBitmap? = produceState<ImageBitmap?>(null, path, targetPx) {
-    value = path?.let { MediaImages.file(File(it), targetPx) }
-}.value
+fun rememberMediaImage(path: String?, targetPx: Int): ImageBitmap? {
+    val source = LocalMediaImageSource.current
+    return produceState<ImageBitmap?>(null, path, targetPx, source) {
+        value = path?.let { source(File(it), targetPx) }
+    }.value
+}
+
+/**
+ * How [rememberMediaImage] decodes a file: [MediaImages.file] everywhere in the app. Only previews and screenshot tests
+ * provide another source (the platform decoder is not available on the test JVM).
+ */
+val LocalMediaImageSource = staticCompositionLocalOf<
+    suspend (
+        File,
+        Int
+    ) -> ImageBitmap?
+    > { { file, target -> MediaImages.file(file, target) } }

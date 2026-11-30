@@ -109,24 +109,41 @@ internal object ReplyCodec {
         return try { identifier(chars) } finally { chars.fill('\u0000') }
     }
 
+    /**
+     * One frame from `event_poll`. Subscription events count only for the current subscription generation (and the
+     * filter's account). Connection frames ([CONNECTION_METHODS]) are not filtered: core hands them out ahead of
+     * subscription events with the subscription's generation, 0 (another account or no subscription) or none at all.
+     */
     fun decodeEvent(reply: NativeReply, accountId: String?, generation: ULong): CoreResult<SecretReply?> = try {
         if (reply.code != 0) CoreResult.Failure(error(reply.code, Effect.UNKNOWN))
         else {
             val parser = ByteJson(reply.body)
             val frame = parser.parse()
-            val token = parser.field(frame, "subscription_generation") ?: throw IllegalArgumentException("missing generation")
-            val current = parser.unsignedDecimal(token)
-            val account = parser.field(frame, "account_id")
-            val matches = if (current == 0uL || current != generation) false else if (accountId == null) true else if (account?.kind != 34) false else {
-                val chars = parser.chars(account)
-                try { chars.size == accountId.length && chars.indices.all { chars[it] == accountId[it] } }
-                finally { chars.fill('\u0000') }
+            val matches = connectionFrame(parser, frame) || run {
+                val token = parser.field(frame, "subscription_generation") ?: throw IllegalArgumentException("missing generation")
+                val current = parser.unsignedDecimal(token)
+                val account = parser.field(frame, "account_id")
+                if (current == 0uL || current != generation) false else if (accountId == null) true else if (account?.kind != 34) false else {
+                    val chars = parser.chars(account)
+                    try { chars.size == accountId.length && chars.indices.all { chars[it] == accountId[it] } }
+                    finally { chars.fill('\u0000') }
+                }
             }
             if (matches) CoreResult.Success(SecretReply(SecretBytes.take(reply.body.copyOf())))
             else CoreResult.Success(null)
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.body.fill(0) }
+
+    /** Frames core delivers to the whole connection, never filtered by subscription generation or account. */
+    val CONNECTION_METHODS = setOf("account.app_lock.changed", "account.session.changed")
+
+    private fun connectionFrame(parser: ByteJson, frame: ByteJson.Node): Boolean {
+        val method = parser.field(frame, "method")?.takeIf { it.kind == 34 } ?: return false
+        val chars = parser.chars(method)
+        return try { CONNECTION_METHODS.any { name -> chars.size == name.length && chars.indices.all { chars[it] == name[it] } } }
+        finally { chars.fill('\u0000') }
+    }
 
     fun eventGeneration(bytes: ByteArray): ULong? = try {
         val parser = ByteJson(bytes)
@@ -178,21 +195,32 @@ internal object ReplyCodec {
     }
 
     /**
-     * The only refusal detail lifted from a secret method's error frame: the public wait the C ABI
-     * projects into `response.body.retry_after_ms` (for example a rate-limited account code check,
-     * `c_abi/v2/native_error.rs`). It is handed on in whole seconds, rounded up.
+     * The only refusal details lifted from a secret method's error frame, all public counts the C ABI projects into
+     * `response.body` (`c_abi/v2/native_error.rs`): the wait `retry_after_ms` (for example a rate-limited account code
+     * check), handed on in whole seconds rounded up, and the account-code attempts left before exhaustion
+     * (`code_attempts_before_exhausted`, on a `wrong_passphrase` refusal).
      */
     private fun retryDetails(parser: ByteJson, envelope: ByteJson.Node): JsonObject? = try {
         val response = parser.field(envelope, "response")?.takeIf { it.kind == 123 }
         val body = response?.let { parser.field(it, "body") }?.takeIf { it.kind == 123 }
-        val wait = body?.let { parser.field(it, "retry_after_ms") }
-        if (wait == null || wait.kind == 34 || wait.end - wait.start > 10) null
-        else JsonObject(mapOf(RETRY_AFTER_SECS to JsonPrimitive((parser.integer(wait).toLong() + 999) / 1000)))
+        fun count(key: String): Long? {
+            val node = body?.let { parser.field(it, key) } ?: return null
+            return if (node.kind !in 48..57 || node.end - node.start > 10) null else parser.integer(node).toLong()
+        }
+        val details = buildMap {
+            count("retry_after_ms")?.let { put(RETRY_AFTER_SECS, JsonPrimitive((it + 999) / 1000)) }
+            count(ATTEMPTS_LEFT_FIELD)?.let { put(ATTEMPTS_LEFT, JsonPrimitive(it)) }
+        }
+        if (details.isEmpty()) null else JsonObject(details)
     } catch (_: IllegalArgumentException) {
         null
     }
 
     const val RETRY_AFTER_SECS = "retry_after_secs"
+
+    /** Account-code attempts left before exhaustion, from the refusal's `code_attempts_before_exhausted`. */
+    const val ATTEMPTS_LEFT = "code_attempts_left"
+    private const val ATTEMPTS_LEFT_FIELD = "code_attempts_before_exhausted"
 
     private fun statusName(parser: ByteJson, envelope: ByteJson.Node): String? {
         // A token `code` (a business refusal) wins; a numeric status falls back to its typed `name`.

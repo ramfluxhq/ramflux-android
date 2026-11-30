@@ -13,6 +13,8 @@ import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
 import org.ramflux.data.*
 import org.ramflux.data.cards.CardEvent
@@ -37,9 +39,16 @@ class ChatViewModel @Inject constructor(
     private val stager: MediaStager,
     private val queue: MediaTransfers,
     private val cards: CardSessionRepository,
-    private val coordinator: ChatOutboxCoordinator = noOutbox(),
+    store: ChatOutboxRepository = MemoryChatOutbox(),
     private val identity: ContactIdentityRepository = UnavailableContactIdentity
 ) : ViewModel() {
+    /**
+     * The outbox and the one gate of its sends. The application hands its process-wide gate; a host that hands a bare store
+     * (tests, previews) gets a gate over it for this view model.
+     */
+    private val outboxStore: ChatOutboxCoordinator =
+        store as? ChatOutboxCoordinator ?: ChatOutboxCoordinator(store, CoroutineScope(SupervisorJob() + Dispatchers.Main))
+
     /** For hosts without an application-wide transfer queue: downloads then end with this chat. */
     constructor(
         history: MessageHistoryRepository,
@@ -59,7 +68,7 @@ class ChatViewModel @Inject constructor(
         identity: ContactIdentityRepository = UnavailableContactIdentity
     ) : this(
         history, accounts, session, drafts, UnavailableMediaRepository(), NoMediaStager, localQueue(UnavailableMediaRepository(), session),
-        UnavailableCardSessionRepository(), noOutbox(), identity
+        UnavailableCardSessionRepository(), MemoryChatOutbox(), identity
     )
 
     private data class Target(val account: String, val conversation: String, val group: String?)
@@ -74,9 +83,16 @@ class ChatViewModel @Inject constructor(
     private var olderJob: Job? = null
     private val outbox = LinkedHashMap<String, Outgoing>()
 
+    /** Media sends admitted moments ago by local id, so a delete confirmed just after still finds the message. */
+    private val recentlySent = LinkedHashMap<String, Outgoing>()
+
     /** The target whose sealed outbox was read back; until then nothing is written over it. */
     private var outboxRestored: Target? = null
+
+    /** The outbox as the store last confirmed it, and the snapshot being written now; set only from a write's result. */
     private var persistedOutbox: List<QueuedSend>? = null
+    private var writingOutbox: List<QueuedSend>? = null
+    private val outboxWrites = Mutex()
 
     /** The SDK reported sending available for the open conversation (queued sends may go). */
     private var sendReady = false
@@ -98,6 +114,9 @@ class ChatViewModel @Inject constructor(
     private val located = HashMap<String, String>()
     private val transfers = HashMap<String, TransferState>()
     private var transferWatch: Job? = null
+
+    /** `attachment.limits` of the open account: the device cap named in the refusal text. */
+    private var mediaLimits = MediaLimits.DEFAULT
 
     /** Attachments the gallery loaded beyond the timeline window, by key, in gallery order. */
     private val galleryRefs = LinkedHashMap<String, MediaAttachment>()
@@ -208,6 +227,63 @@ class ChatViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * Return to the foreground or app unlock (same session, same generation): queued sends go again, now that the
+     * account can act again. Deletes for everyone continue in the application queue, whichever chat is open.
+     */
+    private val resumer = viewModelScope.launch {
+        var wasWorkable = workable()
+        session.status.collect {
+            val now = workable()
+            if (now && !wasWorkable && target != null && outboxRestored == target) resendQueued()
+            wasWorkable = now
+        }
+    }
+
+    /**
+     * A chat whose account was closed when it opened restores its outbox when the account opens. While the account is
+     * closed (app lock, a lock not read yet) the decoded outbox and the sends admitted moments ago leave memory; they are
+     * read back from the sealed store at the next opening.
+     */
+    private val openWatch = viewModelScope.launch {
+        queue.open.collect { accounts ->
+            val current = target ?: return@collect
+            if (current.account !in accounts) {
+                if (outboxRestored == current || outbox.isNotEmpty() || recentlySent.isNotEmpty()) dropOutbox()
+                return@collect
+            }
+            if (outboxRestored != current && session.status.value.phase == ClientPhase.OPEN) {
+                restoreOutbox(current)
+            }
+        }
+    }
+
+    /** The decoded outbox leaves memory (its account closed); nothing is written over the store until it is read back. */
+    private fun dropOutbox() {
+        local.update { it.copy(cancelSend = null, removeSend = null) }
+        outbox.clear()
+        recentlySent.clear()
+        outboxRestored = null
+        persistedOutbox = null
+        writingOutbox = null
+        publish()
+    }
+
+    /** Deletes for everyone of the open conversation change their rows. */
+    private val deleteWatch = viewModelScope.launch {
+        queue.deleting.drop(1).collect { if (target != null && outboxRestored == target) publish() }
+    }
+
+    /**
+     * The open account can send: the session is open, not suspended in the background, and the app lock reads open. An
+     * app lock not read yet is not open.
+     */
+    private fun workable(): Boolean {
+        val status = session.status.value
+        return status.phase == ClientPhase.OPEN && !status.suspended && status.appLock == AppLockPhase.OPEN
+    }
+
     fun onAction(action: ChatAction) {
         when (action) {
             is ChatAction.Load -> {
@@ -313,7 +389,7 @@ class ChatViewModel @Inject constructor(
                 val hasMedia = references.values.any { it.messageId == id }
                 history.delete(account, conversation, id, MessageDeleteScope.EVERYONE, operation).also {
                     if (it is ClientResult.Ready && hasMedia) {
-                        // The SDK does not retire relay grants on erase (request R7); the author does it here.
+                        // The author also revokes the relay grants of the erased message.
                         media.revoke(account, id)
                         media.purge(account, id)
                     }
@@ -334,7 +410,24 @@ class ChatViewModel @Inject constructor(
             ChatAction.LoadOlder -> loadOlder()
             is ChatAction.Shown -> shown(action.id)
             is ChatAction.Retry -> retry(action.id)
-            is ChatAction.Discard -> if (outbox.remove(action.id) != null) publish()
+            is ChatAction.Discard -> outbox[action.id]?.takeIf { !it.issued }?.let { outgoing ->
+                // Only a send whose request never left this device is dropped here; any other ends through a delete for
+                // everyone. A media send is dropped by the local cancel sequence; a discarded send leaves no staged file.
+                if (outgoing.staged.isEmpty() && outgoing.media.isEmpty()) {
+                    outbox.remove(action.id)
+                    publish()
+                } else {
+                    discardLocally(action.id, outgoing)
+                }
+            }
+            is ChatAction.DeleteSend -> if (outbox[action.id]?.issued == true) local.update { it.copy(cancelSend = action.id) }
+            is ChatAction.RemoveFromPhone -> if (outbox[action.id]?.stopped == true ||
+                deleteJob(action.id)?.outcome.let { it == DeleteOutcome.UNDECIDED || it == DeleteOutcome.NOT_DELETED }
+            ) {
+                local.update { it.copy(removeSend = action.id) }
+            }
+            ChatAction.ConfirmRemove -> confirmRemove()
+            ChatAction.DismissRemove -> local.update { it.copy(removeSend = null) }
             ChatAction.Details -> if (target != null) viewModelScope.launch { channel.send(ChatEvent.Details) }
             ChatAction.Call -> if (target != null && local.value.groupId == null) viewModelScope.launch { channel.send(ChatEvent.Call) }
             is ChatAction.CardInteract -> cardInteract(action)
@@ -347,9 +440,15 @@ class ChatViewModel @Inject constructor(
             ChatAction.AcceptIdentity -> review.accept()
             ChatAction.LaterIdentity -> review.later()
             is ChatAction.OpenAttachment -> openAttachment(action.key)
-            ChatAction.CloseViewer -> local.update { it.copy(viewer = null, viewerPosition = null) }
+            ChatAction.CloseViewer -> local.update { it.copy(viewer = null, viewerPosition = null, viewerStream = null) }
+            is ChatAction.PauseTransfer -> pauseTransfer(action.key)
+            is ChatAction.ResumeTransfer -> resumeTransfer(action.key)
+            is ChatAction.CancelTransfer -> cancelTransfer(action.key)
+            ChatAction.ConfirmCancelSend -> confirmCancelSend()
+            ChatAction.DismissCancelSend -> local.update { it.copy(cancelSend = null) }
             is ChatAction.SaveAttachment -> handOver(action.key, FileUse.SAVE)
             is ChatAction.ShareAttachment -> handOver(action.key, FileUse.SHARE)
+            is ChatAction.OpenElsewhere -> handOver(action.key, FileUse.OPEN)
             is ChatAction.Pick -> if (target != null && local.value.canSend) {
                 viewModelScope.launch { channel.send(ChatEvent.Pick(action.source)) }
             }
@@ -574,39 +673,78 @@ class ChatViewModel @Inject constructor(
 
     private fun deliver(currentTarget: Target, id: String) {
         val outgoing = outbox[id] ?: return
+        // A cancelled send and one blocked by a review are never sent by an automatic path, and a media send whose files
+        // are gone never goes as text.
+        if (outgoing.cancelled || outgoing.blocked || outgoing.mediaLost) return
         val generation = session.status.value.generation
         viewModelScope.launch {
             if (!accountStillOpen(currentTarget, generation)) return@launch
             val staged = outgoing.staged
-            // The coordinator runs the send in the application scope and records a refusal in the store before it returns, so
-            // nothing below is needed for the refusal to survive this screen.
-            val sent = if (staged.isEmpty()) {
-                coordinator.send(currentTarget.account, currentTarget.conversation, id, outgoing.operation) {
+            // Every send goes through the outbox gate, which runs it in the application scope, refuses an operation blocked by
+            // a review without calling, and stores a block (or removes a delivered entry) before it answers, so neither needs
+            // this screen to survive.
+            val sent = if (staged.isEmpty() && outgoing.media.isEmpty()) {
+                outboxStore.send(currentTarget.account, currentTarget.conversation, id, outgoing.operation) {
                     history.send(currentTarget.account, currentTarget.conversation, outgoing.text, outgoing.operation)
                 }
+            } else if (staged.isEmpty()) {
+                ClientResult.Failed(NOT_STORED)
             } else {
-                // The application queue owns the upload, so it goes on when this chat closes.
-                coordinator.send(currentTarget.account, currentTarget.conversation, id, outgoing.operation) {
-                    queue.upload(
-                        currentTarget.account,
-                        MediaDestination(currentTarget.conversation, currentTarget.group),
-                        outgoing.text,
-                        staged,
-                        outgoing.operation
-                    )
+                // The entry is stored before the upload starts, so its commit point finds exactly one entry to store the
+                // prepares and the request in, whether or not this chat is still open then.
+                // Never written back once removed: only while the row is still here under this key and neither deleting
+                // nor cancelled. A removal that lands meanwhile takes the row first, so the check after the write sees it.
+                val entry = queuedOf(id, outgoing)
+                if (!live(id, outgoing.operation)) return@launch
+                val added = outboxStore.edit(currentTarget.account, currentTarget.conversation) { list ->
+                    if (list.any { it.id == id }) null else list + entry
+                }
+                if (added is ClientResult.Ready && added.value && !live(id, outgoing.operation)) {
+                    outboxStore.update(currentTarget.account, currentTarget.conversation) { list ->
+                        list.filterNot { it.id == id && it.operation == outgoing.operation }
+                    }
+                    return@launch
+                }
+                val stored = added
+                if (stored !is ClientResult.Ready) {
+                    (stored as? ClientResult.Failed) ?: ClientResult.Failed(NOT_STORED)
+                } else {
+                    // The application queue owns the upload, so it goes on when this chat closes. A lock stops it there;
+                    // the send then waits in the outbox and goes again under its key once the account can act.
+                    outboxStore.send(currentTarget.account, currentTarget.conversation, id, outgoing.operation) {
+                        try {
+                            queue.upload(
+                                currentTarget.account,
+                                MediaDestination(currentTarget.conversation, currentTarget.group),
+                                outgoing.text,
+                                staged,
+                                outgoing.operation
+                            ) { prepared -> commit(currentTarget, id, outgoing.operation, prepared) }
+                        } catch (stopped: CancellationException) {
+                            if (!currentCoroutineContext().isActive) throw stopped
+                            ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "locked"))
+                        }
+                    }
                 }
             }
             if (target != currentTarget || generation != session.status.value.generation) {
+                // A refusal that reached this screen after its generation changed (lock and unlock) still blocks the row
+                // restored meanwhile; the gate stored the block already.
                 if (target == currentTarget && sent is ClientResult.Failed && SendBlock.of(sent.problem) != null) {
-                    markBlocked(
-                        outgoing.operation
-                    )
+                    markBlocked(currentTarget, outgoing.operation)
                 }
                 return@launch
             }
+            // A send the person deletes for everyone ends in the delete, and a cancelled one stays cancelled, whatever its
+            // own result was.
+            if (outbox[id] == null || outbox[id]?.deleting == true || outbox[id]?.cancelled == true) return@launch
+            // Stopped on this device: the cancel sequence that asked for the stop decides the row; until its mark is
+            // stored the row keeps its label.
+            if (sent is ClientResult.Failed && sent.problem.statusName == MediaTransfers.STOPPED_HERE) return@launch
             when (sent) {
                 is ClientResult.Ready -> {
                     outbox.remove(id)
+                    if (staged.isNotEmpty()) recentlySent[id] = outgoing.also { it.messageId = sent.value.messageId }
                     // The sent state lives on the bubble; no progress line is raised, and a failure line from an earlier send ends.
                     local.update { it.copy(deliveryNotice = null) }
                     publish()
@@ -625,7 +763,72 @@ class ChatViewModel @Inject constructor(
                     publish()
                 }
                 is ClientResult.Failed -> {
-                    val offline = sent.problem.kind == ClientFailureKind.UNAVAILABLE || sent.problem.statusName in OFFLINE
+                    val code = MediaRefusals.code(sent.problem)
+                    val block = SendBlock.of(sent.problem, peerRoot)
+                    if (block == null && staged.isNotEmpty() && code == "expired" && !outgoing.expiredRetried) {
+                        // The prepare outlived its deadline. A new operation is allowed only when the old one never left
+                        // (no prepares or request recorded), or when its cancel left a prepare `fenced`. Otherwise an earlier
+                        // try may have reached the chat: the row keeps its key and says the send was stopped.
+                        // One decision per entry at a time, holding the send's lock from its first read to the store
+                        // write of the new key or of "Sending stopped.".
+                        if (outgoing.deciding) return@launch
+                        outgoing.deciding = true
+                        val next = UUID.randomUUID().toString()
+                        var stored = false
+                        val decision = try {
+                            queue.retireForNewKey(
+                                currentTarget.account,
+                                outgoing.operation,
+                                prepares = { outbox[id]?.takeIf { it === outgoing }?.prepares }
+                            ) { decided -> stored = storeDecision(currentTarget, id, outgoing.operation, decided, next) }
+                        } finally {
+                            outgoing.deciding = false
+                        }
+                        // A delete for everyone confirmed meanwhile owns the row: the minted key never sends, and the row is
+                        // not turned into "Sending stopped." (the delete re-reads the entry and runs on its new key).
+                        if (target != currentTarget || outbox[id] !== outgoing || outgoing.deleting) return@launch
+                        when {
+                            decision == null -> return@launch
+                            decision == NewKey.ALLOWED && stored -> Unit
+                            decision == NewKey.STAY && stored -> {
+                                outgoing.stopped = true
+                                outgoing.delivery = LocalDelivery.FAILED
+                                outgoing.reason = null
+                                publish()
+                                return@launch
+                            }
+                            else -> {
+                                // No answer, or the decision could not be stored: the key and the row stay as they were;
+                                // the next open asks again.
+                                outgoing.delivery = LocalDelivery.QUEUED
+                                outgoing.uncertain = true
+                                publish()
+                                return@launch
+                            }
+                        }
+                        outbox[id] = outgoing.copy(operation = next).also {
+                            it.expiredRetried = true
+                            it.delivery = LocalDelivery.SENDING
+                        }
+                        publish()
+                        deliver(currentTarget, id)
+                        return@launch
+                    }
+                    // `authority_unavailable` on a media send is usually a connection the app lost in the background:
+                    // it waits and goes again. Only a second refusal while connected shows the card hint.
+                    val authority = block == null && staged.isNotEmpty() && code == AUTHORITY_UNAVAILABLE
+                    if (authority) outgoing.authorityRefusals++
+                    val needsCard = authority && outgoing.authorityRefusals >= 2 && workable()
+                    // Another run of the same key is still admitted (a send the app left in the background goes on in the
+                    // SDK): it is waited for, a bounded time, never shown as "Not sent" at once.
+                    val busy = block == null && staged.isNotEmpty() && SendRefusals.reconcile(sent.problem)
+                    if (busy) outgoing.busyWaits++ else outgoing.busyWaits = 0
+                    val busyWait = if (busy) RECONCILE_WAITS_MS.getOrNull(outgoing.busyWaits - 1) else null
+                    val offline = block == null && !needsCard && (
+                        busyWait != null ||
+                            sent.problem.kind == ClientFailureKind.UNAVAILABLE || sent.problem.statusName in OFFLINE ||
+                            (staged.isNotEmpty() && (code in MEDIA_WAITING || SendRefusals.noAnswer(sent.problem)))
+                        )
                     val problem = sent.problem
                     clientDebugEvent(
                         listOf(
@@ -639,23 +842,50 @@ class ChatViewModel @Inject constructor(
                             "outcome:" + problem.outcome
                         ).joinToString("/")
                     )
+                    outgoing.delivery = if (offline) LocalDelivery.QUEUED else LocalDelivery.FAILED
+                    // A media send is "Not sent" for certain only on a refusal raised before any delivery; every other
+                    // failure keeps its key, so a retry lets the SDK reconcile it instead of sending it twice.
+                    val certain = if (staged.isEmpty()) {
+                        sent.problem.outcome != ClientOutcome.UNKNOWN
+                    } else {
+                        code in SendRefusals.DEFINITE && !busy
+                    }
+                    if (staged.isNotEmpty() && !certain) outgoing.uncertain = true
+                    outgoing.definite = !(offline && staged.isNotEmpty()) && certain
+                    outgoing.reason = code
                     // A send refused until the identity is reviewed stays as a failed bubble with its text, however the refusal
-                    // was classified, and the block is persisted with it: nothing is sent again by itself, before or after the
-                    // review, after a reopen, unlock or relaunch. Only an explicit user resend sends it.
-                    val block = SendBlock.of(sent.problem, peerRoot)
+                    // was classified. The gate stored the block before this answer came, so nothing sends it again by itself,
+                    // before or after the review, after a reopen, unlock or relaunch: only the person's resend after the review.
+                    // Its prepares are held, so no automatic media resume takes them either.
                     outgoing.blocked = block != null
-                    outgoing.delivery = if (offline && block == null) LocalDelivery.QUEUED else LocalDelivery.FAILED
-                    outgoing.definite = sent.problem.outcome != ClientOutcome.UNKNOWN
-                    if (block != null) blockedByIdentity(currentTarget, block)
+                    if (block != null) {
+                        queue.hold(currentTarget.account, outgoing.prepares, true)
+                        blockedByIdentity(currentTarget, block)
+                    }
+                    if (busyWait != null) {
+                        viewModelScope.launch {
+                            delay(busyWait)
+                            if (target == currentTarget && outbox[id]?.delivery == LocalDelivery.QUEUED) retry(id)
+                        }
+                    }
+                    if (authority && offline && workable()) {
+                        // Connected already: one more try shortly tells a lost connection from a contact without a home node.
+                        viewModelScope.launch {
+                            delay(AUTHORITY_RETRY_MS)
+                            if (target == currentTarget && outbox[id]?.delivery == LocalDelivery.QUEUED) retry(id)
+                        }
+                    }
                     local.update {
                         it.copy(
                             problem = when {
                                 block != null -> null
                                 offline -> null
-                                staged.isNotEmpty() -> mediaFailure(sent.problem) ?: sendFailure(sent.problem)
+                                staged.isNotEmpty() && code == "cancelled" -> null
+                                staged.isNotEmpty() -> mediaFailure(sent.problem, mediaLimits.maxDevices, local.value.title)
+                                    ?: sendFailure(sent.problem)
                                 else -> sendFailure(sent.problem)
                             },
-                            deliveryNotice = if (offline || block != null) null else failedNotice(sent.problem)
+                            deliveryNotice = if (offline || block != null || staged.isNotEmpty()) null else failedNotice(sent.problem)
                         )
                     }
                     publish()
@@ -666,14 +896,15 @@ class ChatViewModel @Inject constructor(
 
     /**
      * A refusal that reached this screen after its generation changed (lock and unlock) blocks every row of that operation,
-     * including the copy restored after the unlock. The store was already written by the coordinator.
+     * including the copy restored after the unlock. The outbox gate stored the block already.
      */
-    private fun markBlocked(operation: String) {
+    private fun markBlocked(currentTarget: Target, operation: String) {
         var changed = false
         for (outgoing in outbox.values) {
             if (outgoing.operation != operation) continue
             outgoing.blocked = true
             outgoing.delivery = LocalDelivery.FAILED
+            queue.hold(currentTarget.account, outgoing.prepares, true)
             changed = true
         }
         if (changed) publish()
@@ -681,6 +912,11 @@ class ChatViewModel @Inject constructor(
 
     private fun retry(id: String) {
         val currentTarget = target ?: return
+        deleteJob(id)?.let { job ->
+            // A delete for everyone is tried again as a delete, never as a send.
+            if (job.outcome != DeleteOutcome.WORKING) queue.retryDelete(currentTarget.account, job.operation)
+            return
+        }
         val outgoing = outbox[id] ?: return
         if (outgoing.delivery == LocalDelivery.SENDING || session.status.value.phase != ClientPhase.OPEN) return
         if (outgoing.blocked) {
@@ -720,19 +956,342 @@ class ChatViewModel @Inject constructor(
     private fun resend(currentTarget: Target, id: String) {
         val outgoing = outbox[id] ?: return
         if (outgoing.delivery == LocalDelivery.SENDING || session.status.value.phase != ClientPhase.OPEN) return
-        // An uncertain outcome is retried under the same operation id so the SDK can reconcile it.
-        // A refusal is a definite non-send and its operation is never sent again, so a blocked row always gets a new one.
-        val again = if (outgoing.definite || outgoing.blocked) outgoing.copy(operation = UUID.randomUUID().toString()) else outgoing
+        // A media retry keeps the operation id, so the SDK reconciles an earlier try instead of delivering twice; only a
+        // send cancelled before its request left starts again under a new one. A text send refused for certain does too.
+        // A send stopped by this device without proof that it never left is not sent again; it ends by a delete for
+        // everyone or is removed from this phone.
+        if (outgoing.stopped || outgoing.mediaLost) return
+        if (outgoing.cancelled) {
+            sendAgain(id)
+            return
+        }
+        val text = outgoing.staged.isEmpty() && outgoing.media.isEmpty()
+        if (outgoing.blocked && !text) {
+            // The refused key of a media send is never sent again; its new key comes only from the new-key procedure.
+            resendBlockedMedia(currentTarget, id, outgoing)
+            return
+        }
+        // A blocked text send is a definite non-send whose key is never sent again: it always gets a new one.
+        val fresh = text && (outgoing.definite || outgoing.blocked)
+        val again = if (fresh) outgoing.copy(operation = UUID.randomUUID().toString()) else outgoing
         again.delivery = LocalDelivery.SENDING
         again.blocked = false
+        again.cancelled = false
+        again.paused = false
+        again.reason = null
+        again.authorityRefusals = outgoing.authorityRefusals
+        again.prepares = if (fresh) emptyList() else outgoing.prepares
+        again.body = if (fresh) null else outgoing.body
+        again.uncertain = !fresh && outgoing.uncertain
+        again.busyWaits = outgoing.busyWaits
+        if (fresh) again.fraction = null
         outbox[id] = again
         publish()
         deliver(currentTarget, id)
     }
 
     private fun resendQueued() {
-        outbox.entries.filter { it.value.delivery == LocalDelivery.QUEUED }.forEach { retry(it.key) }
+        // Nothing goes while the account cannot act; a send the person paused stays paused until they resume it.
+        if (!workable()) return
+        outbox.entries.filter {
+            val send = it.value
+            send.delivery == LocalDelivery.QUEUED && !send.paused && !send.deleting && !send.cancelled && !send.mediaLost &&
+                !send.blocked
+        }.forEach {
+            retry(
+                it.key
+            )
+        }
     }
+
+    /**
+     * The commit point of a media send, holding its lock (the queue takes it): the stored entry is read again and, only
+     * when exactly one entry matches and it is neither cancelled, deleting nor blocked, the prepares, their generations and the
+     * exact request are stored in it in one write. The row in memory changes only from that write's result. An entry blocked
+     * by a review answers the review's refusal, so its `conversation.send` is never issued and the row shows the block.
+     */
+    private suspend fun commit(to: Target, id: String, operation: String, sent: PreparedSend): ClientResult<Unit> {
+        var refused = false
+        var blocked = false
+        val written = outboxStore.edit(to.account, to.conversation) { list ->
+            val entry = list.singleOrNull { it.id == id && it.operation == operation }
+            when {
+                entry == null || list.count { it.id == id && it.operation == operation } != 1 -> null
+                entry.cancelled || entry.deleting -> {
+                    refused = true
+                    null
+                }
+                entry.blocked -> {
+                    blocked = true
+                    null
+                }
+                else -> list.map {
+                    if (it === entry) it.copy(prepares = sent.prepares, generations = sent.generations, body = sent.body) else it
+                }
+            }
+        }
+        return when {
+            written is ClientResult.Ready && written.value -> {
+                withContext(Dispatchers.Main.immediate) {
+                    outbox[id]?.takeIf { it.operation == operation }?.let {
+                        it.prepares = sent.prepares
+                        it.generations = sent.generations
+                        it.body = sent.body
+                        if (target == to) publish()
+                    }
+                }
+                ClientResult.Ready(Unit)
+            }
+            written is ClientResult.Ready -> ClientResult.Failed(
+                when {
+                    refused -> STOPPED
+                    blocked -> REVIEW_PENDING
+                    else -> NOT_STORED
+                }
+            )
+            written is ClientResult.Failed -> written
+            else -> ClientResult.Failed(NOT_STORED)
+        }
+    }
+
+    /**
+     * Stores the new-key decision, still holding the send's lock: a new key replaces the old one (prepares and request
+     * cleared) in one write; "stay" stores "Sending stopped.". True when the write completed.
+     */
+    private suspend fun storeDecision(to: Target, id: String, operation: String, decision: NewKey, next: String): Boolean {
+        if (decision == NewKey.UNKNOWN) return false
+        val written = outboxStore.edit(to.account, to.conversation) { list ->
+            val entry = list.singleOrNull { it.id == id && it.operation == operation } ?: return@edit null
+            list.map {
+                when {
+                    it !== entry -> it
+                    decision == NewKey.ALLOWED -> it.copy(
+                        operation = next,
+                        prepares = emptyList(),
+                        generations = emptyList(),
+                        body = null,
+                        cancelled = false,
+                        blocked = false
+                    )
+                    else -> it.copy(stopped = true)
+                }
+            }
+        }
+        return written is ClientResult.Ready && written.value
+    }
+
+    /**
+     * Cancel of a send whose request was not issued (the local cancel sequence, in the queue's scope): the stop is asked
+     * for, the choice is stored, and only then does the row read "Cancelled". If the commit point stored prepares first,
+     * the person is offered the delete for everyone instead.
+     */
+    private fun cancelLocally(id: String, outgoing: Outgoing) {
+        val currentTarget = target ?: return
+        if (outgoing.deciding) return
+        outgoing.deciding = true
+        val operation = outgoing.operation
+        viewModelScope.launch {
+            val mark = try {
+                queue.cancelPending(currentTarget.account, operation) { markCancelled(currentTarget, id, operation) }
+            } finally {
+                outgoing.deciding = false
+            }
+            if (mark == PendingMark.ISSUED && target == currentTarget) local.update { it.copy(cancelSend = id) }
+        }
+    }
+
+    /** The second step of the local cancel, holding the send's lock: read the entry again, then store "cancelled". */
+    private suspend fun markCancelled(to: Target, id: String, operation: String): PendingMark {
+        var found = false
+        var issued = false
+        val written = outboxStore.edit(to.account, to.conversation) { list ->
+            val entry = list.singleOrNull { it.id == id && it.operation == operation } ?: return@edit null
+            found = true
+            when {
+                entry.issued -> {
+                    issued = true
+                    null
+                }
+                entry.cancelled -> null
+                else -> list.map { if (it === entry) it.copy(cancelled = true, paused = false) else it }
+            }
+        }
+        val mark = when {
+            issued -> PendingMark.ISSUED
+            written !is ClientResult.Ready -> PendingMark.FAILED
+            found -> PendingMark.MARKED
+            else -> PendingMark.GONE
+        }
+        val erase = withContext(Dispatchers.Main.immediate) {
+            val row = outbox[id]?.takeIf { it.operation == operation } ?: return@withContext emptyList()
+            if (mark == PendingMark.ISSUED) return@withContext emptyList()
+            row.cancelled = true
+            row.paused = false
+            row.delivery = LocalDelivery.FAILED
+            row.definite = true
+            // Not stored: the stop holds in this process only, and the row offers no "Send again".
+            if (mark != PendingMark.MARKED) row.markFailed = true
+            if (target == to) publish()
+            if (mark != PendingMark.MARKED) row.staged.map { it.file } else emptyList()
+        }
+        // The staged files of an unstored cancel go, so a copy restored later is inert.
+        if (erase.isNotEmpty()) withContext(Dispatchers.IO) { erase.forEach { it.delete() } }
+        return mark
+    }
+
+    /** "Delete" on a send whose request was not issued: the entry is erased, then its prepares are cancelled. */
+    private fun discardLocally(id: String, outgoing: Outgoing) {
+        val currentTarget = target ?: return
+        if (outgoing.deciding) return
+        outgoing.deciding = true
+        val operation = outgoing.operation
+        viewModelScope.launch {
+            val mark = try {
+                queue.cancelPending(currentTarget.account, operation) {
+                    var issued = false
+                    val written = outboxStore.edit(currentTarget.account, currentTarget.conversation) { list ->
+                        val entry = list.singleOrNull { it.id == id && it.operation == operation } ?: return@edit null
+                        if (entry.issued) {
+                            issued = true
+                            null
+                        } else {
+                            list - entry
+                        }
+                    }
+                    val mark = when {
+                        issued -> PendingMark.ISSUED
+                        written is ClientResult.Ready -> PendingMark.MARKED
+                        else -> PendingMark.FAILED
+                    }
+                    if (mark == PendingMark.MARKED) {
+                        withContext(Dispatchers.Main.immediate) {
+                            outbox[id]?.takeIf { it.operation == operation }?.let { removed ->
+                                outbox.remove(id)
+                                val files = removed.staged.map { it.file }
+                                viewModelScope.launch(Dispatchers.IO + NonCancellable) { files.forEach { it.delete() } }
+                                if (target == currentTarget) publish()
+                            }
+                        }
+                    }
+                    mark
+                }
+            } finally {
+                outgoing.deciding = false
+            }
+            if (mark == PendingMark.ISSUED && target == currentTarget) local.update { it.copy(cancelSend = id) }
+        }
+    }
+
+    /**
+     * "Send again" on a cancelled send that was never issued: holding the old key's lock, a stop still running is settled,
+     * then one store write gives the entry a new key and clears "cancelled"; the staged files stay and it goes again.
+     */
+    private fun sendAgain(id: String) {
+        val currentTarget = target ?: return
+        val outgoing = outbox[id]?.takeIf { it.cancelled && !it.issued && !it.markFailed && it.staged.isNotEmpty() } ?: return
+        if (outgoing.deciding || session.status.value.phase != ClientPhase.OPEN) return
+        outgoing.deciding = true
+        val old = outgoing.operation
+        val next = UUID.randomUUID().toString()
+        viewModelScope.launch {
+            val minted = try {
+                queue.restartCancelled(currentTarget.account, old) {
+                    val written = outboxStore.edit(currentTarget.account, currentTarget.conversation) { list ->
+                        val entry = list.singleOrNull { it.id == id && it.operation == old && it.cancelled && !it.issued }
+                            ?: return@edit null
+                        list.map {
+                            if (it === entry) {
+                                it.copy(operation = next, cancelled = false, prepares = emptyList(), generations = emptyList(), body = null)
+                            } else {
+                                it
+                            }
+                        }
+                    }
+                    written is ClientResult.Ready && written.value
+                }
+            } finally {
+                outgoing.deciding = false
+            }
+            if (!minted || target != currentTarget || outbox[id] !== outgoing) return@launch
+            outbox[id] = outgoing.copy(operation = next, delivery = LocalDelivery.SENDING).also {
+                it.media = outgoing.media
+                it.authorityRefusals = outgoing.authorityRefusals
+            }
+            publish()
+            deliver(currentTarget, id)
+        }
+    }
+
+    /**
+     * The person's resend, after the review, of a media send blocked by it. The refused key is never sent again, and a new
+     * key for a media row comes only from the new-key procedure (holding the send's lock, its prepares are cancelled by the
+     * skip rule): with a `fenced` proof, or nothing prepared, one store write gives the entry its new key and clears the
+     * block, and it goes; otherwise it stays "Sending stopped." under its old key. An unknown or unstored answer changes
+     * nothing: the row stays blocked and the person may try again.
+     */
+    private fun resendBlockedMedia(currentTarget: Target, id: String, outgoing: Outgoing) {
+        if (outgoing.deciding || outgoing.deleting) return
+        outgoing.deciding = true
+        val next = UUID.randomUUID().toString()
+        viewModelScope.launch {
+            var stored = false
+            val decision = try {
+                queue.retireForNewKey(
+                    currentTarget.account,
+                    outgoing.operation,
+                    prepares = { outbox[id]?.takeIf { it === outgoing }?.prepares }
+                ) { decided -> stored = storeDecision(currentTarget, id, outgoing.operation, decided, next) }
+            } finally {
+                outgoing.deciding = false
+            }
+            // A delete for everyone confirmed meanwhile owns the row: the minted key never sends.
+            if (target != currentTarget || outbox[id] !== outgoing || outgoing.deleting) return@launch
+            when {
+                decision == NewKey.ALLOWED && stored -> Unit
+                decision == NewKey.STAY && stored -> {
+                    outgoing.stopped = true
+                    outgoing.delivery = LocalDelivery.FAILED
+                    outgoing.reason = null
+                    publish()
+                    return@launch
+                }
+                else -> return@launch
+            }
+            queue.hold(currentTarget.account, outgoing.prepares, false)
+            outbox[id] = outgoing.copy(operation = next, delivery = LocalDelivery.SENDING, blocked = false).also {
+                it.media = outgoing.media
+                it.authorityRefusals = outgoing.authorityRefusals
+            }
+            publish()
+            deliver(currentTarget, id)
+        }
+    }
+
+    /** True while the row [id] is in the outbox under [operation], neither deleting nor cancelled. */
+    private suspend fun live(id: String, operation: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        outbox[id]?.let { it.operation == operation && !it.deleting && !it.cancelled } == true
+    }
+
+    /** The sealed form of one outbox entry. */
+    private fun queuedOf(id: String, outgoing: Outgoing) = QueuedSend(
+        id,
+        outgoing.operation,
+        outgoing.text,
+        outgoing.sentAt,
+        outgoing.definite,
+        outgoing.queuedMedia(),
+        outgoing.paused,
+        // Only a paused send keeps its percent; a running one would rewrite the sealed file on every snapshot.
+        outgoing.fraction.takeIf { outgoing.paused },
+        outgoing.prepares,
+        false,
+        outgoing.stopped,
+        outgoing.body,
+        // A cancel whose own write failed is still stored as cancelled by a later whole-list save (never sent again).
+        outgoing.cancelled,
+        outgoing.generations,
+        outgoing.blocked
+    )
 
     private suspend fun accountStillOpen(expectedTarget: Target, generation: Long): Boolean {
         if (target != expectedTarget || session.status.value.phase != ClientPhase.OPEN ||
@@ -832,17 +1391,42 @@ class ChatViewModel @Inject constructor(
 
     /** Publishes the window plus the outbox as the timeline, and places the unread divider once. */
     private fun publish() {
+        val uploads = queue.current.value
         val pending = outbox.map { (id, outgoing) ->
-            // A local send is never a failed download: it is uploading, waiting for the connection or refused.
-            val status = when (outgoing.delivery) {
-                LocalDelivery.SENDING -> AttachmentStatus.SENDING
-                LocalDelivery.QUEUED -> AttachmentStatus.QUEUED
-                LocalDelivery.FAILED -> AttachmentStatus.UNSENT
+            // A local send is never a failed download: it is preparing, uploading, paused, waiting or refused.
+            val account = target?.account.orEmpty()
+            val live = uploads[MediaTransfers.uploadKey(account, outgoing.operation)]
+            live.fraction?.let { outgoing.fraction = it }
+            val status = when {
+                outgoing.stopped -> AttachmentStatus.STOPPED
+                outgoing.cancelled -> AttachmentStatus.CANCELLED
+                outgoing.paused || live is TransferState.Paused -> AttachmentStatus.PAUSED
+                outgoing.delivery == LocalDelivery.SENDING && live is TransferState.Preparing -> AttachmentStatus.PREPARING
+                outgoing.delivery == LocalDelivery.SENDING -> AttachmentStatus.SENDING
+                outgoing.delivery == LocalDelivery.QUEUED -> AttachmentStatus.QUEUED
+                else -> AttachmentStatus.UNSENT
+            }
+            val progress = when (status) {
+                AttachmentStatus.PAUSED -> outgoing.fraction
+                AttachmentStatus.PREPARING, AttachmentStatus.SENDING -> live.fraction
+                else -> null
+            }
+            val note = if (status == AttachmentStatus.UNSENT && outgoing.staged.isNotEmpty() && !outgoing.stopped) {
+                outgoing.reason?.let {
+                    mediaFailure(
+                        ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.REFUSED, statusName = it),
+                        mediaLimits.maxDevices,
+                        local.value.title
+                    )
+                } ?: uiText(R.string.chat_media_send_failed)
+            } else {
+                null
             }
             val attachments = outgoing.staged.mapIndexed { index, staged ->
                 AttachmentItem(
-                    id, index, kindOf(staged.mime), staged.fileName, staged.size, MediaAttachment.DEFAULT_RATIO,
-                    status, staged.file.path, staged.mime
+                    id, index, kindOf(staged.mime), staged.fileName, staged.size,
+                    stagedAspect(staged), status, staged.file.path, staged.mime,
+                    progress = progress, durationMs = staged.durationMs, note = note, issued = outgoing.issued
                 )
             }.toPersistentList()
             MessageItem(
@@ -853,9 +1437,21 @@ class ChatViewModel @Inject constructor(
                 UiText.Data(outgoing.text),
                 outgoing.sentAt,
                 delivery = outgoing.delivery,
-                attachments = attachments
+                attachments = attachments,
+                failure = if (outgoing.stopped) uiText(R.string.chat_media_send_stopped) else null,
+                failureDetail = if (outgoing.stopped) uiText(R.string.chat_delete_everyone_maybe_reached) else null,
+                local = when {
+                    outgoing.stopped -> LocalRow.STOPPED
+                    outgoing.cancelled -> LocalRow.CANCELLED
+                    // A media send whose request may have left: only a delete for everyone removes it.
+                    outgoing.issued -> LocalRow.SENT_MAYBE
+                    else -> LocalRow.LOCAL
+                },
+                // A cancel that could not be stored erased the files: nothing to send again. A send whose files are gone
+                // is never sent again either.
+                canRetry = !outgoing.markFailed && !outgoing.mediaLost
             )
-        }
+        } + deleteRows()
         if (!dividerPlaced && window.isNotEmpty()) {
             dividerPlaced = true
             local.update { it.copy(firstUnreadId = firstUnread()) }
@@ -877,44 +1473,80 @@ class ChatViewModel @Inject constructor(
      */
     private fun restoreOutbox(next: Target) {
         viewModelScope.launch {
-            val stored = coordinator.load(next.account, next.conversation)
+            // A closed account's stored sends are not read: the chat restores them once the account opens.
+            if (next.account !in queue.open.value || !outboxStore.readable(next.account)) return@launch
+            val stored = outboxStore.load(next.account, next.conversation)
+            // A send whose delete for everyone is in the journal is owned by the queue: never restored, never sent.
+            val deleting = queue.deleteOperations(next.account)
             if (target != next || session.status.value.phase != ClientPhase.OPEN) return@launch
             for (send in stored) {
                 if (send.id in outbox || outbox.size >= OUTBOX_LIMIT) continue
-                val staged = send.media.map {
-                    File(it.path) to it
-                }.filter { it.first.isFile }.map { (file, item) -> StagedMedia(file, item.fileName, item.mime) }
-                if (staged.isEmpty() && send.media.isNotEmpty() && send.text.isBlank()) continue
-                // A send the SDK refused for a pending identity change comes back blocked and failed, never queued.
-                val delivery = if (send.blocked) LocalDelivery.FAILED else LocalDelivery.QUEUED
-                outbox[send.id] = Outgoing(send.operation, send.text, send.sentAt, delivery, send.definite, staged, send.blocked)
+                if (send.operation in deleting) continue
+                if (send.deleting) {
+                    // Recorded by an earlier version inside the chat outbox: the application queue owns it from now on.
+                    val moved = queue.startDelete(
+                        jobOf(next, send.id, send.operation, send.text, send.sentAt, send.prepares, send.body, send.media)
+                    )
+                    if (moved) outbox.remove(send.id)
+                    continue
+                }
+                val staged = send.media.map { File(it.path) to it }.filter { it.first.isFile }.map { (file, item) ->
+                    StagedMedia(file, item.fileName, item.mime, item.width, item.height, item.durationMs, item.animated, item.thumbnail)
+                }
+                val complete = staged.size == send.media.size
+                // Staged files lost on a send never issued: inert, dropped with no SDK call (its prepares expire). One
+                // whose request may have left stays: it can still be deleted for everyone, but is never sent again.
+                if (!complete && !send.issued) continue
+                // A send stored as cancelled by an older build after its prepares were stored is issued: the issued rules apply.
+                val cancelled = send.cancelled && !send.issued
+                outbox[send.id] = Outgoing(
+                    send.operation, send.text, send.sentAt, LocalDelivery.QUEUED, send.definite, if (complete) staged else emptyList()
+                ).also {
+                    it.paused = send.paused && complete && !cancelled
+                    it.fraction = send.fraction
+                    it.prepares = send.prepares
+                    it.generations = send.generations
+                    it.body = send.body
+                    it.media = send.media
+                    it.stopped = send.stopped
+                    it.mediaLost = !complete
+                    it.cancelled = cancelled
+                    if (send.stopped || cancelled || !complete) it.delivery = LocalDelivery.FAILED
+                    if (cancelled) it.definite = true
+                    // A send blocked by a review comes back blocked and failed, never queued, and its prepares stay held.
+                    if (send.blocked) {
+                        it.blocked = true
+                        it.delivery = LocalDelivery.FAILED
+                        queue.hold(next.account, send.prepares, true)
+                    }
+                }
             }
             outboxRestored = next
+            watchTransfers(next)
+            // Downloads that were running when the process stopped continue under their operation ids.
+            queue.resumePending(next.account)
+            mediaLimits = media.limits(next.account)
             publish()
             if (sendReady) resendQueued()
         }
     }
 
-    /** Writes the outbox of the open conversation, sealed, whenever it changed (every change ends in [publish]). */
+    /**
+     * Writes the outbox of the open conversation, sealed, whenever it changed (every change ends in [publish]). What the
+     * store holds is known only from a write's result; a failed write is tried again at the next change. The store merges
+     * the fields a commit stored, so this whole-list write never erases them.
+     */
     private fun persistOutbox() {
         val current = target ?: return
         if (outboxRestored != current) return
-        val snapshot = outbox.map { (id, outgoing) ->
-            QueuedSend(
-                id,
-                outgoing.operation,
-                outgoing.text,
-                outgoing.sentAt,
-                outgoing.definite,
-                outgoing.staged.map {
-                    QueuedMedia(it.file.path, it.fileName, it.mime)
-                },
-                outgoing.blocked
-            )
+        val snapshot = outbox.map { (id, outgoing) -> queuedOf(id, outgoing) }
+        if (snapshot == persistedOutbox || snapshot == writingOutbox) return
+        writingOutbox = snapshot
+        viewModelScope.launch(NonCancellable) {
+            val written = outboxWrites.withLock { outboxStore.save(current.account, current.conversation, snapshot) }
+            if (writingOutbox == snapshot) writingOutbox = null
+            if (written is ClientResult.Ready && target == current && outboxRestored == current) persistedOutbox = snapshot
         }
-        if (snapshot == persistedOutbox) return
-        persistedOutbox = snapshot
-        coordinator.persist(current.account, current.conversation, snapshot)
     }
 
     /** The read-model page has no read position; the reader-scoped unread count places the divider. */
@@ -947,13 +1579,17 @@ class ChatViewModel @Inject constructor(
         references.clear()
         located.clear()
         transfers.clear()
+        transferWatch?.cancel()
+        transferWatch = null
         window.clear()
         older = null
         detached = false
         outbox.clear()
+        recentlySent.clear()
         outboxRestored = null
         draftKnown = null
         persistedOutbox = null
+        writingOutbox = null
         sendReady = false
         lastMarked = null
         markRefused = false
@@ -1346,23 +1982,32 @@ class ChatViewModel @Inject constructor(
     private fun attachmentItem(attachment: MediaAttachment, own: Boolean): AttachmentItem {
         val key = keyOf(attachment)
         val path = located[key]
-        val status = when (val transfer = transfers[key]) {
-            null -> when {
+        val transfer = transfers[key]
+        val status = when (transfer) {
+            null, TransferState.Cancelled, TransferState.Idle -> when {
                 path != null -> AttachmentStatus.READY
                 !own && attachment.availableUntil?.let { System.currentTimeMillis() / 1000 > it } == true -> AttachmentStatus.EXPIRED
                 else -> AttachmentStatus.AVAILABLE
             }
             is TransferState.Ready -> AttachmentStatus.READY
-            is TransferState.Downloading, TransferState.Queued -> AttachmentStatus.LOADING
+            TransferState.Queued -> AttachmentStatus.WAITING
+            is TransferState.Downloading, is TransferState.Playable, is TransferState.Preparing, is TransferState.Uploading ->
+                AttachmentStatus.LOADING
+            is TransferState.Paused -> AttachmentStatus.PAUSED
             TransferState.Expired -> AttachmentStatus.EXPIRED
             TransferState.Revoked -> AttachmentStatus.REVOKED
             TransferState.NotGrantee -> AttachmentStatus.NOT_ON_DEVICE
             TransferState.BlockedByPolicy -> AttachmentStatus.HIDDEN
-            else -> AttachmentStatus.FAILED
+            is TransferState.Failed -> AttachmentStatus.FAILED
         }
+        val note = (transfer as? TransferState.Failed)?.reason?.let(::downloadFailure)
         return AttachmentItem(
             attachment.messageId, attachment.index, kindOf(attachment.declaredMime), attachment.fileName, attachment.size,
-            attachment.aspectRatio, status, path, attachment.declaredMime
+            attachment.aspectRatio, status, path, attachment.declaredMime,
+            progress = transfer.fraction,
+            durationMs = attachment.durationMs,
+            note = note,
+            playable = transfer is TransferState.Playable
         )
     }
 
@@ -1379,7 +2024,16 @@ class ChatViewModel @Inject constructor(
         if (viewer != null) {
             val key = viewer.key
             refOf(key)?.let { reference ->
-                local.update { it.copy(viewer = attachmentItem(reference, false).takeIf { item -> item.status == AttachmentStatus.READY }) }
+                val item = attachmentItem(reference, false)
+                local.update {
+                    when {
+                        // The finished file replaces the stream (the import handle ends with the download).
+                        item.status == AttachmentStatus.READY -> it.copy(viewer = item, viewerStream = null)
+                        // Playing while downloading: the viewer stays open until the person closes it.
+                        it.viewerStream != null && item.status in STREAMING -> it.copy(viewer = item)
+                        else -> it.copy(viewer = null, viewerStream = null)
+                    }
+                }
             }
         }
         publish()
@@ -1401,8 +2055,232 @@ class ChatViewModel @Inject constructor(
                 }
             }
             AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED, AttachmentStatus.HIDDEN -> download(currentTarget, attachment)
+            // A video plays while it downloads: the viewer reads the verified part through the SDK.
+            AttachmentStatus.LOADING -> if (item.playable) {
+                media.reader(currentTarget.account, attachment)?.let { reader ->
+                    local.update { it.copy(viewer = item, viewerPosition = null, viewerStream = reader) }
+                }
+            }
+            AttachmentStatus.PAUSED -> resumeTransfer(key)
             else -> Unit
         }
+    }
+
+    /** Pause of one attachment's transfer; a local send pauses as a whole (its prepares share one upload). */
+    private fun pauseTransfer(key: String) {
+        val currentTarget = target ?: return
+        outbox[key.substringBeforeLast('/')]?.let { outgoing ->
+            if (outgoing.delivery != LocalDelivery.SENDING && outgoing.delivery != LocalDelivery.QUEUED) return
+            outgoing.paused = true
+            // The person's pause is theirs: no automatic resume overrides it.
+            queue.hold(currentTarget.account, outgoing.prepares, true)
+            publish()
+            viewModelScope.launch { queue.pauseUpload(currentTarget.account, outgoing.operation) }
+            return
+        }
+        refOf(key)?.let { queue.pause(currentTarget.account, it) }
+    }
+
+    /**
+     * Resume always reaches the SDK: a send paused by the person or by the SDK on its own (a lock drained it) continues
+     * if it still runs here, else it is sent again under the same operation id and the SDK resumes from its slices.
+     */
+    private fun resumeTransfer(key: String) {
+        val currentTarget = target ?: return
+        val id = key.substringBeforeLast('/')
+        outbox[id]?.let { outgoing ->
+            // A send blocked by a review goes again only by the resend that checks the review first.
+            if (outgoing.blocked) {
+                retry(id)
+                return
+            }
+            val live = queue.current.value[MediaTransfers.uploadKey(currentTarget.account, outgoing.operation)]
+            if (!outgoing.paused && live !is TransferState.Paused) return
+            outgoing.paused = false
+            queue.hold(currentTarget.account, outgoing.prepares, false)
+            publish()
+            if (!workable()) return
+            viewModelScope.launch {
+                if (!queue.resumeUpload(currentTarget.account, outgoing.operation) && target == currentTarget) {
+                    if (outgoing.delivery != LocalDelivery.SENDING) {
+                        outgoing.delivery = LocalDelivery.SENDING
+                        publish()
+                        deliver(currentTarget, id)
+                    }
+                }
+            }
+            return
+        }
+        refOf(key)?.let {
+            watchTransfers(currentTarget)
+            queue.resume(currentTarget.account, it)
+        }
+    }
+
+    /**
+     * Cancel: a download goes back to "not downloaded"; a send whose request has not left becomes "cancelled"; any other
+     * send is a delete for everyone, after confirmation.
+     */
+    private fun cancelTransfer(key: String) {
+        val currentTarget = target ?: return
+        val id = key.substringBeforeLast('/')
+        outbox[id]?.let { outgoing ->
+            when {
+                // Its request may have left: only a delete for everyone ends it, after the person confirms.
+                outgoing.issued -> local.update { it.copy(cancelSend = id) }
+                outgoing.cancelled || outgoing.deleting -> Unit
+                // Not issued: the local cancel. If the commit point stores its prepares first, it asks for the delete.
+                outgoing.delivery == LocalDelivery.SENDING || outgoing.delivery == LocalDelivery.QUEUED || outgoing.paused ->
+                    cancelLocally(id, outgoing)
+                else -> Unit
+            }
+            return
+        }
+        refOf(key)?.let { queue.cancel(currentTarget.account, it) }
+    }
+
+    /**
+     * The person confirmed "Delete for everyone" for a send whose request may have left. The delete is recorded sealed
+     * in the application queue first; only then does the row leave this chat's outbox and are its staged files erased.
+     * The queue runs it to its end, whichever chat is open, and after a lock or restart.
+     */
+    private fun confirmCancelSend() {
+        val currentTarget = target ?: return
+        val id = local.value.cancelSend ?: return
+        local.update { it.copy(cancelSend = null) }
+        val outgoing = outbox[id] ?: recentlySent.remove(id) ?: return
+        if (outgoing.deleting) return
+        outgoing.deleting = true
+        val job = jobOf(
+            currentTarget,
+            id,
+            outgoing.operation,
+            outgoing.text,
+            outgoing.sentAt,
+            outgoing.prepares,
+            outgoing.body,
+            outgoing.queuedMedia()
+        )
+            .copy(messageId = outgoing.messageId)
+        viewModelScope.launch {
+            // Holding the send's lock, the delete re-reads the stored entry: a key the new-key decision minted meanwhile
+            // is the one it deletes (K0-3).
+            val recorded = queue.startDelete(job) { asked ->
+                outboxStore.load(currentTarget.account, currentTarget.conversation)
+                    .singleOrNull { it.id == id && it.operation != asked.operation }
+                    ?.let { asked.copy(operation = it.operation, prepares = it.prepares, body = it.body) }
+            }
+            if (target != currentTarget) return@launch
+            if (!recorded) {
+                outgoing.deleting = false
+                local.update { it.copy(problem = uiText(R.string.chat_delete_everyone_failed)) }
+                publish()
+                return@launch
+            }
+            outbox.remove(id)
+            publish()
+            // The journal owns it now; the stored entry goes (a restore skips it anyway). Its staged files stay for the
+            // row's picture until the delete ends or the person removes it.
+            outboxStore.update(currentTarget.account, currentTarget.conversation) { list -> list.filterNot { it.id == id } }
+        }
+    }
+
+    /** Remove from this phone, after the confirmation: the undecided delete is given up here only. */
+    private fun confirmRemove() {
+        val currentTarget = target ?: return
+        val id = local.value.removeSend ?: return
+        local.update { it.copy(removeSend = null) }
+        outbox[id]?.takeIf { it.stopped }?.let { stopped ->
+            // Its prepares were already cancelled when it was stopped: removed here only, with its staged files, holding
+            // the send's lock. The stored entry goes first; a failed write leaves the row as it was.
+            val operation = stopped.operation
+            viewModelScope.launch {
+                val removed = queue.locked(currentTarget.account, operation) {
+                    outboxStore.update(currentTarget.account, currentTarget.conversation) { list ->
+                        list.filterNot { it.id == id && it.operation == operation }
+                    }
+                }
+                if (removed !is ClientResult.Ready) return@launch
+                if (outbox[id] === stopped) outbox.remove(id)
+                if (target == currentTarget) publish()
+                withContext(Dispatchers.IO + NonCancellable) { stopped.staged.forEach { it.file.delete() } }
+            }
+            return
+        }
+        val job = deleteJob(id) ?: return
+        viewModelScope.launch {
+            if (queue.removeDelete(currentTarget.account, job.operation)) {
+                launch(Dispatchers.IO) { job.media.forEach { File(it.path).delete() } }
+            }
+        }
+    }
+
+    /** The delete for everyone shown as row [id] of the open conversation. */
+    private fun deleteJob(id: String): DeleteJob? {
+        val currentTarget = target ?: return null
+        return queue.deleting.value.values.firstOrNull {
+            it.account == currentTarget.account && it.conversation == currentTarget.conversation && it.id == id
+        }
+    }
+
+    private fun jobOf(
+        to: Target,
+        id: String,
+        operation: String,
+        text: String,
+        sentAt: Long,
+        prepares: List<String>,
+        body: String?,
+        media: List<QueuedMedia>
+    ) = DeleteJob(to.account, id, operation, to.conversation, to.group, text, sentAt, prepares, media, body = body)
+
+    /** Rows of the open conversation's deletes for everyone: working, undecided, or not deleted with a known id. */
+    private fun deleteRows(): List<MessageItem> {
+        val currentTarget = target ?: return emptyList()
+        return queue.deleting.value.values
+            .filter { it.account == currentTarget.account && it.conversation == currentTarget.conversation && it.id !in outbox }
+            .sortedBy { it.sentAt }
+            .map { job ->
+                val working = job.outcome == DeleteOutcome.WORKING
+                val status = if (working) AttachmentStatus.DELETING else AttachmentStatus.DELETE_FAILED
+                val attachments = job.media.mapIndexed { index, item ->
+                    val staged =
+                        StagedMedia(
+                            File(item.path),
+                            item.fileName,
+                            item.mime,
+                            item.width,
+                            item.height,
+                            item.durationMs,
+                            item.animated,
+                            item.thumbnail
+                        )
+                    // The person's own staged copy, kept until the delete ends or they remove it: the row shows what it is about.
+                    AttachmentItem(
+                        job.id, index, kindOf(item.mime), item.fileName, item.size ?: 0L,
+                        stagedAspect(staged), status, item.path, item.mime, durationMs = item.durationMs
+                    )
+                }.toPersistentList()
+                MessageItem(
+                    job.id,
+                    "",
+                    true,
+                    false,
+                    UiText.Data(job.text),
+                    job.sentAt,
+                    delivery = if (working) LocalDelivery.SENDING else LocalDelivery.FAILED,
+                    attachments = attachments,
+                    failure = if (working) null else uiText(R.string.chat_delete_everyone_failed),
+                    failureDetail = if (job.outcome == DeleteOutcome.UNDECIDED) {
+                        uiText(
+                            R.string.chat_delete_everyone_maybe_reached
+                        )
+                    } else {
+                        null
+                    },
+                    local = if (working) LocalRow.DELETING else LocalRow.UNDECIDED
+                )
+            }
     }
 
     /** Downloads go to the application queue, so they continue after this chat closes (session lifetime). */
@@ -1420,9 +2298,14 @@ class ChatViewModel @Inject constructor(
                 if (target != currentTarget) return@collect
                 val changed = HashSet<String>()
                 val seen = HashSet<String>()
+                var uploads = false
                 all.forEach { (full, state) ->
                     if (!full.startsWith(prefix)) return@forEach
                     val key = full.removePrefix(prefix)
+                    if (key.startsWith(UPLOAD_PREFIX)) {
+                        uploads = true
+                        return@forEach
+                    }
                     seen += key
                     val reference = refOf(key) ?: return@forEach
                     if (state is TransferState.Ready) {
@@ -1439,7 +2322,14 @@ class ChatViewModel @Inject constructor(
                     transfers.remove(key)
                     refOf(key)?.let { changed += it.messageId }
                 }
-                if (changed.isNotEmpty()) refreshAttachments(changed)
+                if (changed.isNotEmpty()) {
+                    refreshAttachments(changed)
+                } else if (uploads || outbox.values.any {
+                        it.delivery == LocalDelivery.SENDING
+                    }
+                ) {
+                    publish()
+                }
             }
         }
     }
@@ -1455,8 +2345,12 @@ class ChatViewModel @Inject constructor(
         val currentTarget = target ?: return
         if (session.status.value.phase != ClientPhase.OPEN || outbox.size >= OUTBOX_LIMIT) return
         viewModelScope.launch {
+            var refusal: StageRefusal? = null
             val staged = when (source) {
-                PickSource.PHOTO -> (stager.visual(currentTarget.account, uri) as? StageResult.Staged)?.media
+                PickSource.PHOTO -> when (val result = stager.visual(currentTarget.account, uri)) {
+                    is StageResult.Staged -> result.media
+                    is StageResult.Refused -> null.also { refusal = result.reason }
+                }
                 PickSource.CAMERA -> stager.camera(currentTarget.account, uri)
                 PickSource.FILE -> stager.file(currentTarget.account, uri)
             }
@@ -1465,7 +2359,11 @@ class ChatViewModel @Inject constructor(
                 return@launch
             }
             if (staged == null) {
-                local.update { it.copy(problem = uiText(R.string.chat_media_not_staged)) }
+                local.update {
+                    it.copy(
+                        problem = refusal?.let { reason -> refusalText(setOf(reason)) } ?: uiText(R.string.chat_media_not_staged)
+                    )
+                }
                 return@launch
             }
             val operation = UUID.randomUUID().toString()
@@ -1561,7 +2459,7 @@ class ChatViewModel @Inject constructor(
 
     /**
      * The conversation gallery (board B29 to be drawn): a client-side filter over the paged message
-     * source until the SDK can filter by media (request R10). It follows the `next_before` cursor,
+     * source until the SDK can filter by media. It follows the `next_before` cursor,
      * reads a few pages per request until it has something to show, and keeps a bounded window.
      */
     private fun openGallery() {
@@ -1974,12 +2872,107 @@ private data class Outgoing(
     /** Refused until a changed identity is reviewed; never resent by itself. */
     var blocked: Boolean = false
 ) {
+    /** The person paused the upload (kept in the sealed outbox entry). */
+    var paused: Boolean = false
+
+    /** The last upload fraction shown. */
+    var fraction: Float? = null
+
+    /** Cancelled before it was sent; a retry prepares again under a new operation id. */
+    var cancelled: Boolean = false
+
+    /** The stable refusal code of the last failure. */
+    var reason: String? = null
+
+    /** An expired prepare was already prepared again once. */
+    var expiredRetried: Boolean = false
+
+    /** The SDK prepares in item order, once all were begun. */
+    var prepares: List<String> = emptyList()
+
+    /** The exact request of this media send, recorded with [prepares]. */
+    var body: String? = null
+
+    /** The staged items as stored, kept for a send whose files are gone. */
+    var media: List<QueuedMedia> = emptyList()
+
+    /** The person confirmed "Delete for everyone"; the entry is handed to the application queue. */
+    var deleting: Boolean = false
+
+    /** Stopped by this device without proof that it never left: "Sending stopped.", no Retry. */
+    var stopped: Boolean = false
+
+    /** The new-key decision runs for this entry now. */
+    var deciding: Boolean = false
+
+    /** Some try of this key ended without a definite answer; a retry keeps the key. */
+    var uncertain: Boolean = false
+
+    /** Waits so far for another run of the same key (`OperationReconciliationRequired`). */
+    var busyWaits: Int = 0
+
+    /** The id the send's own answer carried, for a delete confirmed just after it was admitted. */
+    var messageId: String? = null
+
+    /** The generation of each of [prepares], stored with them. */
+    var generations: List<Long> = emptyList()
+
+    /** The cancel could not be stored: the stop holds in this process only, the staged files are gone, no "Send again". */
+    var markFailed: Boolean = false
+
+    /** Staged files of a send whose request may have left are gone: it is never sent again, only deleted for everyone. */
+    var mediaLost: Boolean = false
+
+    /** Its prepares or its request were stored at its commit point, so its `conversation.send` may have been issued. */
+    val issued: Boolean get() = prepares.isNotEmpty() || body != null
+
+    fun queuedMedia(): List<QueuedMedia> = if (staged.isEmpty()) {
+        media
+    } else {
+        staged.map {
+            QueuedMedia(it.file.path, it.fileName, it.mime, it.width, it.height, it.durationMs, it.animated, it.thumbnail, it.size)
+        }
+    }
+
+    /** `authority_unavailable` refusals in a row. */
+    var authorityRefusals: Int = 0
+
     override fun toString() = "Outgoing(<redacted>)"
 }
 
+/** Statuses during which a streaming viewer stays open. */
+private val STREAMING = setOf(AttachmentStatus.LOADING, AttachmentStatus.PAUSED)
+private const val UPLOAD_PREFIX = "upload:"
+
+/** Send refusals that mean "waiting for a connection": the send waits in the queue and goes on reconnect. */
+private val MEDIA_WAITING =
+    setOf("stream_closed", "not_ready", "authority_unavailable", "locked", "shutdown_draining", "app_locked", "account_unavailable")
+
+/** Waits for another run of the same key, about five minutes in all; then "Not sent" with Retry under the same key. */
+private val RECONCILE_WAITS_MS = listOf(2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 60_000L, 60_000L, 60_000L, 60_000L)
+
+/** The wait before a media send refused with `authority_unavailable` while connected is tried once more. */
+private const val AUTHORITY_RETRY_MS = 3_000L
+
+/** The box of a staged item from the metadata measured on this device, so the row does not jump when it is sent. */
+private fun stagedAspect(staged: StagedMedia): Float {
+    val width = staged.width ?: return MediaAttachment.DEFAULT_RATIO
+    val height = staged.height ?: return MediaAttachment.DEFAULT_RATIO
+    if (width <= 0 || height <= 0) return MediaAttachment.DEFAULT_RATIO
+    return (width.toFloat() / height).coerceIn(MediaAttachment.MIN_RATIO, MediaAttachment.MAX_RATIO)
+}
+
+/** The commit point stored nothing: no request went; Retry keeps the key. */
+private val NOT_STORED = ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE)
+
+/** The commit point found the entry blocked by a review: nothing went, and the block stands. */
+private val REVIEW_PENDING =
+    ClientProblem(ClientFailureKind.FAILED, 4, ClientOutcome.REFUSED, statusName = SendBlock.IDENTITY_CHANGE_PENDING)
+
+/** The commit point found the entry cancelled or deleting: nothing went. */
+private val STOPPED = ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = MediaTransfers.STOPPED_HERE)
+
 /** Status names of failures that mean "no live session"; such sends wait in the queue. */
-// authority_unavailable is not offline: the SDK has no home node for the contact until its card is imported (it carries
-// no reason code yet), so the send ends as not sent with a retry and the card hint.
 private val OFFLINE = setOf("unavailable", "offline", "closed")
 private const val LOCAL_PREFIX = "local:"
 
@@ -2009,16 +3002,32 @@ private const val GALLERY_WINDOW = 2_000
 private const val GALLERY_BATCH = 30
 private const val GALLERY_PAGES_PER_LOAD = 5
 
-/** Media refusals the person can act on get their own words (design B22); others use the generic text. */
-private fun mediaFailure(problem: ClientProblem): UiText? = when (problem.statusName ?: problem.check) {
+/** Send refusals in the person's words; null leaves the generic sentence. [peer] names the other person when known. */
+private fun mediaFailure(problem: ClientProblem, maxDevices: Int, peer: UiText?): UiText? = when (problem.statusName ?: problem.check) {
     AUTHORITY_UNAVAILABLE -> uiText(R.string.chat_send_needs_card)
-    "recipient_limit" -> uiText(R.string.chat_media_recipient_limit)
-    "peer_upgrade_required" -> uiText(R.string.chat_media_peer_upgrade)
-    "file_too_large", "quota_exceeded", "disk_full" -> uiText(R.string.chat_media_too_large)
+    "recipient_limit" -> uiText(R.string.chat_media_recipient_limit_count, UiText.Number(maxDevices.toLong()))
+    "peer_upgrade_required" -> peer?.let { uiText(R.string.chat_media_peer_upgrade_named, it) } ?: uiText(R.string.chat_media_peer_upgrade)
+    "file_too_large" -> uiText(R.string.chat_media_file_too_large)
+    "manifest_too_large" -> uiText(R.string.chat_media_manifest_too_large)
+    "quota_exceeded" -> uiText(R.string.chat_media_quota_exceeded)
+    "disk_full" -> uiText(R.string.chat_media_disk_full)
+    "expired" -> uiText(R.string.chat_media_expired)
+    "large_attachments" -> uiText(R.string.chat_media_not_enabled)
+    "integrity_failed" -> uiText(R.string.chat_media_integrity_failed)
+    else -> null
+}
+
+/** Download refusals in the person's words; the state's own text covers the rest. */
+private fun downloadFailure(code: String): UiText? = when (code) {
+    "disk_full" -> uiText(R.string.chat_media_disk_full)
+    "integrity_failed" -> uiText(R.string.chat_media_integrity_failed)
+    "large_attachments" -> uiText(R.string.chat_media_not_enabled)
+    "authority_unavailable", "stream_closed", "not_ready" -> uiText(R.string.chat_media_waiting_connection)
     else -> null
 }
 
 private fun refusalText(refusals: Set<StageRefusal>): UiText = when {
+    StageRefusal.METADATA_NOT_REMOVED in refusals -> uiText(R.string.chat_media_metadata_not_removed)
     StageRefusal.VIDEO_TOO_LONG in refusals -> uiText(R.string.chat_media_video_too_long)
     StageRefusal.VIDEO_TOO_LARGE in refusals -> uiText(R.string.chat_media_video_too_large)
     else -> uiText(R.string.chat_media_not_staged)
@@ -2035,12 +3044,20 @@ private val UNFORWARDABLE = setOf(AttachmentStatus.REVOKED, AttachmentStatus.EXP
 private const val WINDOW = 1_000
 private const val DRAFT_DEBOUNCE_MS = 400L
 
-private fun noOutbox() = ChatOutboxCoordinator(NoChatOutbox, CoroutineScope(SupervisorJob() + Dispatchers.Main))
-
-private object NoChatOutbox : ChatOutboxRepository {
-    override suspend fun load(account: String, conversation: String): List<QueuedSend> = emptyList()
-    override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> = ClientResult.Ready(Unit)
-    override suspend fun clearAccount(account: String) = Unit
+/** The outbox of a host without sealed storage: in memory, for this view model only; nothing outlives the process. */
+private class MemoryChatOutbox : ChatOutboxRepository {
+    private val sends = HashMap<String, List<QueuedSend>>()
+    override suspend fun load(account: String, conversation: String): List<QueuedSend> =
+        synchronized(sends) { sends["$account/$conversation"].orEmpty() }
+    override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
+        synchronized(this.sends) {
+            if (sends.isEmpty()) this.sends.remove("$account/$conversation") else this.sends["$account/$conversation"] = sends
+        }
+        return ClientResult.Ready(Unit)
+    }
+    override suspend fun clearAccount(account: String) {
+        synchronized(sends) { sends.keys.removeAll { it.startsWith("$account/") } }
+    }
 }
 
 private object NoChatDrafts : ChatDraftRepository {

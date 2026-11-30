@@ -51,4 +51,25 @@ class AccountScopedStoresTest {
         stores.switched("b")
         assertEquals(listOf("app:null", "app:a", "open", "account:a", "switched:b"), heard)
     }
+
+    @Test fun aLockSealsEveryStoreAndAnAdmissionOpensThemAgain() {
+        val calls = mutableListOf<String>()
+        val stores = AccountScopedStores()
+        stores.register(
+            object : AccountScopedStore {
+                override suspend fun purgeAccount(account: String) = Unit
+                override fun seal(account: String) {
+                    calls += "seal:$account"
+                }
+                override fun admit(account: String) {
+                    calls += "admit:$account"
+                }
+            },
+        )
+        stores.onAdmit { calls += "listener:$it" }
+        stores.seal("a")
+        stores.seal("")
+        stores.admit("a")
+        assertEquals(listOf("seal:a", "admit:a", "listener:a"), calls)
+    }
 }
