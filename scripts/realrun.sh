@@ -30,6 +30,7 @@
 #   RAMFLUX_REALRUN_GATEWAY_CONTAINER, RAMFLUX_REALRUN_CONTAINER_ENGINE
 #                                optional: container name and engine (default podman) for the clock-skew check
 #   RAMFLUX_REALRUN_TAP_DELAY    optional: seconds before tapping an install confirmation (default 2.5)
+#   RAMFLUX_REALRUN_DEVICE_PROFILE  optional: brand profile (redmi, oppo, generic); default chosen by serial or brand
 #
 # The selected flows (--tests, by method prefix; without it every flow except f22) run as a plan of ordered
 # instrumentation invocations, each a new app process, so one call runs the whole suite independent of the flows'
@@ -371,6 +372,9 @@ for name in alice bob; do
   ARGS+=(-e "rf_${name}_principal" "$(peer $name principal_id)" -e "rf_${name}_commitment" "$(peer $name principal_commitment)")
 done
 if [ "$COVER_CHECKS" = 1 ]; then ARGS+=(-e rf_cover_checks 1); fi
+# Device profile (see docs/realrun.md): the setting names it; otherwise the suite picks one by serial, then by brand.
+if [ -n "${RAMFLUX_REALRUN_DEVICE_PROFILE:-}" ]; then ARGS+=(-e rf_device_profile "$RAMFLUX_REALRUN_DEVICE_PROFILE"); fi
+if [ -n "$SERIAL" ]; then ARGS+=(-e rf_serial "$SERIAL"); fi
 # The plan: the selected flows in ordered invocations, each a new app process. The order makes one run of the whole suite
 # independent of the flows' names:
 #   1. the account and the flows that build on it; f17 needs bob not yet a contact, so it runs before f09 makes him one;
