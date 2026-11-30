@@ -222,15 +222,20 @@ class DefaultMediaRepository(
         }
     }
 
-    /** `attachment.import.export` straight into the store path; the read-out loop only for a pin without it. */
+    /**
+     * `attachment.import.export` straight into the store path; the read-out loop only for a pin without it. The SDK
+     * refuses a destination with a symlinked ancestor, and Android's data directory is one (`/data/user/0` links to
+     * `/data/data`), so the path it gets is the canonical one.
+     */
     private suspend fun store(account: String, epoch: Long, handle: ImportHandle, target: File, conversation: String): TransferState? {
         if (!hasMethod(EXPORT)) return readOut(account, epoch, handle.id, handle.generation, target, conversation)
-        val ready = withContext(Dispatchers.IO) { prepareFolder(account, target.parentFile, conversation) }
-        if (!ready) return null
+        val path = withContext(Dispatchers.IO) {
+            if (prepareFolder(account, target.parentFile, conversation)) runCatching { target.canonicalPath }.getOrNull() else null
+        } ?: return null
         val body = SecretBody.fields {
             publicText("import_id", handle.id)
             publicUnsigned("generation", handle.generation.toULong())
-            chars("path", target.absolutePath.toCharArray())
+            chars("path", path.toCharArray())
         }
         return when (val exported = ask(account, epoch) { attachments.importExport(RepositoryContext(account), body) }) {
             is Reply.Problem -> MediaRefusals.stateFor(exported.problem)

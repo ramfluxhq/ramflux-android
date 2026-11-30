@@ -175,7 +175,7 @@ class MediaDataTest {
             assertFalse(file.name.contains("report"))
             assertEquals("attachment.import.finish", abi.submitted.last()["method"]?.jsonPrimitive?.content)
             // A ready import is exported straight into the store path; nothing is read out through the bridge.
-            assertEquals(listOf(file.absolutePath), exported)
+            assertEquals(listOf(file.canonicalPath), exported)
             assertTrue(File(exported.single()).isAbsolute)
             assertTrue(abi.submitted.none { it["method"]?.jsonPrimitive?.content == "attachment.import.read" })
             assertTrue(repo.pendingDownloads("a").isEmpty())
@@ -214,6 +214,47 @@ class MediaDataTest {
         } finally {
             client.close()
             root.deleteRecursively()
+        }
+    }
+
+    @Test fun exportGetsAPathWithoutSymlinkedAncestorsUnderASymlinkedDataDirectory() = runTest(timeout = 5.seconds) {
+        // Android's data directory is reached through a symlink (/data/user/0 -> /data/data), and the SDK refuses an
+        // export destination with any symlinked ancestor (`path_refused`). The fake export applies that rule.
+        val base = Files.createTempDirectory("media-link").toFile()
+        val real = File(base, "data").apply { mkdirs() }
+        val linked = File(base, "user0")
+        Files.createSymbolicLink(linked.toPath(), real.toPath())
+        val root = File(linked, "no_backup")
+        val exported = mutableListOf<String>()
+        fun symlinked(path: File): Boolean = generateSequence(path.parentFile) { it.parentFile }.any { Files.isSymbolicLink(it.toPath()) }
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                val body = frame["body"]?.jsonObject
+                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "attachment.import.begin" -> json("""{"import_id":"i9","generation":1,"state":"ready","plaintext_length":3}""")
+                    "attachment.import.export" -> {
+                        val path = File(body!!["path"]!!.jsonPrimitive.content)
+                        exported += path.path
+                        if (!symlinked(path)) path.writeBytes(byteArrayOf(1, 2, 3))
+                        json("{}")
+                    }
+                    else -> json("""{"enabled":true}""")
+                }
+            }
+        }
+        val client = open(abi, "/test/media-symlink")
+        try {
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {})
+            repo.gate.open("a")
+            val attachment = MediaAttachment("m", 0, MediaKind.IMAGE, "image/png", "", 3, conversation = "c")
+            val state = repo.download("a", attachment)
+            assertTrue("download ended $state", state is TransferState.Ready)
+            assertFalse(symlinked(File(exported.single())))
+            assertArrayEquals(byteArrayOf(1, 2, 3), (state as TransferState.Ready).file.readBytes())
+            assertNotNull(repo.localFile("a", attachment))
+        } finally {
+            client.close()
+            base.deleteRecursively()
         }
     }
 

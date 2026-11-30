@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fix (media): received pictures and files download again on a phone. The core refuses an export destination with a symlinked ancestor, and the app's data directory is reached through one (`/data/user/0` links to `/data/data`), so every ready download ended in "Download failed, tap to retry"; the app now hands the core the canonical store path.
 - Fix (media): a transfer that ends within moments of starting no longer crashes the app ("startForegroundService() did not then call startForeground()"). The transfer service is stopped only after it reports that it is in the foreground; a stop requested earlier is held, and the service removes its notification and stops itself right after entering the foreground.
 - Fix (media): the app no longer crashes at start on Android 8+ when it launches in the background. The transfer service controller sent a `startService` with a stop action for the idle queue at start; it now sends nothing until a transfer runs, stops only a service it started (with `stopService`), and a foreground start the platform refuses leaves the transfer running in the app without the notification.
 - Fix (media): a new operation key that the "Sending stopped." decision creates is never sent once Delete for everyone has been confirmed. The delete reads the stored send again once it holds the send's lock and deletes it under the new key if there is one. A send that was removed is never stored again before its upload, and a cancel whose own store write failed is still kept as cancelled by later saves of the outbox.
