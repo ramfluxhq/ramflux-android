@@ -462,17 +462,18 @@ class DefaultMediaRepository(
 
     /**
      * Resumes uploads the SDK paused on its own (a lock drained them). [held] says whether the person paused the send
-     * meanwhile: then no further prepare is resumed, and one resumed just before is paused again.
+     * meanwhile: then that prepare is skipped (one resumed just before is paused again) and the pass goes on with the
+     * next, so one held upload never leaves the SDK-paused ones listed after it stuck.
      */
     override suspend fun resumeListed(account: String, epoch: Long, prepares: Collection<String>, held: (String) -> Boolean) {
         for (prepare in prepares) {
-            if (held(prepare)) return
+            if (held(prepare)) continue
             val body = buildJsonObject { put("prepare_id", prepare) }
             askJson(account, epoch) { attachments.transferResume(RepositoryContext(account), body) } ?: return
             // The person paused while the resume ran: their pause wins.
             if (held(prepare)) {
                 askJson(account, epoch) { attachments.transferPause(RepositoryContext(account), body) }
-                return
+                continue
             }
         }
     }
