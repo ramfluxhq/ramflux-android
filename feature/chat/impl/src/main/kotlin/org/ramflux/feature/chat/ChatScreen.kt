@@ -170,6 +170,20 @@ fun ChatScreen(
                     destructive = true
                 )
             }
+            state.confirmDelete?.let { ask ->
+                // A message delete is confirmed first, with the copy of its own scope.
+                val everyone = ask.scope == org.ramflux.data.MessageDeleteScope.EVERYONE
+                org.ramflux.designsystem.kit.KitConfirmDialog(
+                    stringResource(if (everyone) R.string.chat_delete_everyone_title else R.string.chat_delete_me_title),
+                    stringResource(if (everyone) R.string.chat_delete_everyone_body else R.string.chat_delete_me_body),
+                    stringResource(if (everyone) R.string.ui_delete_for_everyone else R.string.ui_delete_for_me),
+                    stringResource(R.string.ui_cancel),
+                    { onAction(ChatAction.ConfirmDelete) },
+                    { onAction(ChatAction.DismissDelete) },
+                    tag = "delete-message",
+                    destructive = true
+                )
+            }
             if (state.removeSend != null) {
                 // Giving up an undecided delete for everyone: local only, so it is confirmed first.
                 org.ramflux.designsystem.kit.KitConfirmDialog(

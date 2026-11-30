@@ -318,6 +318,10 @@
     <string name="chat_cancel_send_confirm">为所有人删除</string>
     <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
     <string name="chat_cancel_send_keep">继续发送</string>
+    <string name="chat_delete_everyone_title">要为所有人删除吗？</string>
+    <string name="chat_delete_everyone_body">该消息将为聊天中的所有人移除。</string>
+    <string name="chat_delete_me_title">要从你自己的设备删除吗？</string>
+    <string name="chat_delete_me_body">这不会删除其他人设备上的副本。</string>
     <!-- Shown over the video while it waits for data, as after a seek. -->
     <string name="chat_viewer_buffering">正在加载…</string>
     <!-- Accessibility label of the video position slider. -->

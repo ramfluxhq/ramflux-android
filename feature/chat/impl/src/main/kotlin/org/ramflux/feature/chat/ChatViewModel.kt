@@ -221,7 +221,7 @@ class ChatViewModel @Inject constructor(
 
     /** The decoded outbox leaves memory (its account closed); nothing is written over the store until it is read back. */
     private fun dropOutbox() {
-        local.update { it.copy(cancelSend = null, removeSend = null) }
+        local.update { it.copy(cancelSend = null, removeSend = null, confirmDelete = null) }
         outbox.clear()
         recentlySent.clear()
         outboxRestored = null
@@ -334,19 +334,14 @@ class ChatViewModel @Inject constructor(
                 local.update { it.copy(selectedId = null) }
                 if (text != null && !row.deleted && !row.placeholder) viewModelScope.launch { channel.send(ChatEvent.Copy(text)) }
             }
-            ChatAction.DeleteForMe -> mutate(local.value.selectedId) { account, conversation, id, operation ->
-                history.delete(account, conversation, id, MessageDeleteScope.LOCAL, operation).also {
-                    if (it is ClientResult.Ready) media.purge(account, id)
-                }
-            }
-            ChatAction.DeleteForEveryone -> mutate(local.value.selectedId) { account, conversation, id, operation ->
-                val hasMedia = references.values.any { it.messageId == id }
-                history.delete(account, conversation, id, MessageDeleteScope.EVERYONE, operation).also {
-                    if (it is ClientResult.Ready && hasMedia) {
-                        // The author also revokes the relay grants of the erased message.
-                        media.revoke(account, id)
-                        media.purge(account, id)
-                    }
+            ChatAction.DeleteForMe -> askDelete(MessageDeleteScope.LOCAL)
+            ChatAction.DeleteForEveryone -> askDelete(MessageDeleteScope.EVERYONE)
+            ChatAction.DismissDelete -> local.update { it.copy(confirmDelete = null) }
+            ChatAction.ConfirmDelete -> local.value.confirmDelete?.let { ask ->
+                local.update { it.copy(confirmDelete = null) }
+                when (ask.scope) {
+                    MessageDeleteScope.LOCAL -> deleteForMe(ask.id)
+                    MessageDeleteScope.EVERYONE -> deleteForEveryone(ask.id)
                 }
             }
             ChatAction.CancelComposer -> {
@@ -1424,6 +1419,29 @@ class ChatViewModel @Inject constructor(
             if (!current) return@launch
             if (text != null && local.value.draft.isEmpty()) local.update { it.copy(draft = text) }
             if (local.value.composer != ComposerMode.EDIT) draftKnown = next
+        }
+    }
+
+    /** Asks to confirm a delete of the selected message; the actions sheet closes and nothing is deleted yet. */
+    private fun askDelete(scope: MessageDeleteScope) {
+        val id = local.value.selectedId ?: return
+        local.update { it.copy(selectedId = null, confirmDelete = DeleteConfirm(id, scope)) }
+    }
+
+    private fun deleteForMe(messageId: String) = mutate(messageId) { account, conversation, id, operation ->
+        history.delete(account, conversation, id, MessageDeleteScope.LOCAL, operation).also {
+            if (it is ClientResult.Ready) media.purge(account, id)
+        }
+    }
+
+    private fun deleteForEveryone(messageId: String) = mutate(messageId) { account, conversation, id, operation ->
+        val hasMedia = references.values.any { it.messageId == id }
+        history.delete(account, conversation, id, MessageDeleteScope.EVERYONE, operation).also {
+            if (it is ClientResult.Ready && hasMedia) {
+                // The author also revokes the relay grants of the erased message.
+                media.revoke(account, id)
+                media.purge(account, id)
+            }
         }
     }
 

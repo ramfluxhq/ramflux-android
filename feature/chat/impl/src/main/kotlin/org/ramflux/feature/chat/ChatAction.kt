@@ -45,8 +45,18 @@ sealed interface ChatAction {
     /** Adds [token], one grapheme the SDK accepts, to the selected message. */
     data class React(val token: String) : ChatAction
     data object Copy : ChatAction
+
+    /** Asks to delete the selected message from this person's own devices; nothing is deleted until [ConfirmDelete]. */
     data object DeleteForMe : ChatAction
+
+    /** Asks to delete the selected message for everyone; nothing is deleted until [ConfirmDelete]. */
     data object DeleteForEveryone : ChatAction
+
+    /** The person confirmed the delete that was asked. */
+    data object ConfirmDelete : ChatAction
+
+    /** The person declined the delete that was asked. */
+    data object DismissDelete : ChatAction
     data object CancelComposer : ChatAction
 
     /** The timeline reached its oldest loaded row. */

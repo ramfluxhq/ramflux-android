@@ -497,6 +497,60 @@ class ChatViewModelTest {
         assertNull(drafts.stored["a/c"])
     }
 
+    private fun TestScope.deleteVm(history: FakeChatHistory): ChatViewModel {
+        history.capability = ClientResult.Ready(Unit)
+        history.reading = { ClientResult.Ready(listOf(MessageSummary("m", "me", true, false, "hi", 10))) }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        return vm
+    }
+
+    @Test fun deleteForEveryoneAsksFirstAndDeletesOnlyAfterConfirmation() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory()
+        val vm = deleteVm(history)
+        vm.onAction(ChatAction.Select("m"))
+        vm.onAction(ChatAction.DeleteForEveryone)
+        runCurrent()
+        assertEquals(DeleteConfirm("m", MessageDeleteScope.EVERYONE), vm.state.value.confirmDelete)
+        assertNull(vm.state.value.selectedId)
+        assertTrue(history.deleted.isEmpty())
+        vm.onAction(ChatAction.ConfirmDelete)
+        runCurrent()
+        assertEquals(listOf("m" to MessageDeleteScope.EVERYONE), history.deleted)
+        assertNull(vm.state.value.confirmDelete)
+    }
+
+    @Test fun deleteForMeAsksFirstAndDeletesOnlyAfterConfirmation() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory()
+        val vm = deleteVm(history)
+        vm.onAction(ChatAction.Select("m"))
+        vm.onAction(ChatAction.DeleteForMe)
+        runCurrent()
+        assertEquals(DeleteConfirm("m", MessageDeleteScope.LOCAL), vm.state.value.confirmDelete)
+        assertTrue(history.deleted.isEmpty())
+        vm.onAction(ChatAction.ConfirmDelete)
+        runCurrent()
+        assertEquals(listOf("m" to MessageDeleteScope.LOCAL), history.deleted)
+    }
+
+    @Test fun decliningADeleteConfirmationDeletesNothing() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory()
+        val vm = deleteVm(history)
+        for (action in listOf(ChatAction.DeleteForMe, ChatAction.DeleteForEveryone)) {
+            vm.onAction(ChatAction.Select("m"))
+            vm.onAction(action)
+            vm.onAction(ChatAction.DismissDelete)
+            runCurrent()
+            assertNull(vm.state.value.confirmDelete)
+            // A stray confirmation after the dismissal runs nothing.
+            vm.onAction(ChatAction.ConfirmDelete)
+            runCurrent()
+        }
+        assertTrue(history.deleted.isEmpty())
+    }
+
     @Test fun reactionsSendTheChosenGraphemeAndRefuseOthers() = runTest(timeout = 5.seconds) {
         val history = FakeChatHistory().apply {
             capability = ClientResult.Ready(Unit)
@@ -545,6 +599,7 @@ class ChatViewModelTest {
         assertEquals(AttachmentStatus.EXPIRED, (vm.state.value.rows.single() as MessageItem).attachments[1].status)
         vm.onAction(ChatAction.Select("p"))
         vm.onAction(ChatAction.DeleteForEveryone)
+        vm.onAction(ChatAction.ConfirmDelete)
         runCurrent()
         assertEquals(listOf("p"), media.revoked)
         assertTrue(media.purged.contains("p"))

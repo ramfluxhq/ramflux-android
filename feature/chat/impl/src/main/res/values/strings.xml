@@ -325,6 +325,14 @@
     <string name="chat_cancel_send_confirm">Delete for everyone</string>
     <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
     <string name="chat_cancel_send_keep">Keep sending</string>
+    <!-- Title of the confirmation before a message is deleted for everyone. -->
+    <string name="chat_delete_everyone_title">Delete for everyone?</string>
+    <!-- Body of the delete-for-everyone confirmation. -->
+    <string name="chat_delete_everyone_body">This removes the message for everyone in the chat.</string>
+    <!-- Title of the confirmation before a message is deleted from the person's own devices. -->
+    <string name="chat_delete_me_title">Delete from your own devices?</string>
+    <!-- Body of the delete-for-me confirmation. -->
+    <string name="chat_delete_me_body">This does not erase copies on other people\'s devices.</string>
     <!-- Shown over the video while it waits for data, as after a seek. -->
     <string name="chat_viewer_buffering">Loading…</string>
     <!-- Accessibility label of the video position slider. -->

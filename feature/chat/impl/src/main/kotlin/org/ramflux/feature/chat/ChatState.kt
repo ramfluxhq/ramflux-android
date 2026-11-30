@@ -147,7 +147,9 @@ enum class LocalDelivery {
     /** The local send whose cancel waits for the "delete for everyone" confirmation. */
     val cancelSend: String? = null,
     /** The undecided delete whose "Remove from this phone" waits for confirmation. */
-    val removeSend: String? = null
+    val removeSend: String? = null,
+    /** The message whose delete waits for its confirmation, with the scope asked about; null when none is asked. */
+    val confirmDelete: DeleteConfirm? = null
 ) {
     override fun toString() = "ChatState(<redacted>)"
 }
@@ -281,4 +283,9 @@ enum class AttachmentStatus {
 ) {
     val key: String get() = messageId + "/" + index
     override fun toString() = "AttachmentItem(<redacted>)"
+}
+
+/** A delete of [id] that waits for the person to confirm it; [scope] picks the wording and the delete that runs. */
+data class DeleteConfirm(val id: String, val scope: org.ramflux.data.MessageDeleteScope) {
+    override fun toString() = "DeleteConfirm(<redacted>)"
 }
