@@ -6,6 +6,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.test.*
+import org.junit.AfterClass
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -21,9 +22,14 @@ class ChatViewModelTest {
         override fun starting(description: Description) {
             Dispatchers.setMain(StandardTestDispatcher())
         }
-        override fun finished(description: Description) {
-            Dispatchers.resetMain()
-        }
+        // No resetMain here: a view model's IO work (staged file deletes) resumes on Dispatchers.Main after its test
+        // returns, and a reset in between made that resume reach the real Android Main, whose Looper is a stub, so the
+        // failure surfaced in whichever test ran next. The next test's setMain replaces this one; the class resets once.
+    }
+    companion object {
+        @JvmStatic
+        @AfterClass
+        fun resetMainAfterClass() = Dispatchers.resetMain()
     }
     private fun TestScope.observe(vm: ChatViewModel) {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
