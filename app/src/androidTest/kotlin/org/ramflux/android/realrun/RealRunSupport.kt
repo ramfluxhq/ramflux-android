@@ -225,11 +225,14 @@ class Ui(private val control: PeerControl) {
 
     fun foreground(): Boolean = device.currentPackageName == packageName
 
-    /** A string of the app in the phone's language, by resource name (the suite runs in any locale). */
+    /**
+     * A string of the app in the phone's language, by resource name (the suite runs in any locale). Without [args] the
+     * raw text comes back, format specifiers included: `getString(id, *emptyArray())` would format and throw on `%1$s`.
+     */
     fun str(name: String, vararg args: Any): String {
         val id = targetContext.resources.getIdentifier(name, "string", packageName)
         if (id == 0) throw FlowStop("FAIL", "the app has no string resource $name")
-        return targetContext.getString(id, *args)
+        return if (args.isEmpty()) targetContext.getString(id) else targetContext.getString(id, *args)
     }
 
     fun text(fragment: String, timeout: Long = SHORT): UiObject2? =

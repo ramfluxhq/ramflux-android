@@ -527,6 +527,7 @@ class RealRunFlowTest {
             // rf dm send --attach declares the sniffed media type: the PNG arrives as an image tile (no file name drawn),
             // the text file as a file card named by its stem.
             val pending = listOf(ui.str("chat_media_download"), ui.str("chat_media_loading"))
+            val failed = ui.str("chat_media_failed")
             val incoming = java.util.regex.Pattern.compile("attachment-(?!local:).+")
             for (file in listOf("rr-image.png", "rr-file.txt")) {
                 // The file name is drawn with bidi isolates around its extension: match the stem on the attachment card.
@@ -549,11 +550,19 @@ class RealRunFlowTest {
                 }
                 if (!ui.eventually(30_000) { card() != null }) fail("the attachment card of $file is not shown; ${ui.screen()}")
                 card()?.press()
+                // Downloaded means opened, or a card that is neither pending nor failed ("Download failed, tap to retry");
+                // a failed card ends the wait at once (eventually swallows exceptions, so the failure is checked after it).
+                var state = ""
                 val downloaded = ui.eventually(90_000, 2_000) {
-                    ui.hasText(ui.str("chat_media_open_title")) || ui.find("media-viewer", 300) != null ||
-                        card()?.let { label -> pending.none { rowText(label).contains(it) } } == true
+                    if (ui.hasText(ui.str("chat_media_open_title")) || ui.find("media-viewer", 300) != null) {
+                        state = "opened"
+                        return@eventually true
+                    }
+                    val text = card()?.let { rowText(it) } ?: return@eventually false
+                    state = text
+                    pending.none { text.contains(it) }
                 }
-                val state = card()?.let { rowText(it) } ?: "opened"
+                if (state.contains(failed)) fail("the phone's download of $file failed ($state); ${notes.joinToString("; ")}")
                 notes += if (downloaded) {
                     "phone downloaded $file ($state)"
                 } else {
