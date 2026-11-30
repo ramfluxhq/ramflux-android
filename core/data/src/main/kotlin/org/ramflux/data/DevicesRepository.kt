@@ -16,6 +16,7 @@ interface DevicesRepository {
     suspend fun pairApprove(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun pairBegin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun pairCancel(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun pairCompare(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun pairConfirm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun pairJoin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun pairStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
@@ -54,6 +55,9 @@ class DefaultDevicesRepository(transport: RepositoryTransport) : SdkRepository(t
 
     override suspend fun pairCancel(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("device.pair.cancel", "device", context, body)
+
+    override suspend fun pairCompare(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("device.pair.compare", "device", context, SecretBody.publicJson("device.pair.compare", body))
 
     override suspend fun pairConfirm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("device.pair.confirm", "device", context, body)
