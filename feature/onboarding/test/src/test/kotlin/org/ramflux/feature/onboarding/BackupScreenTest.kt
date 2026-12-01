@@ -148,7 +148,7 @@ class BackupScreenTest {
                 step = BackupStep.INSTALL,
                 verified = verified,
                 jobs = persistentListOf(verified),
-                unknownInstall = "r1",
+                unknownInstalls = persistentSetOf("r1"),
                 following = "r1"
             ),
             actions
@@ -165,12 +165,30 @@ class BackupScreenTest {
     @Test fun theListRowOfAnUnknownInstallOffersOnlyDiscard() {
         val verified = job("r1", BackupJobState.VERIFIED)
         val actions = mutableListOf<BackupAction>()
-        show(BackupState(freshInstall = true, ready = true, jobs = persistentListOf(verified), unknownInstall = "r1"), actions)
+        show(
+            BackupState(freshInstall = true, ready = true, jobs = persistentListOf(verified), unknownInstalls = persistentSetOf("r1")),
+            actions
+        )
         compose.onNodeWithTag("job-install-unknown", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("job-install").assertDoesNotExist()
         compose.onNodeWithText(text(R.string.backup_install_discard_check), useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("job-discard", useUnmergedTree = true).performClick()
         assertEquals(listOf<BackupAction>(BackupAction.Cancel("r1")), actions)
+    }
+
+    // Glossary rule 7 (audit round 3): every marked row shows the rule-7 state, not only the latest; an unmarked one keeps Install.
+    @Test fun everyMarkedRowShowsTheUnknownInstallState() {
+        val rows = persistentListOf(
+            job("r1", BackupJobState.VERIFIED),
+            job("r2", BackupJobState.VERIFIED),
+            job("r3", BackupJobState.VERIFIED)
+        )
+        val actions = mutableListOf<BackupAction>()
+        show(BackupState(freshInstall = true, ready = true, jobs = rows, unknownInstalls = persistentSetOf("r1", "r2")), actions)
+        compose.onAllNodesWithTag("job-install-unknown", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithTag("job-install", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("job-install", useUnmergedTree = true)[0].performClick()
+        assertEquals(listOf<BackupAction>(BackupAction.Install("r3")), actions)
     }
 
     @Test fun aDoneRowWithoutItsArchiveIsNotTakenForANewAccount() {

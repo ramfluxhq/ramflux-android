@@ -15,6 +15,13 @@ enum class BackupJobState(val terminal: Boolean = false) {
 
     /** Work is in progress; a verified restore only waits for the person (or its staging to expire). */
     val running: Boolean get() = !terminal && this != VERIFIED
+
+    /**
+     * A list read showing a job of an unknown install outcome in this state settles that job (glossary rule 7): installing,
+     * done or failed, or cancelled (a cancel of it succeeded, here or elsewhere). Verified settles nothing, and neither
+     * does a row that is missing or a list read that failed.
+     */
+    val settlesUnknownInstall: Boolean get() = this == INSTALLING || this == DONE || this == FAILED || this == CANCELLED
 }
 
 /** Per-category content counts of an archive (`counts`), shown as facts before install. */
@@ -101,16 +108,28 @@ interface BackupRepository {
     suspend fun discard(job: String)
 
     /**
-     * The restore job whose install outcome is unknown (a lost reply, a timeout, a transport error after the request was
-     * sent), or null. [install] records it, kept in private no-backup storage so a relaunch still knows it, and refuses
-     * every further install of that job ([INSTALL_OUTCOME_UNKNOWN]) without sending it. The record is cleared once [jobs]
-     * reads that job as anything but verified, or once [cancel] of it succeeds.
+     * The restore jobs whose install outcome is unknown (a lost reply, a timeout, a transport error after the request was
+     * sent). [install] adds each such job, kept in private no-backup storage so a relaunch still knows them, and refuses
+     * every further install of a recorded job ([INSTALL_OUTCOME_UNKNOWN]) without sending it. At most
+     * [MAX_UNKNOWN_INSTALLS] are kept: when that many are recorded, [install] refuses every other job
+     * ([UNKNOWN_INSTALLS_FULL]) instead of dropping one. Each job leaves the record on its own, once [jobs] reads it in a
+     * state that [BackupJobState.settlesUnknownInstall], or once [cancel] of it succeeds.
      */
-    suspend fun unknownInstall(): String?
+    suspend fun unknownInstalls(): Set<String>
 
     companion object {
         const val MAX_IMPORT_BYTES = 256L * 1024 * 1024
         const val MIN_ARCHIVE_PASSPHRASE = 15
+
+        /** Job ids recorded with an unknown install outcome at once; a new install is refused while this many are. */
+        const val MAX_UNKNOWN_INSTALLS = 16
+
+        /** The longest job id the client sends or records. */
+        const val MAX_JOB_ID = 128
+
+        /** A job id the client sends and records: 1 to [MAX_JOB_ID] characters, no whitespace or control characters. */
+        fun validJobId(id: String): Boolean =
+            id.isNotEmpty() && id.length <= MAX_JOB_ID && id.none { it.isWhitespace() || it.isISOControl() }
     }
 }
 
@@ -145,11 +164,11 @@ interface BackupFileStore {
     /** True when [path] is inside this store's private directory and the file is still there. */
     fun holds(path: String): Boolean
 
-    /** The restore job recorded with [rememberUnknownInstall], read from private no-backup storage; null when none. */
-    fun unknownInstall(): String?
+    /** The restore jobs recorded with [rememberUnknownInstalls], read from private no-backup storage; empty when none. */
+    fun unknownInstalls(): Set<String>
 
-    /** Records [job] as the restore whose install outcome is unknown, or removes the record with null. */
-    fun rememberUnknownInstall(job: String?)
+    /** Replaces the record of restores whose install outcome is unknown with [jobs]; an empty set removes it. */
+    fun rememberUnknownInstalls(jobs: Set<String>)
 }
 
 sealed interface ImportCopy {

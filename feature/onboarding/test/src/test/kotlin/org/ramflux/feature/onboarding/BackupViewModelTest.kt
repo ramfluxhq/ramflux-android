@@ -47,12 +47,12 @@ class BackupViewModelTest {
         var jobsUnavailable = false
 
         /** The repository's private unknown-install record, as [DefaultBackupRepository] keeps it (survives a new view model). */
-        var marker: String? = null
-        override suspend fun unknownInstall(): String? = marker
+        val marker = linkedSetOf<String>()
+        override suspend fun unknownInstalls(): Set<String> = marker.toSet()
         override suspend fun jobs(account: String?): ClientResult<List<BackupJob>> {
             calls += "jobs:$account"
             if (jobsUnavailable) return ClientResult.Unavailable(ClientFeature.ONBOARDING)
-            listed.firstOrNull { it.id == marker }?.let { if (it.state != BackupJobState.VERIFIED) marker = null }
+            marker.removeAll(listed.filter { it.state.settlesUnknownInstall }.map { it.id }.toSet())
             return ClientResult.Ready(listed)
         }
         override fun changes(account: String?): Flow<ClientResult<Unit>> = changes.onStart { calls += "watch:$account" }
@@ -82,14 +82,14 @@ class BackupViewModelTest {
                 ?: ClientResult.Ready(job(job, BackupJobKind.RESTORE, BackupJobState.INSTALLING))
             val unknown = result is ClientResult.Unavailable ||
                 (result is ClientResult.Failed && result.problem.outcome == ClientOutcome.UNKNOWN)
-            if (unknown) marker = job
+            if (unknown) marker += job
             return result
         }
         override suspend fun cancel(account: String?, job: String): ClientResult<BackupJob> {
             calls += "cancel:$job"
             val cancelled = job(job, BackupJobKind.RESTORE, BackupJobState.CANCELLED)
             listed = listed.map { if (it.id == job) cancelled else it }
-            if (marker == job) marker = null
+            marker -= job
             return ClientResult.Ready(cancelled)
         }
 
@@ -570,7 +570,7 @@ class BackupViewModelTest {
         vm.onAction(installNew("258036"))
         runCurrent()
         assertEquals(BackupStep.INSTALL, vm.state.value.step)
-        assertEquals("r1", vm.state.value.unknownInstall)
+        assertEquals(setOf("r1"), vm.state.value.unknownInstalls)
         assertEquals("r1", vm.state.value.following)
         vm.onAction(installNew("481937"))
         runCurrent()
@@ -582,8 +582,8 @@ class BackupViewModelTest {
         backups.changes.emit(ClientResult.Ready(Unit))
         runCurrent()
         assertEquals(BackupStep.INSTALLING, vm.state.value.step)
-        assertNull("the list read settled it", vm.state.value.unknownInstall)
-        assertNull(backups.marker)
+        assertTrue("the list read settled it", vm.state.value.unknownInstalls.isEmpty())
+        assertTrue(backups.marker.isEmpty())
         backups.listed = listOf(
             job(
                 "r1", BackupJobKind.RESTORE, BackupJobState.DONE, newAccountArchive(),
@@ -609,7 +609,7 @@ class BackupViewModelTest {
         vm.onAction(installNew("258036"))
         runCurrent()
         assertEquals(BackupStep.INSTALL, vm.state.value.step)
-        assertEquals("the list read after the reply says verified; still unknown", "r1", vm.state.value.unknownInstall)
+        assertEquals("the list read after the reply says verified; still unknown", setOf("r1"), vm.state.value.unknownInstalls)
         vm.onAction(installNew("258036"))
         runCurrent()
         assertEquals(1, backups.calls.count { it.startsWith("install") })
@@ -623,7 +623,7 @@ class BackupViewModelTest {
         advanceTimeBy(2_500)
         runCurrent()
         assertEquals(BackupStep.INSTALLING, vm.state.value.step)
-        assertNull(vm.state.value.unknownInstall)
+        assertTrue(vm.state.value.unknownInstalls.isEmpty())
         assertEquals(1, backups.calls.count { it.startsWith("install") })
         vm.onAction(BackupAction.Visible(false))
         runCurrent()
@@ -641,7 +641,7 @@ class BackupViewModelTest {
         vm.onAction(BackupAction.Back)
         runCurrent()
         assertEquals(BackupStep.LIST, vm.state.value.step)
-        assertEquals("kept across Back", "r1", vm.state.value.unknownInstall)
+        assertEquals("kept across Back", setOf("r1"), vm.state.value.unknownInstalls)
         assertEquals("still followed", "r1", vm.state.value.following)
         vm.onAction(BackupAction.Install("r1"))
         runCurrent()
@@ -665,7 +665,7 @@ class BackupViewModelTest {
         merge.onAction(BackupAction.Merge)
         merge.onAction(BackupAction.ConfirmMerge)
         runCurrent()
-        assertEquals("r2", merge.state.value.unknownInstall)
+        assertEquals(setOf("r2"), merge.state.value.unknownInstalls)
         merge.onAction(BackupAction.Merge)
         assertFalse("no second merge confirmation", merge.state.value.confirmMerge)
         merge.onAction(BackupAction.ConfirmMerge)
@@ -679,11 +679,22 @@ class BackupViewModelTest {
         merge.onAction(BackupAction.Visible(false))
         runCurrent()
 
-        // Relaunch: a new view model over the same repository record, the list still reading the job verified.
+        // Relaunch: a new view model over the same repository record. Its first list read fails, so only the relaunch read
+        // of the record knows the job: it is refused, followed and polled before any list read succeeds.
+        merging.jobsUnavailable = true
         val relaunched = BackupViewModel(merging, Accounts(null))
         relaunched.onAction(BackupAction.Open(true))
         runCurrent()
-        assertEquals("r2", relaunched.state.value.unknownInstall)
+        assertEquals("known before any list read succeeds", setOf("r2"), relaunched.state.value.unknownInstalls)
+        assertEquals("r2", relaunched.state.value.following)
+        assertTrue("no list was read", relaunched.state.value.jobs.isEmpty())
+        val failedReads = merging.calls.count { it.startsWith("jobs") }
+        merging.jobsUnavailable = false
+        advanceTimeBy(2_500)
+        runCurrent()
+        assertTrue("polling started although the first read failed", merging.calls.count { it.startsWith("jobs") } > failedReads)
+        assertEquals("the list still reads it verified", BackupJobState.VERIFIED, relaunched.state.value.jobs.single().state)
+        assertEquals(setOf("r2"), relaunched.state.value.unknownInstalls)
         assertEquals("a verified read opens nothing", BackupStep.LIST, relaunched.state.value.step)
         relaunched.onAction(BackupAction.Install("r2"))
         relaunched.onAction(BackupAction.Merge)
@@ -703,14 +714,19 @@ class BackupViewModelTest {
         backups.installResults += ClientResult.Unavailable(ClientFeature.ONBOARDING)
         vm.onAction(installNew("258036"))
         runCurrent()
-        assertEquals("r1", backups.marker)
+        assertEquals(setOf("r1"), backups.marker)
+        // The cancel reply itself settles the job: the list read after it fails here and is not needed.
+        backups.jobsUnavailable = true
         vm.onAction(BackupAction.Cancel("r1"))
         runCurrent()
         assertTrue("cancel:r1" in backups.calls)
-        assertNull(backups.marker)
-        assertNull(vm.state.value.unknownInstall)
-        assertNull(vm.state.value.following)
+        assertTrue(backups.marker.isEmpty())
+        assertTrue(vm.state.value.unknownInstalls.isEmpty())
         assertEquals(BackupStep.LIST, vm.state.value.step)
+        backups.jobsUnavailable = false
+        backups.changes.emit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertNull("the list reads it cancelled", vm.state.value.following)
         assertEquals(1, backups.calls.count { it.startsWith("install") })
         vm.onAction(BackupAction.Visible(false))
         runCurrent()
@@ -853,5 +869,85 @@ class BackupViewModelTest {
         assertEquals(R.string.backup_phase_surfaces, backupPhase("surfaces"))
         assertEquals(R.string.backup_phase_identity, backupPhase("identity"))
         assertNull(backupPhase("future_category"))
+    }
+
+    // Audit round 3 probe P2: a second unknown outcome on another job never frees the first; each job is installed once.
+    @Test fun auditR3ProbeP2SecondUnknownJobDoesNotFreeTheFirst() = runTest(timeout = 5.seconds) {
+        val backups = Backups()
+        val vm = BackupViewModel(backups, Accounts(null))
+        atInstall(backups, vm)
+        backups.installResults += ClientResult.Unavailable(ClientFeature.ONBOARDING)
+        vm.onAction(installNew("258036"))
+        runCurrent()
+        vm.onAction(BackupAction.Back)
+        runCurrent()
+        backups.verified = job("r2", BackupJobKind.RESTORE, BackupJobState.VERIFIED, newAccountArchive())
+        vm.onAction(BackupAction.Picked(Uri.parse("content://documents/archive2")))
+        runCurrent()
+        vm.onAction(BackupAction.SubmitVerify(buffer("a long archive passphrase")))
+        runCurrent()
+        backups.finishVerify()
+        runCurrent()
+        assertEquals(BackupStep.INSTALL, vm.state.value.step)
+        assertEquals("r2", vm.state.value.verified?.id)
+        backups.installResults += ClientResult.Unavailable(ClientFeature.ONBOARDING)
+        vm.onAction(installNew("111222"))
+        runCurrent()
+        assertEquals("the second unknown outcome joins the first", setOf("r1", "r2"), vm.state.value.unknownInstalls)
+        vm.onAction(BackupAction.Back)
+        runCurrent()
+        assertTrue(backups.listed.any { it.id == "r1" && it.state == BackupJobState.VERIFIED })
+        assertTrue(backups.listed.any { it.id == "r2" && it.state == BackupJobState.VERIFIED })
+        for (id in listOf("r1", "r2")) {
+            vm.onAction(BackupAction.Install(id))
+            runCurrent()
+            assertEquals("the $id row does not reopen install", BackupStep.LIST, vm.state.value.step)
+            backups.installResults += refused("invalid_job_phase")
+            vm.onAction(installNew("481937"))
+            runCurrent()
+        }
+        assertEquals("r1 installed once only", 1, backups.calls.count { it.startsWith("install:null:r1:") })
+        assertEquals("r2 installed once only", 1, backups.calls.count { it.startsWith("install:null:r2:") })
+        assertEquals(setOf("r1", "r2"), vm.state.value.unknownInstalls)
+
+        // Each settles on its own: Discard of r2 leaves r1 refused; then r1 reads installing.
+        vm.onAction(BackupAction.Cancel("r2"))
+        runCurrent()
+        assertEquals(setOf("r1"), vm.state.value.unknownInstalls)
+        vm.onAction(BackupAction.Install("r1"))
+        runCurrent()
+        assertEquals("r1 is still refused", BackupStep.LIST, vm.state.value.step)
+        // A read that leaves r1 out settles nothing.
+        val all = backups.listed
+        backups.listed = all.filter { it.id != "r1" }
+        backups.changes.emit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals("a missing row settles nothing", setOf("r1"), vm.state.value.unknownInstalls)
+        backups.listed = all.map { if (it.id == "r1") it.copy(state = BackupJobState.INSTALLING) else it }
+        backups.changes.emit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertTrue(vm.state.value.unknownInstalls.isEmpty())
+        assertEquals(2, backups.calls.count { it.startsWith("install") })
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Glossary rule 7: a full unknown-install record refuses a new install without marking that job; it stays installable later.
+    @Test fun aFullUnknownInstallRecordRefusesANewInstallWithoutMarkingIt() = runTest(timeout = 5.seconds) {
+        val backups = Backups()
+        val vm = BackupViewModel(backups, Accounts(null))
+        atInstall(backups, vm)
+        backups.installResults += refused(UNKNOWN_INSTALLS_FULL)
+        vm.onAction(installNew("258036"))
+        runCurrent()
+        assertEquals(BackupStep.INSTALL, vm.state.value.step)
+        assertTrue("the refused job is not marked unknown", vm.state.value.unknownInstalls.isEmpty())
+        assertEquals(uiText(R.string.backup_unknown), vm.state.value.problem)
+        vm.onAction(installNew("258036"))
+        runCurrent()
+        assertEquals(2, backups.calls.count { it.startsWith("install:null:r1:") })
+        assertEquals(BackupStep.INSTALLING, vm.state.value.step)
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
     }
 }

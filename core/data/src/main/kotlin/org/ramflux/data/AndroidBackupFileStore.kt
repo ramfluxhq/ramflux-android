@@ -68,29 +68,55 @@ internal class AndroidBackupFileStore(context: Context) : BackupFileStore {
     override fun holds(path: String): Boolean = owns(path) && runCatching { File(path).isFile }.getOrDefault(false)
 
     /** Outside [directory], which is emptied on start: the record must survive a relaunch. */
-    private val unknownInstallFile = File(context.noBackupFilesDir, UNKNOWN_INSTALL_FILE)
+    private val unknownInstallRecord = UnknownInstallRecord(File(context.noBackupFilesDir, UNKNOWN_INSTALL_FILE))
 
-    override fun unknownInstall(): String? = runCatching {
-        if (!unknownInstallFile.isFile || unknownInstallFile.length() > MAX_JOB_ID) return@runCatching null
-        unknownInstallFile.readText().trim().takeIf { it.isNotEmpty() && it.length <= MAX_JOB_ID }
-    }.getOrNull()
+    override fun unknownInstalls(): Set<String> = unknownInstallRecord.read()
 
-    override fun rememberUnknownInstall(job: String?) {
+    override fun rememberUnknownInstalls(jobs: Set<String>) = unknownInstallRecord.write(jobs)
+}
+
+private const val UNKNOWN_INSTALL_FILE = "restore-install-unknown"
+
+/**
+ * The private record of restore jobs whose install outcome is unknown (glossary rule 7): one job id per line, at most
+ * [BackupRepository.MAX_UNKNOWN_INSTALLS] ids of at most [BackupRepository.MAX_JOB_ID] characters, nothing else (no
+ * secrets, paths or codes). It is written whole to a temporary file and then renamed over the record, so a crash never
+ * leaves half a record.
+ *
+ * A read error counts as no record, and a failed write leaves only the repository's memory copy. Both fail open on
+ * purpose: the SDK runs in this process over JNI, so an install request still pending when the process dies dies with
+ * it, and after a relaunch no earlier install can be admitted late. The same holds for a process death between a lost
+ * reply and the write.
+ */
+internal class UnknownInstallRecord(private val file: File) {
+    fun read(): Set<String> = runCatching {
+        if (!file.isFile || file.length() > MAX_RECORD_BYTES) return@runCatching emptySet()
+        file.readLines()
+            .map { it.trim() }
+            .filter { BackupRepository.validJobId(it) }
+            .distinct()
+            .take(BackupRepository.MAX_UNKNOWN_INSTALLS)
+            .toSet()
+    }.getOrDefault(emptySet())
+
+    /** Replaces the record with [jobs]; a set outside the bounds is not written at all (never written in part). */
+    fun write(jobs: Set<String>) {
+        if (jobs.size > BackupRepository.MAX_UNKNOWN_INSTALLS || !jobs.all { BackupRepository.validJobId(it) }) return
         runCatching {
-            if (job == null) {
-                unknownInstallFile.delete()
+            val next = File(file.parentFile, file.name + ".tmp")
+            if (jobs.isEmpty()) {
+                file.delete()
+                next.delete()
             } else {
-                // Written whole, then renamed over the record, so a crash never leaves half an id.
-                val next = File(unknownInstallFile.parentFile, "$UNKNOWN_INSTALL_FILE.tmp")
-                next.writeText(job)
-                if (!next.renameTo(unknownInstallFile)) next.delete()
+                next.writeText(jobs.joinToString(separator = "\n", postfix = "\n"))
+                if (!next.renameTo(file)) next.delete()
             }
         }
     }
 }
 
-private const val UNKNOWN_INSTALL_FILE = "restore-install-unknown"
-private const val MAX_JOB_ID = 128
+/** One line per id plus its newline, for the largest record the client writes. */
+private const val MAX_RECORD_BYTES = BackupRepository.MAX_UNKNOWN_INSTALLS * (BackupRepository.MAX_JOB_ID + 1L)
 
 /**
  * Copies [input] to [output] and returns the byte count, or null as soon as more than [limit] bytes arrive

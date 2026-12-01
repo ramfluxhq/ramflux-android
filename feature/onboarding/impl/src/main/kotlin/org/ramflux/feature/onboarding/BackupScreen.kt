@@ -221,7 +221,7 @@ private fun Install(job: BackupJob, state: BackupState, code: ErasableBuffer, re
                 Fact(stringResource(R.string.backup_count_attachments), counts.attachments.toString(), "backup-count-attachments")
             }
         }
-        if (job.id == state.unknownInstall) {
+        if (job.id in state.unknownInstalls) {
             UnknownInstall(job, state, onAction)
             return@Column
         }
@@ -521,7 +521,7 @@ private fun JobDetails(job: BackupJob, state: BackupState, restored: String?, on
         RecoverConfirm(state, "job-recover", onAction)
     }
     // Glossary rule 7: a checked restore whose install outcome is unknown offers only Discard, then a new verify.
-    val unknown = restore && job.id == state.unknownInstall && job.state == BackupJobState.VERIFIED
+    val unknown = restore && job.id in state.unknownInstalls && job.state == BackupJobState.VERIFIED
     if (unknown) {
         Text(
             stringResource(R.string.backup_install_unknown),

@@ -142,9 +142,9 @@ class BackupScreenshotTest(private val case: Case, private val localeTag: String
                 verified = verified,
                 jobs = persistentListOf(verified),
                 following = "r1",
-                unknownInstall = "r1"
+                unknownInstalls = persistentSetOf("r1")
             )
-            Case.LIST_UNKNOWN -> list.copy(unknownInstall = "r3", following = "r3")
+            Case.LIST_UNKNOWN -> list.copy(unknownInstalls = persistentSetOf("r3"), following = "r3")
         }
     }
 

@@ -8,6 +8,8 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,9 +27,16 @@ internal class DefaultBackupRepository(
     /** Private archive path per job id, so export and discard never take a path from the screen. */
     private val paths = HashMap<String, String>()
 
-    /** The unknown-install record (see [unknownInstall]), read once from [files] and kept here even if a write fails. */
-    private var marker: String? = null
-    private var markerRead = false
+    /**
+     * The unknown-install record (see [unknownInstalls]), read once from [files] and kept here even if a write fails.
+     * Guarded by [recordLock], which also orders the writes so the file always ends with the latest set.
+     */
+    private val record = LinkedHashSet<String>()
+    private var recordRead = false
+    private val recordLock = Any()
+
+    /** Serialises installs, so the record check, the send and the record update of one install are never interleaved. */
+    private val installLock = Mutex()
 
     override suspend fun jobs(account: String?): ClientResult<List<BackupJob>> {
         if (!valid(account)) return invalid()
@@ -37,7 +46,7 @@ internal class DefaultBackupRepository(
                 is CoreResult.Failure -> ClientResult.Failed(rows.error.appProblem())
                 is CoreResult.Success -> {
                     val jobs = rows.value.map { remember(it) }.sortedByDescending { it.createdAt }
-                    settleUnknownInstall(jobs)
+                    settleUnknownInstalls(jobs)
                     ClientResult.Ready(jobs)
                 }
             }
@@ -101,58 +110,64 @@ internal class DefaultBackupRepository(
 
     override suspend fun install(account: String?, job: String, newCode: CharArray?): ClientResult<BackupJob> {
         try {
-            if (!valid(account) || job.isBlank()) return invalid()
-            // A lost reply is not permission to install again: this job is only followed now, or discarded.
-            if (unknownInstall() == job) return outcomeUnknown()
-            if (newCode != null) AccountCode.newCodeRefusal(newCode)?.let {
-                return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = it.name.lowercase()))
+            if (!valid(account) || !BackupRepository.validJobId(job)) return invalid()
+            installLock.withLock {
+                val recorded = unknownInstalls()
+                // A lost reply is not permission to install again: this job is only followed now, or discarded.
+                if (job in recorded) return outcomeUnknown()
+                // A full record could not keep this job's outcome if it were lost: refuse it rather than drop another id.
+                if (recorded.size >= BackupRepository.MAX_UNKNOWN_INSTALLS) return unknownInstallsFull()
+                if (newCode != null) AccountCode.newCodeRefusal(newCode)?.let {
+                    return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = it.name.lowercase()))
+                }
+                // The SDK field keeps its historical name; for a new account its value is the six-digit account code.
+                val body = SecretBody.fields {
+                    publicText("job_id", job)
+                    if (newCode != null) chars("passphrase", newCode)
+                }
+                val result = jobOf(accounts.accountRestoreInstall(restoreContext(), body))
+                val unknown = result is ClientResult.Unavailable ||
+                    (result is ClientResult.Failed && result.problem.outcome == ClientOutcome.UNKNOWN)
+                if (unknown) updateRecord { it.add(job) }
+                return result
             }
-            // The SDK field keeps its historical name; for a new account its value is the six-digit account code.
-            val body = SecretBody.fields {
-                publicText("job_id", job)
-                if (newCode != null) chars("passphrase", newCode)
-            }
-            val result = jobOf(accounts.accountRestoreInstall(restoreContext(), body))
-            val unknown = result is ClientResult.Unavailable ||
-                (result is ClientResult.Failed && result.problem.outcome == ClientOutcome.UNKNOWN)
-            if (unknown) mark(job)
-            return result
         } finally { newCode?.fill('\u0000') }
     }
 
     override suspend fun cancel(account: String?, job: String): ClientResult<BackupJob> {
         if (!valid(account) || job.isBlank()) return invalid()
         val result = jobOf(accounts.accountBackupCancel(context(account), SecretBody.fields { publicText("job_id", job) }))
-        if (result is ClientResult.Ready && unknownInstall() == job) mark(null)
+        if (result is ClientResult.Ready) updateRecord { it.remove(job) }
         return result
     }
 
-    override suspend fun unknownInstall(): String? {
-        if (!synchronized(paths) { markerRead }) {
-            val stored = withContext(Dispatchers.IO) { files.unknownInstall() }
-            synchronized(paths) {
-                if (!markerRead) {
-                    marker = stored
-                    markerRead = true
-                }
-            }
-        }
-        return synchronized(paths) { marker }
+    override suspend fun unknownInstalls(): Set<String> = withContext(Dispatchers.IO) {
+        synchronized(recordLock) { loadedRecord().toSet() }
     }
 
-    private suspend fun mark(job: String?) {
-        synchronized(paths) {
-            marker = job
-            markerRead = true
+    /** The record, read from [files] on first use; call with [recordLock] held. */
+    private fun loadedRecord(): MutableSet<String> {
+        if (!recordRead) {
+            record += files.unknownInstalls().filter { BackupRepository.validJobId(it) }.take(BackupRepository.MAX_UNKNOWN_INSTALLS)
+            recordRead = true
         }
-        withContext(Dispatchers.IO) { files.rememberUnknownInstall(job) }
+        return record
     }
 
-    /** The job of an unknown install outcome is settled once a list read shows it anything but verified. */
-    private suspend fun settleUnknownInstall(jobs: List<BackupJob>) {
-        val marked = unknownInstall() ?: return
-        val row = jobs.firstOrNull { it.id == marked } ?: return
-        if (row.state != BackupJobState.VERIFIED) mark(null)
+    /** Applies [change] to the record and, when it changed, writes the whole set to [files]. */
+    private suspend fun updateRecord(change: (MutableSet<String>) -> Boolean) = withContext(Dispatchers.IO) {
+        synchronized(recordLock) {
+            if (change(loadedRecord())) files.rememberUnknownInstalls(record.toSet())
+        }
+    }
+
+    /**
+     * Each job of an unknown install outcome is settled on its own, once this successful list read shows it in a state
+     * that [BackupJobState.settlesUnknownInstall]; a missing row or a verified one leaves it recorded.
+     */
+    private suspend fun settleUnknownInstalls(jobs: List<BackupJob>) {
+        val settled = jobs.filter { it.state.settlesUnknownInstall }.map { it.id }.toSet()
+        if (settled.isNotEmpty()) updateRecord { it.removeAll(settled) }
     }
 
     override suspend fun discard(job: String) {
@@ -195,6 +210,8 @@ internal class DefaultBackupRepository(
     private fun invalid() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
     private fun outcomeUnknown() =
         ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = INSTALL_OUTCOME_UNKNOWN))
+    private fun unknownInstallsFull() =
+        ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = UNKNOWN_INSTALLS_FULL))
     private fun refusedPassphrase() =
         ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = PASSPHRASE_TOO_SHORT))
 }
@@ -215,6 +232,12 @@ const val PASSPHRASE_MISMATCH = "passphrase_mismatch"
 
 /** Client-side refusal: this job's earlier install outcome is unknown, so it is never installed again (glossary rule 7). */
 const val INSTALL_OUTCOME_UNKNOWN = "install_outcome_unknown"
+
+/**
+ * Client-side refusal: [BackupRepository.MAX_UNKNOWN_INSTALLS] restores already have an unknown install outcome, so no
+ * other job is installed until one of them settles or is discarded (glossary rule 7). Nothing was sent.
+ */
+const val UNKNOWN_INSTALLS_FULL = "unknown_installs_full"
 
 /** The SDK's install preflight refusal: a fresh install needs its new six-digit code; the verified job stays. */
 const val RESTORE_SETUP_REQUIRED = "restore_setup_required"
