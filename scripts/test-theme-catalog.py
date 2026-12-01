@@ -22,7 +22,8 @@ class ThemeCatalogTest(unittest.TestCase):
             themes = base / 'themes'
             shutil.copytree(ROOT / 'core/designsystem/src/main/assets/ramflux/themes', themes)
             data = json.loads((themes / 'dark.json').read_text())
-            data.update(id='contrast', names={'en': 'High contrast', 'zh-CN': '高对比度'})
+            data['names'] = {**data['names'], 'en': 'High contrast', 'zh-CN': '高对比度'}
+            data['id'] = 'contrast'
             (themes / 'contrast.json').write_text(json.dumps(data))
             compiler.compile_catalog(themes, ROOT / 'core/designsystem/src/main/kotlin/org/ramflux/designsystem/RFTokens.kt', base / 'java', base / 'res')
             binding = (base / 'java/org/ramflux/designsystem/generated/ThemeTokenFiles.kt').read_text()
