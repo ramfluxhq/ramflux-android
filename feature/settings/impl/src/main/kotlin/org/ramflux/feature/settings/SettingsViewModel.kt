@@ -82,7 +82,8 @@ class SettingsViewModel @Inject constructor(
             local.update {
                 it.copy(
                     accountLabel = null, devices = persistentListOf(), devicesLoaded = false, status = null,
-                    deviceProblem = null, statusProblem = null, accountRequired = false, loading = false, problem = null, unavailable = null
+                    deviceProblem = null, statusProblem = null, accountRequired = false, loading = false, problem = null,
+                    unavailable = null, networkingRecovery = false, confirmNetworkingRecovery = false
                 )
             }
             if (phase == ClientPhase.OPEN) onAction(SettingsAction.Refresh)
@@ -267,6 +268,31 @@ class SettingsViewModel @Inject constructor(
             SettingsAction.SubmitReauth -> submitReauth()
             SettingsAction.CancelReauth -> AttendedAccountCode.refuse()
             SettingsAction.RecoverAccount -> activeAccount?.let { event(SettingsEvent.Recover(it)) }
+            SettingsAction.RecoverNetworking -> if (activeAccount != null && local.value.networkingRecovery) {
+                local.update { it.copy(confirmNetworkingRecovery = true) }
+            }
+            SettingsAction.DismissRecoverNetworking -> local.update { it.copy(confirmNetworkingRecovery = false) }
+            SettingsAction.ConfirmRecoverNetworking -> {
+                val account = activeAccount
+                val asked = local.value.confirmNetworkingRecovery
+                local.update { it.copy(confirmNetworkingRecovery = false) }
+                if (account == null || !asked || !local.value.networkingRecovery) return
+                // account.status is read again: the ceremony starts only for an account that still needs it.
+                capability {
+                    when (val needed = accounts.networkingRecoveryNeeded(account)) {
+                        is ClientResult.Ready -> {
+                            if (needed.value && activeAccount == account) {
+                                event(SettingsEvent.Recover(account))
+                            } else {
+                                local.update { it.copy(networkingRecovery = false) }
+                            }
+                            ClientResult.Ready(Unit)
+                        }
+                        is ClientResult.Failed -> needed
+                        is ClientResult.Unavailable -> needed
+                    }
+                }
+            }
         }
     }
 
@@ -897,7 +923,8 @@ class SettingsViewModel @Inject constructor(
         local.update {
             it.copy(
                 accountLabel = null, devices = persistentListOf(), devicesLoaded = false, status = null,
-                statusProblem = null, deviceProblem = null, problem = problem, unavailable = unavailable, accountRequired = required
+                statusProblem = null, deviceProblem = null, problem = problem, unavailable = unavailable, accountRequired = required,
+                networkingRecovery = false, confirmNetworkingRecovery = false
             )
         }
     }
@@ -924,6 +951,8 @@ class SettingsViewModel @Inject constructor(
                 current(expected, generation)
                 val name = security.usernameStatus(selected.id)
                 current(expected, generation)
+                val recovery = accounts.networkingRecoveryNeeded(selected.id)
+                current(expected, generation)
                 val confirmed = account(expected, generation, selected.id) ?: return@launch
                 if (serial != reads) return@launch
                 activeAccount = confirmed.id
@@ -945,6 +974,8 @@ class SettingsViewModel @Inject constructor(
                             is ClientResult.Unavailable -> rows.reason.message()
                         },
                         status = (status as? ClientResult.Ready)?.value?.presentation(),
+                        networkingRecovery = (recovery as? ClientResult.Ready)?.value == true,
+                        confirmNetworkingRecovery = it.confirmNetworkingRecovery && (recovery as? ClientResult.Ready)?.value == true,
                         username = when (name) {
                             is ClientResult.Ready -> name.value.name?.let { uiText(R.string.settings_username_value, UiText.Untrusted(it)) }
                                 ?: uiText(R.string.settings_username_none)

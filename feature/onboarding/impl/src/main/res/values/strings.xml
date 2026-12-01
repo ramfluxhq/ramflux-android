@@ -252,6 +252,9 @@
     <string name="backup_account_locked">Unlock the account first.</string>
     <!-- The outcome is not known. -->
     <string name="backup_unknown">The result is not known yet. Check the job list.</string>
+    <string name="backup_install_unknown">We don\'t know yet whether the restore started. Wait, or discard it and check the backup again.</string>
+    <string name="backup_install_wait">Wait</string>
+    <string name="backup_install_discard_check">Discard and check again</string>
     <!-- Generic backup failure. -->
     <string name="backup_failed">The backup step did not succeed.</string>
     <!-- Archive passphrase entered a second time. -->

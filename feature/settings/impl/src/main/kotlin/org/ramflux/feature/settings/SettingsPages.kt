@@ -70,6 +70,17 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                 enabled = state.accountLabel != null,
                 testTag = "account-security"
             )
+            // Glossary rule 3: a restored account whose networking is pending and whose device is not authorized.
+            if (state.networkingRecovery) {
+                KitRow(
+                    stringResource(R.string.settings_recover_networking),
+                    { onAction(SettingsAction.RecoverNetworking) },
+                    icon = "network",
+                    value = stringResource(R.string.settings_networking_pending),
+                    enabled = !state.confirmNetworkingRecovery,
+                    testTag = "recover-networking"
+                )
+            }
             KitRow(
                 stringResource(R.string.settings_devices_sync),
                 { onAction(SettingsAction.Page(SettingsPage.DEVICES)) },
@@ -78,6 +89,31 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                 divider = false,
                 testTag = "devices"
             )
+        }
+    }
+    if (state.networkingRecovery && state.confirmNetworkingRecovery) {
+        item("recover-networking-confirm") {
+            Column(
+                Modifier.testTag("recover-networking-confirm"),
+                verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)
+            ) {
+                KitSecurityWarning(
+                    stringResource(R.string.settings_recover_networking_confirm_title),
+                    stringResource(R.string.settings_recover_networking_confirm_body),
+                    KitWarningTone.Warning
+                )
+                KitButton(
+                    stringResource(R.string.settings_recover_networking_continue),
+                    { onAction(SettingsAction.ConfirmRecoverNetworking) },
+                    tag = "recover-networking-continue"
+                )
+                KitButton(
+                    stringResource(R.string.settings_cancel),
+                    { onAction(SettingsAction.DismissRecoverNetworking) },
+                    kind = KitButtonKind.Secondary,
+                    tag = "recover-networking-dismiss"
+                )
+            }
         }
     }
     item("group-data") {

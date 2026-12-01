@@ -46,8 +46,13 @@ enum class BackupStep { LIST, CREATE, PICKING, IMPORTING, RESTORE_PASSPHRASE, VE
     /** The finished restore shown on [BackupStep.RESTORED]. */
     val restored: BackupJob? = null,
     val confirmMerge: Boolean = false,
-    /** The install reply was lost: install stays closed until the job list says where the job is. */
-    val installUnknown: Boolean = false,
+    /**
+     * The restore job whose install outcome is unknown (glossary rule 7): it is never installed again, kept across Back and,
+     * through the repository's private record, across a relaunch. It is followed through fresh list reads until it reads
+     * installing, done or failed; while it still reads verified the only actions are Wait and Discard (cancel), then verify
+     * the backup again.
+     */
+    val unknownInstall: String? = null,
     /** A refusal of the new account code (`restore_setup_required`, a mismatch, a trivial code), shown at the code fields. */
     val codeProblem: UiText? = null,
     /**
@@ -219,7 +224,7 @@ class BackupViewModel @Inject constructor(
                     }
                 }
             }
-            is BackupAction.Install -> if (!busy()) {
+            is BackupAction.Install -> if (!busy() && action.job != local.value.unknownInstall) {
                 local.value.jobs.firstOrNull {
                     it.id == action.job && it.kind == BackupJobKind.RESTORE && it.state == BackupJobState.VERIFIED && it.archive != null
                 }
@@ -229,18 +234,20 @@ class BackupViewModel @Inject constructor(
                                 step = BackupStep.INSTALL,
                                 verified = job,
                                 confirmMerge = false,
-                                installUnknown = false,
                                 codeProblem = null,
                                 problem = null
                             )
                         }
                     }
             }
-            BackupAction.Merge -> if (local.value.verified?.archive?.merge == true) local.update { it.copy(confirmMerge = true) }
+            BackupAction.Merge -> {
+                val job = local.value.verified
+                if (job?.archive?.merge == true && job.id != local.value.unknownInstall) local.update { it.copy(confirmMerge = true) }
+            }
             BackupAction.ConfirmMerge -> {
                 val job = local.value.verified ?: return
                 val archive = job.archive ?: return
-                if (!local.value.confirmMerge || !archive.merge || local.value.installUnknown || busy()) return
+                if (!local.value.confirmMerge || !archive.merge || job.id == local.value.unknownInstall || busy()) return
                 local.update { it.copy(confirmMerge = false) }
                 if (!stillVerified(job.id)) return
                 // Merging writes into the existing account named by the archive; the SDK checks it is unlocked here.
@@ -253,7 +260,7 @@ class BackupViewModel @Inject constructor(
                 val same = code.size == repeat.size &&
                     code.indices.fold(0) { diff, i -> diff or (code[i].code xor repeat[i].code) } == 0
                 repeat.fill('\u0000')
-                if (job == null || job.archive?.merge != false || local.value.installUnknown || busy()) {
+                if (job == null || job.archive?.merge != false || job.id == local.value.unknownInstall || busy()) {
                     code.fill('\u0000')
                     return
                 }
@@ -272,13 +279,15 @@ class BackupViewModel @Inject constructor(
             is BackupAction.Cancel -> if (!busy()) {
                 run {
                     reply(backups.cancel(local.value.account, action.job)) {
+                        // Discarding the job of an unknown install outcome removes its record; the backup is verified again.
+                        val unknown = backups.unknownInstall()
+                        local.update { it.copy(unknownInstall = unknown) }
                         if (local.value.verified?.id == action.job) {
                             local.update {
                                 it.copy(
                                     step = BackupStep.LIST,
                                     verified = null,
                                     confirmMerge = false,
-                                    installUnknown = false,
                                     codeProblem = null
                                 )
                             }
@@ -297,6 +306,7 @@ class BackupViewModel @Inject constructor(
             }
             is BackupAction.Exported -> {
                 val destination = action.destination ?: return
+                if (heldBackup(action.job) == null) return
                 run {
                     when (val saved = backups.export(action.job, destination)) {
                         is ClientResult.Ready -> local.update { it.copy(problem = uiText(R.string.backup_saved)) }
@@ -323,15 +333,16 @@ class BackupViewModel @Inject constructor(
                     discardImport()
                     event(BackupEvent.Back)
                 }
-                // The verified job stays in the list with Install and Cancel; leaving the step does not consume it.
+                // The verified job stays in the list with Install and Cancel; leaving the step does not consume it. A job whose
+                // install outcome is unknown stays unknown and followed: its row offers only Discard.
                 BackupStep.INSTALL -> if (!busy()) {
                     local.update {
+                        val unknown = it.verified != null && it.verified.id == it.unknownInstall
                         it.copy(
                             step = BackupStep.LIST,
                             verified = null,
-                            following = null,
+                            following = if (unknown) it.following else null,
                             confirmMerge = false,
-                            installUnknown = false,
                             codeProblem = null,
                             problem = null
                         )
@@ -368,6 +379,9 @@ class BackupViewModel @Inject constructor(
             }
         }
         if (local.value.ready) {
+            // After a relaunch the job of an unknown install outcome is still never installed again, and still followed.
+            val unknown = backups.unknownInstall()
+            if (unknown != null) local.update { it.copy(unknownInstall = unknown, following = it.following ?: unknown) }
             reload()
             if (watch == null) watch()
         }
@@ -393,16 +407,21 @@ class BackupViewModel @Inject constructor(
 
     private var poll: Job? = null
 
-    /** Rereads the list every [JOB_POLL_MS] while a job runs and the stream is followed; stops once all have ended. */
+    /**
+     * Rereads the list every [JOB_POLL_MS] while a job runs, or an install outcome is unknown, and the stream is followed;
+     * stops once all have ended and the unknown outcome is settled.
+     */
     private fun pollWhileRunning() {
-        if (poll?.isActive == true || watch?.isActive != true || local.value.jobs.none { it.state.running }) return
+        if (poll?.isActive == true || watch?.isActive != true || !pollNeeded()) return
         poll = viewModelScope.launch {
-            while (watch?.isActive == true && local.value.jobs.any { it.state.running }) {
+            while (watch?.isActive == true && pollNeeded()) {
                 delay(JOB_POLL_MS)
                 if (watch?.isActive == true) reload()
             }
         }
     }
+
+    private fun pollNeeded() = local.value.unknownInstall != null || local.value.jobs.any { it.state.running }
 
     private suspend fun reload() {
         local.update { it.copy(loading = true) }
@@ -413,17 +432,19 @@ class BackupViewModel @Inject constructor(
                 rows.value.filter {
                     it.kind == BackupJobKind.BACKUP && it.state.terminal && it.state != BackupJobState.DONE
                 }.forEach { backups.discard(it.id) }
-                local.update { it.copy(loading = false, jobs = rows.value.toPersistentList()) }
+                // The repository settles an unknown install outcome once the list shows that job moved on.
+                val unknown = backups.unknownInstall()
+                local.update { it.copy(loading = false, jobs = rows.value.toPersistentList(), unknownInstall = unknown) }
                 follow(rows.value)
                 pollWhileRunning()
                 refreshRecoverable(rows.value)
             }
             // While an install outcome is unknown, that stays the message: an unreadable list does not answer it.
             is ClientResult.Failed -> local.update {
-                it.copy(loading = false, problem = if (it.installUnknown) it.problem else rows.problem.backupMessage())
+                it.copy(loading = false, problem = if (it.unknownInstall != null) it.problem else rows.problem.backupMessage())
             }
             is ClientResult.Unavailable -> local.update {
-                it.copy(loading = false, problem = if (it.installUnknown) it.problem else uiText(R.string.backup_unavailable))
+                it.copy(loading = false, problem = if (it.unknownInstall != null) it.problem else uiText(R.string.backup_unavailable))
             }
         }
     }
@@ -443,7 +464,8 @@ class BackupViewModel @Inject constructor(
     /**
      * Moves the followed restore job's screen along with its SDK state: verified opens install (also when the person went
      * back to the list meanwhile), installing and done move on (also from the install step, after a lost install reply),
-     * a failure returns to the list with its typed message.
+     * a failure returns to the list with its typed message. A job whose install outcome is unknown never reopens install
+     * from a verified read: the reply may still be on its way (glossary rule 7).
      */
     private fun follow(rows: List<BackupJob>) {
         val id = local.value.following ?: return
@@ -452,9 +474,9 @@ class BackupViewModel @Inject constructor(
         when (job.state) {
             BackupJobState.VERIFIED -> {
                 if (job.archive == null || job.kind != BackupJobKind.RESTORE) return
-                // After a lost install reply the list is the answer: still verified means the install was not admitted.
-                if (step == BackupStep.INSTALL && local.value.installUnknown) {
-                    local.update { it.copy(verified = job, following = null, installUnknown = false) }
+                // Still verified after an unknown outcome proves nothing: the install may yet be admitted. Wait or discard.
+                if (job.id == local.value.unknownInstall) {
+                    if (step == BackupStep.INSTALL) local.update { it.copy(verified = job) }
                     return
                 }
                 // Once install was admitted, or on the install steps, a verified row is a stale read or a refused admission.
@@ -465,7 +487,7 @@ class BackupViewModel @Inject constructor(
             BackupJobState.INSTALLING -> if (step == BackupStep.INSTALL) {
                 admitted = true
                 local.update {
-                    it.copy(step = BackupStep.INSTALLING, installUnknown = false, confirmMerge = false, codeProblem = null, problem = null)
+                    it.copy(step = BackupStep.INSTALLING, confirmMerge = false, codeProblem = null, problem = null)
                 }
             }
             BackupJobState.DONE -> local.update {
@@ -475,7 +497,6 @@ class BackupViewModel @Inject constructor(
                         restored = job,
                         verified = null,
                         following = null,
-                        installUnknown = false,
                         codeProblem = null,
                         problem = null
                     )
@@ -488,7 +509,6 @@ class BackupViewModel @Inject constructor(
                     step = if (step in FOLLOWING_STEPS) BackupStep.LIST else step,
                     verified = null,
                     following = null,
-                    installUnknown = false,
                     codeProblem = null,
                     problem = uiText(backupFailure(job.failure))
                 )
@@ -498,7 +518,6 @@ class BackupViewModel @Inject constructor(
                     step = if (step in FOLLOWING_STEPS) BackupStep.LIST else step,
                     verified = null,
                     following = null,
-                    installUnknown = false,
                     codeProblem = null
                 )
             }
@@ -509,8 +528,8 @@ class BackupViewModel @Inject constructor(
     /**
      * The install reply is the admitted job (`installing`), followed until `done`. A preflight refusal such as
      * `restore_setup_required` leaves the verified job as it was: the install step stays open for a corrected retry, with
-     * the refusal at the code fields. A lost reply is not permission to install again: install stays closed and the job
-     * is followed until the list says whether it was admitted.
+     * the refusal at the code fields. A lost reply is not permission to install again (glossary rule 7): that job is never
+     * installed again; it is followed until the list reads it installing, done or failed, or the person discards it.
      */
     private fun installed(result: ClientResult<BackupJob>) {
         when (result) {
@@ -521,14 +540,15 @@ class BackupViewModel @Inject constructor(
                         step = BackupStep.INSTALLING,
                         following = result.value.id,
                         confirmMerge = false,
-                        installUnknown = false,
                         codeProblem = null,
                         problem = null
                     )
                 }
                 follow(listOf(result.value))
             }
-            is ClientResult.Failed -> if (result.problem.outcome == ClientOutcome.UNKNOWN) {
+            is ClientResult.Failed -> if (result.problem.outcome == ClientOutcome.UNKNOWN ||
+                result.problem.statusName == INSTALL_OUTCOME_UNKNOWN
+            ) {
                 lostInstallReply()
             } else {
                 val message = result.problem.backupMessage()
@@ -548,10 +568,12 @@ class BackupViewModel @Inject constructor(
 
     private fun lostInstallReply() = local.update {
         it.copy(
-            following = it.verified?.id,
-            installUnknown = it.verified != null,
+            following = it.verified?.id ?: it.following,
+            unknownInstall = it.verified?.id ?: it.unknownInstall,
             confirmMerge = false,
-            problem = uiText(R.string.backup_unknown)
+            codeProblem = null,
+            // The install step and the job row say it (glossary rule 7); no second banner.
+            problem = null
         )
     }
 

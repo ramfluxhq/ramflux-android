@@ -59,6 +59,11 @@
     <string name="settings_revoke_confirm">Revoke device</string>
     <!-- Button that closes the revoke confirmation without revoking. -->
     <string name="settings_cancel">Cancel</string>
+    <string name="settings_recover_networking">Recover networking</string>
+    <string name="settings_networking_pending">Networking pending</string>
+    <string name="settings_recover_networking_confirm_title">Recover networking?</string>
+    <string name="settings_recover_networking_confirm_body">You will enter the account\'s recovery phrase. Recovery gives this phone new keys for the account and may sign out the account\'s other devices.</string>
+    <string name="settings_recover_networking_continue">Continue</string>
     <!-- Section title on the settings page: account and device rows. -->
     <string name="settings_group_account">Account and devices</string>
     <!-- Settings row and page title: account and security. -->

@@ -77,5 +77,13 @@ sealed interface SettingsAction {
 
     /** Opens the recovery-phrase restore of the active account (after too many wrong codes). */
     data object RecoverAccount : SettingsAction
+
+    /**
+     * Asks to recover the networking of a restored active account (networking pending, this device not authorized);
+     * [ConfirmRecoverNetworking] then starts the phrase recovery ceremony, which may sign out the account's other devices.
+     */
+    data object RecoverNetworking : SettingsAction
+    data object ConfirmRecoverNetworking : SettingsAction
+    data object DismissRecoverNetworking : SettingsAction
     data object CancelReauth : SettingsAction
 }

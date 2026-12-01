@@ -221,6 +221,10 @@ private fun Install(job: BackupJob, state: BackupState, code: ErasableBuffer, re
                 Fact(stringResource(R.string.backup_count_attachments), counts.attachments.toString(), "backup-count-attachments")
             }
         }
+        if (job.id == state.unknownInstall) {
+            UnknownInstall(job, state, onAction)
+            return@Column
+        }
         if (archive.merge) {
             Text(stringResource(R.string.backup_merge_help))
             if (state.confirmMerge) {
@@ -231,7 +235,7 @@ private fun Install(job: BackupJob, state: BackupState, code: ErasableBuffer, re
                 )
                 KitButton(stringResource(R.string.backup_merge_confirm), {
                     onAction(BackupAction.ConfirmMerge)
-                }, enabled = !state.working && !state.installUnknown, tag = "backup-merge-confirm")
+                }, enabled = !state.working, tag = "backup-merge-confirm")
             } else {
                 KitButton(
                     stringResource(R.string.backup_merge),
@@ -250,6 +254,31 @@ private fun Install(job: BackupJob, state: BackupState, code: ErasableBuffer, re
             kind = KitButtonKind.Secondary,
             enabled = !state.working,
             tag = "backup-install-cancel"
+        )
+    }
+}
+
+/**
+ * Glossary rule 7: the install outcome of this job is unknown, so it is never installed again. The person waits while the
+ * job list is reread, or discards the job (cancel) and verifies the backup again.
+ */
+@Composable
+private fun UnknownInstall(job: BackupJob, state: BackupState, onAction: (BackupAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    Column(Modifier.testTag("backup-install-unknown"), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+        KitTipBar(stringResource(R.string.backup_install_unknown), "info", tag = "backup-install-unknown-note")
+        KitButton(
+            stringResource(R.string.backup_install_wait),
+            { onAction(BackupAction.Back) },
+            enabled = !state.working,
+            tag = "backup-install-wait"
+        )
+        KitButton(
+            stringResource(R.string.backup_install_discard_check),
+            { onAction(BackupAction.Cancel(job.id)) },
+            kind = KitButtonKind.Secondary,
+            enabled = !state.working,
+            tag = "backup-install-discard"
         )
     }
 }
@@ -300,7 +329,7 @@ private fun NewAccountCode(state: BackupState, code: ErasableBuffer, repeat: Era
         KitButton(
             stringResource(R.string.backup_install_new),
             { onAction(BackupAction.InstallNew(code, repeat)) },
-            enabled = !state.working && !state.installUnknown && full && !trivial && repeated == AccountCode.DIGITS && same,
+            enabled = !state.working && full && !trivial && repeated == AccountCode.DIGITS && same,
             tag = "backup-install-new"
         )
     }
@@ -491,12 +520,27 @@ private fun JobDetails(job: BackupJob, state: BackupState, restored: String?, on
     if (recover && state.confirmRecover == restored) {
         RecoverConfirm(state, "job-recover", onAction)
     }
+    // Glossary rule 7: a checked restore whose install outcome is unknown offers only Discard, then a new verify.
+    val unknown = restore && job.id == state.unknownInstall && job.state == BackupJobState.VERIFIED
+    if (unknown) {
+        Text(
+            stringResource(R.string.backup_install_unknown),
+            color = theme.secondary,
+            modifier = Modifier.testTag("job-install-unknown")
+        )
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp), verticalAlignment = Alignment.CenterVertically) {
-        val checked = restore && job.state == BackupJobState.VERIFIED && job.archive != null
+        val checked = restore && job.state == BackupJobState.VERIFIED && job.archive != null && !unknown
         if (!job.state.terminal && job.state != BackupJobState.INSTALLING) {
             // Cancelling a checked restore discards it (its staging and the private copy); a running job is cancelled.
             KitButton(
-                stringResource(if (checked) R.string.backup_discard else R.string.backup_cancel),
+                stringResource(
+                    when {
+                        unknown -> R.string.backup_install_discard_check
+                        checked -> R.string.backup_discard
+                        else -> R.string.backup_cancel
+                    }
+                ),
                 {
                     onAction(BackupAction.Cancel(job.id))
                 },
@@ -504,7 +548,7 @@ private fun JobDetails(job: BackupJob, state: BackupState, restored: String?, on
                 kind = KitButtonKind.Secondary,
                 size = KitButtonSize.Compact,
                 enabled = !state.working,
-                tag = if (checked) "job-discard" else "job-cancel"
+                tag = if (checked || unknown) "job-discard" else "job-cancel"
             )
         }
         if (checked) {

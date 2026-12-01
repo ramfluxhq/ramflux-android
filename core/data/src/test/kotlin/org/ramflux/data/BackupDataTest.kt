@@ -23,6 +23,9 @@ class BackupDataTest {
         override fun delete(path: String) { deleted += path }
         override fun owns(path: String) = path.startsWith("/private/backups/")
         override fun holds(path: String) = owns(path) && path !in deleted
+        var unknown: String? = null
+        override fun unknownInstall() = unknown
+        override fun rememberUnknownInstall(job: String?) { unknown = job }
     }
     private fun job(id: String, state: String, kind: String = "backup", path: String = "/private/backups/0.rfbackup", extra: String = "") = Json.parseToJsonElement(
         """{"job":{"job_id":"$id","kind":"$kind","state":"$state","seq":3,"path":"$path","created_at":1700000000,"progress":{"category":"messages","items_done":4,"items_total":10,"bytes_done":400,"bytes_total":null}$extra}}"""
@@ -125,6 +128,56 @@ class BackupDataTest {
             assertFalse("once discarded it is no longer offered", (repo.jobs("account") as ClientResult.Ready).value.single().archiveHeld)
             abi.completionBody = buildJsonObject { put("jobs", JsonArray(listOf(job("b2", "writing", path = "/private/backups/7.rfbackup")["job"]!!))) }
             assertFalse("only a finished backup is held", (repo.jobs("account") as ClientResult.Ready).value.single().archiveHeld)
+        } finally { client.close() }
+    }
+
+    // Glossary rule 7: an unknown install outcome is recorded on disk and that job is never installed again; the record is
+    // settled by a list read that shows the job moved on, or by a successful cancel.
+    @Test fun anUnknownInstallOutcomeIsRecordedAndRefusesEveryFurtherInstallOfThatJob() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi()
+        val client = (CoreClient.open(abi, "/test/backup-unknown", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val files = Files()
+            val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
+            abi.completionCode = 16
+            val lost = repo.install(null, "r1", "258036".toCharArray())
+            assertEquals(ClientOutcome.UNKNOWN, (lost as ClientResult.Failed).problem.outcome)
+            assertEquals("r1", files.unknown)
+            assertEquals("r1", repo.unknownInstall())
+            abi.completionCode = 0
+            val sent = abi.submitted.size
+            val code = "481937".toCharArray()
+            assertEquals(INSTALL_OUTCOME_UNKNOWN, (repo.install(null, "r1", code) as ClientResult.Failed).problem.statusName)
+            assertEquals(INSTALL_OUTCOME_UNKNOWN, (repo.install("acct", "r1", null) as ClientResult.Failed).problem.statusName)
+            assertEquals("nothing is sent for that job", sent, abi.submitted.size)
+            assertTrue(code.all { it == '\u0000' })
+            // A relaunch reads the record from disk and still refuses.
+            val relaunched = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
+            assertEquals(INSTALL_OUTCOME_UNKNOWN, (relaunched.install(null, "r1", "258036".toCharArray()) as ClientResult.Failed).problem.statusName)
+            assertEquals(sent, abi.submitted.size)
+
+            // A list that still reads it verified (or leaves it out) settles nothing.
+            val verified = job("r1", "verified", kind = "restore", path = "/private/backups/9.rfbackup")["job"]!!
+            abi.completionBody = buildJsonObject { put("jobs", JsonArray(listOf(verified))) }
+            relaunched.jobs(null)
+            abi.completionBody = buildJsonObject { put("jobs", JsonArray(emptyList())) }
+            relaunched.jobs(null)
+            assertEquals("r1", files.unknown)
+            // A successful cancel (discard, then verify again) removes it.
+            abi.completionBody = job("r1", "cancelled", kind = "restore", path = "/private/backups/9.rfbackup")
+            assertTrue(relaunched.cancel(null, "r1") is ClientResult.Ready)
+            assertNull(files.unknown)
+            assertNull(relaunched.unknownInstall())
+
+            // A list read that shows the job installing settles it too.
+            abi.completionCode = 16
+            repo.install(null, "r2", "258036".toCharArray())
+            assertEquals("r2", files.unknown)
+            abi.completionCode = 0
+            val installing = job("r2", "installing", kind = "restore", path = "/private/backups/9.rfbackup")["job"]!!
+            abi.completionBody = buildJsonObject { put("jobs", JsonArray(listOf(installing))) }
+            repo.jobs(null)
+            assertNull(files.unknown)
         } finally { client.close() }
     }
 

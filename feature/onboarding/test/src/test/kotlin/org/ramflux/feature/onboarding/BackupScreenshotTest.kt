@@ -30,7 +30,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Every backup and restore state: create, checking, the preview with the new account code entered twice (empty and
  * mismatched), the setup refusal at the code fields, restoring, done (new account, merge), the networking recovery
- * confirmation, the merge confirmation, and the job list (with and without a recovery confirmation). In English and
+ * confirmation, the merge confirmation, the job list (with and without a recovery confirmation), and an unknown install
+ * outcome on the install step and in the job list (glossary rule 7). In English and
  * Chinese, light and dark, at font scale 1.0 and 2.0 (400 dp wide; tall frames, so each whole page is in view).
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
@@ -50,7 +51,9 @@ class BackupScreenshotTest(private val case: Case, private val localeTag: String
         RESTORED_MERGE,
         MERGE_CONFIRM,
         LIST,
-        LIST_RECOVER_CONFIRM
+        LIST_RECOVER_CONFIRM,
+        INSTALL_UNKNOWN,
+        LIST_UNKNOWN
     }
 
     @get:Rule val compose = createComposeRule()
@@ -134,6 +137,14 @@ class BackupScreenshotTest(private val case: Case, private val localeTag: String
             }
             Case.LIST -> list
             Case.LIST_RECOVER_CONFIRM -> list.copy(confirmRecover = "acct-restored")
+            Case.INSTALL_UNKNOWN -> base.copy(
+                step = BackupStep.INSTALL,
+                verified = verified,
+                jobs = persistentListOf(verified),
+                following = "r1",
+                unknownInstall = "r1"
+            )
+            Case.LIST_UNKNOWN -> list.copy(unknownInstall = "r3", following = "r3")
         }
     }
 
@@ -193,6 +204,15 @@ class BackupScreenshotTest(private val case: Case, private val localeTag: String
                 compose.onAllNodesWithTag("job-discard", useUnmergedTree = true).assertCountEquals(2)
             }
             Case.LIST_RECOVER_CONFIRM -> compose.onNodeWithTag("job-recover-continue", useUnmergedTree = true).assertExists()
+            Case.INSTALL_UNKNOWN -> {
+                compose.onNodeWithTag("backup-install-wait").assertExists()
+                compose.onNodeWithTag("backup-install-discard").assertExists()
+                compose.onNodeWithTag("backup-install-new").assertDoesNotExist()
+            }
+            Case.LIST_UNKNOWN -> {
+                compose.onNodeWithTag("job-install-unknown", useUnmergedTree = true).assertExists()
+                compose.onNodeWithTag("job-install", useUnmergedTree = true).assertDoesNotExist()
+            }
         }
         val theme = if (dark) "dark" else "light"
         val font = if (scale > 1f) "font2" else "font1"

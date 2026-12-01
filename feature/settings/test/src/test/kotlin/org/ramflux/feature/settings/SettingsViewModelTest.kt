@@ -404,4 +404,56 @@ class SettingsViewModelTest {
         runCurrent()
         assertEquals(listOf(SettingsEvent.Storage("a")), events)
     }
+
+    // Glossary rule 3: Settings offers networking recovery for a restored active account whose networking is pending and
+    // whose device is not authorized; it is confirmed first, and account.status is read again before the ceremony starts.
+    @Test fun networkingRecoveryIsOfferedOnlyForAPendingUnauthorizedAccountAndConfirmedFirst() = runTest(timeout = 5.seconds) {
+        val accounts = FakeSettingsAccounts()
+        val vm = SettingsViewModel(
+            accounts,
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity()
+        )
+        val events = mutableListOf<SettingsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.toList(events) }
+        observe(vm)
+        runCurrent()
+        assertEquals("a", accounts.recoveryReads.last())
+        assertFalse(vm.state.value.networkingRecovery)
+        vm.onAction(SettingsAction.RecoverNetworking)
+        vm.onAction(SettingsAction.ConfirmRecoverNetworking)
+        runCurrent()
+        assertFalse(vm.state.value.confirmNetworkingRecovery)
+        assertTrue("nothing starts for an authorized or live account", events.none { it is SettingsEvent.Recover })
+
+        accounts.recovery = ClientResult.Ready(true)
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.networkingRecovery)
+        vm.onAction(SettingsAction.ConfirmRecoverNetworking)
+        runCurrent()
+        assertTrue("no ceremony without the confirmation", events.none { it is SettingsEvent.Recover })
+        vm.onAction(SettingsAction.RecoverNetworking)
+        runCurrent()
+        assertTrue(vm.state.value.confirmNetworkingRecovery)
+        vm.onAction(SettingsAction.DismissRecoverNetworking)
+        runCurrent()
+        assertFalse(vm.state.value.confirmNetworkingRecovery)
+        vm.onAction(SettingsAction.RecoverNetworking)
+        vm.onAction(SettingsAction.ConfirmRecoverNetworking)
+        runCurrent()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.Recover("a")), events.filterIsInstance<SettingsEvent.Recover>())
+
+        // Recovered elsewhere meanwhile: the second read says no, so nothing starts and the entry goes.
+        vm.onAction(SettingsAction.RecoverNetworking)
+        accounts.recovery = ClientResult.Ready(false)
+        vm.onAction(SettingsAction.ConfirmRecoverNetworking)
+        runCurrent()
+        assertEquals(1, events.filterIsInstance<SettingsEvent.Recover>().size)
+        assertFalse(vm.state.value.networkingRecovery)
+    }
 }

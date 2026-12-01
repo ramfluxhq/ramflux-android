@@ -60,6 +60,13 @@ interface AccountAccessRepository {
         ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.CUSTODY_PROVIDER_REQUIRED)
 
     /**
+     * Whether one `account.status` read reports a restored account that needs networking recovery: networking pending and
+     * `local_device_authorized` exactly false.
+     */
+    suspend fun networkingRecoveryNeeded(id: String): ClientResult<Boolean> =
+        ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.CUSTODY_PROVIDER_REQUIRED)
+
+    /**
      * Signs the account out on this phone (`account.sign_out`): the host's account-scoped stores are erased first, then
      * the SDK closes the account like a lock; only its account code opens it again.
      */

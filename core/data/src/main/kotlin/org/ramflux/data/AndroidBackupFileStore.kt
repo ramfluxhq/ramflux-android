@@ -66,7 +66,31 @@ internal class AndroidBackupFileStore(context: Context) : BackupFileStore {
     }.getOrDefault(false)
 
     override fun holds(path: String): Boolean = owns(path) && runCatching { File(path).isFile }.getOrDefault(false)
+
+    /** Outside [directory], which is emptied on start: the record must survive a relaunch. */
+    private val unknownInstallFile = File(context.noBackupFilesDir, UNKNOWN_INSTALL_FILE)
+
+    override fun unknownInstall(): String? = runCatching {
+        if (!unknownInstallFile.isFile || unknownInstallFile.length() > MAX_JOB_ID) return@runCatching null
+        unknownInstallFile.readText().trim().takeIf { it.isNotEmpty() && it.length <= MAX_JOB_ID }
+    }.getOrNull()
+
+    override fun rememberUnknownInstall(job: String?) {
+        runCatching {
+            if (job == null) {
+                unknownInstallFile.delete()
+            } else {
+                // Written whole, then renamed over the record, so a crash never leaves half an id.
+                val next = File(unknownInstallFile.parentFile, "$UNKNOWN_INSTALL_FILE.tmp")
+                next.writeText(job)
+                if (!next.renameTo(unknownInstallFile)) next.delete()
+            }
+        }
+    }
 }
+
+private const val UNKNOWN_INSTALL_FILE = "restore-install-unknown"
+private const val MAX_JOB_ID = 128
 
 /**
  * Copies [input] to [output] and returns the byte count, or null as soon as more than [limit] bytes arrive

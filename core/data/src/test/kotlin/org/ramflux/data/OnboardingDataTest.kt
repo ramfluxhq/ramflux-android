@@ -173,6 +173,24 @@ class OnboardingDataTest {
         } finally { client.close() }
     }
 
+    @Test fun networkingRecoveryIsNeededFromOneAccountStatusReadOfThatAccount() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply { completionBody = buildJsonObject { put("networking", "networking_pending"); put("local_device_authorized", false) } }
+        val client = (CoreClient.open(abi, "/test/onboarding-recovery", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAccountAccessRepository(SdkRepositoryTransport { client })
+            assertEquals(true, (repo.networkingRecoveryNeeded("restored") as ClientResult.Ready).value)
+            val sent = abi.submitted.single()
+            assertEquals("account.status", sent.getValue("method").jsonPrimitive.content)
+            assertEquals("restored", sent.getValue("account_id").jsonPrimitive.content)
+            abi.completionBody = buildJsonObject { put("networking", "networking_pending"); put("local_device_authorized", true) }
+            assertEquals(false, (repo.networkingRecoveryNeeded("restored") as ClientResult.Ready).value)
+            abi.completionBody = buildJsonObject { put("networking", "networking_pending") }
+            assertEquals("left out is not false", false, (repo.networkingRecoveryNeeded("restored") as ClientResult.Ready).value)
+            assertTrue(repo.networkingRecoveryNeeded("") is ClientResult.Failed)
+            assertEquals(3, abi.submitted.size)
+        } finally { client.close() }
+    }
+
     @Test fun appLockedRowWithoutNameKeepsTheNameThisProcessListedForThatIdOnly() = runTest(timeout = 5.seconds) {
         fun rows(vararg row: Pair<String, String?>) = buildJsonObject {
             put("account_details", buildJsonArray {

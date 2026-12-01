@@ -248,6 +248,9 @@
     <string name="backup_account_locked">请先解锁账户。</string>
     <!-- The outcome is not known. -->
     <string name="backup_unknown">结果暂不确定，请查看任务列表。</string>
+    <string name="backup_install_unknown">暂时无法确认恢复是否已开始。请稍候，或放弃本次恢复并重新检查备份。</string>
+    <string name="backup_install_wait">稍候</string>
+    <string name="backup_install_discard_check">放弃并重新检查</string>
     <!-- Generic backup failure. -->
     <string name="backup_failed">备份操作未成功。</string>
     <!-- Archive passphrase entered a second time. -->

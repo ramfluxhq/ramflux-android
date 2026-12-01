@@ -61,4 +61,20 @@ object AccountListMetadataReader {
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.close() }
+
+    /**
+     * Whether an `account.status` reply describes a restored account that needs phrase recovery of its networking:
+     * `networking` is `networking_pending` and `local_device_authorized` is exactly false (left out is not false).
+     */
+    fun networkingRecoveryNeeded(reply: SecretReply): CoreResult<Boolean> = try {
+        reply.useOnce { raw ->
+            val fields = DisplayFields(raw)
+            val networking = requireNotNull(fields.text(fields.root, "networking", true))
+            val authorized = fields.optionalBoolean(fields.root, "local_device_authorized")
+            CoreResult.Success(networking == NETWORKING_PENDING && authorized == false)
+        }
+    } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
+    finally { reply.close() }
 }
+
+private const val NETWORKING_PENDING = "networking_pending"

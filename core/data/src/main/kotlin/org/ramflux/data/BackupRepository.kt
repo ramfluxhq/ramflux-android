@@ -100,6 +100,14 @@ interface BackupRepository {
     /** Removes the private archive of a finished job (or an import that was never verified). */
     suspend fun discard(job: String)
 
+    /**
+     * The restore job whose install outcome is unknown (a lost reply, a timeout, a transport error after the request was
+     * sent), or null. [install] records it, kept in private no-backup storage so a relaunch still knows it, and refuses
+     * every further install of that job ([INSTALL_OUTCOME_UNKNOWN]) without sending it. The record is cleared once [jobs]
+     * reads that job as anything but verified, or once [cancel] of it succeeds.
+     */
+    suspend fun unknownInstall(): String?
+
     companion object {
         const val MAX_IMPORT_BYTES = 256L * 1024 * 1024
         const val MIN_ARCHIVE_PASSPHRASE = 15
@@ -136,6 +144,12 @@ interface BackupFileStore {
 
     /** True when [path] is inside this store's private directory and the file is still there. */
     fun holds(path: String): Boolean
+
+    /** The restore job recorded with [rememberUnknownInstall], read from private no-backup storage; null when none. */
+    fun unknownInstall(): String?
+
+    /** Records [job] as the restore whose install outcome is unknown, or removes the record with null. */
+    fun rememberUnknownInstall(job: String?)
 }
 
 sealed interface ImportCopy {

@@ -137,21 +137,40 @@ class BackupScreenTest {
         compose.onNodeWithText(text(R.string.backup_restore_setup_required), useUnmergedTree = true).assertDoesNotExist()
     }
 
-    @Test fun aLostInstallReplyKeepsRestoreDisabledEvenWithMatchingCodes() {
+    // Glossary rule 7: the install step of an unknown outcome offers only Wait and Discard, with the rule-7 message.
+    @Test fun anUnknownInstallOutcomeOffersOnlyWaitAndDiscard() {
         val verified = job("r1", BackupJobState.VERIFIED)
-        val root = show(
+        val actions = mutableListOf<BackupAction>()
+        show(
             BackupState(
                 freshInstall = true,
                 ready = true,
                 step = BackupStep.INSTALL,
                 verified = verified,
                 jobs = persistentListOf(verified),
-                installUnknown = true
-            )
+                unknownInstall = "r1",
+                following = "r1"
+            ),
+            actions
         )
-        root.type("backup-new-code", "258036")
-        root.type("backup-new-code-repeat", "258036")
-        compose.onNodeWithTag("backup-install-new").assertIsNotEnabled()
+        compose.onNodeWithText(text(R.string.backup_install_unknown), useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("backup-new-code-form").assertDoesNotExist()
+        compose.onNodeWithTag("backup-install-new").assertDoesNotExist()
+        compose.onNodeWithTag("backup-install-wait").performClick()
+        compose.onNodeWithTag("backup-install-discard").performClick()
+        assertEquals(listOf(BackupAction.Back, BackupAction.Cancel("r1")), actions)
+    }
+
+    // Glossary rule 7: in the list, the unknown job's row has no Install, only Discard and check again.
+    @Test fun theListRowOfAnUnknownInstallOffersOnlyDiscard() {
+        val verified = job("r1", BackupJobState.VERIFIED)
+        val actions = mutableListOf<BackupAction>()
+        show(BackupState(freshInstall = true, ready = true, jobs = persistentListOf(verified), unknownInstall = "r1"), actions)
+        compose.onNodeWithTag("job-install-unknown", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("job-install").assertDoesNotExist()
+        compose.onNodeWithText(text(R.string.backup_install_discard_check), useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("job-discard", useUnmergedTree = true).performClick()
+        assertEquals(listOf<BackupAction>(BackupAction.Cancel("r1")), actions)
     }
 
     @Test fun aDoneRowWithoutItsArchiveIsNotTakenForANewAccount() {

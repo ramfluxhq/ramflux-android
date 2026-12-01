@@ -111,6 +111,27 @@ class SettingsScreenTest {
         }
     }
 
+    /** Glossary rule 3: the Recover networking row shows only when offered, and opens a confirmation before anything starts. */
+    @Test fun recoverNetworkingRowShowsOnlyWhenOfferedAndConfirmsFirst() {
+        val actions = mutableListOf<SettingsAction>()
+        var state by mutableStateOf(SettingsState(accountLabel = "Work"))
+        compose.setContent { RamfluxTheme { SettingsScreen(state, { actions.add(it) }) } }
+        compose.onNodeWithTag("recover-networking").assertDoesNotExist()
+        state = state.copy(networkingRecovery = true)
+        compose.onNodeWithTag("recover-networking").performClick()
+        compose.runOnIdle { assertEquals(listOf<SettingsAction>(SettingsAction.RecoverNetworking), actions) }
+        state = state.copy(confirmNetworkingRecovery = true)
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("recover-networking-confirm")
+        compose.onNodeWithTag("recover-networking-continue").performClick()
+        compose.onNodeWithTag("recover-networking-dismiss").performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(SettingsAction.RecoverNetworking, SettingsAction.ConfirmRecoverNetworking, SettingsAction.DismissRecoverNetworking),
+                actions
+            )
+        }
+    }
+
     @Test fun themeRowsEmitTypedIntentAndFollowSystemIsSelected() {
         val actions = mutableListOf<SettingsAction>()
         compose.setContent { RamfluxTheme { SettingsScreen(SettingsState(page = SettingsPage.APPEARANCE), { actions.add(it) }) } }
