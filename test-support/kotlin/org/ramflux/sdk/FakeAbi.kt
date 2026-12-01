@@ -3,6 +3,7 @@
 
 package org.ramflux.sdk
 
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.serialization.json.*
 
 /** Stateful ABI oracle: ownership, bounded credit, cancellation, subscriptions and leases. */
@@ -16,10 +17,11 @@ class FakeAbi : NativeCore {
     private val leases = mutableMapOf<String, Long>()
     val handles: List<Long> get() = clients.keys.toList()
     val liveWriters: Int get() = leases.size
-    val submitted = mutableListOf<JsonObject>()
-    val released = mutableListOf<Long>()
-    val cancelled = mutableListOf<Long>()
-    val returnedBuffers = mutableListOf<ByteArray>()
+    // Records the client writes on its I/O threads and tests read on theirs: snapshot-safe for iteration while appended.
+    val submitted: MutableList<JsonObject> = CopyOnWriteArrayList()
+    val released: MutableList<Long> = CopyOnWriteArrayList()
+    val cancelled: MutableList<Long> = CopyOnWriteArrayList()
+    val returnedBuffers: MutableList<ByteArray> = CopyOnWriteArrayList()
     var cancelFailures = 0
     var releaseFailures = 0
     var submitReplyOom = false

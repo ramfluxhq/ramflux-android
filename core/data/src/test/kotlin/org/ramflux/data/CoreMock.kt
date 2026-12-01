@@ -14,6 +14,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import org.ramflux.sdk.CoreRequest
 import org.ramflux.sdk.CoreResult
@@ -31,47 +33,49 @@ import org.ramflux.sdk.SecretRequest
  * closed account.
  */
 class CoreMock(private val abi: FakeAbi) {
-    data class Row(var state: String, var generation: Long = 1)
-    class Journal(val fingerprint: String, var completed: JsonObject? = null)
+    // The mock answers on the client's I/O threads while tests arrange and read it on theirs: every shared collection
+    // is concurrent (snapshot iteration, no ConcurrentModificationException) and every shared field is volatile.
+    data class Row(@Volatile var state: String, @Volatile var generation: Long = 1)
+    class Journal(val fingerprint: String, @Volatile var completed: JsonObject? = null)
 
-    val rows = LinkedHashMap<String, Row>()
+    val rows: MutableMap<String, Row> = ConcurrentHashMap()
 
     /** Prepare ids by item operation id (`op:index`), so a begin of the same intent finds its row. */
-    val intents = HashMap<String, String>()
-    val journal = HashMap<String, Journal>()
+    val intents: MutableMap<String, String> = ConcurrentHashMap()
+    val journal: MutableMap<String, Journal> = ConcurrentHashMap()
 
     /** Operations with a copy still admitted in the SDK (a send that went on after a suspend). */
-    val twins = HashMap<String, List<String>>()
-    val devices = mutableListOf("peer-1")
+    val twins: MutableMap<String, List<String>> = ConcurrentHashMap()
+    val devices: MutableList<String> = CopyOnWriteArrayList(listOf("peer-1"))
 
     /** (operation, message id, device), in order. */
-    val deliveries = mutableListOf<Triple<String, String, String>>()
-    val calls = mutableListOf<JsonObject>()
-    val violations = mutableListOf<String>()
-    private val messageIds = HashMap<String, String>()
+    val deliveries: MutableList<Triple<String, String, String>> = CopyOnWriteArrayList()
+    val calls: MutableList<JsonObject> = CopyOnWriteArrayList()
+    val violations: MutableList<String> = CopyOnWriteArrayList()
+    private val messageIds: MutableMap<String, String> = ConcurrentHashMap()
 
     /** Deliveries made by sends that reached the mock after [markA0], except the [ownSends] the person issued before. */
-    var clientDeliveriesAfterA0 = 0
+    @Volatile var clientDeliveriesAfterA0 = 0
         private set
-    private var afterA0 = false
-    var ownSends = 0
+    @Volatile private var afterA0 = false
+    @Volatile var ownSends = 0
 
     /** Whether a cancel retires grants; by default it does not, so no test passes by assuming it did. */
-    var cancelRetiresGrants = false
+    @Volatile var cancelRetiresGrants = false
 
     /** Runs once at the next `attachment.prepare.cancel`, before it is answered (a continuation that ran first). */
-    var beforeCancel: (() -> Unit)? = null
+    @Volatile var beforeCancel: (() -> Unit)? = null
 
     /** Answers chosen calls with a frame of its own (code 30, a transport failure); null lets the mock answer. */
-    var override: ((String, JsonObject, Int) -> JsonObject?)? = null
-    private val counts = HashMap<String, Int>()
+    @Volatile var override: ((String, JsonObject, Int) -> JsonObject?)? = null
+    private val counts: MutableMap<String, Int> = ConcurrentHashMap()
 
     /** Upload prepares paused in the SDK, and whether an automatic resume is refused. */
-    val paused = HashSet<String>()
-    var refuseResume = false
-    val deletes = mutableListOf<Pair<String, String>>()
-    var deleteAnswer: (Int) -> JsonObject? = { null }
-    var revokePending = false
+    val paused: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @Volatile var refuseResume = false
+    val deletes: MutableList<Pair<String, String>> = CopyOnWriteArrayList()
+    @Volatile var deleteAnswer: (Int) -> JsonObject? = { null }
+    @Volatile var revokePending = false
 
     init {
         abi.frameFor = { frame -> answer(frame) }
