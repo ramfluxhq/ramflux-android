@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -53,12 +54,15 @@ class EventHubTest {
     private fun filter(account: String, vararg topics: String) =
         SubscriptionFilter(account, buildJsonObject { put("topics", JsonArray(topics.map(::JsonPrimitive))) })
 
-    private fun TestScope.hub(lane: FakeLane, capacity: Int = 4) = EventHub(
+    private fun TestScope.hub(lane: FakeLane, capacity: Int = 4, closing: suspend () -> Boolean = { false }) = EventHub(
         lane::open,
         { generation -> lane.resets += generation; CoreResult.Success(JsonObject(emptyMap())) },
         CoroutineScope(StandardTestDispatcher(testScheduler)),
         capacity,
+        closing,
     )
+
+    private fun sdkClosed() = CoreUpdate.Failure(CoreError.Native(SdkStatus.CLOSED.code, Effect.NONE))
 
     private fun CoroutineScope.collectInto(hub: EventHub, filter: SubscriptionFilter, sink: MutableList<CoreUpdate>) =
         launch { hub.subscribe(filter).collect { sink += it } }
@@ -173,6 +177,75 @@ class EventHubTest {
         assertTrue(sink.single() is CoreUpdate.Failure)
         assertTrue(job.isCompleted)
         assertEquals(0, hub.collectorCount)
+    }
+
+    @Test fun aSubscriptionTheSdkClosedReopensFromTheHeadAfterABackoffAndIsNoLock() = runTest(timeout = 5.seconds) {
+        val lane = FakeLane(); val hub = hub(lane)
+        val list = mutableListOf<CoreUpdate>(); val chat = mutableListOf<CoreUpdate>()
+        val a = collectInto(hub, filter("A", "*"), list)
+        val b = collectInto(hub, filter("A", "*"), chat)
+        runCurrent()
+        // "local bus closed": the SDK dropped the subscription with no `stream.lagged` before it.
+        lane.current.send(sdkClosed()); runCurrent()
+        advanceTimeBy(EventHub.closeBackoffMs(1) - 1); runCurrent()
+        assertEquals("the reopen waits for the backoff", 1, lane.opened.size)
+        assertTrue(list.isEmpty())
+        advanceTimeBy(2); runCurrent()
+        assertEquals("a fresh subscription opens", 2, lane.opened.size)
+        assertTrue("no native reset: the reopen starts at the head", lane.resets.isEmpty())
+        assertEquals(listOf<CoreUpdate>(), list.filterIsInstance<CoreUpdate.Failure>())
+        assertTrue((list.single() as CoreUpdate.Terminal).kind == "resync_required")
+        assertTrue((chat.single() as CoreUpdate.Terminal).kind == "resync_required")
+        lane.current.send(event("message.updated")); runCurrent()
+        assertEquals("collectors stay registered", listOf("message.updated"), list.topics())
+        assertEquals(2, hub.collectorCount)
+        a.cancel(); b.cancel(); advanceUntilIdle()
+    }
+
+    @Test fun aStreamThatEndsWhileTheClientRunsReopensAndOneThatEndsWhileClosingEnds() = runTest(timeout = 5.seconds) {
+        val lane = FakeLane(); var closing = false; val hub = hub(lane, closing = { closing })
+        val sink = mutableListOf<CoreUpdate>()
+        val job = collectInto(hub, filter("A", "*"), sink)
+        runCurrent()
+        lane.current.close(); advanceUntilIdle()
+        assertEquals(2, lane.opened.size)
+        assertTrue(sink.single() is CoreUpdate.Terminal)
+        assertTrue(!job.isCompleted)
+        closing = true
+        lane.current.close(); advanceUntilIdle()
+        assertEquals("a closing client is not reopened", 2, lane.opened.size)
+        assertTrue(job.isCompleted)
+        assertEquals(0, hub.collectorCount)
+    }
+
+    @Test fun aBacklogOverflowLagNoticeReopensLikeAnyLag() = runTest(timeout = 5.seconds) {
+        val lane = FakeLane(); val hub = hub(lane)
+        val sink = mutableListOf<CoreUpdate>()
+        val job = collectInto(hub, filter("A", "*"), sink)
+        runCurrent()
+        lane.current.send(CoreUpdate.Events(SecretReply(SecretBytes.take(
+            """{"method":"stream.lagged","body":{"reason":"backlog_overflow"}}""".toByteArray())), 1uL))
+        advanceUntilIdle()
+        assertEquals(2, lane.opened.size)
+        assertTrue(sink.single() is CoreUpdate.Terminal)
+        job.cancel(); advanceUntilIdle()
+    }
+
+    @Test fun closesInARowWithoutAnEventEndTheCollectorsAfterTheLimit() = runTest(timeout = 5.seconds) {
+        val lane = FakeLane(); val hub = hub(lane)
+        val sink = mutableListOf<CoreUpdate>()
+        val job = collectInto(hub, filter("A", "*"), sink)
+        runCurrent()
+        repeat(EventHub.CLOSE_LIMIT) {
+            lane.current.send(sdkClosed()); advanceUntilIdle()
+        }
+        assertEquals(EventHub.CLOSE_LIMIT + 1, lane.opened.size)
+        assertTrue(!job.isCompleted)
+        lane.current.send(sdkClosed()); advanceUntilIdle()
+        assertEquals(EventHub.CLOSE_LIMIT + 1, lane.opened.size)
+        assertTrue(sink.last() is CoreUpdate.Failure)
+        assertTrue(job.isCompleted)
+        assertEquals(listOf(250L, 500L, 1_000L, 2_000L, 4_000L, 4_000L, 4_000L), (1..7).map(EventHub::closeBackoffMs))
     }
 
     @Test fun aFilterWithACursorIsRefused() = runTest(timeout = 5.seconds) {

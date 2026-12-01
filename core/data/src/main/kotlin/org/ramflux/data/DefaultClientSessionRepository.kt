@@ -125,6 +125,22 @@ internal class DefaultClientSessionRepository(
             }
         }
     }
+    /**
+     * The screen went off or the device locked: every open account gets `device_locked`, which arms an enabled app lock's
+     * deadline as the background does. Nothing is sent while the client is suspended (its suspend armed every enabled lock
+     * and it refuses calls) or not open. Serialized with foreground and background.
+     */
+    override suspend fun deviceLocked() {
+        transitions.withLock {
+            withContext(io + NonCancellable) {
+                val current = mutable.value
+                if (current.phase != ClientPhase.OPEN || current.suspended) return@withContext
+                driver.appLockLifecycle(APP_LOCK_DEVICE_LOCKED)
+                clientDebugEvent("session.device_locked")
+            }
+        }
+    }
+
     /** Whether the lock was on, engaged or unread before the session left OPEN: a later failure keeps the cover up. */
     private fun holdsLock(current: ClientSnapshot): Boolean =
         current.appLockEnabled || lockEngaged || current.appLock != AppLockPhase.OPEN

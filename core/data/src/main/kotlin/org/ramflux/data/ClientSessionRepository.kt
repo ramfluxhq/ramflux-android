@@ -82,4 +82,7 @@ interface ClientSessionRepository {
 
     /** Reads the app lock again, for example after the account code opened it. Serialized with foreground and background. */
     suspend fun recheckAppLock() {}
+
+    /** The screen went off or the device locked: an open, running client arms the app-lock deadlines (`device_locked`). */
+    suspend fun deviceLocked() {}
 }

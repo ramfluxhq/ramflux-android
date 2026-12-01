@@ -252,7 +252,7 @@ internal class DefaultAccountSecurityRepository(
         const val MAX_USERNAME_INPUT = 65
         /** The attended code window (60 s) plus a margin: the default request deadline would cut it short. */
         const val ATTENDED_DEADLINE_MS = 90_000L
-        val APP_LOCK_STATES = setOf(APP_LOCK_FOREGROUND, APP_LOCK_BACKGROUND, "device_locked")
+        val APP_LOCK_STATES = setOf(APP_LOCK_FOREGROUND, APP_LOCK_BACKGROUND, APP_LOCK_DEVICE_LOCKED)
     }
 }
 

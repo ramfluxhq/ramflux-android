@@ -105,8 +105,14 @@ collectors' topics. Each collector has a bounded buffer of 64 events; a collecto
 behind gets its own `resync_required` while the others continue, so a slow pane never stalls the
 native pump. On native overflow or an in-band `stream.lagged` frame the hub resets the native
 queue, sends `resync_required` to every collector (they reload their snapshots; their flows stay
-open) and reopens. A collector whose topics are not covered reopens with the union, and the others
-reload. The subscription follows one account at a time and is cancelled with its last collector.
+open) and reopens (any lag reason, `backlog_overflow` included). A subscription the SDK closes
+without being asked (status 26, or a native stream that ends with no terminal while the client is
+not closing) is not terminal either: the SDK can drop an unread subscription with a large backlog
+without a `stream.lagged` first. The hub waits a bounded backoff (250 ms doubling, at most 4 s),
+sends `resync_required` to every collector and opens a fresh subscription from the journal head;
+it never locks an account (the app lock reaches the session as a refusal). After six such reopens
+with no event delivered between them, the collectors end with the failure. A collector whose topics
+are not covered reopens with the union, and the others reload. The subscription follows one account at a time and is cancelled with its last collector.
 `RepositoryTransport.resetEvents` is therefore a no-op on the SDK transport. Below the hub there
 is one active native collector per core queue. Collection holds the subscription
 operation token until `awaitClose` cancels the producer, then cancels/releases that

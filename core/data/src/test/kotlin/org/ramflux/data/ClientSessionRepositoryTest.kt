@@ -35,6 +35,31 @@ class ClientSessionRepositoryTest {
         assertEquals(ClientPhase.OPEN, repository.status.value.phase); assertFalse(repository.status.value.suspended)
         assertEquals(generation, repository.status.value.generation)
     }
+    @Test fun deviceLockedArmsTheLocksOnlyWhileTheClientIsOpenAndRunning() = runTest(timeout = 5.seconds) {
+        val sent = mutableListOf<String>()
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> { sent.add("suspend"); return ClientResult.Ready(Unit) }
+            override suspend fun appLockRead(): AppLockReading = AppLockReading(AppLockPhase.OPEN, enabled = true, foreground = true)
+            override suspend fun appLockLifecycle(state: String): AppLockState? { sent.add(state); return AppLockState.UNLOCKED }
+        }
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+        // Not open yet: nothing to arm.
+        repository.deviceLocked()
+        assertEquals(emptyList<String>(), sent)
+        repository.foreground()
+        assertEquals(listOf("foreground"), sent)
+        repository.deviceLocked()
+        assertEquals(listOf("foreground", "device_locked"), sent)
+        repository.background()
+        assertEquals(listOf("foreground", "device_locked", "background", "suspend"), sent)
+        // Suspended: the suspend armed the locks, and the client refuses calls.
+        repository.deviceLocked()
+        assertEquals(listOf("foreground", "device_locked", "background", "suspend"), sent)
+        repository.foreground()
+        assertEquals("foreground", sent.last())
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+    }
     @Test fun pendingShutdownIsNotReportedClosedOrAvailable() = runTest(timeout = 5.seconds) {
         val problem = ClientProblem(ClientFailureKind.SHUTDOWN_PENDING, 24, ClientOutcome.UNKNOWN)
         val driver = object : ClientLifecycleDriver {

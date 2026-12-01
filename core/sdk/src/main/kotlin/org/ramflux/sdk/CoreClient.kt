@@ -40,7 +40,7 @@ class CoreClient internal constructor(
      * per-collector back-pressure and automatic resync. The hub's pump holds no job while idle and
      * ends with the native stream when the client closes.
      */
-    val events: EventHub = EventHub(::updates, ::resetEventsAfterSnapshot, CoroutineScope(SupervisorJob() + io))
+    val events: EventHub = EventHub(::updates, ::resetEventsAfterSnapshot, CoroutineScope(SupervisorJob() + io), closing = { guard.withLock { closing } })
 
     suspend fun execute(request: CoreRequest): CoreResult<JsonObject> {
         val policy = SdkMethodPolicy.methods[request.method]

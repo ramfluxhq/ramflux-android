@@ -11,7 +11,11 @@ import kotlinx.coroutines.*
 import org.ramflux.data.AttendedAccountCode
 import org.ramflux.data.ClientSessionRepository
 
-/** Application-owned lifecycle work survives Activity/configuration and ViewModel destruction. */
+/**
+ * Application-owned lifecycle work survives Activity/configuration and ViewModel destruction. The app lock's countdown
+ * starts only from these states: process ON_STOP sends `background`, ON_START `foreground`, and the screen going off
+ * ([DeviceLockReceiver]) `device_locked`.
+ */
 @Singleton
 class SessionLifecycle @Inject constructor(private val session: ClientSessionRepository) : DefaultLifecycleObserver {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -26,6 +30,11 @@ class SessionLifecycle @Inject constructor(private val session: ClientSessionRep
             AttendedAccountCode.refuseAndAwait(REFUSAL_WAIT_MS)
             session.background()
         }
+    }
+
+    /** The screen went off (the device locks): the open accounts' app-lock deadlines are armed. Never blocks the caller. */
+    fun deviceLocked() {
+        scope.launch { session.deviceLocked() }
     }
 
     private companion object {
