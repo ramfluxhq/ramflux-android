@@ -7,7 +7,14 @@ import android.net.Uri
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -23,13 +30,14 @@ class BackupDataTest {
         override fun delete(path: String) { deleted += path }
         override fun owns(path: String) = path.startsWith("/private/backups/")
         override fun holds(path: String) = owns(path) && path !in deleted
-        /** The private record as it is on disk; a relaunched repository reads it back. */
-        var unknown: Set<String> = emptySet()
-        var writes = 0
+        /** The private record as it is on disk (job id to set-time); a relaunched repository reads it back. */
+        @Volatile var unknown: Map<String, Long> = emptyMap()
+        @Volatile var writes = 0
+        val ids: Set<String> get() = unknown.keys
         override fun unknownInstalls() = unknown
-        override fun rememberUnknownInstalls(jobs: Set<String>) {
+        override fun rememberUnknownInstalls(marks: Map<String, Long>) {
             writes++
-            unknown = jobs.toSet()
+            unknown = marks.toMap()
         }
     }
     private fun job(id: String, state: String, kind: String = "backup", path: String = "/private/backups/0.rfbackup", extra: String = "") = Json.parseToJsonElement(
@@ -147,7 +155,7 @@ class BackupDataTest {
             abi.completionCode = 16
             val lost = repo.install(null, "r1", "258036".toCharArray())
             assertEquals(ClientOutcome.UNKNOWN, (lost as ClientResult.Failed).problem.outcome)
-            assertEquals(setOf("r1"), files.unknown)
+            assertEquals(setOf("r1"), files.ids)
             assertEquals(setOf("r1"), repo.unknownInstalls())
             abi.completionCode = 0
             val sent = abi.submitted.size
@@ -167,7 +175,7 @@ class BackupDataTest {
             relaunched.jobs(null)
             abi.completionBody = buildJsonObject { put("jobs", JsonArray(emptyList())) }
             relaunched.jobs(null)
-            assertEquals(setOf("r1"), files.unknown)
+            assertEquals(setOf("r1"), files.ids)
             // A successful cancel (discard, then verify again) removes it.
             abi.completionBody = job("r1", "cancelled", kind = "restore", path = "/private/backups/9.rfbackup")
             assertTrue(relaunched.cancel(null, "r1") is ClientResult.Ready)
@@ -177,7 +185,7 @@ class BackupDataTest {
             // A list read that shows the job installing settles it too.
             abi.completionCode = 16
             relaunched.install(null, "r2", "258036".toCharArray())
-            assertEquals(setOf("r2"), files.unknown)
+            assertEquals(setOf("r2"), files.ids)
             abi.completionCode = 0
             val installing = job("r2", "installing", kind = "restore", path = "/private/backups/9.rfbackup")["job"]!!
             abi.completionBody = buildJsonObject { put("jobs", JsonArray(listOf(installing))) }
@@ -208,7 +216,7 @@ class BackupDataTest {
             val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
             repo.lose(abi, "r1")
             repo.lose(abi, "r2")
-            assertEquals("both persisted", setOf("r1", "r2"), files.unknown)
+            assertEquals("both persisted", setOf("r1", "r2"), files.ids)
             assertEquals(setOf("r1", "r2"), repo.unknownInstalls())
             val sent = abi.installs()
             assertTrue(repo.refusedAsUnknown("r1"))
@@ -232,12 +240,12 @@ class BackupDataTest {
             relaunched.jobs(null)
             abi.lists(restoreRow("r1", "verified"), restoreRow("r2", "verified"))
             relaunched.jobs(null)
-            assertEquals(setOf("r1", "r2"), files.unknown)
+            assertEquals(setOf("r1", "r2"), files.ids)
 
             // r1 reads installing: only r1 settles.
             abi.lists(restoreRow("r1", "installing"), restoreRow("r2", "verified"))
             relaunched.jobs(null)
-            assertEquals(setOf("r2"), files.unknown)
+            assertEquals(setOf("r2"), files.ids)
             assertEquals(setOf("r2"), relaunched.unknownInstalls())
             assertTrue("r2 is still refused", relaunched.refusedAsUnknown("r2"))
             assertEquals(sent, abi.installs())
@@ -245,11 +253,11 @@ class BackupDataTest {
             // A cancel of another job leaves r2; a failed cancel of r2 leaves it; a successful one settles it.
             abi.completionBody = job("other", "cancelled", kind = "restore", path = "/private/backups/9.rfbackup")
             assertTrue(relaunched.cancel(null, "other") is ClientResult.Ready)
-            assertEquals(setOf("r2"), files.unknown)
+            assertEquals(setOf("r2"), files.ids)
             abi.completionCode = 16
             assertTrue(relaunched.cancel(null, "r2") is ClientResult.Failed)
             abi.completionCode = 0
-            assertEquals(setOf("r2"), files.unknown)
+            assertEquals(setOf("r2"), files.ids)
             abi.completionBody = job("r2", "cancelled", kind = "restore", path = "/private/backups/9.rfbackup")
             assertTrue(relaunched.cancel(null, "r2") is ClientResult.Ready)
             assertTrue(files.unknown.isEmpty())
@@ -273,7 +281,7 @@ class BackupDataTest {
             val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
             val ids = (0 until BackupRepository.MAX_UNKNOWN_INSTALLS).map { "j$it" }
             ids.forEach { repo.lose(abi, it) }
-            assertEquals(ids.toSet(), files.unknown)
+            assertEquals(ids.toSet(), files.ids)
             val sent = abi.submitted.size
             val code = "481937".toCharArray()
             val full = repo.install(null, "new", code) as ClientResult.Failed
@@ -281,7 +289,7 @@ class BackupDataTest {
             assertTrue(code.all { it == '\u0000' })
             assertEquals(UNKNOWN_INSTALLS_FULL, (repo.install("acct", "new", null) as ClientResult.Failed).problem.statusName)
             assertEquals("nothing is sent", sent, abi.submitted.size)
-            assertEquals("every recorded id is kept", ids.toSet(), files.unknown)
+            assertEquals("every recorded id is kept", ids.toSet(), files.ids)
             assertTrue("the oldest is still refused", repo.refusedAsUnknown("j0"))
 
             // One settles: a new job may be installed again.
@@ -290,7 +298,7 @@ class BackupDataTest {
             abi.completionBody = job("new", "installing", kind = "restore", path = "/private/backups/9.rfbackup")
             assertTrue(repo.install(null, "new", "258036".toCharArray()) is ClientResult.Ready)
             assertEquals(sent + 2, abi.submitted.size)
-            assertEquals(ids.drop(1).toSet(), files.unknown)
+            assertEquals(ids.drop(1).toSet(), files.ids)
         } finally { client.close() }
     }
 
@@ -311,38 +319,232 @@ class BackupDataTest {
         } finally { client.close() }
     }
 
-    // The record on disk: one id per line, written whole and renamed into place, read back bounded and validated.
-    @Test fun theUnknownInstallRecordKeepsOneValidIdPerLine() {
+    // The record on disk: one mark per line (id, tab, set-time), written whole and renamed into place, read back bounded and
+    // validated.
+    @Test fun theUnknownInstallRecordKeepsOneValidMarkPerLine() {
         val dir = java.nio.file.Files.createTempDirectory("unknown-install").toFile()
         try {
             val file = java.io.File(dir, "restore-install-unknown")
             val record = UnknownInstallRecord(file)
             assertTrue(record.read().isEmpty())
-            record.write(setOf("r1", "r2"))
-            assertEquals("r1\nr2\n", file.readText())
+            val marks = mapOf("r1" to 1_700_000_000L, "r2" to 1_700_000_060L)
+            record.write(marks)
+            assertEquals("r1\t1700000000\nr2\t1700000060\n", file.readText())
             assertFalse("no temporary file is left", java.io.File(dir, "restore-install-unknown.tmp").exists())
-            assertEquals(setOf("r1", "r2"), UnknownInstallRecord(file).read())
+            assertEquals("the set-times survive a reload", marks, UnknownInstallRecord(file).read())
 
             // The new record is only ever renamed into place: when its temporary file cannot be written, the old one stays whole.
             val blocked = java.io.File(dir, "restore-install-unknown.tmp").apply { mkdir() }
-            record.write(setOf("r9"))
-            assertEquals(setOf("r1", "r2"), record.read())
+            record.write(mapOf("r9" to 1L))
+            assertEquals(marks, record.read())
             blocked.delete()
 
             // A set outside the bounds is never written in part: the record stays as it was.
-            record.write(setOf("r1", "bad id"))
-            record.write((0..BackupRepository.MAX_UNKNOWN_INSTALLS).map { "j$it" }.toSet())
-            assertEquals(setOf("r1", "r2"), record.read())
+            record.write(mapOf("r1" to 1L, "bad id" to 1L))
+            record.write(mapOf("r1" to 1L, "r\u00e9" to 1L))
+            record.write(mapOf("r1" to -1L))
+            record.write((0..BackupRepository.MAX_UNKNOWN_INSTALLS).associate { "j$it" to 1L })
+            assertEquals(marks, record.read())
 
-            // Invalid or duplicate lines are ignored on read; an oversized file is not read.
-            file.writeText("r1\n\n" + "a".repeat(129) + "\nr1\n r3 \n")
-            assertEquals(setOf("r1", "r3"), record.read())
-            file.writeText("x".repeat(BackupRepository.MAX_UNKNOWN_INSTALLS * 129 + 1))
+            // Invalid or duplicate lines are ignored on read (the first mark of an id wins); an oversized file is not read.
+            file.writeText(
+                "r1\t5\n\nr2\n" + "a".repeat(129) + "\t5\nr1\t6\n r3\t7 \nr4\t-1\nr5\tx\nr6\t" + "9".repeat(20) +
+                    "\nr7\t9223372036854775808\nr8\t1\t2\nr\u00e9\t5\nr 9\t5\n"
+            )
+            assertEquals(mapOf("r1" to 5L, "r3" to 7L), record.read())
+            file.writeText("x".repeat(BackupRepository.MAX_UNKNOWN_INSTALLS * (128 + 1 + 19 + 1) + 1))
             assertTrue(record.read().isEmpty())
 
-            record.write(emptySet())
+            record.write(emptyMap())
             assertFalse("an empty set removes the record", file.exists())
         } finally { dir.deleteRecursively() }
+    }
+
+    // Audit round 4 (S2): job ids are printable ASCII, so characters are bytes and the record's byte bound is exact.
+    @Test fun jobIdsArePrintableAsciiSoTheLargestRecordFitsItsByteBound() = runTest(timeout = 5.seconds) {
+        for (bad in listOf("r\u00e91", "\u4e2d\u6587", "r\u00a01", "r\t1", "\uD83D\uDE00")) {
+            assertFalse(bad, BackupRepository.validJobId(bad))
+        }
+        assertTrue(BackupRepository.validJobId("!" + "~".repeat(127)))
+        val abi = FakeAbi().apply { completionCode = 16 }
+        val client = (CoreClient.open(abi, "/test/backup-ascii-ids", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val files = Files()
+            val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
+            val code = "258036".toCharArray()
+            val refused = repo.install(null, "r\u00e91", code) as ClientResult.Failed
+            assertEquals(ClientOutcome.NONE, refused.problem.outcome)
+            assertNull("an invalid id is refused as invalid", refused.problem.statusName)
+            assertTrue(code.all { it == '\u0000' })
+            assertTrue("nothing is sent", abi.submitted.isEmpty())
+            assertTrue(files.unknown.isEmpty())
+        } finally { client.close() }
+
+        val dir = java.nio.file.Files.createTempDirectory("unknown-install-ascii").toFile()
+        try {
+            val file = java.io.File(dir, "restore-install-unknown")
+            val longest = (0 until BackupRepository.MAX_UNKNOWN_INSTALLS)
+                .associate { i -> ('!' + i).toString() + "~".repeat(BackupRepository.MAX_JOB_ID - 1) to Long.MAX_VALUE }
+            UnknownInstallRecord(file).write(longest)
+            assertEquals(BackupRepository.MAX_UNKNOWN_INSTALLS * (128 + 1 + 19 + 1L), file.length())
+            assertEquals("all sixteen read back", longest, UnknownInstallRecord(file).read())
+        } finally { dir.deleteRecursively() }
+    }
+
+    // Audit round 4 (S1): two concurrent installs of one job, the first reply lost, send exactly one request.
+    @Test fun concurrentInstallsOfOneJobSendOnce() = runTest(timeout = 10.seconds) {
+        val abi = FakeAbi().apply { completionCode = 16; onSubmitted = { Thread.sleep(300) } }
+        val client = (CoreClient.open(abi, "/test/backup-install-lock", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val files = Files()
+            val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
+            val results = withContext(Dispatchers.Default) {
+                val a = async { repo.install(null, "r1", "258036".toCharArray()) }
+                val b = async { repo.install(null, "r1", "481937".toCharArray()) }
+                awaitAll(a, b)
+            }
+            assertEquals("one install is sent", 1, abi.installs())
+            assertEquals(1, results.count { (it as? ClientResult.Failed)?.problem?.outcome == ClientOutcome.UNKNOWN })
+            assertEquals(1, results.count { (it as? ClientResult.Failed)?.problem?.statusName == INSTALL_OUTCOME_UNKNOWN })
+            assertEquals(setOf("r1"), files.ids)
+        } finally { client.close() }
+    }
+
+    // Audit round 4 (must-fix): the install's waiter is cancelled after the send (the view model cleared mid-install). An
+    // admitted call is neither stopped nor rolled back by cancellation, so the outcome is unknown and the job is recorded.
+    @Test fun aCancelledInstallWaiterAfterTheSendIsRecordedAndRefusedAfterARelaunch() = runTest(timeout = 10.seconds) {
+        val abi = FakeAbi().apply { pendingRequests = true }
+        val sent = CompletableDeferred<Unit>()
+        abi.onSubmitted = { if (it["method"]?.jsonPrimitive?.content == "account.restore.install") sent.complete(Unit) }
+        val client = (CoreClient.open(abi, "/test/backup-install-cancel", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val files = Files()
+            val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
+            val code = "258036".toCharArray()
+            withContext(Dispatchers.Default) {
+                val waiter = launch { repo.install(null, "r1", code) }
+                sent.await()
+                waiter.cancelAndJoin()
+            }
+            assertEquals("recorded after a cancelled waiter", setOf("r1"), repo.unknownInstalls())
+            assertEquals("and on disk", setOf("r1"), files.ids)
+            assertTrue("the code is wiped", code.all { it == '\u0000' })
+            val installs = abi.installs()
+            val relaunched = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
+            assertTrue(relaunched.refusedAsUnknown("r1"))
+            assertEquals("nothing more is sent", installs, abi.installs())
+        } finally { client.close() }
+    }
+
+    /** Sends through [inner], then fails on the install reply as a decoder would, after the request went out. */
+    private class FailsAfterInstallSend(private val inner: RepositoryTransport) : RepositoryTransport by inner {
+        override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
+            val reply = inner.executeSecret(request)
+            if (request.method != "account.restore.install") return reply
+            (reply as? CoreResult.Success)?.value?.close()
+            throw IllegalStateException("reply could not be read")
+        }
+    }
+
+    // Any exception after the send (not only cancellation) leaves the outcome unknown: the job is recorded and the exception
+    // propagates.
+    @Test fun anExceptionAfterTheInstallSendIsRecordedAndPropagates() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply { completionBody = job("r1", "installing", kind = "restore", path = "/private/backups/9.rfbackup") }
+        val client = (CoreClient.open(abi, "/test/backup-install-throws", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val files = Files()
+            val repo = DefaultBackupRepository(FailsAfterInstallSend(SdkRepositoryTransport { client }), files)
+            val code = "258036".toCharArray()
+            val thrown = runCatching { repo.install(null, "r1", code) }.exceptionOrNull()
+            assertTrue("the exception propagates: $thrown", thrown is IllegalStateException)
+            assertEquals(1, abi.installs())
+            assertEquals(setOf("r1"), files.ids)
+            assertTrue(code.all { it == '\u0000' })
+            assertTrue(repo.refusedAsUnknown("r1"))
+            assertEquals(1, abi.installs())
+        } finally { client.close() }
+    }
+
+    // Shared rule 7 expiry: a mark clears once the core's staging window has ended (35 minutes after it was set); a younger
+    // mark still refuses, and the set-time survives a relaunch.
+    @Test fun anUnknownInstallMarkClearsWhenItsLifetimeEnds() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi()
+        val client = (CoreClient.open(abi, "/test/backup-unknown-expiry", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val start = 1_700_000_000L
+            var now = start
+            val files = Files()
+            val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files) { now }
+            repo.lose(abi, "r1")
+            assertEquals(mapOf("r1" to start), files.unknown)
+
+            // A relaunch keeps the original set-time, not the time of the reload.
+            now = start + 600
+            repo.lose(abi, "r2")
+            val relaunched = DefaultBackupRepository(SdkRepositoryTransport { client }, files) { now }
+            assertEquals(setOf("r1", "r2"), relaunched.unknownInstalls())
+            assertEquals(mapOf("r1" to start, "r2" to start + 600), files.unknown)
+
+            // One second before the end of r1's lifetime both still refuse, and a list read that shows r1 verified keeps it.
+            now = start + BackupRepository.UNKNOWN_INSTALL_LIFETIME_SECONDS - 1
+            val sent = abi.installs()
+            assertTrue(relaunched.refusedAsUnknown("r1"))
+            assertTrue(relaunched.refusedAsUnknown("r2"))
+            abi.lists(restoreRow("r1", "verified"))
+            relaunched.jobs(null)
+            assertEquals(setOf("r1", "r2"), files.ids)
+            assertEquals(sent, abi.installs())
+
+            // At the end of its lifetime r1 clears on a list read (its row missing); r2, younger, stays and still refuses.
+            now += 1
+            abi.lists()
+            relaunched.jobs(null)
+            assertEquals(mapOf("r2" to start + 600), files.unknown)
+            assertTrue(relaunched.refusedAsUnknown("r2"))
+            assertEquals(sent, abi.installs())
+
+            // A relaunch at the end of r2's lifetime drops it on the first read of the record.
+            now = start + 600 + BackupRepository.UNKNOWN_INSTALL_LIFETIME_SECONDS
+            val later = DefaultBackupRepository(SdkRepositoryTransport { client }, files) { now }
+            assertTrue(later.unknownInstalls().isEmpty())
+            assertTrue(files.unknown.isEmpty())
+            abi.completionBody = job("r2", "failed", kind = "restore", path = "/private/backups/9.rfbackup")
+            assertTrue("an expired job is no longer refused by the client", later.install(null, "r2", "258036".toCharArray()) is ClientResult.Ready)
+            assertEquals(sent + 1, abi.installs())
+        } finally { client.close() }
+    }
+
+    // A set-time in the future (a clock that moved back) counts as now, and is stored as now, so it cannot keep a mark longer.
+    @Test fun aFutureSetTimeCountsAsNow() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi()
+        val client = (CoreClient.open(abi, "/test/backup-unknown-future", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val start = 1_700_000_000L
+            var now = start
+            val files = Files().apply { unknown = mapOf("r1" to start + 365L * 86_400, "r2" to start - 60) }
+            val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files) { now }
+            assertEquals(setOf("r1", "r2"), repo.unknownInstalls())
+            assertEquals(mapOf("r1" to start, "r2" to start - 60), files.unknown)
+            assertTrue(repo.refusedAsUnknown("r1"))
+            assertTrue(abi.submitted.isEmpty())
+
+            now = start + BackupRepository.UNKNOWN_INSTALL_LIFETIME_SECONDS - 60
+            assertEquals(setOf("r1"), repo.unknownInstalls())
+            now += 59
+            assertEquals(setOf("r1"), repo.unknownInstalls())
+            now += 1
+            assertTrue(repo.unknownInstalls().isEmpty())
+            assertTrue(files.unknown.isEmpty())
+
+            // The clock moves back after a mark was set: the mark counts from the earlier time from then on.
+            now = start + 10_000
+            repo.lose(abi, "r3")
+            now = start
+            assertEquals(setOf("r3"), repo.unknownInstalls())
+            assertEquals(mapOf("r3" to start), files.unknown)
+            now = start + BackupRepository.UNKNOWN_INSTALL_LIFETIME_SECONDS
+            assertTrue(repo.unknownInstalls().isEmpty())
+        } finally { client.close() }
     }
 
     @Test fun boundedCopyRefusesMoreThanTheLimitWithoutWritingPastIt() {

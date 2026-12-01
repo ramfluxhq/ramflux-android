@@ -70,18 +70,19 @@ internal class AndroidBackupFileStore(context: Context) : BackupFileStore {
     /** Outside [directory], which is emptied on start: the record must survive a relaunch. */
     private val unknownInstallRecord = UnknownInstallRecord(File(context.noBackupFilesDir, UNKNOWN_INSTALL_FILE))
 
-    override fun unknownInstalls(): Set<String> = unknownInstallRecord.read()
+    override fun unknownInstalls(): Map<String, Long> = unknownInstallRecord.read()
 
-    override fun rememberUnknownInstalls(jobs: Set<String>) = unknownInstallRecord.write(jobs)
+    override fun rememberUnknownInstalls(marks: Map<String, Long>) = unknownInstallRecord.write(marks)
 }
 
 private const val UNKNOWN_INSTALL_FILE = "restore-install-unknown"
 
 /**
- * The private record of restore jobs whose install outcome is unknown (glossary rule 7): one job id per line, at most
- * [BackupRepository.MAX_UNKNOWN_INSTALLS] ids of at most [BackupRepository.MAX_JOB_ID] characters, nothing else (no
- * secrets, paths or codes). It is written whole to a temporary file and then renamed over the record, so a crash never
- * leaves half a record.
+ * The private record of restore jobs whose install outcome is unknown (glossary rule 7): one line per job, its id, a tab
+ * and the epoch second it was recorded; at most [BackupRepository.MAX_UNKNOWN_INSTALLS] lines, ids that pass
+ * [BackupRepository.validJobId] and set-times of at most [MAX_SET_TIME_DIGITS] decimal digits, nothing else (no secrets,
+ * paths or codes). It is written whole to a temporary file and then renamed over the record, so a crash never leaves half
+ * a record.
  *
  * A read error counts as no record, and a failed write leaves only the repository's memory copy. Both fail open on
  * purpose: the SDK runs in this process over JNI, so an install request still pending when the process dies dies with
@@ -89,34 +90,49 @@ private const val UNKNOWN_INSTALL_FILE = "restore-install-unknown"
  * reply and the write.
  */
 internal class UnknownInstallRecord(private val file: File) {
-    fun read(): Set<String> = runCatching {
-        if (!file.isFile || file.length() > MAX_RECORD_BYTES) return@runCatching emptySet()
-        file.readLines()
-            .map { it.trim() }
-            .filter { BackupRepository.validJobId(it) }
-            .distinct()
-            .take(BackupRepository.MAX_UNKNOWN_INSTALLS)
-            .toSet()
-    }.getOrDefault(emptySet())
+    fun read(): Map<String, Long> = runCatching {
+        if (!file.isFile || file.length() > MAX_RECORD_BYTES) return@runCatching emptyMap()
+        val marks = LinkedHashMap<String, Long>()
+        for (line in file.readLines()) {
+            if (marks.size >= BackupRepository.MAX_UNKNOWN_INSTALLS) break
+            val (id, setAt) = parseMark(line.trim()) ?: continue
+            if (id !in marks) marks[id] = setAt
+        }
+        marks.toMap()
+    }.getOrDefault(emptyMap())
 
-    /** Replaces the record with [jobs]; a set outside the bounds is not written at all (never written in part). */
-    fun write(jobs: Set<String>) {
-        if (jobs.size > BackupRepository.MAX_UNKNOWN_INSTALLS || !jobs.all { BackupRepository.validJobId(it) }) return
+    /** Replaces the record with [marks]; a set outside the bounds is not written at all (never written in part). */
+    fun write(marks: Map<String, Long>) {
+        if (marks.size > BackupRepository.MAX_UNKNOWN_INSTALLS || !marks.all { (id, setAt) -> validMark(id, setAt) }) return
         runCatching {
             val next = File(file.parentFile, file.name + ".tmp")
-            if (jobs.isEmpty()) {
+            if (marks.isEmpty()) {
                 file.delete()
                 next.delete()
             } else {
-                next.writeText(jobs.joinToString(separator = "\n", postfix = "\n"))
+                next.writeText(marks.entries.joinToString(separator = "\n", postfix = "\n") { (id, setAt) -> "$id\t$setAt" })
                 if (!next.renameTo(file)) next.delete()
             }
         }
     }
+
+    private fun parseMark(line: String): Pair<String, Long>? {
+        val parts = line.split('\t')
+        if (parts.size != 2) return null
+        val (id, digits) = parts
+        if (digits.isEmpty() || digits.length > MAX_SET_TIME_DIGITS || !digits.all { it in '0'..'9' }) return null
+        val setAt = digits.toLongOrNull() ?: return null
+        return if (validMark(id, setAt)) id to setAt else null
+    }
+
+    private fun validMark(id: String, setAt: Long) = BackupRepository.validJobId(id) && setAt >= 0
 }
 
-/** One line per id plus its newline, for the largest record the client writes. */
-private const val MAX_RECORD_BYTES = BackupRepository.MAX_UNKNOWN_INSTALLS * (BackupRepository.MAX_JOB_ID + 1L)
+/** The longest set-time written: a non-negative `Long` in decimal. */
+private const val MAX_SET_TIME_DIGITS = 19
+
+/** One line per mark (id, tab, set-time, newline), for the largest record the client writes. */
+private const val MAX_RECORD_BYTES = BackupRepository.MAX_UNKNOWN_INSTALLS * (BackupRepository.MAX_JOB_ID + 1L + MAX_SET_TIME_DIGITS + 1L)
 
 /**
  * Copies [input] to [output] and returns the byte count, or null as soon as more than [limit] bytes arrive

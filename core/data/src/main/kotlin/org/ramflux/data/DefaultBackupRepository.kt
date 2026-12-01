@@ -6,6 +6,7 @@ package org.ramflux.data
 import android.net.Uri
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
@@ -19,7 +20,9 @@ import org.ramflux.sdk.*
 
 internal class DefaultBackupRepository(
     transport: RepositoryTransport,
-    private val files: BackupFileStore
+    private val files: BackupFileStore,
+    /** The wall clock in epoch seconds, for the set-time and expiry of unknown-install marks. */
+    private val epochSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : BackupRepository {
     private val accounts = DefaultAccountsRepository(transport)
     private val events = transport
@@ -28,10 +31,11 @@ internal class DefaultBackupRepository(
     private val paths = HashMap<String, String>()
 
     /**
-     * The unknown-install record (see [unknownInstalls]), read once from [files] and kept here even if a write fails.
-     * Guarded by [recordLock], which also orders the writes so the file always ends with the latest set.
+     * The unknown-install record (see [unknownInstalls]): job id to the epoch second it was recorded, read once from
+     * [files] and kept here even if a write fails. Guarded by [recordLock], which also orders the writes so the file
+     * always ends with the latest set.
      */
-    private val record = LinkedHashSet<String>()
+    private val record = LinkedHashMap<String, Long>()
     private var recordRead = false
     private val recordLock = Any()
 
@@ -125,10 +129,17 @@ internal class DefaultBackupRepository(
                     publicText("job_id", job)
                     if (newCode != null) chars("passphrase", newCode)
                 }
-                val result = jobOf(accounts.accountRestoreInstall(restoreContext(), body))
+                val result = try {
+                    jobOf(accounts.accountRestoreInstall(restoreContext(), body))
+                } catch (t: Throwable) {
+                    // The request may have been sent: whatever ended the wait (the caller's cancellation included, which
+                    // neither stops nor rolls back an admitted call), the outcome is unknown and the job stays recorded.
+                    withContext(NonCancellable) { mark(job) }
+                    throw t
+                }
                 val unknown = result is ClientResult.Unavailable ||
                     (result is ClientResult.Failed && result.problem.outcome == ClientOutcome.UNKNOWN)
-                if (unknown) updateRecord { it.add(job) }
+                if (unknown) mark(job)
                 return result
             }
         } finally { newCode?.fill('\u0000') }
@@ -137,37 +148,61 @@ internal class DefaultBackupRepository(
     override suspend fun cancel(account: String?, job: String): ClientResult<BackupJob> {
         if (!valid(account) || job.isBlank()) return invalid()
         val result = jobOf(accounts.accountBackupCancel(context(account), SecretBody.fields { publicText("job_id", job) }))
-        if (result is ClientResult.Ready) updateRecord { it.remove(job) }
+        if (result is ClientResult.Ready) updateRecord { marks, _ -> marks.remove(job) != null }
         return result
     }
 
     override suspend fun unknownInstalls(): Set<String> = withContext(Dispatchers.IO) {
-        synchronized(recordLock) { loadedRecord().toSet() }
+        synchronized(recordLock) { liveRecord(epochSeconds()).keys.toSet() }
     }
 
-    /** The record, read from [files] on first use; call with [recordLock] held. */
-    private fun loadedRecord(): MutableSet<String> {
+    /**
+     * The record as of [now], read from [files] on first use; call with [recordLock] held. A set-time in the future counts
+     * as [now], and a mark recorded [BackupRepository.UNKNOWN_INSTALL_LIFETIME_SECONDS] or more ago is dropped: the core's
+     * staging window has ended, so no install of that job can be admitted. Either change is written to [files].
+     */
+    private fun liveRecord(now: Long): MutableMap<String, Long> {
         if (!recordRead) {
-            record += files.unknownInstalls().filter { BackupRepository.validJobId(it) }.take(BackupRepository.MAX_UNKNOWN_INSTALLS)
+            files.unknownInstalls().entries
+                .filter { (id, setAt) -> BackupRepository.validJobId(id) && setAt >= 0 }
+                .take(BackupRepository.MAX_UNKNOWN_INSTALLS)
+                .forEach { (id, setAt) -> record[id] = setAt }
             recordRead = true
         }
+        var changed = false
+        for (mark in record.entries) {
+            if (mark.value > now) {
+                mark.setValue(now)
+                changed = true
+            }
+        }
+        if (record.entries.removeAll { now - it.value >= BackupRepository.UNKNOWN_INSTALL_LIFETIME_SECONDS }) changed = true
+        if (changed) files.rememberUnknownInstalls(record.toMap())
         return record
     }
 
-    /** Applies [change] to the record and, when it changed, writes the whole set to [files]. */
-    private suspend fun updateRecord(change: (MutableSet<String>) -> Boolean) = withContext(Dispatchers.IO) {
+    /** Applies [change] to the live record (with the current epoch second) and, when it changed, writes it to [files]. */
+    private suspend fun updateRecord(change: (MutableMap<String, Long>, Long) -> Boolean) = withContext(Dispatchers.IO) {
         synchronized(recordLock) {
-            if (change(loadedRecord())) files.rememberUnknownInstalls(record.toSet())
+            val now = epochSeconds()
+            if (change(liveRecord(now), now)) files.rememberUnknownInstalls(record.toMap())
         }
+    }
+
+    /** Records [job] with an unknown install outcome, set now. */
+    private suspend fun mark(job: String) = updateRecord { marks, now ->
+        marks[job] = now
+        true
     }
 
     /**
      * Each job of an unknown install outcome is settled on its own, once this successful list read shows it in a state
-     * that [BackupJobState.settlesUnknownInstall]; a missing row or a verified one leaves it recorded.
+     * that [BackupJobState.settlesUnknownInstall]; a missing row or a verified one leaves it recorded. Every read also
+     * drops the marks whose lifetime has ended (see [liveRecord]).
      */
     private suspend fun settleUnknownInstalls(jobs: List<BackupJob>) {
         val settled = jobs.filter { it.state.settlesUnknownInstall }.map { it.id }.toSet()
-        if (settled.isNotEmpty()) updateRecord { it.removeAll(settled) }
+        updateRecord { marks, _ -> marks.keys.removeAll(settled) }
     }
 
     override suspend fun discard(job: String) {

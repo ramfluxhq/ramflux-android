@@ -113,7 +113,8 @@ interface BackupRepository {
      * every further install of a recorded job ([INSTALL_OUTCOME_UNKNOWN]) without sending it. At most
      * [MAX_UNKNOWN_INSTALLS] are kept: when that many are recorded, [install] refuses every other job
      * ([UNKNOWN_INSTALLS_FULL]) instead of dropping one. Each job leaves the record on its own, once [jobs] reads it in a
-     * state that [BackupJobState.settlesUnknownInstall], or once [cancel] of it succeeds.
+     * state that [BackupJobState.settlesUnknownInstall], once [cancel] of it succeeds, or
+     * [UNKNOWN_INSTALL_LIFETIME_SECONDS] after it was recorded (the core's staging window has then ended).
      */
     suspend fun unknownInstalls(): Set<String>
 
@@ -127,9 +128,18 @@ interface BackupRepository {
         /** The longest job id the client sends or records. */
         const val MAX_JOB_ID = 128
 
-        /** A job id the client sends and records: 1 to [MAX_JOB_ID] characters, no whitespace or control characters. */
-        fun validJobId(id: String): Boolean =
-            id.isNotEmpty() && id.length <= MAX_JOB_ID && id.none { it.isWhitespace() || it.isISOControl() }
+        /**
+         * How long a job stays recorded with an unknown install outcome: the core fails a verified job whose staging is
+         * older than 30 minutes (`backup/registry.rs` `VERIFIED_LIFETIME_SECONDS`), so after this window plus a 5-minute
+         * margin no install of it can be admitted any more (glossary rule 7).
+         */
+        const val UNKNOWN_INSTALL_LIFETIME_SECONDS = 35L * 60
+
+        /**
+         * A job id the client sends and records: 1 to [MAX_JOB_ID] printable ASCII characters (`!` to `~`), so its length
+         * in characters is its length in bytes on disk.
+         */
+        fun validJobId(id: String): Boolean = id.isNotEmpty() && id.length <= MAX_JOB_ID && id.all { it in '!'..'~' }
     }
 }
 
@@ -164,11 +174,14 @@ interface BackupFileStore {
     /** True when [path] is inside this store's private directory and the file is still there. */
     fun holds(path: String): Boolean
 
-    /** The restore jobs recorded with [rememberUnknownInstalls], read from private no-backup storage; empty when none. */
-    fun unknownInstalls(): Set<String>
+    /**
+     * The restore jobs recorded with [rememberUnknownInstalls], each with the epoch second it was recorded, read from
+     * private no-backup storage; empty when none.
+     */
+    fun unknownInstalls(): Map<String, Long>
 
-    /** Replaces the record of restores whose install outcome is unknown with [jobs]; an empty set removes it. */
-    fun rememberUnknownInstalls(jobs: Set<String>)
+    /** Replaces the record of restores whose install outcome is unknown with [marks] (job id to epoch second); empty removes it. */
+    fun rememberUnknownInstalls(marks: Map<String, Long>)
 }
 
 sealed interface ImportCopy {
