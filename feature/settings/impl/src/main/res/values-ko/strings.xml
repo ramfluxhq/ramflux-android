@@ -200,4 +200,9 @@
     <string name="settings_remove_dialog_body">백업에 없는 로컬 기록은 사라져요. 이 작업은 되돌릴 수 없어요. 나중에 백업과 복구 문구로 계정을 복원할 수 있어요.</string>
     <string name="settings_remove_confirm">제거</string>
     <string name="settings_account_name_fallback">계정</string>
+    <string name="settings_networking_pending">네트워크 연결 대기 중</string>
+    <string name="settings_recover_networking">네트워크 연결 복구</string>
+    <string name="settings_recover_networking_confirm_body">계정의 복구 문구를 입력하게 돼요. 복구하면 이 휴대폰에 계정의 새 키가 생기고, 계정의 다른 기기는 로그아웃될 수 있어요.</string>
+    <string name="settings_recover_networking_confirm_title">네트워크 연결을 복구할까요?</string>
+    <string name="settings_recover_networking_continue">계속</string>
 </resources>

@@ -200,4 +200,9 @@
     <string name="settings_remove_dialog_body">El historial local que no esté en una copia de seguridad se perderá. No se puede deshacer. Más adelante puedes restaurar la cuenta desde una copia de seguridad y su frase de recuperación.</string>
     <string name="settings_remove_confirm">Quitar</string>
     <string name="settings_account_name_fallback">Cuenta</string>
+    <string name="settings_networking_pending">Conexión de red pendiente</string>
+    <string name="settings_recover_networking">Recuperar conexión de red</string>
+    <string name="settings_recover_networking_confirm_body">Vas a introducir la frase de recuperación de la cuenta. La recuperación da a este teléfono nuevas claves para la cuenta y puede cerrar la sesión de los otros dispositivos de la cuenta.</string>
+    <string name="settings_recover_networking_confirm_title">¿Recuperar la conexión de red?</string>
+    <string name="settings_recover_networking_continue">Continuar</string>
 </resources>

@@ -200,4 +200,9 @@
     <string name="settings_remove_dialog_body">バックアップに含まれていないローカルの履歴は失われます。この操作は元に戻せません。後でバックアップとリカバリーフレーズを使ってアカウントを復元できます。</string>
     <string name="settings_remove_confirm">削除</string>
     <string name="settings_account_name_fallback">アカウント</string>
+    <string name="settings_networking_pending">ネットワーク接続は保留中</string>
+    <string name="settings_recover_networking">ネットワーク接続を復元</string>
+    <string name="settings_recover_networking_confirm_body">アカウントのリカバリーフレーズを入力します。復元では、この端末にアカウントの新しい鍵が作られ、アカウントの他の端末がログアウトされる場合があります。</string>
+    <string name="settings_recover_networking_confirm_title">ネットワーク接続を復元しますか？</string>
+    <string name="settings_recover_networking_continue">続行</string>
 </resources>
