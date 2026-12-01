@@ -314,6 +314,10 @@ internal class AppLockRefusalTransport(
 
     override suspend fun <T> unattended(account: String?, body: suspend () -> T): T = inner.unattended(account, body)
 
+    override fun subscriptionTerminations() = inner.subscriptionTerminations()
+
+    override fun resubscribeAfterUnlock(account: String) = inner.resubscribeAfterUnlock(account)
+
     private fun <T> CoreResult<T>.noteRefusal() {
         if (this is CoreResult.Failure && error.appProblem().isAppLocked()) onRefused()
     }

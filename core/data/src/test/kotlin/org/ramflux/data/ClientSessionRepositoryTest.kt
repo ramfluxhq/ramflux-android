@@ -284,6 +284,56 @@ class ClientSessionRepositoryTest {
         assertEquals(2, reads)
         assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
     }
+
+    /** A driver whose event subscription the core can close for good, with scripted lock reads. */
+    private class TerminatingDriver(readings: List<AppLockReading>) : ClientLifecycleDriver {
+        val readings = ArrayDeque(readings)
+        var reads = 0
+        var terminated: ((String) -> Unit)? = null
+        val resubscribed = mutableListOf<String>()
+        override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun appLockRead(): AppLockReading { reads++; return readings.removeFirst() }
+        override fun onSubscriptionTerminated(listener: (String) -> Unit) { terminated = listener }
+        override fun resubscribeAfterUnlock(account: String) { resubscribed += account }
+    }
+
+    @Test fun aTerminalCloseOfTheShownAccountCoversItAndResubscribesOnlyAfterTheUnlock() = runTest(timeout = 5.seconds) {
+        val driver = TerminatingDriver(listOf(
+            AppLockReading(AppLockPhase.OPEN, enabled = true, account = "a"),
+            // The read that follows the close finds A held.
+            AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "a"),
+            // The account code opened A: the cover's recheck reads it open.
+            AppLockReading(AppLockPhase.OPEN, enabled = true, account = "a"),
+        ))
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+        repository.foreground()
+        // An open read with no termination held is harmless: the hub ignores it.
+        assertEquals(listOf("a"), driver.resubscribed)
+        driver.resubscribed.clear()
+        driver.terminated?.invoke("a")
+        // The cover rises at once, before the read.
+        assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
+        advanceUntilIdle()
+        assertEquals(2, driver.reads)
+        assertEquals(AppLockPhase.LOCKED, repository.status.value.appLock)
+        assertEquals("a", repository.status.value.appLockAccount)
+        assertTrue("no resubscription while A is locked", driver.resubscribed.isEmpty())
+        repository.recheckAppLock()
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+        assertEquals(listOf("a"), driver.resubscribed)
+    }
+
+    @Test fun aTerminalCloseOfAnotherAccountLeavesTheShownAccountOpen() = runTest(timeout = 5.seconds) {
+        val driver = TerminatingDriver(listOf(AppLockReading(AppLockPhase.OPEN, enabled = true, account = "a")))
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+        repository.foreground()
+        val before = repository.status.value
+        driver.terminated?.invoke("b")
+        advanceUntilIdle()
+        assertEquals(before, repository.status.value)
+        assertEquals("no read for another account's close", 1, driver.reads)
+    }
 }
 
 /** Records the card lifecycle calls and the app lock phase the screens showed when the cards were suspended. */

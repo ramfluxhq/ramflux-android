@@ -135,6 +135,75 @@ class EventHubTest {
         job.cancel(); advanceUntilIdle()
     }
 
+    private fun terminal(locked: String?) = CoreUpdate.Events(
+        SecretReply(SecretBytes.take(buildString {
+            append("""{"kind":"event","sdk_api":"stream","method":"stream.lagged","ok":false,"seq":null,""")
+            append(""""error":{"code":"app_locked","reason_code":"app_locked"},""")
+            append(""""body":{"reason":"app_locked","terminal":true,"resubscribe":true,"last_delivered_seq":null""")
+            if (locked != null) append(""","locked_account_id":"$locked"""")
+            append("}}")
+        }.toByteArray())), 3uL,
+    )
+
+    @Test fun aTerminalCloseStopsWithoutReopenAndResubscribesOnlyAfterTheUnlock() = runTest(timeout = 5.seconds) {
+        for (locked in listOf("A", null)) {
+            val lane = FakeLane(); val hub = hub(lane)
+            val closes = mutableListOf<String>()
+            val watch = launch { hub.terminations.collect { closes += it } }
+            val sink = mutableListOf<CoreUpdate>()
+            val job = collectInto(hub, filter("A", "*"), sink)
+            runCurrent()
+            lane.current.send(terminal(locked)); advanceUntilIdle()
+            assertEquals("the account is reported (named, or the subscription's own)", listOf("A"), closes)
+            assertTrue(hub.isTerminated)
+            assertEquals("no reopen after a terminal close", 1, lane.opened.size)
+            assertTrue("no native reset", lane.resets.isEmpty())
+            assertEquals("the native subscription is closed", 1, lane.closedCount)
+            assertTrue("collectors hear nothing and stay registered", sink.isEmpty())
+            assertEquals(1, hub.collectorCount)
+            // A background round trip, a lease and another account's unlock leave the scope closed.
+            hub.pause(); hub.resume(); hub.unattended("A") { }
+            hub.resubscribeAfterUnlock("B"); advanceUntilIdle()
+            assertEquals(1, lane.opened.size)
+            hub.resubscribeAfterUnlock("A"); advanceUntilIdle()
+            assertEquals("a fresh subscription after the unlock", 2, lane.opened.size)
+            assertTrue(!hub.isTerminated)
+            assertTrue(sink.single() is CoreUpdate.Terminal && (sink.single() as CoreUpdate.Terminal).kind == "resync_required")
+            lane.current.send(event("message.received")); runCurrent()
+            assertEquals(listOf("message.received"), sink.topics())
+            job.cancel(); watch.cancel(); advanceUntilIdle()
+        }
+    }
+
+    @Test fun aTerminalCloseOfOneAccountLeavesAnotherAccountsSubscription() = runTest(timeout = 5.seconds) {
+        val lane = FakeLane(); val hub = hub(lane)
+        val a = mutableListOf<CoreUpdate>(); val b = mutableListOf<CoreUpdate>()
+        val first = collectInto(hub, filter("A", "*"), a)
+        runCurrent()
+        lane.current.send(terminal("A")); advanceUntilIdle()
+        val second = collectInto(hub, filter("B", "*"), b)
+        runCurrent()
+        assertEquals("B opens its own subscription at once", listOf("A", "B"), lane.opened.map { it.accountId })
+        lane.current.send(event("message.received")); runCurrent()
+        assertEquals(listOf("message.received"), b.topics())
+        assertTrue("A's collectors end as on any account switch", a.single() is CoreUpdate.Failure)
+        first.cancel(); second.cancel(); advanceUntilIdle()
+    }
+
+    @Test fun aNonTerminalLagFrameStillReopens() = runTest(timeout = 5.seconds) {
+        val lane = FakeLane(); val hub = hub(lane)
+        val sink = mutableListOf<CoreUpdate>()
+        val job = collectInto(hub, filter("A", "*"), sink)
+        runCurrent()
+        lane.current.send(CoreUpdate.Events(SecretReply(SecretBytes.take(
+            """{"method":"stream.lagged","body":{"terminal":false,"reason":"app_locked","last_delivered_seq":"9"}}""".toByteArray())), 1uL))
+        advanceUntilIdle()
+        assertEquals(2, lane.opened.size)
+        assertTrue(!hub.isTerminated)
+        assertTrue(sink.single() is CoreUpdate.Terminal)
+        job.cancel(); advanceUntilIdle()
+    }
+
     @Test fun topicsFilterPerCollectorAndANewTopicReopensWithTheUnion() = runTest(timeout = 5.seconds) {
         val lane = FakeLane(); val hub = hub(lane)
         val tasks = mutableListOf<CoreUpdate>(); val typing = mutableListOf<CoreUpdate>()
@@ -246,6 +315,38 @@ class EventHubTest {
         assertTrue(sink.last() is CoreUpdate.Failure)
         assertTrue(job.isCompleted)
         assertEquals(listOf(250L, 500L, 1_000L, 2_000L, 4_000L, 4_000L, 4_000L), (1..7).map(EventHub::closeBackoffMs))
+    }
+
+    @Test fun theResubscribeBackoffReopensACloseAndABacklogOverflowButNeverATerminalClose() = runTest(timeout = 5.seconds) {
+        val lane = FakeLane(); val hub = hub(lane)
+        val closes = mutableListOf<String>()
+        val watch = launch { hub.terminations.collect { closes += it } }
+        val sink = mutableListOf<CoreUpdate>()
+        val job = collectInto(hub, filter("A", "*"), sink)
+        runCurrent()
+        // A backlog_overflow lag notice and an SDK close both reopen from the head.
+        lane.current.send(CoreUpdate.Events(SecretReply(SecretBytes.take(
+            """{"method":"stream.lagged","body":{"reason":"backlog_overflow"}}""".toByteArray())), 1uL))
+        advanceUntilIdle()
+        assertEquals(2, lane.opened.size)
+        lane.current.send(sdkClosed()); advanceUntilIdle()
+        assertEquals(3, lane.opened.size)
+        assertEquals(2, sink.filterIsInstance<CoreUpdate.Terminal>().size)
+        // The terminal app_locked close, followed by the SDK closing that native subscription: neither the resync nor the
+        // close backoff reopens it, however long the hub waits.
+        lane.current.send(terminal("A")); lane.current.send(sdkClosed()); runCurrent()
+        advanceTimeBy(EventHub.closeBackoffMs(EventHub.CLOSE_LIMIT) * (EventHub.CLOSE_LIMIT + 1)); advanceUntilIdle()
+        assertEquals(listOf("A"), closes)
+        assertTrue(hub.isTerminated)
+        assertEquals("no backoff reopen after a terminal close", 3, lane.opened.size)
+        assertEquals("collectors hear nothing more and stay registered", 2, sink.size)
+        assertEquals(1, hub.collectorCount)
+        assertTrue(!job.isCompleted)
+        // Only the unlock of A opens a fresh subscription.
+        hub.resubscribeAfterUnlock("A"); advanceUntilIdle()
+        assertEquals(4, lane.opened.size)
+        assertTrue(!hub.isTerminated)
+        job.cancel(); watch.cancel(); advanceUntilIdle()
     }
 
     @Test fun aFilterWithACursorIsRefused() = runTest(timeout = 5.seconds) {

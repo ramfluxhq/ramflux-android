@@ -17,6 +17,7 @@ import org.ramflux.sdk.HostState
 import org.ramflux.sdk.CoreError
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
 import org.ramflux.sdk.SubscriptionFilter
 import kotlinx.coroutines.flow.Flow
 
@@ -44,6 +45,15 @@ interface RepositoryTransport {
      * `EventHub.unattended`. The default has no subscription and runs the body.
      */
     suspend fun <T> unattended(account: String?, body: suspend () -> T): T = body()
+
+    /**
+     * Account ids whose event subscription the core closed for good (the account locked, or a permission check failed),
+     * see `EventHub.terminations`. The default has no subscription and never emits.
+     */
+    fun subscriptionTerminations(): Flow<String> = emptyFlow()
+
+    /** [account] was unlocked: a subscription the core closed for good on its lock opens afresh (`EventHub.resubscribeAfterUnlock`). */
+    fun resubscribeAfterUnlock(account: String) = Unit
 
     /** Username prepare and authorize (see `CoreClient.prepareUsernameChange`); the default refuses and erases both inputs. */
     suspend fun prepareUsernameChange(request: SecretRequest, change: JsonObject, phrase: SecretBytes): CoreResult<UsernamePrepared> {
@@ -78,6 +88,16 @@ class SdkRepositoryTransport internal constructor(private val currentClient: () 
     }
     override suspend fun <T> unattended(account: String?, body: suspend () -> T): T =
         currentClient()?.events?.unattended(account, body) ?: body()
+
+    /** The terminations of the client open when collection starts; a new client is collected again by the caller. */
+    override fun subscriptionTerminations(): Flow<String> = flow {
+        val client = currentClient() ?: return@flow
+        emitAll(client.events.terminations)
+    }
+
+    override fun resubscribeAfterUnlock(account: String) {
+        currentClient()?.events?.resubscribeAfterUnlock(account)
+    }
 
     override suspend fun prepareUsernameChange(request: SecretRequest, change: JsonObject, phrase: SecretBytes): CoreResult<UsernamePrepared> {
         val client = currentClient()
