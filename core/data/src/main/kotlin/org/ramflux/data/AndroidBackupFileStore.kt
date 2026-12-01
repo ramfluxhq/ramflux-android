@@ -64,6 +64,8 @@ internal class AndroidBackupFileStore(context: Context) : BackupFileStore {
     override fun owns(path: String): Boolean = runCatching {
         File(path).canonicalFile.parentFile == directory.canonicalFile
     }.getOrDefault(false)
+
+    override fun holds(path: String): Boolean = owns(path) && runCatching { File(path).isFile }.getOrDefault(false)
 }
 
 /**

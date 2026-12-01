@@ -157,6 +157,22 @@ class OnboardingDataTest {
         } finally { client.close() }
     }
 
+    @Test fun localDeviceAuthorizationIsReadFromAccountStatusOfThatAccount() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply { completionBody = buildJsonObject { put("networking", "networking_pending"); put("local_device_authorized", false) } }
+        val client = (CoreClient.open(abi, "/test/onboarding-authorized", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAccountAccessRepository(SdkRepositoryTransport { client })
+            assertEquals(false, (repo.localDeviceAuthorized("restored") as ClientResult.Ready).value)
+            val sent = abi.submitted.single()
+            assertEquals("account.status", sent.getValue("method").jsonPrimitive.content)
+            assertEquals("restored", sent.getValue("account_id").jsonPrimitive.content)
+            abi.completionBody = buildJsonObject { put("networking", "live") }
+            assertNull("left out is not read as false", (repo.localDeviceAuthorized("restored") as ClientResult.Ready).value)
+            assertTrue(repo.localDeviceAuthorized("") is ClientResult.Failed)
+            assertEquals(2, abi.submitted.size)
+        } finally { client.close() }
+    }
+
     @Test fun appLockedRowWithoutNameKeepsTheNameThisProcessListedForThatIdOnly() = runTest(timeout = 5.seconds) {
         fun rows(vararg row: Pair<String, String?>) = buildJsonObject {
             put("account_details", buildJsonArray {

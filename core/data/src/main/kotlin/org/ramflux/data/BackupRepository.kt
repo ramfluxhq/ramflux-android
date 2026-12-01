@@ -50,6 +50,8 @@ data class BackupJob(
     val counts: BackupCounts? = null,
     /** The installed account's networking (`networking_pending` is a successful content result; `live`). */
     val networking: String? = null,
+    /** A finished backup whose private file is still on this phone (not yet saved out or discarded). */
+    val archiveHeld: Boolean = false,
 ) {
     val networkingPending: Boolean get() = networking == NETWORKING_PENDING
 
@@ -131,6 +133,9 @@ interface BackupFileStore {
 
     /** True only for a path inside this store's private directory. */
     fun owns(path: String): Boolean
+
+    /** True when [path] is inside this store's private directory and the file is still there. */
+    fun holds(path: String): Boolean
 }
 
 sealed interface ImportCopy {

@@ -27,4 +27,15 @@ class AccountListMetadataTest {
         assertTrue(raw.all { it == 0.toByte() })
         assertTrue(AccountListMetadataReader.networking(SecretReply(SecretBytes.take("""{"state":"unlocked"}""".toByteArray()))) is CoreResult.Failure)
     }
+    @Test fun accountStatusLocalDeviceAuthorizationIsReadAndAbsentIsNull() {
+        val raw = """{"networking":"networking_pending","local_device_authorized":false}""".toByteArray()
+        assertEquals(false, (AccountListMetadataReader.localDeviceAuthorized(SecretReply(SecretBytes.take(raw))) as CoreResult.Success).value)
+        assertTrue(raw.all { it == 0.toByte() })
+        val granted = """{"local_device_authorized":true}""".toByteArray()
+        assertEquals(true, (AccountListMetadataReader.localDeviceAuthorized(SecretReply(SecretBytes.take(granted))) as CoreResult.Success).value)
+        val absent = """{"networking":"live"}""".toByteArray()
+        assertNull((AccountListMetadataReader.localDeviceAuthorized(SecretReply(SecretBytes.take(absent))) as CoreResult.Success).value)
+        val wrong = """{"local_device_authorized":"no"}""".toByteArray()
+        assertTrue(AccountListMetadataReader.localDeviceAuthorized(SecretReply(SecretBytes.take(wrong))) is CoreResult.Failure)
+    }
 }

@@ -126,7 +126,9 @@ internal class DefaultBackupRepository(
     }
 
     private fun remember(row: BackupJobDisplay): BackupJob {
-        if (files.owns(row.path)) synchronized(paths) { paths[row.id] = row.path }
+        // A file that was saved out or discarded is gone: its job no longer offers save or discard.
+        val held = files.holds(row.path)
+        if (held) synchronized(paths) { paths[row.id] = row.path }
         return BackupJob(
             row.id, if (row.kind == "backup") BackupJobKind.BACKUP else BackupJobKind.RESTORE,
             BackupJobState.valueOf(row.state.uppercase()), row.createdAt, row.finishedAt, row.category,
@@ -135,6 +137,7 @@ internal class DefaultBackupRepository(
             row.installedAccount, row.failure, row.retryable,
             row.counts?.let { BackupCounts(it.contacts, it.conversations, it.messages, it.groups, it.attachments, it.attachmentBytes) },
             row.networking,
+            archiveHeld = row.kind == "backup" && row.state == "done" && held,
         )
     }
 

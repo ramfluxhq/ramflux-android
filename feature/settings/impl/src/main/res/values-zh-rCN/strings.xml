@@ -96,7 +96,7 @@
     <!-- Row that changes the six-digit account code. -->
     <string name="settings_change_code">修改账户码</string>
     <!-- Value under the change-code row. -->
-    <string name="settings_change_code_help">在此手机上打开账户的六位数字密码</string>
+    <string name="settings_change_code_help">在此手机上打开账户的六位账户码</string>
     <!-- Row and page title: privacy settings. -->
     <string name="settings_privacy">隐私</string>
     <!-- Value under the privacy row. -->

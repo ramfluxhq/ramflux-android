@@ -22,6 +22,7 @@ class BackupDataTest {
         override suspend fun copyIn(source: Uri, limit: Long): ImportCopy = ImportCopy.Failed
         override fun delete(path: String) { deleted += path }
         override fun owns(path: String) = path.startsWith("/private/backups/")
+        override fun holds(path: String) = owns(path) && path !in deleted
     }
     private fun job(id: String, state: String, kind: String = "backup", path: String = "/private/backups/0.rfbackup", extra: String = "") = Json.parseToJsonElement(
         """{"job":{"job_id":"$id","kind":"$kind","state":"$state","seq":3,"path":"$path","created_at":1700000000,"progress":{"category":"messages","items_done":4,"items_total":10,"bytes_done":400,"bytes_total":null}$extra}}"""
@@ -109,6 +110,21 @@ class BackupDataTest {
             assertEquals(listOf("/private/backups/9.rfbackup"), files.deleted)
             repo.discard("/etc/hosts")
             assertEquals("never deletes outside the private store", 1, files.deleted.size)
+        } finally { client.close() }
+    }
+
+    @Test fun aFinishedBackupOffersItsFileOnlyWhileThePrivateCopyIsStillThere() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply { completionBody = buildJsonObject { put("jobs", JsonArray(listOf(job("b1", "done")["job"]!!))) } }
+        val client = (CoreClient.open(abi, "/test/backup-held", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val files = Files()
+            val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
+            assertTrue("a done backup with its private file is held", (repo.jobs("account") as ClientResult.Ready).value.single().archiveHeld)
+            repo.discard("b1")
+            assertEquals(listOf("/private/backups/0.rfbackup"), files.deleted)
+            assertFalse("once discarded it is no longer offered", (repo.jobs("account") as ClientResult.Ready).value.single().archiveHeld)
+            abi.completionBody = buildJsonObject { put("jobs", JsonArray(listOf(job("b2", "writing", path = "/private/backups/7.rfbackup")["job"]!!))) }
+            assertFalse("only a finished backup is held", (repo.jobs("account") as ClientResult.Ready).value.single().archiveHeld)
         } finally { client.close() }
     }
 

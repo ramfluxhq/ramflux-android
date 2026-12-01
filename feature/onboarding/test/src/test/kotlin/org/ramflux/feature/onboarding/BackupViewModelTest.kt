@@ -41,7 +41,14 @@ class BackupViewModelTest {
         var secrets = mutableListOf<String>()
         var createResult: ClientResult<BackupJob>? = null
         val installResults = ArrayDeque<ClientResult<BackupJob>>()
-        override suspend fun jobs(account: String?) = ClientResult.Ready(listed).also { calls += "jobs:$account" }
+
+        /** Runs inside install, as the SDK would move the job before a reply that may then be lost. */
+        var onInstall: (() -> Unit)? = null
+        var jobsUnavailable = false
+        override suspend fun jobs(account: String?): ClientResult<List<BackupJob>> {
+            calls += "jobs:$account"
+            return if (jobsUnavailable) ClientResult.Unavailable(ClientFeature.ONBOARDING) else ClientResult.Ready(listed)
+        }
         override fun changes(account: String?): Flow<ClientResult<Unit>> = changes.onStart { calls += "watch:$account" }
         override suspend fun create(account: String, passphrase: CharArray): ClientResult<BackupJob> {
             secrets += String(passphrase)
@@ -64,6 +71,7 @@ class BackupViewModelTest {
         override suspend fun install(account: String?, job: String, newCode: CharArray?): ClientResult<BackupJob> {
             calls += "install:$account:$job:${newCode?.let(::String)}"
             newCode?.fill('\u0000')
+            onInstall?.invoke()
             return installResults.removeFirstOrNull() ?: ClientResult.Ready(job(job, BackupJobKind.RESTORE, BackupJobState.INSTALLING))
         }
         override suspend fun cancel(account: String?, job: String): ClientResult<BackupJob> {
@@ -83,7 +91,12 @@ class BackupViewModelTest {
             discarded += job
         }
     }
-    private class Accounts(private val active: String?) : AccountAccessRepository {
+    private class Accounts(private val active: String?, val authorized: Map<String, Boolean?> = emptyMap()) : AccountAccessRepository {
+        val statusReads = mutableListOf<String>()
+        override suspend fun localDeviceAuthorized(id: String): ClientResult<Boolean?> {
+            statusReads += id
+            return ClientResult.Ready(authorized[id])
+        }
         override suspend fun list() = ClientResult.Ready(
             AccountCatalog(
                 listOfNotNull(
@@ -114,9 +127,10 @@ class BackupViewModelTest {
         val COUNTS = BackupCounts(contacts = 3, conversations = 2, messages = 40, groups = 1, attachments = 5, attachmentBytes = 9_000)
     }
     private fun buffer(text: String) = ErasableBuffer().apply { replace(text.toCharArray()) }
+    private fun installNew(code: String, repeat: String = code) = BackupAction.InstallNew(buffer(code), buffer(repeat))
 
     @Test fun settingsCreatesABackupFromAnErasableBufferAndSavesItThroughTheSystemPicker() = runTest(timeout = 5.seconds) {
-        val backups = Backups().apply { listed = listOf(job("done", BackupJobKind.BACKUP, BackupJobState.DONE)) }
+        val backups = Backups().apply { listed = listOf(job("done", BackupJobKind.BACKUP, BackupJobState.DONE).copy(archiveHeld = true)) }
         val vm = BackupViewModel(backups, Accounts("account"))
         val events = mutableListOf<BackupEvent>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.toList(events) }
@@ -198,9 +212,10 @@ class BackupViewModelTest {
         vm.onAction(BackupAction.Merge)
         assertFalse("a new account is never merged", vm.state.value.confirmMerge)
         val code = buffer("258036")
-        vm.onAction(BackupAction.InstallNew(code))
+        val repeat = buffer("258036")
+        vm.onAction(BackupAction.InstallNew(code, repeat))
         runCurrent()
-        assertTrue(code.isEmpty())
+        assertTrue(code.isEmpty() && repeat.isEmpty())
         assertEquals("install:null:r1:258036", backups.calls.first { it.startsWith("install") })
         assertEquals(BackupStep.INSTALLING, vm.state.value.step)
     }
@@ -299,7 +314,7 @@ class BackupViewModelTest {
         assertEquals(BackupStep.LIST, vm.state.value.step)
         assertFalse("going back does not cancel the verified job", backups.calls.any { it.startsWith("cancel") })
         vm.onAction(BackupAction.Install("r9"))
-        vm.onAction(BackupAction.InstallNew(buffer("258036")))
+        vm.onAction(installNew("258036"))
         runCurrent()
         assertEquals("install:null:r9:258036", backups.calls.single { it.startsWith("install") })
         vm.onAction(BackupAction.Visible(false))
@@ -317,17 +332,19 @@ class BackupViewModelTest {
         runCurrent()
         backups.installResults += refused(RESTORE_SETUP_REQUIRED)
         val first = buffer("258036")
-        vm.onAction(BackupAction.InstallNew(first))
+        vm.onAction(BackupAction.InstallNew(first, buffer("258036")))
         runCurrent()
         assertTrue(first.isEmpty())
         assertEquals(BackupStep.INSTALL, vm.state.value.step)
         assertEquals("r1", vm.state.value.verified?.id)
-        assertEquals(uiText(R.string.backup_restore_setup_required), vm.state.value.problem)
-        vm.onAction(BackupAction.InstallNew(buffer("481937")))
+        assertEquals("the refusal is shown at the code fields", uiText(R.string.backup_restore_setup_required), vm.state.value.codeProblem)
+        assertNull(vm.state.value.problem)
+        vm.onAction(installNew("481937"))
         runCurrent()
         assertEquals(listOf("install:null:r1:258036", "install:null:r1:481937"), backups.calls.filter { it.startsWith("install") })
         assertEquals(BackupStep.INSTALLING, vm.state.value.step)
         assertEquals("r1", vm.state.value.following)
+        assertNull(vm.state.value.codeProblem)
 
         val done =
             job(
@@ -347,17 +364,27 @@ class BackupViewModelTest {
         assertEquals("acct", restored.installedAccount)
         vm.onAction(BackupAction.UnlockRestored("other"))
         vm.onAction(BackupAction.UnlockRestored("acct"))
+        // Recovery may sign out other devices: it is confirmed before the ceremony starts.
         vm.onAction(BackupAction.RecoverNetworking("acct"))
+        runCurrent()
+        assertEquals("acct", vm.state.value.confirmRecover)
+        assertEquals(listOf(BackupEvent.Unlock("acct")), events)
+        vm.onAction(BackupAction.DismissRecover)
+        runCurrent()
+        assertNull(vm.state.value.confirmRecover)
+        assertEquals(listOf(BackupEvent.Unlock("acct")), events)
+        vm.onAction(BackupAction.RecoverNetworking("acct"))
+        vm.onAction(BackupAction.ConfirmRecover)
         runCurrent()
         assertEquals(listOf(BackupEvent.Unlock("acct"), BackupEvent.Recover("acct")), events)
         vm.onAction(BackupAction.Finish)
         assertEquals(BackupStep.LIST, vm.state.value.step)
-        // The separate entry stays on the finished restore row.
+        // From the list, only an account account.status does not authorize on this device is offered recovery (none here).
         vm.onAction(BackupAction.RecoverNetworking("acct"))
         vm.onAction(BackupAction.RecoverNetworking("stranger"))
         runCurrent()
-        assertEquals(BackupEvent.Recover("acct"), events.last())
-        assertEquals(3, events.size)
+        assertNull(vm.state.value.confirmRecover)
+        assertEquals(2, events.size)
         vm.onAction(BackupAction.Visible(false))
         runCurrent()
     }
@@ -448,5 +475,269 @@ class BackupViewModelTest {
         assertEquals(BackupStep.CREATE, vm.state.value.step)
         vm.onAction(BackupAction.Visible(false))
         runCurrent()
+    }
+
+    /** Drives a fresh install up to the install step of a verified job [id] with [archive]. */
+    private suspend fun TestScope.atInstall(
+        backups: Backups,
+        vm: BackupViewModel,
+        id: String = "r1",
+        archive: BackupArchive = newAccountArchive()
+    ) {
+        backups.verified = job(id, BackupJobKind.RESTORE, BackupJobState.VERIFIED, archive)
+        verifying(backups, vm)
+        backups.finishVerify()
+        runCurrent()
+        assertEquals(BackupStep.INSTALL, vm.state.value.step)
+    }
+
+    // Glossary rule 1: the new account code is entered twice; a mismatch installs nothing and wipes both entries.
+    @Test fun aMismatchedRepeatOfTheNewCodeInstallsNothing() = runTest(timeout = 5.seconds) {
+        val backups = Backups()
+        val vm = BackupViewModel(backups, Accounts(null))
+        atInstall(backups, vm)
+        val code = buffer("258036")
+        val repeat = buffer("258037")
+        vm.onAction(BackupAction.InstallNew(code, repeat))
+        runCurrent()
+        assertTrue(code.isEmpty() && repeat.isEmpty())
+        assertFalse(backups.calls.any { it.startsWith("install") })
+        assertEquals(uiText(R.string.backup_code_mismatch), vm.state.value.codeProblem)
+        assertEquals(BackupStep.INSTALL, vm.state.value.step)
+        vm.onAction(installNew("258036"))
+        runCurrent()
+        assertEquals("install:null:r1:258036", backups.calls.single { it.startsWith("install") })
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Audit follow-up 4 (M1): a restore row past verified is refused by Install even though it carries its archive.
+    @Test fun installIsRefusedForARestoreRowThatIsNotVerifiedEvenWithItsArchive() = runTest(timeout = 5.seconds) {
+        val backups = Backups().apply {
+            listed = listOf(
+                job("installing", BackupJobKind.RESTORE, BackupJobState.INSTALLING, newAccountArchive()),
+                job("done", BackupJobKind.RESTORE, BackupJobState.DONE, newAccountArchive(), installed = "acct"),
+                job("failed", BackupJobKind.RESTORE, BackupJobState.FAILED, newAccountArchive(), failure = "interrupted")
+            )
+        }
+        val vm = BackupViewModel(backups, Accounts(null))
+        vm.onAction(BackupAction.Open(true))
+        runCurrent()
+        for (id in listOf("installing", "done", "failed")) {
+            vm.onAction(BackupAction.Install(id))
+            assertEquals(id, BackupStep.LIST, vm.state.value.step)
+            assertNull(id, vm.state.value.verified)
+        }
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Audit follow-up 4 (M8): a code entered on a merge archive never installs.
+    @Test fun aCodeEnteredOnAMergeArchiveMakesNoInstall() = runTest(timeout = 5.seconds) {
+        val backups = Backups()
+        val vm = BackupViewModel(backups, Accounts(null))
+        atInstall(backups, vm, "r2", BackupArchive("account", null, null, merge = true))
+        val code = buffer("258036")
+        val repeat = buffer("258036")
+        vm.onAction(BackupAction.InstallNew(code, repeat))
+        runCurrent()
+        assertTrue(code.isEmpty() && repeat.isEmpty())
+        assertFalse(backups.calls.any { it.startsWith("install") })
+        assertEquals(BackupStep.INSTALL, vm.state.value.step)
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Audit follow-up 1: a lost install reply keeps following the job; install stays closed until the list answers.
+    @Test fun aLostInstallReplyKeepsFollowingTheJobAndNeverInstallsTwice() = runTest(timeout = 5.seconds) {
+        val backups = Backups()
+        val vm = BackupViewModel(backups, Accounts(null))
+        atInstall(backups, vm)
+        backups.installResults += ClientResult.Unavailable(ClientFeature.ONBOARDING)
+        backups.jobsUnavailable = true
+        vm.onAction(installNew("258036"))
+        runCurrent()
+        assertEquals(BackupStep.INSTALL, vm.state.value.step)
+        assertTrue(vm.state.value.installUnknown)
+        assertEquals("r1", vm.state.value.following)
+        assertEquals(uiText(R.string.backup_unknown), vm.state.value.problem)
+        vm.onAction(installNew("481937"))
+        runCurrent()
+        assertEquals("no second install while the first is unknown", 1, backups.calls.count { it.startsWith("install") })
+
+        // The SDK had admitted it: the list now reads installing, then done.
+        backups.jobsUnavailable = false
+        backups.listed = listOf(job("r1", BackupJobKind.RESTORE, BackupJobState.INSTALLING, newAccountArchive()))
+        backups.changes.emit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(BackupStep.INSTALLING, vm.state.value.step)
+        assertFalse(vm.state.value.installUnknown)
+        backups.listed = listOf(
+            job(
+                "r1", BackupJobKind.RESTORE, BackupJobState.DONE, newAccountArchive(),
+                installed = "acct",
+                networking = "networking_pending"
+            )
+        )
+        backups.changes.emit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(BackupStep.RESTORED, vm.state.value.step)
+        assertEquals(1, backups.calls.count { it.startsWith("install") })
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Audit follow-up 1: an unknown outcome whose list read still says verified was not admitted; the person may retry.
+    @Test fun anUnknownInstallOutcomeWithTheJobStillVerifiedReopensInstallOnlyAfterTheListRead() = runTest(timeout = 5.seconds) {
+        val backups = Backups()
+        val vm = BackupViewModel(backups, Accounts(null))
+        atInstall(backups, vm)
+        backups.installResults += ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 10, ClientOutcome.UNKNOWN))
+        vm.onAction(installNew("258036"))
+        runCurrent()
+        assertEquals(BackupStep.INSTALL, vm.state.value.step)
+        assertFalse("the list read after the reply says verified", vm.state.value.installUnknown)
+        assertEquals(uiText(R.string.backup_unknown), vm.state.value.problem)
+        vm.onAction(installNew("258036"))
+        runCurrent()
+        assertEquals(2, backups.calls.count { it.startsWith("install") })
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Audit follow-up 5: the current list is checked before a new-code install or a merge confirmation.
+    @Test fun installAndMergeRecheckTheCurrentListRowFirst() = runTest(timeout = 5.seconds) {
+        val backups = Backups()
+        val vm = BackupViewModel(backups, Accounts(null))
+        atInstall(backups, vm)
+        // Admitted from elsewhere meanwhile: the list moved on, the install step's snapshot did not.
+        backups.listed = listOf(job("r1", BackupJobKind.RESTORE, BackupJobState.INSTALLING, newAccountArchive()))
+        backups.changes.emit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(BackupStep.INSTALL, vm.state.value.step)
+        val code = buffer("258036")
+        vm.onAction(BackupAction.InstallNew(code, buffer("258036")))
+        runCurrent()
+        assertTrue(code.isEmpty())
+        assertFalse(backups.calls.any { it.startsWith("install") })
+        assertEquals("the screen follows the job instead", BackupStep.INSTALLING, vm.state.value.step)
+
+        val merging = Backups()
+        val merge = BackupViewModel(merging, Accounts(null))
+        atInstall(merging, merge, "r2", BackupArchive("account", null, null, merge = true))
+        merging.listed = listOf(job("r2", BackupJobKind.RESTORE, BackupJobState.FAILED, failure = "staging_expired"))
+        merging.changes.emit(ClientResult.Ready(Unit))
+        runCurrent()
+        merge.onAction(BackupAction.Merge)
+        merge.onAction(BackupAction.ConfirmMerge)
+        runCurrent()
+        assertFalse(merging.calls.any { it.startsWith("install") })
+        assertEquals(BackupStep.LIST, merge.state.value.step)
+        assertEquals(uiText(R.string.backup_failure_expired), merge.state.value.problem)
+        vm.onAction(BackupAction.Visible(false))
+        merge.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Rule 3 and audit follow-up 2: from the list, recovery needs a new-account restore, networking pending and
+    // account.status local_device_authorized == false; it is confirmed first. A merge never offers it.
+    @Test fun listRecoveryIsGatedOnPendingNetworkingAndAnUnauthorizedDevice() = runTest(timeout = 5.seconds) {
+        fun done(id: String, account: String, merge: Boolean = false, networking: String? = "networking_pending") = job(
+            id,
+            BackupJobKind.RESTORE,
+            BackupJobState.DONE,
+            BackupArchive(account, null, null, merge),
+            installed = account,
+            networking = networking
+        )
+        val backups = Backups().apply {
+            listed = listOf(
+                done("r1", "fresh"),
+                done("r2", "authorized"),
+                done("r3", "merged", merge = true),
+                done("r4", "live", networking = "live"),
+                done("r5", "unknown")
+            )
+        }
+        val accounts = Accounts(
+            "account",
+            mapOf("fresh" to false, "authorized" to true, "merged" to false, "live" to false, "unknown" to null)
+        )
+        val vm = BackupViewModel(backups, accounts)
+        val events = mutableListOf<BackupEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.toList(events) }
+        vm.onAction(BackupAction.Open(false))
+        runCurrent()
+        assertEquals(setOf("fresh"), vm.state.value.recoverable)
+        assertFalse("merge and live rows are not even asked", accounts.statusReads.any { it == "merged" || it == "live" })
+        for (account in listOf("authorized", "merged", "live", "unknown", "stranger")) {
+            vm.onAction(BackupAction.RecoverNetworking(account))
+            assertNull(account, vm.state.value.confirmRecover)
+        }
+        vm.onAction(BackupAction.ConfirmRecover)
+        runCurrent()
+        assertTrue(events.isEmpty())
+        vm.onAction(BackupAction.RecoverNetworking("fresh"))
+        assertEquals("fresh", vm.state.value.confirmRecover)
+        vm.onAction(BackupAction.ConfirmRecover)
+        runCurrent()
+        assertEquals(listOf(BackupEvent.Recover("fresh")), events)
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Audit follow-up 3 and rule 5: the done step of a merge restore, or of a row without its preview, offers no recovery.
+    @Test fun theDoneStepOfAMergeOrOfARowWithoutItsArchiveOffersNoRecovery() = runTest(timeout = 5.seconds) {
+        val merge = BackupArchive("account", null, null, merge = true)
+        for (archive in listOf(merge, null)) {
+            val backups = Backups()
+            val vm = BackupViewModel(backups, Accounts(null, mapOf("account" to false)))
+            atInstall(backups, vm, "r1", merge)
+            vm.onAction(BackupAction.Merge)
+            vm.onAction(BackupAction.ConfirmMerge)
+            runCurrent()
+            assertEquals(BackupStep.INSTALLING, vm.state.value.step)
+            backups.listed = listOf(
+                job("r1", BackupJobKind.RESTORE, BackupJobState.DONE, archive, installed = "account", networking = "networking_pending")
+            )
+            backups.changes.emit(ClientResult.Ready(Unit))
+            runCurrent()
+            assertEquals(BackupStep.RESTORED, vm.state.value.step)
+            vm.onAction(BackupAction.RecoverNetworking("account"))
+            assertNull(vm.state.value.confirmRecover)
+            assertTrue(vm.state.value.recoverable.isEmpty())
+            vm.onAction(BackupAction.Visible(false))
+            runCurrent()
+        }
+    }
+
+    // List rows: a finished backup still in app storage can be discarded; once gone it offers neither save nor discard.
+    @Test fun aFinishedBackupInAppStorageCanBeDiscardedOnce() = runTest(timeout = 5.seconds) {
+        val held = job("b1", BackupJobKind.BACKUP, BackupJobState.DONE).copy(archiveHeld = true)
+        val backups = Backups().apply { listed = listOf(held, job("b0", BackupJobKind.BACKUP, BackupJobState.DONE)) }
+        val vm = BackupViewModel(backups, Accounts("account"))
+        val events = mutableListOf<BackupEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.toList(events) }
+        vm.onAction(BackupAction.Open(false))
+        runCurrent()
+        vm.onAction(BackupAction.Discard("b0"))
+        vm.onAction(BackupAction.Export("b0"))
+        runCurrent()
+        assertTrue("a backup no longer held offers nothing", backups.discarded.isEmpty() && events.isEmpty())
+        vm.onAction(BackupAction.Discard("b1"))
+        runCurrent()
+        assertEquals(listOf("b1"), backups.discarded)
+        assertEquals(uiText(R.string.backup_discarded), vm.state.value.problem)
+        assertEquals("ramflux-backup-1700000000.rfbackup", backupFileName(held))
+        vm.onAction(BackupAction.Visible(false))
+        runCurrent()
+    }
+
+    // Glossary rule 2: progress phases are localized; an unknown one has no label rather than the raw value.
+    @Test fun progressPhasesMapToLocalizedNamesAndUnknownOnesToNone() {
+        assertEquals(R.string.backup_phase_messages, backupPhase("messages"))
+        assertEquals(R.string.backup_phase_surfaces, backupPhase("surfaces"))
+        assertEquals(R.string.backup_phase_identity, backupPhase("identity"))
+        assertNull(backupPhase("future_category"))
     }
 }

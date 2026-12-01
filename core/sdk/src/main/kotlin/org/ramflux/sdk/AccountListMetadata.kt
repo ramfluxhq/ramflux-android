@@ -49,4 +49,16 @@ object AccountListMetadataReader {
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.close() }
+
+    /**
+     * The `local_device_authorized` flag of an `account.status` reply: whether this device may act for the account. A
+     * restored account starts without it until phrase recovery. Null when the reply leaves it out.
+     */
+    fun localDeviceAuthorized(reply: SecretReply): CoreResult<Boolean?> = try {
+        reply.useOnce { raw ->
+            val fields = DisplayFields(raw)
+            CoreResult.Success(fields.optionalBoolean(fields.root, "local_device_authorized"))
+        }
+    } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
+    finally { reply.close() }
 }
