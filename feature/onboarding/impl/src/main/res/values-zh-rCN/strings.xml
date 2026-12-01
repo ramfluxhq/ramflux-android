@@ -214,6 +214,82 @@
     <string name="backup_unknown">结果暂不确定，请查看任务列表。</string>
     <!-- Generic backup failure. -->
     <string name="backup_failed">备份操作未成功。</string>
+    <!-- Archive passphrase entered a second time. -->
+    <string name="backup_passphrase_repeat">再次输入归档密码</string>
+    <!-- Refusal: the archive passphrase has fewer than 15 characters. -->
+    <string name="backup_passphrase_too_short">请至少使用 15 个字符。</string>
+    <!-- Refusal: the archive passphrase is on the common-password list. -->
+    <string name="backup_passphrase_too_common">此密码过于常见，请换一个。</string>
+    <!-- Refusal: the two archive passphrase entries differ. -->
+    <string name="backup_passphrase_mismatch">两次输入的密码不一致。</string>
+    <!-- Install refusal: restoring as a new account needs its new six-digit code; the checked archive is kept. -->
+    <string name="backup_restore_setup_required">请为恢复的账户设置新的六位数代码，然后重试。</string>
+    <!-- Job failure: not enough free storage. -->
+    <string name="backup_failure_space">本机可用存储空间不足。</string>
+    <!-- Job failure: the archive is damaged or was changed. -->
+    <string name="backup_failure_damaged">归档已损坏或被修改。</string>
+    <!-- Job failure: the archive needs a newer app. -->
+    <string name="backup_failure_version">此归档需要更新版本的应用。</string>
+    <!-- Job failure: the archive file cannot be read. -->
+    <string name="backup_failure_unreadable">无法读取归档文件。</string>
+    <!-- Job failure: the archive file cannot be written. -->
+    <string name="backup_failure_not_writable">无法写入归档文件。</string>
+    <!-- Job failure: some attachments are not on this phone. -->
+    <string name="backup_failure_attachments">部分附件不在本机上。</string>
+    <!-- Job failure: the job stopped before it finished. -->
+    <string name="backup_failure_interrupted">任务未完成就已停止，请重试。</string>
+    <!-- Job failure: the checked archive expired before it was restored. -->
+    <string name="backup_failure_expired">检查已过期，请重新检查归档。</string>
+    <!-- Job failure: the account is in use. -->
+    <string name="backup_failure_busy">账户正忙，请稍后重试。</string>
+    <!-- Job failure: the archive conflicts with data on this phone. -->
+    <string name="backup_failure_conflict">归档与本机数据冲突。</string>
+    <!-- Job failure: the account authority refused the restore. -->
+    <string name="backup_failure_rejected">此账户未获准恢复。</string>
+    <!-- Job failure: app lock must be opened first. -->
+    <string name="backup_failure_app_locked">请先打开应用锁。</string>
+    <!-- Job failure: the secure key storage on this phone is not available. -->
+    <string name="backup_failure_custody">本机的安全密钥存储不可用。</string>
+    <!-- Job failure: the job no longer exists or cannot continue. -->
+    <string name="backup_failure_job_gone">此任务无法继续，请重新开始。</string>
+    <!-- Checking step: the archive is being checked before anything is restored. -->
+    <string name="backup_verifying_help">正在检查归档。确认之前不会恢复任何内容。</string>
+    <!-- Restoring step: content is being installed. -->
+    <string name="backup_installing_help">正在恢复内容…</string>
+    <!-- Facts heading on the install step. -->
+    <string name="backup_archive_contents">归档内容</string>
+    <!-- Count label: contacts in the archive. -->
+    <string name="backup_count_contacts">联系人</string>
+    <!-- Count label: conversations in the archive. -->
+    <string name="backup_count_conversations">会话</string>
+    <!-- Count label: messages in the archive. -->
+    <string name="backup_count_messages">消息</string>
+    <!-- Count label: groups in the archive. -->
+    <string name="backup_count_groups">群组</string>
+    <!-- Count label: attachments in the archive. -->
+    <string name="backup_count_attachments">附件</string>
+    <!-- Fact label: how the archive is restored. -->
+    <string name="backup_restore_mode">恢复方式</string>
+    <!-- Restore mode value: a new account on this phone (no merge). -->
+    <string name="backup_mode_new">在本机作为新账户</string>
+    <!-- Restore mode value: merged into the existing account. -->
+    <string name="backup_mode_merge">合并到现有账户</string>
+    <!-- Button on a checked restore job: continue to install. -->
+    <string name="backup_install">安装</string>
+    <!-- Done step title: archive content was restored. -->
+    <string name="backup_restored_title">内容已恢复</string>
+    <!-- Done step body: content restored, the account's network setup is still pending. -->
+    <string name="backup_restored_networking_pending">内容已恢复。网络连接待恢复。</string>
+    <!-- Done step body: how to open the restored account. -->
+    <string name="backup_restored_unlock_help">请用刚设置的新六位数代码打开恢复的账户。</string>
+    <!-- Button: open the restored account with its new code. -->
+    <string name="backup_unlock_restored">用新代码解锁</string>
+    <!-- Help above the networking recovery button. -->
+    <string name="backup_recover_networking_help">要重新在网络上使用此账户，请用恢复短语恢复。这可能会让你的其他设备退出登录。</string>
+    <!-- Button: start phrase recovery of the restored account's networking. -->
+    <string name="backup_recover_networking">恢复网络连接</string>
+    <!-- Button: leave the done step. -->
+    <string name="backup_done">完成</string>
     <!-- Code page heading: %1$s is the display name of the account being unlocked. -->
     <string name="ui_forget_account_on_device">从本机移除此账户</string>
     <string name="ui_created_network_connecting">正在连接网络…</string>

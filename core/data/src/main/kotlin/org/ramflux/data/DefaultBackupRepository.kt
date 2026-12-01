@@ -60,7 +60,7 @@ internal class DefaultBackupRepository(
 
     override suspend fun create(account: String, passphrase: CharArray): ClientResult<BackupJob> {
         try {
-            if (!valid(account) || passphrase.size < BackupRepository.MIN_ARCHIVE_PASSPHRASE) return refusedPassphrase()
+            if (!valid(account) || !ArchivePassphrase.long(passphrase)) return refusedPassphrase()
             val path = files.newArchivePath()
             val body = SecretBody.fields { publicText("output_path", path); chars("passphrase", passphrase) }
             val result = jobOf(accounts.accountBackupCreate(context(account), body))
@@ -133,6 +133,8 @@ internal class DefaultBackupRepository(
             row.itemsDone, row.itemsTotal, row.bytesDone, row.bytesTotal,
             row.archiveAccount?.let { BackupArchive(it, row.archiveLabel, row.archiveCreatedAt, row.merge == true) },
             row.installedAccount, row.failure, row.retryable,
+            row.counts?.let { BackupCounts(it.contacts, it.conversations, it.messages, it.groups, it.attachments, it.attachmentBytes) },
+            row.networking,
         )
     }
 
@@ -145,7 +147,8 @@ internal class DefaultBackupRepository(
     private fun restoreContext() = RepositoryContext(null, UUID.randomUUID().toString())
     private fun valid(account: String?) = account == null || (account.isNotBlank() && account.length <= 128)
     private fun invalid() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
-    private fun refusedPassphrase() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = WEAK_PASSPHRASE))
+    private fun refusedPassphrase() =
+        ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = PASSPHRASE_TOO_SHORT))
 }
 
 /** The SDK's backup-job stream topic (`ramflux-sdk` `backup/model.rs` `BACKUP_JOB_TOPIC`). */
@@ -154,3 +157,13 @@ internal const val BACKUP_JOB_TOPIC = "account.backup.job.changed"
 /** Client-side refusal names, alongside the SDK's own (`wrong_passphrase`, ...). */
 const val TOO_LARGE = "too_large"
 const val WEAK_PASSPHRASE = "weak_passphrase"
+
+/** The SDK's archive passphrase refusals (`passphrase/policy_error.rs`); the client pre-checks only the length. */
+const val PASSPHRASE_TOO_SHORT = "too_short"
+const val PASSPHRASE_TOO_COMMON = "too_common"
+
+/** Client-side refusal: the repeated archive passphrase differs. */
+const val PASSPHRASE_MISMATCH = "passphrase_mismatch"
+
+/** The SDK's install preflight refusal: a fresh install needs its new six-digit code; the verified job stays. */
+const val RESTORE_SETUP_REQUIRED = "restore_setup_required"

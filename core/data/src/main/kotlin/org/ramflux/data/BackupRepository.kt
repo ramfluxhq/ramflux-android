@@ -4,13 +4,28 @@
 package org.ramflux.data
 
 import android.net.Uri
+import java.nio.CharBuffer
+import java.text.Normalizer
 import kotlinx.coroutines.flow.Flow
 
 enum class BackupJobKind { BACKUP, RESTORE }
 
 enum class BackupJobState(val terminal: Boolean = false) {
-    PREPARING, WRITING, VERIFYING, VERIFIED, INSTALLING, DONE(true), FAILED(true), CANCELLED(true)
+    PREPARING, WRITING, VERIFYING, VERIFIED, INSTALLING, DONE(true), FAILED(true), CANCELLED(true);
+
+    /** Work is in progress; a verified restore only waits for the person (or its staging to expire). */
+    val running: Boolean get() = !terminal && this != VERIFIED
 }
+
+/** Per-category content counts of an archive (`counts`), shown as facts before install. */
+data class BackupCounts(
+    val contacts: Long,
+    val conversations: Long,
+    val messages: Long,
+    val groups: Long,
+    val attachments: Long,
+    val attachmentBytes: Long,
+)
 
 /** What a verified archive holds, before it is installed. [merge] is true when its account exists here. */
 data class BackupArchive(val account: String, val label: String?, val createdAt: Long?, val merge: Boolean)
@@ -32,7 +47,16 @@ data class BackupJob(
     /** The SDK's failure code (`wrong_passphrase`, `insufficient_space`, ...). */
     val failure: String?,
     val retryable: Boolean,
-)
+    val counts: BackupCounts? = null,
+    /** The installed account's networking (`networking_pending` is a successful content result; `live`). */
+    val networking: String? = null,
+) {
+    val networkingPending: Boolean get() = networking == NETWORKING_PENDING
+
+    companion object {
+        const val NETWORKING_PENDING = "networking_pending"
+    }
+}
 
 /**
  * Backup and restore on this phone (`account.backup.create/jobs/cancel`, `account.restore.verify/install`).
@@ -51,7 +75,10 @@ interface BackupRepository {
     /** Emits on every job change; the caller rereads [jobs]. */
     fun changes(account: String?): Flow<ClientResult<Unit>>
 
-    /** The archive passphrase is the archive's own secret (at least [MIN_ARCHIVE_PASSPHRASE] characters); wiped before return. */
+    /**
+     * The archive passphrase is the archive's own secret (at least [MIN_ARCHIVE_PASSPHRASE] Unicode scalars after NFC, see
+     * [ArchivePassphrase]); the SDK keeps the common-passphrase list. Wiped before return.
+     */
     suspend fun create(account: String, passphrase: CharArray): ClientResult<BackupJob>
 
     /** Copies the finished archive of [job] to [destination] and removes the private copy. */
@@ -75,6 +102,21 @@ interface BackupRepository {
         const val MAX_IMPORT_BYTES = 256L * 1024 * 1024
         const val MIN_ARCHIVE_PASSPHRASE = 15
     }
+}
+
+/** Client pre-check of the archive passphrase length; the SDK stays the authority (`too_short`, `too_common`). */
+object ArchivePassphrase {
+    /**
+     * Unicode scalars of [chars] after NFC, as the SDK counts them, never UTF-16 units. Input already in NFC (what keyboards
+     * produce) is counted exactly without copying the secret. Normalizing other input would copy the secret into an immutable
+     * string, so [nfc] is false and its code points stand in; the SDK's own `too_short` refusal then decides.
+     */
+    fun scalars(chars: CharArray): Int = Character.codePointCount(chars, 0, chars.size)
+
+    /** True when [chars] is already NFC, so [scalars] is the SDK's exact count. */
+    fun nfc(chars: CharArray): Boolean = Normalizer.isNormalized(CharBuffer.wrap(chars), Normalizer.Form.NFC)
+
+    fun long(chars: CharArray): Boolean = scalars(chars) >= BackupRepository.MIN_ARCHIVE_PASSPHRASE
 }
 
 /** Private archive files; the Android implementation uses `noBackupFilesDir` and the content resolver. */

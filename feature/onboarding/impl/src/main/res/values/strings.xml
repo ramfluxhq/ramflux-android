@@ -218,6 +218,82 @@
     <string name="backup_unknown">The result is not known yet. Check the job list.</string>
     <!-- Generic backup failure. -->
     <string name="backup_failed">The backup step did not succeed.</string>
+    <!-- Archive passphrase entered a second time. -->
+    <string name="backup_passphrase_repeat">Repeat the archive passphrase</string>
+    <!-- Refusal: the archive passphrase has fewer than 15 characters. -->
+    <string name="backup_passphrase_too_short">Use at least 15 characters.</string>
+    <!-- Refusal: the archive passphrase is on the common-password list. -->
+    <string name="backup_passphrase_too_common">This passphrase is too common. Choose another one.</string>
+    <!-- Refusal: the two archive passphrase entries differ. -->
+    <string name="backup_passphrase_mismatch">The two passphrases do not match.</string>
+    <!-- Install refusal: restoring as a new account needs its new six-digit code; the checked archive is kept. -->
+    <string name="backup_restore_setup_required">Set a new six-digit code for the restored account, then try again.</string>
+    <!-- Job failure: not enough free storage. -->
+    <string name="backup_failure_space">There is not enough free storage on this phone.</string>
+    <!-- Job failure: the archive is damaged or was changed. -->
+    <string name="backup_failure_damaged">The archive is damaged or was changed.</string>
+    <!-- Job failure: the archive needs a newer app. -->
+    <string name="backup_failure_version">This archive needs a newer version of the app.</string>
+    <!-- Job failure: the archive file cannot be read. -->
+    <string name="backup_failure_unreadable">The archive file cannot be read.</string>
+    <!-- Job failure: the archive file cannot be written. -->
+    <string name="backup_failure_not_writable">The archive file cannot be written.</string>
+    <!-- Job failure: some attachments are not on this phone. -->
+    <string name="backup_failure_attachments">Some attachments are not on this phone.</string>
+    <!-- Job failure: the job stopped before it finished. -->
+    <string name="backup_failure_interrupted">The job stopped before it finished. Try again.</string>
+    <!-- Job failure: the checked archive expired before it was restored. -->
+    <string name="backup_failure_expired">The check expired. Check the archive again.</string>
+    <!-- Job failure: the account is in use. -->
+    <string name="backup_failure_busy">The account is busy. Try again in a moment.</string>
+    <!-- Job failure: the archive conflicts with data on this phone. -->
+    <string name="backup_failure_conflict">The archive conflicts with data on this phone.</string>
+    <!-- Job failure: the account authority refused the restore. -->
+    <string name="backup_failure_rejected">The restore was not authorised for this account.</string>
+    <!-- Job failure: app lock must be opened first. -->
+    <string name="backup_failure_app_locked">Open the app lock first.</string>
+    <!-- Job failure: the secure key storage on this phone is not available. -->
+    <string name="backup_failure_custody">Secure key storage on this phone is not available.</string>
+    <!-- Job failure: the job no longer exists or cannot continue. -->
+    <string name="backup_failure_job_gone">This job can no longer continue. Start again.</string>
+    <!-- Checking step: the archive is being checked before anything is restored. -->
+    <string name="backup_verifying_help">Checking the archive. Nothing is restored until you confirm.</string>
+    <!-- Restoring step: content is being installed. -->
+    <string name="backup_installing_help">Restoring content…</string>
+    <!-- Facts heading on the install step. -->
+    <string name="backup_archive_contents">Archive contents</string>
+    <!-- Count label: contacts in the archive. -->
+    <string name="backup_count_contacts">Contacts</string>
+    <!-- Count label: conversations in the archive. -->
+    <string name="backup_count_conversations">Conversations</string>
+    <!-- Count label: messages in the archive. -->
+    <string name="backup_count_messages">Messages</string>
+    <!-- Count label: groups in the archive. -->
+    <string name="backup_count_groups">Groups</string>
+    <!-- Count label: attachments in the archive. -->
+    <string name="backup_count_attachments">Attachments</string>
+    <!-- Fact label: how the archive is restored. -->
+    <string name="backup_restore_mode">Restore as</string>
+    <!-- Restore mode value: a new account on this phone (no merge). -->
+    <string name="backup_mode_new">New account on this phone</string>
+    <!-- Restore mode value: merged into the existing account. -->
+    <string name="backup_mode_merge">Merge into the existing account</string>
+    <!-- Button on a checked restore job: continue to install. -->
+    <string name="backup_install">Install</string>
+    <!-- Done step title: archive content was restored. -->
+    <string name="backup_restored_title">Content restored</string>
+    <!-- Done step body: content restored, the account's network setup is still pending. -->
+    <string name="backup_restored_networking_pending">Content restored. Networking pending.</string>
+    <!-- Done step body: how to open the restored account. -->
+    <string name="backup_restored_unlock_help">Open the restored account with the new six-digit code you just set.</string>
+    <!-- Button: open the restored account with its new code. -->
+    <string name="backup_unlock_restored">Unlock with new code</string>
+    <!-- Help above the networking recovery button. -->
+    <string name="backup_recover_networking_help">To use the account on the network again, recover it with its recovery phrase. This may sign out your other devices.</string>
+    <!-- Button: start phrase recovery of the restored account's networking. -->
+    <string name="backup_recover_networking">Recover networking</string>
+    <!-- Button: leave the done step. -->
+    <string name="backup_done">Done</string>
     <!-- Code page heading: %1$s is the display name of the account being unlocked. -->
     <!-- Button after the service refused to open a locked account for a reason other than the code; it removes the account and its local data from this phone, nothing on the node. -->
     <string name="ui_forget_account_on_device">Remove this account from this phone</string>

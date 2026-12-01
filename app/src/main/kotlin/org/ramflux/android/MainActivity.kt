@@ -169,10 +169,19 @@ class MainActivity : ComponentActivity() {
                                     entry<DeliveryRoute> { ShellPage { DeliveryNavigation(onBack, modifier = it) } }
                                     entry<BackupRoute> { route ->
                                         ShellPage {
+                                            // A restored account opens with its new code, or starts phrase recovery of its networking.
                                             BackupNavigation(
                                                 route.freshInstall,
                                                 onBack,
-                                                modifier = it
+                                                modifier = it,
+                                                onUnlock = { account ->
+                                                    onBack()
+                                                    navigate(OnboardingRoute(unlockId = account))
+                                                },
+                                                onRecover = { account ->
+                                                    onBack()
+                                                    navigate(OnboardingRoute(recoverId = account))
+                                                }
                                             )
                                         }
                                     }

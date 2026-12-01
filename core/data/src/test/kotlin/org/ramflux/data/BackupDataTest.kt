@@ -34,8 +34,11 @@ class BackupDataTest {
             val files = Files()
             val repo = DefaultBackupRepository(SdkRepositoryTransport { client }, files)
             val short = "too short".toCharArray()
-            assertEquals(WEAK_PASSPHRASE, (repo.create("account", short) as ClientResult.Failed).problem.statusName)
+            assertEquals(PASSPHRASE_TOO_SHORT, (repo.create("account", short) as ClientResult.Failed).problem.statusName)
             assertTrue(short.all { it == '\u0000' })
+            // Fourteen scalars in 28 UTF-16 units: still too short, as the SDK counts.
+            val emoji = "\uD83D\uDE00".repeat(14).toCharArray()
+            assertEquals(PASSPHRASE_TOO_SHORT, (repo.create("account", emoji) as ClientResult.Failed).problem.statusName)
             assertTrue(abi.submitted.isEmpty())
             val secret = "a long archive passphrase".toCharArray()
             val created = (repo.create("account", secret) as ClientResult.Ready).value
@@ -63,11 +66,21 @@ class BackupDataTest {
             assertEquals(listOf("new", "old"), (repo.jobs(null) as ClientResult.Ready).value.map { it.id })
             assertNull("a fresh install has no account", abi.submitted.last()["account_id"]?.takeIf { it !is JsonNull })
 
-            abi.completionBody = job("r1", "verified", kind = "restore", path = "/private/backups/9.rfbackup",
-                extra = ""","archive":{"local_account_id":"acct","account_label":"Lin","created_at":1700000000,"merge":false}""")
-            val verified = (repo.verify(null, "/private/backups/9.rfbackup", "a long archive passphrase".toCharArray()) as ClientResult.Ready).value
-            assertEquals(BackupArchive("acct", "Lin", 1700000000, false), verified.archive)
+            // The verify reply is the job still verifying, without a preview; the list later carries the verified row.
+            abi.completionBody = job("r1", "verifying", kind = "restore", path = "/private/backups/9.rfbackup")
+            val checking = (repo.verify(null, "/private/backups/9.rfbackup", "a long archive passphrase".toCharArray()) as ClientResult.Ready).value
+            assertEquals(BackupJobState.VERIFYING, checking.state)
+            assertNull(checking.archive)
             assertEquals("/private/backups/9.rfbackup", abi.submitted.last()["body"]!!.jsonObject["input_path"]?.jsonPrimitive?.content)
+            val preview = ""","counts":{"contacts":3,"conversations":2,"messages":40,"groups":1,"surfaces":0,"tasks":0,""" +
+                """"attachments":5,"attachment_bytes":9000},"archive":{"local_account_id":"acct","account_label":"Lin",""" +
+                """"created_at":1700000000,"merge":false}"""
+            val row = job("r1", "verified", kind = "restore", path = "/private/backups/9.rfbackup", extra = preview)["job"]!!
+            abi.completionBody = buildJsonObject { put("jobs", JsonArray(listOf(row))) }
+            val verified = (repo.jobs(null) as ClientResult.Ready).value.single()
+            assertEquals(BackupJobState.VERIFIED, verified.state)
+            assertEquals(BackupArchive("acct", "Lin", 1700000000, false), verified.archive)
+            assertEquals(BackupCounts(3, 2, 40, 1, 5, 9000), verified.counts)
 
             val trivial = "123456".toCharArray()
             assertEquals("trivial_code", (repo.install(null, "r1", trivial) as ClientResult.Failed).problem.statusName)
@@ -83,6 +96,12 @@ class BackupDataTest {
                 extra = ""","archive":{"local_account_id":"acct","account_label":"Lin","created_at":1700000000,"merge":true}""")
             assertTrue(repo.verify("acct", "/private/backups/10.rfbackup", "a long archive passphrase".toCharArray()) is ClientResult.Ready)
             assertNull("restore verify never carries the active account header", abi.submitted.last()["account_id"]?.takeIf { it !is JsonNull })
+
+            abi.completionBody = job("r1", "done", kind = "restore", path = "/private/backups/9.rfbackup",
+                extra = ""","installed_account":{"local_account_id":"acct","networking":"networking_pending"}""")
+            val done = (repo.install(null, "r1", "258036".toCharArray()) as ClientResult.Ready).value
+            assertEquals("acct", done.installedAccount)
+            assertTrue("networking_pending is reported as such", done.networkingPending)
 
             abi.completionBody = job("r1", "cancelled", kind = "restore", path = "/private/backups/9.rfbackup")
             assertEquals(BackupJobState.CANCELLED, (repo.cancel(null, "r1") as ClientResult.Ready).value.state)
