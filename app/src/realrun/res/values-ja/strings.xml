@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="card_gallery_title">カードギャラリー（テストビルド）</string>
+    <string name="card_gallery_runtime_missing">このビルドにはカード実行環境のフィクスチャライブラリが含まれていません。</string>
+    <string name="card_gallery_dark">ダーク</string>
+    <string name="card_gallery_run">適合性テストを実行</string>
+    <string name="card_gallery_not_run">適合性テストは未実行</string>
+    <string name="card_gallery_fixtures">フィクスチャ</string>
+    <string name="card_gallery_scenarios">シナリオ</string>
+</resources>

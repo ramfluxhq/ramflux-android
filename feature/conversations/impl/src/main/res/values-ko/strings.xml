@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_account_state">계정 상태</string>
+    <string name="ui_account_state_unavailable">계정 상태를 사용할 수 없어요</string>
+    <string name="ui_an_unlocked_active_account_is_required">잠금이 해제된 활성 계정이 필요해요.</string>
+    <string name="ui_archived">보관됨</string>
+    <string name="ui_back">뒤로</string>
+    <string name="ui_chat">채팅</string>
+    <string name="ui_conversation">채팅</string>
+    <string name="ui_conversations">채팅</string>
+    <string name="ui_messages">채팅</string>
+    <string name="ui_load_more">더 불러오기</string>
+    <string name="ui_open_an_account">계정 열기</string>
+    <string name="ui_page_conflict_refresh_the_list">페이지 충돌이 있어요. 목록을 새로고침하세요.</string>
+    <string name="ui_private_data_is_closed">비공개 데이터가 닫혔어요.</string>
+    <string name="ui_search_conversations">채팅 검색</string>
+    <string name="ui_set_up_your_account">계정 설정하기</string>
+    <string name="ui_the_active_account_changed_refresh_the_list">활성 계정이 바뀌었어요. 목록을 새로고침하세요.</string>
+    <string name="ui_time_unavailable">시간을 사용할 수 없어요</string>
+    <string name="ui_value_is_not_available_in_this_version">이 버전에서는 %1$s을(를) 사용할 수 없어요.</string>
+    <string name="ui_value_is_not_included_in_this_build_yet">%1$s은(는) 아직 이 빌드에 포함되어 있지 않아요.</string>
+    <string name="ui_value_requires_secure_account_access_on_this_device">%1$s에는 이 기기에서 보안 계정 접근이 필요해요.</string>
+    <string name="ui_new_message">새 메시지</string>
+    <string name="ui_message_requests">메시지 요청</string>
+    <string name="ui_messages_from_non_contacts">연락처가 아닌 사람의 메시지</string>
+    <string name="ui_no_conversations_yet">아직 채팅이 없어요</string>
+    <string name="ui_add_a_contact_to_start_a_conversation">연락처를 추가하면 채팅을 시작할 수 있어요. 상대가 수락하면 채팅이 여기에 나타나요.</string>
+    <string name="ui_add_contact">연락처 추가</string>
+    <string name="ui_cannot_connect_right_now">지금은 연결할 수 없어요</string>
+    <string name="ui_retry">재시도</string>
+    <string name="ui_sorted_within_loaded">지금까지 불러온 채팅 중에서 최근 활동순으로 정렬돼요.</string>
+    <string name="ui_attachment">첨부 파일</string>
+</resources>

@@ -3,7 +3,11 @@
   "dark": false,
   "names": {
     "en": "Light",
-    "zh-CN": "浅色"
+    "zh-CN": "浅色",
+    "zh-TW": "淺色",
+    "ja": "ライト",
+    "ko": "라이트",
+    "es": "Claro"
   },
   "source_sha256": "c5e89c13d06da9477088fe34f0dfd119cd99f68983e151eb6d3584d1ea5f89bb",
   "tokens": {

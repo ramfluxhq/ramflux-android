@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="card_gallery_title">카드 갤러리(테스트 빌드)</string>
+    <string name="card_gallery_runtime_missing">이 빌드에는 카드 런타임 픽스처 라이브러리가 포함되어 있지 않아요.</string>
+    <string name="card_gallery_dark">다크</string>
+    <string name="card_gallery_run">적합성 검사 실행</string>
+    <string name="card_gallery_not_run">적합성 검사를 실행하지 않음</string>
+    <string name="card_gallery_fixtures">픽스처</string>
+    <string name="card_gallery_scenarios">시나리오</string>
+</resources>

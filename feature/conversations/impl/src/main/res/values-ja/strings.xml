@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_account_state">アカウントの状態</string>
+    <string name="ui_account_state_unavailable">アカウントの状態を取得できません</string>
+    <string name="ui_an_unlocked_active_account_is_required">ロック解除済みの有効なアカウントが必要です。</string>
+    <string name="ui_archived">アーカイブ済み</string>
+    <string name="ui_back">戻る</string>
+    <string name="ui_chat">チャット</string>
+    <string name="ui_conversation">チャット</string>
+    <string name="ui_conversations">チャット</string>
+    <string name="ui_messages">チャット</string>
+    <string name="ui_load_more">さらに読み込む</string>
+    <string name="ui_open_an_account">アカウントを開く</string>
+    <string name="ui_page_conflict_refresh_the_list">ページに競合があります。一覧を更新してください。</string>
+    <string name="ui_private_data_is_closed">プライベートデータは閉じられています。</string>
+    <string name="ui_search_conversations">チャットを検索</string>
+    <string name="ui_set_up_your_account">アカウントを設定</string>
+    <string name="ui_the_active_account_changed_refresh_the_list">有効なアカウントが変わりました。一覧を更新してください。</string>
+    <string name="ui_time_unavailable">時刻を表示できません</string>
+    <string name="ui_value_is_not_available_in_this_version">%1$s はこのバージョンでは利用できません。</string>
+    <string name="ui_value_is_not_included_in_this_build_yet">%1$s はこのビルドにはまだ含まれていません。</string>
+    <string name="ui_value_requires_secure_account_access_on_this_device">%1$s にはこの端末での安全なアカウントアクセスが必要です。</string>
+    <string name="ui_new_message">新しいメッセージ</string>
+    <string name="ui_message_requests">メッセージのリクエスト</string>
+    <string name="ui_messages_from_non_contacts">連絡先以外の人からのメッセージ</string>
+    <string name="ui_no_conversations_yet">チャットはまだありません</string>
+    <string name="ui_add_a_contact_to_start_a_conversation">連絡先を追加するとチャットを始められます。承認されると、チャットがここに表示されます。</string>
+    <string name="ui_add_contact">連絡先を追加</string>
+    <string name="ui_cannot_connect_right_now">現在接続できません</string>
+    <string name="ui_retry">再試行</string>
+    <string name="ui_sorted_within_loaded">読み込み済みのチャットの中で最近のアクティビティ順に並んでいます。</string>
+    <string name="ui_attachment">添付ファイル</string>
+</resources>
