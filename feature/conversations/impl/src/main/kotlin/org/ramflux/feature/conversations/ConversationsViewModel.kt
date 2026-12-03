@@ -25,7 +25,8 @@ class ConversationsViewModel @Inject constructor(
     private val directory: ConversationDirectoryRepository,
     private val accounts: AccountAccessRepository,
     private val session: ClientSessionRepository,
-    private val identity: ContactIdentityRepository = UnavailableContactIdentity
+    private val identity: ContactIdentityRepository = UnavailableContactIdentity,
+    private val avatars: AvatarRepository = NoOpAvatarRepository
 ) : ViewModel() {
     private val local = MutableStateFlow(ConversationsState())
     private val channel = Channel<ConversationsEvent>(Channel.BUFFERED)
@@ -35,6 +36,7 @@ class ConversationsViewModel @Inject constructor(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), ConversationsState())
     private var request: Job? = null
     private var opening: Job? = null
+    private var avatarJob: Job? = null
     private var cursor: String? = null
     private var ticket = 0L
 
@@ -48,6 +50,7 @@ class ConversationsViewModel @Inject constructor(
     private val lifecycle = viewModelScope.launch {
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             request?.cancel()
+            avatarJob?.cancel()
             stopWatch()
             ticket++
             cursor = null
@@ -152,10 +155,12 @@ class ConversationsViewModel @Inject constructor(
                             accountId = selected.id, accountLabel = selected.label ?: selected.id,
                             rows = rows, loaded = true, hasMore = cursor != null, autoLoad = added > 0, requests = requests,
                             changedPeers = previous.changedPeers,
+                            avatarPaths = previous.avatarPaths,
                             unavailable = if (more) previous.unavailable else null,
                             unavailableReason = if (more) previous.unavailableReason else null
                         )
                         local.value = fresh
+                        loadAvatars(selected.id, rows)
                         if (visible) startWatch(selected.id)
                     }
                     is ClientResult.Failed -> local.update { result.notice(it, uiText(R.string.ui_conversations)) }
@@ -166,6 +171,25 @@ class ConversationsViewModel @Inject constructor(
             }
         }
     }
+    private fun loadAvatars(account: String, rows: List<ConversationItem>) {
+        val peers = rows.asSequence().filter { !it.group }.mapNotNull { it.peer }.distinct().toList()
+        if (peers.isEmpty()) return
+        avatarJob?.cancel()
+        avatarJob = viewModelScope.launch {
+            val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
+            for (peer in peers) {
+                val res = avatars.getContact(account, peer, includeBytes = true)
+                if (res is ClientResult.Ready) {
+                    val path = res.value.localPath
+                    if (path != null) loaded[peer] = path else loaded.remove(peer)
+                }
+            }
+            if (local.value.accountId == account) {
+                local.update { it.copy(avatarPaths = loaded.toPersistentMap()) }
+            }
+        }
+    }
+
     private fun open(id: String) {
         val accountId = local.value.accountId ?: return
         val expected = ++ticket

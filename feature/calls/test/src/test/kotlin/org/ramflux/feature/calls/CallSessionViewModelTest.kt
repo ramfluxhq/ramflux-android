@@ -108,4 +108,55 @@ class CallSessionViewModelTest {
         runCurrent()
         assertEquals(CallStage.CONNECTION_LOST, vm.state.value.stage)
     }
+
+    @Test fun answeredElsewhereDismissesIncomingCallWithoutError() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val events = mutableListOf<CallSessionEvent>()
+        val vm = CallSessionViewModel(calls, FakeCallSession(), RefusingCallMediaEngine())
+        observe(vm)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        assertEquals(CallStage.INCOMING, vm.state.value.stage)
+        val answeredElsewhere = callRecord(sequence = 9u, phase = CallPhase.ENDED).copy(endReason = "answered_elsewhere")
+        calls.reading = { ClientResult.Ready(listOf(answeredElsewhere)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(CallStage.ENDED, vm.state.value.stage)
+        assertEquals(null, vm.state.value.problem)
+        assertTrue(CallSessionEvent.Close in events)
+    }
+
+    @Test fun muteAndSpeakerToggleForwardToMediaEngineWhenInCall() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        var lastMuted: Boolean? = null
+        var lastSpeaker: Boolean? = null
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) {
+                lastMuted = muted
+            }
+            override fun setSpeaker(on: Boolean) {
+                lastSpeaker = on
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        val active = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(direction = CallDirection.OUTGOING)
+        calls.reading = { ClientResult.Ready(listOf(active)) }
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        assertEquals(CallStage.IN_CALL, vm.state.value.stage)
+        assertFalse(vm.state.value.mediaUnavailable)
+        vm.onAction(CallSessionAction.ToggleMute)
+        runCurrent()
+        assertTrue(vm.state.value.muted)
+        assertEquals(true, lastMuted)
+        vm.onAction(CallSessionAction.ToggleSpeaker)
+        runCurrent()
+        assertTrue(vm.state.value.speaker)
+        assertEquals(true, lastSpeaker)
+    }
 }

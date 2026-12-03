@@ -24,7 +24,7 @@ class CoreClient internal constructor(
     private val eventLane = Mutex()
     private var closeResult: CoreResult<JsonObject>? = null
     private var eventJob: Job? = null
-    private var closing = false
+    @Volatile private var closing = false
     private var freed = false
     private val operations = OperationHandles()
     private val attendedRunning = AtomicBoolean(false)
@@ -473,8 +473,17 @@ class CoreClient internal constructor(
         }
     }
 
+    /** Real-time SPSC PCM capture. Lock-free; safe to call from the audio capture thread. */
+    fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int =
+        if (closing) CLOSED_STATUS else native.mediaCapture(core, mediaToken, ioGeneration, pcm, samples)
+
+    /** Real-time SPSC PCM render. Lock-free; safe to call from the audio render thread. */
+    fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int =
+        if (closing) CLOSED_STATUS else native.mediaRender(core, mediaToken, ioGeneration, pcm, samples)
+
     companion object {
         const val PENDING = 24
+        const val CLOSED_STATUS = 26
         const val RESYNC_REQUIRED = 27
         private const val REQUEST_TIMEOUT_MS = 30_000L
         private const val MAX_FRAME = 1 shl 20

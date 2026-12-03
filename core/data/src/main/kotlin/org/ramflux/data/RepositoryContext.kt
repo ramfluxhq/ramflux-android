@@ -64,6 +64,12 @@ interface RepositoryTransport {
 
     /** True when the open core negotiated the card runtime (`card_runtime`); false without a client. */
     fun cardRuntimeAvailable(): Boolean = false
+
+    /** Real-time SPSC PCM capture (960 samples, 48 kHz mono s16 native-endian). Lock-free. */
+    fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int = 1
+
+    /** Real-time SPSC PCM render (960 samples, 48 kHz mono s16 native-endian). Lock-free. */
+    fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int = 1
 }
 
 /** Resolve the current host generation for every call and every new collection. */
@@ -120,6 +126,12 @@ class SdkRepositoryTransport internal constructor(private val currentClient: () 
     }
 
     override fun cardRuntimeAvailable(): Boolean = currentClient()?.capabilities?.cardRuntime != null
+
+    override fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
+        currentClient()?.mediaCapture(mediaToken, ioGeneration, pcm, samples) ?: 26
+
+    override fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
+        currentClient()?.mediaRender(mediaToken, ioGeneration, pcm, samples) ?: 26
 
     /** The shared event hub resets the native queue itself before it reports a resync. */
     override suspend fun resetEvents(generation: ULong): CoreResult<JsonObject> =

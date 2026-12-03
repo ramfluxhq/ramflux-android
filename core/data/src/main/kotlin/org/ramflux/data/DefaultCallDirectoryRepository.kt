@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import org.ramflux.sdk.*
 
-internal class DefaultCallDirectoryRepository(transport: RepositoryTransport) : CallDirectoryRepository {
+internal class DefaultCallDirectoryRepository(private val transport: RepositoryTransport) : CallDirectoryRepository {
     private val source = DefaultCallsRepository(transport)
     private data class Attempt(val signal: CallSignal, var result: ClientResult<CallRecord>?)
     private val journal = mutableMapOf<String, Attempt>()
@@ -60,16 +60,137 @@ internal class DefaultCallDirectoryRepository(transport: RepositoryTransport) : 
         } catch(cancelled: CancellationException) { synchronized(journal) { entry.result = unknown() }; throw cancelled }
         catch(_: Exception) { val result = unknown(); synchronized(journal) { entry.result = result }; return result }
     }
-    override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.FEATURE_NOT_INSTALLED)
+    override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
 
     /**
-     * The SDK publishes no call topic on the event bus, so call state is read again on a fixed rhythm
-     * while a call screen collects this flow (never a wildcard subscription); it stops with the collector.
+     * Subscribes to `call.changed` journal events on the `call` topic and merges a periodic fallback
+     * refresh while a call screen collects this flow; stops with the collector.
      */
-    override fun updates(account: String): Flow<ClientResult<Unit>> = flow {
-        while (true) {
-            delay(POLL_MS)
-            emit(ClientResult.Ready(Unit))
+    override fun updates(account: String): Flow<ClientResult<Unit>> {
+        if (account.isBlank() || account.length > 4096) return flowOf(invalid())
+        val events = source.updates(
+            SubscriptionFilter(
+                account,
+                buildJsonObject {
+                    putJsonArray("topics") { add(JsonPrimitive("call")) }
+                }
+            )
+        ).mapNotNull { update ->
+            when (update) {
+                is CoreUpdate.Events -> {
+                    val decoded = CallMetadataReader.event(update.body)
+                    if (decoded is CallEventDisplay.CallChanged) ClientResult.Ready(Unit) else null
+                }
+                is CoreUpdate.Terminal -> ClientResult.Ready(Unit)
+                is CoreUpdate.Failure -> null
+            }
+        }
+        val poll = flow {
+            while (true) {
+                delay(POLL_MS)
+                emit(ClientResult.Ready(Unit))
+            }
+        }
+        return merge(events, poll)
+    }
+
+    override suspend fun mediaOpen(account: String, callId: String, expectedSeq: ULong): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || callId.isBlank() || callId.length > 256) return invalid()
+        val body = SecretBody.fields {
+            publicText("call_id", callId)
+            publicText("expected_seq", expectedSeq.toString())
+        }
+        return decode(source.mediaOpen(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaStatus(account: String, mediaToken: ULong): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+        }
+        return decode(source.mediaStatus(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaAudioRoute(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        routeGeneration: ULong,
+        route: CallAudioRoute,
+        aec: CallAecState,
+        microphonePermission: CallMicPermission,
+    ): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL || routeGeneration == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+            publicText("io_generation", ioGeneration.toString())
+            publicText("route_generation", routeGeneration.toString())
+            publicText("route", route.wire)
+            publicText("aec", aec.wire)
+            publicText("microphone_permission", microphonePermission.wire)
+        }
+        return decode(source.mediaAudio_route(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaAudioActive(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        active: Boolean,
+    ): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+            publicText("io_generation", ioGeneration.toString())
+            publicFlag("active", active)
+        }
+        return decode(source.mediaAudio_active(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaSetMuted(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        muted: Boolean,
+    ): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+            publicText("io_generation", ioGeneration.toString())
+            publicFlag("muted", muted)
+        }
+        return decode(source.mediaSet_muted(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaClose(account: String, mediaToken: ULong): ClientResult<Unit> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+        }
+        return decode(source.mediaClose(RepositoryContext(account), body), CallMetadataReader::mediaClose) { Unit }
+    }
+
+    override fun mediaCapture(mediaToken: ULong, ioGeneration: ULong, pcm: ShortArray, samples: Int): Int =
+        transport.mediaCapture(mediaToken.toLong(), ioGeneration.toLong(), pcm, samples)
+
+    override fun mediaRender(mediaToken: ULong, ioGeneration: ULong, pcm: ShortArray, samples: Int): Int =
+        transport.mediaRender(mediaToken.toLong(), ioGeneration.toLong(), pcm, samples)
+
+    override fun mediaUpdates(account: String): Flow<CallMediaState> {
+        if (account.isBlank() || account.length > 4096) return emptyFlow()
+        return source.updates(
+            SubscriptionFilter(
+                account,
+                buildJsonObject {
+                    putJsonArray("topics") { add(JsonPrimitive("call")) }
+                }
+            )
+        ).mapNotNull { update ->
+            if (update is CoreUpdate.Events) {
+                (CallMetadataReader.event(update.body) as? CallEventDisplay.MediaChanged)?.media?.app()
+            } else {
+                null
+            }
         }
     }
 
@@ -90,6 +211,38 @@ internal class DefaultCallDirectoryRepository(transport: RepositoryTransport) : 
             actual
         }
     }
+    private fun CallMediaDisplay.app() = CallMediaState(
+        callId = callId,
+        callSeq = callSeq,
+        mediaToken = mediaToken,
+        ioGeneration = ioGeneration,
+        statusRevision = statusRevision,
+        phase = phase,
+        authorized = authorized,
+        gateReason = gateReason,
+        audioActive = audioActive,
+        muted = muted,
+        routeGeneration = routeGeneration,
+        route = when (route) {
+            "receiver" -> CallAudioRoute.RECEIVER
+            "speaker" -> CallAudioRoute.SPEAKER
+            "wired" -> CallAudioRoute.WIRED
+            else -> CallAudioRoute.UNAVAILABLE
+        },
+        aec = when (aec) {
+            "enabled" -> CallAecState.ENABLED
+            "bypassed" -> CallAecState.BYPASSED
+            else -> CallAecState.UNAVAILABLE
+        },
+        microphonePermission = when (microphonePermission) {
+            "granted" -> CallMicPermission.GRANTED
+            "denied" -> CallMicPermission.DENIED
+            else -> CallMicPermission.UNKNOWN
+        },
+        sampleRateHz = sampleRateHz,
+        channels = channels,
+        frameSamples = frameSamples,
+    )
     private fun CallDisplay.app() = CallRecord(id, conversation, peer,
         when(direction) { "incoming" -> CallDirection.INCOMING; "outgoing" -> CallDirection.OUTGOING; else -> CallDirection.UNKNOWN },
         when(state) { "incoming_ringing" -> CallPhase.INCOMING_RINGING; "outgoing_ringing" -> CallPhase.OUTGOING_RINGING; "connecting" -> CallPhase.CONNECTING; "active" -> CallPhase.ACTIVE; "ended" -> CallPhase.ENDED; else -> CallPhase.UNKNOWN },

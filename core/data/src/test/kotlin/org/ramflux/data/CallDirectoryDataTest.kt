@@ -37,7 +37,7 @@ class CallDirectoryDataTest {
             native.sequence = 7u
             val expected = (repo.list("account") as ClientResult.Ready).value.single()
             val count = native.abi.submitted.size
-            assertTrue(repo.audioAvailability() is ClientResult.Unavailable)
+            assertTrue(repo.audioAvailability() is ClientResult.Ready)
             assertEquals(count, native.abi.submitted.size)
             native.sequence = 8u
             assertTrue(repo.signal("account", CallSignal("stale-op", expected, true)) is ClientResult.Failed)

@@ -74,6 +74,8 @@ object ClientModule {
 
     @Provides fun calls(data: AndroidClientData): CallDirectoryRepository = data.calls
 
+    @Provides fun avatars(data: AndroidClientData): AvatarRepository = data.avatars
+
     @Provides fun cardSessions(data: AndroidClientData): CardSessionRepository = data.cardSessions
 
     @Provides fun tasks(data: AndroidClientData): TaskDirectoryRepository = data.taskDirectory

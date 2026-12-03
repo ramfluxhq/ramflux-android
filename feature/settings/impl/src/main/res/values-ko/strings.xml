@@ -205,4 +205,14 @@
     <string name="settings_recover_networking_confirm_body">계정의 복구 문구를 입력하게 돼요. 복구하면 이 휴대폰에 계정의 새 키가 생기고, 계정의 다른 기기는 로그아웃될 수 있어요.</string>
     <string name="settings_recover_networking_confirm_title">네트워크 연결을 복구할까요?</string>
     <string name="settings_recover_networking_continue">계속</string>
+    <string name="settings_avatar_change">사진 변경</string>
+    <string name="settings_avatar_remove">사진 삭제</string>
+    <string name="settings_avatar_updating">사진 업데이트 중…</string>
+    <string name="settings_avatar_remove_confirm_title">프로필 사진을 삭제할까요?</string>
+    <string name="settings_avatar_remove_confirm_body">연락처에 사진 대신 이니셜이 표시됩니다.</string>
+    <string name="settings_avatar_conflict">다른 기기에서 사진이 변경되었습니다. 다시 시도해 주세요.</string>
+    <string name="settings_avatar_rate_limited">사진은 1분에 최대 2회까지 변경할 수 있습니다. 잠시 후 다시 시도해 주세요.</string>
+    <string name="settings_avatar_too_large">사진을 40 KB 이내로 줄일 수 없습니다. 더 단순한 이미지를 선택해 주세요.</string>
+    <string name="settings_avatar_invalid">이 사진은 사용할 수 없습니다. PNG 또는 JPEG 이미지를 선택해 주세요.</string>
+    <string name="settings_avatar_writer_unavailable">프로필 사진 변경은 기본 기기에서만 할 수 있습니다.</string>
 </resources>

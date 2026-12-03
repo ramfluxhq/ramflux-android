@@ -47,5 +47,7 @@ import org.ramflux.designsystem.UiText
     val unavailable: UiText? = null,
     val unavailableReason: UnavailableReason? = null,
     /** Contacts whose identity is changed and not accepted (the list shows a warning glyph on their direct rows). */
-    val changedPeers: ImmutableSet<String> = persistentSetOf()
+    val changedPeers: ImmutableSet<String> = persistentSetOf(),
+    /** Cached local PNG paths for direct contact avatars, keyed by peer principal. */
+    val avatarPaths: ImmutableMap<String, String> = persistentMapOf()
 )

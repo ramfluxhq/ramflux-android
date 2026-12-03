@@ -205,4 +205,14 @@
     <string name="settings_recover_networking_confirm_body">アカウントのリカバリーフレーズを入力します。復元では、この端末にアカウントの新しい鍵が作られ、アカウントの他の端末がログアウトされる場合があります。</string>
     <string name="settings_recover_networking_confirm_title">ネットワーク接続を復元しますか？</string>
     <string name="settings_recover_networking_continue">続行</string>
+    <string name="settings_avatar_change">写真を変更</string>
+    <string name="settings_avatar_remove">写真を削除</string>
+    <string name="settings_avatar_updating">写真を更新中…</string>
+    <string name="settings_avatar_remove_confirm_title">プロフィール写真を削除しますか？</string>
+    <string name="settings_avatar_remove_confirm_body">連絡先には写真の代わりにイニシャルが表示されます。</string>
+    <string name="settings_avatar_conflict">別のデバイスで写真が変更されました。もう一度お試しください。</string>
+    <string name="settings_avatar_rate_limited">写真の変更は1分間に2回までです。しばらくしてからお試しください。</string>
+    <string name="settings_avatar_too_large">写真を40 KB以内に収められませんでした。別の画像を選択してください。</string>
+    <string name="settings_avatar_invalid">この写真は使用できません。PNGまたはJPEG画像を選択してください。</string>
+    <string name="settings_avatar_writer_unavailable">プロフィール写真の変更はプライマリデバイスから行う必要があります。</string>
 </resources>

@@ -93,7 +93,9 @@ internal const val USERNAME_PREFIX = '@'
     val operationNotice: UiText? = null,
     val uncertain: ImmutableList<UiText> = persistentListOf(),
     /** The last `@name` lookup on the add page; a request to a name is sent only after it was found. */
-    val username: UsernameLookup? = null
+    val username: UsernameLookup? = null,
+    /** Cached local PNG paths for accepted contact avatars, keyed by contact principal. */
+    val avatarPaths: ImmutableMap<String, String> = persistentMapOf()
 ) {
     override fun toString() = "ContactsState(<redacted>)"
 }

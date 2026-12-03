@@ -303,4 +303,14 @@
     <string name="settings_remove_confirm">Remove</string>
     <!-- Shown in the removal confirmation when the account's name is not known (never the id). -->
     <string name="settings_account_name_fallback">Account</string>
+    <string name="settings_avatar_change">Change photo</string>
+    <string name="settings_avatar_remove">Remove photo</string>
+    <string name="settings_avatar_updating">Updating photo…</string>
+    <string name="settings_avatar_remove_confirm_title">Remove profile photo?</string>
+    <string name="settings_avatar_remove_confirm_body">Your contacts will see your initials instead of a photo.</string>
+    <string name="settings_avatar_conflict">Your photo changed on another device. Please try again.</string>
+    <string name="settings_avatar_rate_limited">You can update your photo at most twice per minute. Try again shortly.</string>
+    <string name="settings_avatar_too_large">Photo could not fit within 40 KB. Choose a simpler image.</string>
+    <string name="settings_avatar_invalid">This photo could not be used. Choose a PNG or JPEG image.</string>
+    <string name="settings_avatar_writer_unavailable">Profile photo changes must be made from your primary device.</string>
 </resources>

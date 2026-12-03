@@ -111,9 +111,19 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
 
 @Immutable data class SettingsStatus(val sessions: UiText, val sync: UiText, val node: UiText, val lastRun: UiText)
 
+@Immutable data class SettingsAvatar(
+    val localPath: String? = null,
+    val hasAvatar: Boolean = false,
+    val working: Boolean = false,
+    val confirmRemove: Boolean = false,
+    val problem: UiText? = null
+)
+
 @Immutable data class SettingsState(
     val page: SettingsPage = SettingsPage.GENERAL,
+    val accountId: String? = null,
     val accountLabel: String? = null,
+    val avatar: SettingsAvatar = SettingsAvatar(),
     /** This account's username, or why the directory cannot say (`username.status`); null until read. */
     val username: UiText? = null,
     val usernameClaim: SettingsUsernameClaim = SettingsUsernameClaim(),

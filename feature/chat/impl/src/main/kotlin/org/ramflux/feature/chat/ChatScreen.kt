@@ -394,7 +394,7 @@ private fun ChatHeader(state: ChatState, rooted: Boolean, onAction: (ChatAction)
             if (initial == null || group) {
                 KitAvatar("", AVATAR, KitAvatarKind.Channel)
             } else {
-                KitAvatar(initial, AVATAR, KitAvatarKind.Person)
+                KitAvatar(initial, AVATAR, KitAvatarKind.Person, imagePath = state.peerAvatarPath)
             }
         },
         if (rooted) {

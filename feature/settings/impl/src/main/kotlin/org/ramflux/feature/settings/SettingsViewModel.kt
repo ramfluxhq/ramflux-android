@@ -23,8 +23,18 @@ class SettingsViewModel @Inject constructor(
     private val preferences: AppearanceRepository,
     private val session: ClientSessionRepository,
     private val language: LanguageRepository,
-    private val security: AccountSecurityRepository
+    private val security: AccountSecurityRepository,
+    private val avatars: AvatarRepository
 ) : ViewModel() {
+    constructor(
+        accounts: AccountAccessRepository,
+        devices: DeviceDirectoryRepository,
+        accountStatus: AccountStatusRepository,
+        preferences: AppearanceRepository,
+        session: ClientSessionRepository,
+        language: LanguageRepository,
+        security: AccountSecurityRepository
+    ) : this(accounts, devices, accountStatus, preferences, session, language, security, NoOpAvatarRepository)
     private val local = MutableStateFlow(SettingsState())
     private val channel = Channel<SettingsEvent>(Channel.BUFFERED)
     val events = channel.receiveAsFlow()
@@ -72,6 +82,8 @@ class SettingsViewModel @Inject constructor(
     private var preferenceJob: Job? = null
     private var capability: Job? = null
     private var languageJob: Job? = null
+    private var avatarJob: Job? = null
+    private var avatarRevision: AvatarRevision? = null
     private var ticket = 0L
     private var reads = 0L
     private var activeAccount: String? = null
@@ -79,10 +91,13 @@ class SettingsViewModel @Inject constructor(
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             request?.cancel()
             capability?.cancel()
+            avatarJob?.cancel()
+            avatarRevision = null
             ticket++
             local.update {
                 it.copy(
-                    accountLabel = null, devices = persistentListOf(), devicesLoaded = false, status = null,
+                    accountId = null, accountLabel = null, avatar = SettingsAvatar(),
+                    devices = persistentListOf(), devicesLoaded = false, status = null,
                     deviceProblem = null, statusProblem = null, accountRequired = false, loading = false, problem = null,
                     unavailable = null, networkingRecovery = false, confirmNetworkingRecovery = false
                 )
@@ -140,6 +155,17 @@ class SettingsViewModel @Inject constructor(
             SettingsAction.Connections -> event(SettingsEvent.Connections)
             SettingsAction.Backup -> event(SettingsEvent.Backup)
             SettingsAction.Storage -> activeAccount?.let { event(SettingsEvent.Storage(it)) }
+            SettingsAction.PickAvatar -> if (activeAccount != null && !local.value.avatar.working) {
+                viewModelScope.launch { channel.send(SettingsEvent.PickAvatar) }
+            }
+            is SettingsAction.UploadAvatar -> uploadAvatar(action.rawImageBytes)
+            SettingsAction.RequestRemoveAvatar -> if (local.value.avatar.hasAvatar && !local.value.avatar.working) {
+                local.update { it.copy(avatar = it.avatar.copy(confirmRemove = true, problem = null)) }
+            }
+            SettingsAction.CancelRemoveAvatar -> local.update {
+                it.copy(avatar = it.avatar.copy(confirmRemove = false))
+            }
+            SettingsAction.ConfirmRemoveAvatar -> removeAvatar()
             SettingsAction.OpenUsernameClaim -> if (usernameJob?.isActive != true && activeAccount != null) {
                 local.update { it.copy(usernameClaim = SettingsUsernameClaim(step = SettingsUsernameStep.NAME)) }
             }
@@ -954,15 +980,28 @@ class SettingsViewModel @Inject constructor(
                 current(expected, generation)
                 val recovery = accounts.networkingRecoveryNeeded(selected.id)
                 current(expected, generation)
+                val ownAvatar = avatars.getOwn(selected.id, includeBytes = true)
+                current(expected, generation)
                 val confirmed = account(expected, generation, selected.id) ?: return@launch
                 if (serial != reads) return@launch
                 activeAccount = confirmed.id
+                if (ownAvatar is ClientResult.Ready) {
+                    avatarRevision = ownAvatar.value.revision
+                }
                 // A page opened before the account was known reads its lock now that the account is.
                 if (local.value.page == SettingsPage.APP_LOCK) readAppLock()
                 local.update {
                     it.copy(
                         // An account without a display name shows as Unknown; an id is never a user-facing name.
+                        accountId = confirmed.id,
                         accountLabel = confirmed.label.orEmpty(),
+                        avatar = when (ownAvatar) {
+                            is ClientResult.Ready -> SettingsAvatar(
+                                localPath = ownAvatar.value.localPath,
+                                hasAvatar = ownAvatar.value.hasAvatar
+                            )
+                            else -> it.avatar
+                        },
                         devices = when (rows) {
                             is ClientResult.Ready ->
                                 rows.value.map { row -> SettingsDevice(row.id, row.local, row.label) }.toPersistentList()
@@ -999,6 +1038,116 @@ class SettingsViewModel @Inject constructor(
             }
         }
     }
+    private fun uploadAvatar(rawBytes: ByteArray) {
+        val account = activeAccount ?: return
+        if (avatarJob?.isActive == true) return
+        local.update { it.copy(avatar = it.avatar.copy(working = true, confirmRemove = false, problem = null)) }
+        avatarJob = viewModelScope.launch {
+            try {
+                val png = withContext(Dispatchers.Default) { AvatarImageCodec.encodeSquarePng(rawBytes) }
+                if (png == null) {
+                    local.update {
+                        it.copy(avatar = it.avatar.copy(working = false, problem = uiText(R.string.settings_avatar_too_large)))
+                    }
+                    return@launch
+                }
+                val opId = java.util.UUID.randomUUID().toString()
+                when (val result = avatars.setOwn(account, png, avatarRevision, opId)) {
+                    is ClientResult.Ready -> {
+                        avatarRevision = result.value.revision
+                        local.update {
+                            it.copy(
+                                avatar = SettingsAvatar(
+                                    localPath = result.value.localPath,
+                                    hasAvatar = result.value.hasAvatar
+                                )
+                            )
+                        }
+                    }
+                    is ClientResult.Failed -> {
+                        val reason = result.problem.statusName ?: result.problem.check
+                        if (reason == "avatar_conflict") {
+                            val reloaded = avatars.getOwn(account, includeBytes = true)
+                            if (reloaded is ClientResult.Ready) {
+                                avatarRevision = reloaded.value.revision
+                                local.update {
+                                    it.copy(
+                                        avatar = SettingsAvatar(
+                                            localPath = reloaded.value.localPath,
+                                            hasAvatar = reloaded.value.hasAvatar,
+                                            problem = uiText(R.string.settings_avatar_conflict)
+                                        )
+                                    )
+                                }
+                                return@launch
+                            }
+                        }
+                        local.update {
+                            it.copy(avatar = it.avatar.copy(working = false, problem = result.problem.avatarMessage()))
+                        }
+                    }
+                    is ClientResult.Unavailable -> local.update {
+                        it.copy(avatar = it.avatar.copy(working = false, problem = result.reason.message()))
+                    }
+                }
+            } finally {
+                local.update { it.copy(avatar = it.avatar.copy(working = false)) }
+            }
+        }
+    }
+
+    private fun removeAvatar() {
+        val account = activeAccount ?: return
+        val rev = avatarRevision ?: return
+        if (avatarJob?.isActive == true) return
+        local.update { it.copy(avatar = it.avatar.copy(working = true, confirmRemove = false, problem = null)) }
+        avatarJob = viewModelScope.launch {
+            try {
+                val opId = java.util.UUID.randomUUID().toString()
+                when (val result = avatars.removeOwn(account, rev, opId)) {
+                    is ClientResult.Ready -> {
+                        avatarRevision = result.value.revision
+                        local.update {
+                            it.copy(
+                                avatar = SettingsAvatar(
+                                    localPath = null,
+                                    hasAvatar = false
+                                )
+                            )
+                        }
+                    }
+                    is ClientResult.Failed -> {
+                        val reason = result.problem.statusName ?: result.problem.check
+                        if (reason == "avatar_conflict") {
+                            val reloaded = avatars.getOwn(account, includeBytes = true)
+                            if (reloaded is ClientResult.Ready) {
+                                avatarRevision = reloaded.value.revision
+                                local.update {
+                                    it.copy(
+                                        avatar = SettingsAvatar(
+                                            localPath = reloaded.value.localPath,
+                                            hasAvatar = reloaded.value.hasAvatar,
+                                            problem = uiText(R.string.settings_avatar_conflict)
+                                        )
+                                    )
+                                }
+                                return@launch
+                            }
+                        }
+                        local.update {
+                            it.copy(avatar = it.avatar.copy(working = false, problem = result.problem.avatarMessage()))
+                        }
+                    }
+                    is ClientResult.Unavailable -> local.update {
+                        it.copy(avatar = it.avatar.copy(working = false, problem = result.reason.message()))
+                    }
+                }
+            } finally {
+                local.update { it.copy(avatar = it.avatar.copy(working = false)) }
+            }
+        }
+    }
+
     private suspend fun current(expected: Long, generation: Long) {
         currentCoroutineContext().ensureActive()
         if (ticket != expected || generation != session.status.value.generation || session.status.value.phase != ClientPhase.OPEN) {
@@ -1010,6 +1159,15 @@ class SettingsViewModel @Inject constructor(
         }
     }
 }
+private fun ClientProblem.avatarMessage(): UiText = when (statusName ?: check) {
+    "avatar_conflict" -> uiText(R.string.settings_avatar_conflict)
+    "avatar_busy" -> uiText(R.string.settings_avatar_rate_limited)
+    "avatar_too_large" -> uiText(R.string.settings_avatar_too_large)
+    "avatar_invalid_image" -> uiText(R.string.settings_avatar_invalid)
+    "avatar_writer_unavailable" -> uiText(R.string.settings_avatar_writer_unavailable)
+    else -> message()
+}
+
 private fun ClientProblem.codeMessage(): UiText = when (statusName) {
     "not_six_digits" -> uiText(R.string.settings_code_not_six)
     "trivial_code" -> uiText(R.string.settings_code_trivial)

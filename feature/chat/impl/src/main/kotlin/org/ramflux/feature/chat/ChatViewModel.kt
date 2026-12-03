@@ -40,7 +40,8 @@ class ChatViewModel @Inject constructor(
     private val queue: MediaTransfers,
     private val cards: CardSessionRepository,
     store: ChatOutboxRepository = MemoryChatOutbox(),
-    private val identity: ContactIdentityRepository = UnavailableContactIdentity
+    private val identity: ContactIdentityRepository = UnavailableContactIdentity,
+    private val avatars: AvatarRepository = NoOpAvatarRepository
 ) : ViewModel() {
     /**
      * The outbox and the one gate of its sends. The application hands its process-wide gate; a host that hands a bare store
@@ -572,7 +573,15 @@ class ChatViewModel @Inject constructor(
                         pendingRetry = null
                         if (peerRoot != null) retry(waiting)
                     }
-                    facts?.peer?.let { watchIdentity(currentTarget, it) }
+                    facts?.peer?.let { peer ->
+                        watchIdentity(currentTarget, peer)
+                        viewModelScope.launch {
+                            val res = avatars.getContact(currentTarget.account, peer, includeBytes = true)
+                            if (res is ClientResult.Ready && target == currentTarget) {
+                                local.update { it.copy(peerAvatarPath = res.value.localPath) }
+                            }
+                        }
+                    }
                 }
                 local.update {
                     it.copy(

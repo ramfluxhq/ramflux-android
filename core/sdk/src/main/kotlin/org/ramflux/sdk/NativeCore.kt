@@ -35,6 +35,12 @@ interface NativeCore {
     /** Answers the waiting attended request with the UTF-8 code, or with null to refuse. Ignored when none waits. */
     fun credentialReply(core: Long, passphrase: ByteArray?) = Unit
 
+    /** Real-time SPSC PCM capture (960 samples, 48 kHz mono s16 native-endian). Zero allocations on audio thread. */
+    fun mediaCapture(core: Long, mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int = UNSUPPORTED
+
+    /** Real-time SPSC PCM render (960 samples, 48 kHz mono s16 native-endian). Underrun zero-fills and returns 0. */
+    fun mediaRender(core: Long, mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int = UNSUPPORTED
+
     companion object {
         /** Status of a core without suspend support (InvalidArgument); only test doubles lack it. */
         const val UNSUPPORTED = 1
@@ -64,6 +70,8 @@ class JniCore : NativeCore {
     override external fun usernameAuthorize(core: Long, publicRequest: ByteArray, phrase: ByteArray): NativeReply
     override external fun setCredentialProvider(core: Long, enabled: Boolean, account: String?): Int
     override external fun credentialReply(core: Long, passphrase: ByteArray?)
+    override external fun mediaCapture(core: Long, mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int
+    override external fun mediaRender(core: Long, mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int
 
     companion object {
         fun load(): JniCore {

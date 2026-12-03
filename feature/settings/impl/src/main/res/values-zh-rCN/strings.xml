@@ -299,4 +299,14 @@
     <string name="settings_remove_confirm">移除</string>
     <!-- Shown in the removal confirmation when the account's name is not known (never the id). -->
     <string name="settings_account_name_fallback">账户</string>
+    <string name="settings_avatar_change">更换头像</string>
+    <string name="settings_avatar_remove">移除头像</string>
+    <string name="settings_avatar_updating">正在更新头像…</string>
+    <string name="settings_avatar_remove_confirm_title">移除个人头像？</string>
+    <string name="settings_avatar_remove_confirm_body">你的联系人将看到你的首字母头像。</string>
+    <string name="settings_avatar_conflict">头像已在其他设备上更改，请重试。</string>
+    <string name="settings_avatar_rate_limited">每分钟最多更改两次头像，请稍后再试。</string>
+    <string name="settings_avatar_too_large">图片无法压缩到 40 KB 以内，请选择更简单的图片。</string>
+    <string name="settings_avatar_invalid">无法使用此图片，请选择 PNG 或 JPEG 图片。</string>
+    <string name="settings_avatar_writer_unavailable">个人头像必须在主设备上更改。</string>
 </resources>

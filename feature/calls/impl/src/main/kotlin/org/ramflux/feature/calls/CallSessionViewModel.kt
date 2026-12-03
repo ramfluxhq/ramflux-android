@@ -43,6 +43,10 @@ enum class CallStage { PERMISSION, STARTING, OUTGOING, INCOMING, CONNECTING, IN_
     val incoming: Boolean = false,
     /** The engine refused: the call is signalled, but no audio or video can flow on this phone. */
     val mediaUnavailable: Boolean = false,
+    val muted: Boolean = false,
+    val speaker: Boolean = false,
+    val avatarPath: String? = null,
+    val endNotice: UiText? = null,
     val busy: Boolean = false,
     val problem: UiText? = null
 ) {
@@ -59,6 +63,8 @@ sealed interface CallSessionAction {
     data object Answer : CallSessionAction
     data object Decline : CallSessionAction
     data object HangUp : CallSessionAction
+    data object ToggleMute : CallSessionAction
+    data object ToggleSpeaker : CallSessionAction
     data object Retry : CallSessionAction
     data object AskPermission : CallSessionAction
     data object Close : CallSessionAction
@@ -124,6 +130,20 @@ class CallSessionViewModel @Inject constructor(
             CallSessionAction.Answer -> answer()
             CallSessionAction.Decline -> end(decline = true)
             CallSessionAction.HangUp -> end(decline = false)
+            CallSessionAction.ToggleMute -> {
+                if (local.value.stage == CallStage.IN_CALL && !local.value.mediaUnavailable) {
+                    val next = !local.value.muted
+                    engine.setMuted(next)
+                    local.update { it.copy(muted = next) }
+                }
+            }
+            CallSessionAction.ToggleSpeaker -> {
+                if (local.value.stage == CallStage.IN_CALL && !local.value.mediaUnavailable) {
+                    val next = !local.value.speaker
+                    engine.setSpeaker(next)
+                    local.update { it.copy(speaker = next) }
+                }
+            }
             CallSessionAction.Close -> {
                 engine.stop()
                 viewModelScope.launch { channel.send(CallSessionEvent.Close) }
@@ -204,13 +224,35 @@ class CallSessionViewModel @Inject constructor(
         if (joining && previous != CallPhase.CONNECTING && previous != CallPhase.ACTIVE) {
             unavailable = engine.start(id, next, video = false) is CallMediaResult.Refused
         }
-        if (stage == CallStage.ENDED) engine.stop()
+        if (stage == CallStage.ENDED) {
+            engine.stop()
+            if (next.endReason == "answered_elsewhere") {
+                local.value = CallSessionState(
+                    stage = CallStage.ENDED,
+                    peer = next.peer,
+                    incoming = next.direction == CallDirection.INCOMING,
+                    avatarPath = local.value.avatarPath,
+                    endNotice = uiText(R.string.calls_answered_elsewhere)
+                )
+                channel.send(CallSessionEvent.Close)
+                return
+            }
+        }
+        val endNotice = if (stage == CallStage.ENDED) {
+            (next.failure ?: next.endReason)?.let(::localizedCallReason)
+        } else {
+            null
+        }
         local.value = CallSessionState(
             stage = stage,
             peer = next.peer,
             incoming = next.direction == CallDirection.INCOMING,
             mediaUnavailable = unavailable,
-            problem = next.failure?.let { uiText(R.string.call_failed_reason, UiText.Data(it)) }
+            muted = if (stage == CallStage.ENDED) false else local.value.muted,
+            speaker = if (stage == CallStage.ENDED) false else local.value.speaker,
+            avatarPath = local.value.avatarPath,
+            endNotice = endNotice,
+            problem = next.failure?.let(::localizedCallReason)
         )
     }
 
@@ -259,3 +301,24 @@ class CallSessionViewModel @Inject constructor(
 
 private fun failure(code: Int, status: String?, reason: String?): UiText =
     failureWords(reason) ?: if (status.isNullOrEmpty()) failureSentence(code, null, reason) else uiText(R.string.call_failed_reason)
+
+private fun localizedCallReason(code: String): UiText = uiText(
+    when (code) {
+        "authority_unavailable" -> R.string.calls_authority_unavailable
+        "authority_refused" -> R.string.calls_authority_refused
+        "relay_unavailable" -> R.string.calls_relay_unavailable
+        "media_lease_expired" -> R.string.calls_lease_expired
+        "daemon_restarted" -> R.string.calls_restarted
+        "signaling_unavailable" -> R.string.calls_signaling_unavailable
+        "completed" -> R.string.calls_completed
+        "cancelled" -> R.string.calls_cancelled
+        "busy" -> R.string.calls_busy
+        "timeout" -> R.string.calls_timeout
+        "answered_elsewhere" -> R.string.calls_answered_elsewhere
+        "failed" -> R.string.calls_failed
+        "missed" -> R.string.calls_missed
+        "declined", "rejected" -> R.string.calls_declined
+        "hangup", "ended" -> R.string.calls_ended
+        else -> R.string.calls_unknown_reason
+    }
+)

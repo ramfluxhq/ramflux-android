@@ -145,7 +145,12 @@ fun ConversationsScreen(
                                         if (row.group) {
                                             KitIconAvatar("users", AVATAR)
                                         } else {
-                                            KitAvatar(row.title.take(1), AVATAR, KitAvatarKind.Person)
+                                            KitAvatar(
+                                                row.title.take(1),
+                                                AVATAR,
+                                                KitAvatarKind.Person,
+                                                imagePath = row.peer?.let { state.avatarPaths[it] }
+                                            )
                                         }
                                     },
                                     { onAction(ConversationsAction.Open(row.id)) },

@@ -205,4 +205,14 @@
     <string name="settings_recover_networking_confirm_body">Vas a introducir la frase de recuperación de la cuenta. La recuperación da a este teléfono nuevas claves para la cuenta y puede cerrar la sesión de los otros dispositivos de la cuenta.</string>
     <string name="settings_recover_networking_confirm_title">¿Recuperar la conexión de red?</string>
     <string name="settings_recover_networking_continue">Continuar</string>
+    <string name="settings_avatar_change">Cambiar foto</string>
+    <string name="settings_avatar_remove">Eliminar foto</string>
+    <string name="settings_avatar_updating">Actualizando foto…</string>
+    <string name="settings_avatar_remove_confirm_title">¿Eliminar foto de perfil?</string>
+    <string name="settings_avatar_remove_confirm_body">Tus contactos verán tus iniciales en lugar de una foto.</string>
+    <string name="settings_avatar_conflict">Tu foto cambió en otro dispositivo. Inténtalo de nuevo.</string>
+    <string name="settings_avatar_rate_limited">Puedes cambiar tu foto como máximo dos veces por minuto. Inténtalo en breve.</string>
+    <string name="settings_avatar_too_large">La foto no cabe en 40 KB. Elige una imagen más sencilla.</string>
+    <string name="settings_avatar_invalid">No se puede usar esta foto. Elige una imagen PNG o JPEG.</string>
+    <string name="settings_avatar_writer_unavailable">Los cambios de foto de perfil deben hacerse desde tu dispositivo principal.</string>
 </resources>

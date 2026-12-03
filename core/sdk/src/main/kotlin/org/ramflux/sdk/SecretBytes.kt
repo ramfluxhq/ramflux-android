@@ -100,6 +100,29 @@ class SecretFields internal constructor() : Closeable {
         writeChars(name.toCharArray()); put(58)
         (if (value) "true" else "false").forEach { put(it.code) }
     }
+    fun publicNull(name: String) {
+        if (fields++ > 0) put(44)
+        writeChars(name.toCharArray()); put(58)
+        "null".forEach { put(it.code) }
+    }
+    fun publicObject(name: String, block: SecretFields.() -> Unit) {
+        val nested = SecretFields()
+        try {
+            nested.block()
+            val encoded = nested.finish()
+            try {
+                if (fields++ > 0) put(44)
+                writeChars(name.toCharArray()); put(58)
+                require(position + encoded.size <= output.size)
+                encoded.copyInto(output, position)
+                position += encoded.size
+            } finally {
+                encoded.fill(0)
+            }
+        } finally {
+            nested.close()
+        }
+    }
     private fun writeChars(value: CharArray) {
         put(34)
         val encoder = Charsets.UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT)

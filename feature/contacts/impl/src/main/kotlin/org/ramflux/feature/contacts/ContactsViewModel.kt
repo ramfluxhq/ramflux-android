@@ -25,7 +25,8 @@ class ContactsViewModel @Inject constructor(
     private val directory: ContactDirectoryRepository,
     private val accounts: AccountAccessRepository,
     private val session: ClientSessionRepository,
-    private val identity: ContactIdentityRepository = UnavailableContactIdentity
+    private val identity: ContactIdentityRepository = UnavailableContactIdentity,
+    private val avatars: AvatarRepository = NoOpAvatarRepository
 ) : ViewModel() {
     private val local = MutableStateFlow(ContactsState())
     private val channel = Channel<ContactsEvent>(Channel.BUFFERED)
@@ -45,6 +46,7 @@ class ContactsViewModel @Inject constructor(
     private var lookupJob: Job? = null
     private var queryJob: Job? = null
     private var watch: Job? = null
+    private var avatarJob: Job? = null
     private var watchedAccount: String? = null
     private var visible = false
     private var ticket = 0L
@@ -54,6 +56,7 @@ class ContactsViewModel @Inject constructor(
     private val lifecycle = viewModelScope.launch {
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             request?.cancel()
+            avatarJob?.cancel()
             stopWatch()
             commands = emptyList()
             ticket++
@@ -276,13 +279,15 @@ class ContactsViewModel @Inject constructor(
                 when (result) {
                     is ClientResult.Ready -> {
                         window.reset(result.value)
+                        val rows = window.rows().toPersistentList()
                         local.update {
                             it.copy(
                                 loaded = true, accountLabel = selected.label, uncertain = uncertain,
-                                rows = window.rows().toPersistentList(),
+                                rows = rows,
                                 hasMore = window.next != null, hasBefore = window.previous != null
                             )
                         }
+                        if (tab == ContactsTab.CONTACTS) loadAvatars(selected.id, rows)
                     }
                     is ClientResult.Failed -> local.update { it.copy(uncertain = uncertain, problem = result.problem.message()) }
                     is ClientResult.Unavailable -> local.update { it.copy(uncertain = uncertain, unavailable = result.reason.message()) }
@@ -308,11 +313,13 @@ class ContactsViewModel @Inject constructor(
                 when (result) {
                     is ClientResult.Ready -> {
                         if (forward) window.append(result.value) else window.prepend(result.value)
+                        val rows = window.rows().toPersistentList()
                         local.update {
                             it.copy(
-                                rows = window.rows().toPersistentList(), hasMore = window.next != null, hasBefore = window.previous != null
+                                rows = rows, hasMore = window.next != null, hasBefore = window.previous != null
                             )
                         }
+                        if (tab == ContactsTab.CONTACTS) loadAvatars(owner, rows)
                     }
                     is ClientResult.Failed -> local.update { it.copy(problem = result.problem.message()) }
                     is ClientResult.Unavailable -> local.update { it.copy(unavailable = result.reason.message()) }
@@ -589,6 +596,17 @@ class ContactsViewModel @Inject constructor(
             }
             if (!done) return@launch
             val operation = prepared.first().operation
+            if (operation == ContactOperation.REMOVE) {
+                activeAccount?.let { acct ->
+                    prepared.forEach { command ->
+                        avatars.evictContact(acct, command.target)
+                    }
+                }
+                local.update { state ->
+                    val removedTargets = prepared.map { it.target }.toSet()
+                    state.copy(avatarPaths = state.avatarPaths.filterKeys { it !in removedTargets }.toPersistentMap())
+                }
+            }
             if (operation != ContactOperation.ADD) {
                 // The acted-on row left this list; show the list without it and reload the window.
                 local.update {
@@ -597,6 +615,25 @@ class ContactsViewModel @Inject constructor(
                     )
                 }
                 read()
+            }
+        }
+    }
+
+    private fun loadAvatars(account: String, rows: List<PersonItem>) {
+        val contacts = rows.asSequence().filter { !it.request && !it.blocked }.map { it.principal }.distinct().toList()
+        if (contacts.isEmpty()) return
+        avatarJob?.cancel()
+        avatarJob = viewModelScope.launch {
+            val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
+            for (principal in contacts) {
+                val res = avatars.getContact(account, principal, includeBytes = true)
+                if (res is ClientResult.Ready) {
+                    val path = res.value.localPath
+                    if (path != null) loaded[principal] = path else loaded.remove(principal)
+                }
+            }
+            if (activeAccount == account) {
+                local.update { it.copy(avatarPaths = loaded.toPersistentMap()) }
             }
         }
     }

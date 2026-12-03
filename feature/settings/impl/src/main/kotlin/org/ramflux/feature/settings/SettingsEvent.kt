@@ -14,4 +14,7 @@ sealed interface SettingsEvent {
 
     /** The account whose only way back is recovery from its recovery phrase. */
     data class Recover(val accountId: String) : SettingsEvent
+
+    /** Opens the app-lock-gated photo picker for the account's own avatar. */
+    data object PickAvatar : SettingsEvent
 }

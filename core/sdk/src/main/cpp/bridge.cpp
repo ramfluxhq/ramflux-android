@@ -174,3 +174,36 @@ Java_org_ramflux_sdk_JniCore_usernameAuthorize(JNIEnv* env, jobject, jlong core,
     // A success without signed output is a contract breach; report it as an invalid reply.
     return reply(env, code == 0 ? 16 : code, error_out);
 }
+
+// Real-time 20 ms (960-sample, 48 kHz mono s16 native-endian) SPSC PCM bridge.
+// Uses a fixed stack buffer: zero heap allocations, zero JNI class lookups, zero locks.
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_mediaCapture(
+    JNIEnv* env, jobject, jlong core, jlong mediaToken, jlong ioGeneration, jshortArray pcm, jint samples) {
+    if (pcm == nullptr || samples != 960 || env->GetArrayLength(pcm) < samples) return 1;
+    int16_t buf[960];
+    env->GetShortArrayRegion(pcm, 0, samples, reinterpret_cast<jshort*>(buf));
+    if (env->ExceptionCheck()) return 1;
+    return ramflux_v2_media_capture(
+        static_cast<uint64_t>(core),
+        static_cast<uint64_t>(mediaToken),
+        static_cast<uint64_t>(ioGeneration),
+        buf,
+        static_cast<size_t>(samples));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_mediaRender(
+    JNIEnv* env, jobject, jlong core, jlong mediaToken, jlong ioGeneration, jshortArray pcm, jint samples) {
+    if (pcm == nullptr || samples != 960 || env->GetArrayLength(pcm) < samples) return 1;
+    int16_t buf[960];
+    const int32_t code = ramflux_v2_media_render(
+        static_cast<uint64_t>(core),
+        static_cast<uint64_t>(mediaToken),
+        static_cast<uint64_t>(ioGeneration),
+        buf,
+        static_cast<size_t>(samples));
+    env->SetShortArrayRegion(pcm, 0, samples, reinterpret_cast<const jshort*>(buf));
+    if (env->ExceptionCheck()) return 1;
+    return code;
+}

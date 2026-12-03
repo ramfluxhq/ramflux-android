@@ -3,15 +3,23 @@
 
 package org.ramflux.feature.settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.ramflux.data.clientDebugEvent
+import org.ramflux.designsystem.rememberAppLockCheckedResult
 
 @Composable
 fun SettingsNavigation(
@@ -37,6 +45,21 @@ fun SettingsNavigation(
     val backup by rememberUpdatedState(onBackup)
     val storage by rememberUpdatedState(onStorage)
     val recover by rememberUpdatedState(onRecover)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+        rememberAppLockCheckedResult { uri: android.net.Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    val bytes = withContext(Dispatchers.IO) {
+                        runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                    }
+                    if (bytes != null) vm.onAction(SettingsAction.UploadAvatar(bytes))
+                }
+            }
+        }
+    )
     BackHandler { vm.onAction(SettingsAction.Back) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(SettingsAction.Refresh) }
     LaunchedEffect(vm) {
@@ -57,6 +80,9 @@ fun SettingsNavigation(
                     myCard = true
                     cardVm.load()
                 }
+                SettingsEvent.PickAvatar -> avatarPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
             }
         }
     }

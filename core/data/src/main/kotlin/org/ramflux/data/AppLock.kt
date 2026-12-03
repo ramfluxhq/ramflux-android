@@ -351,6 +351,12 @@ internal class AppLockRefusalTransport(
 
     override fun resubscribeAfterUnlock(account: String) = inner.resubscribeAfterUnlock(account)
 
+    override fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
+        inner.mediaCapture(mediaToken, ioGeneration, pcm, samples)
+
+    override fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
+        inner.mediaRender(mediaToken, ioGeneration, pcm, samples)
+
     private fun <T> CoreResult<T>.noteRefusal() {
         if (this is CoreResult.Failure && error.appProblem().isAppLocked()) onRefused()
     }

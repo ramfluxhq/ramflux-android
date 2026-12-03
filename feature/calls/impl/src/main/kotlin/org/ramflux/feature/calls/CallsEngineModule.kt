@@ -3,14 +3,19 @@
 
 package org.ramflux.feature.calls
 
+import android.content.Context
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import org.ramflux.data.CallDirectoryRepository
 
-/** The media engine of this build refuses: the SDK has no audio or video engine yet (request R28). */
+/** Provides the in-process 1:1 voice media engine driven by `call.media.*` and SPSC PCM. */
 @Module
 @InstallIn(SingletonComponent::class)
 object CallsEngineModule {
-    @Provides fun engine(): CallMediaEngine = RefusingCallMediaEngine()
+    @Provides
+    fun engine(@ApplicationContext context: Context, calls: CallDirectoryRepository): CallMediaEngine =
+        InProcessCallMediaEngine(context, calls)
 }

@@ -55,9 +55,11 @@ fun ContactsScreen(state: ContactsState, onAction: (ContactsAction) -> Unit, mod
                         notices(state, onAction)
                         when (state.page) {
                             ContactsPage.LIST -> list(state, onAction)
-                            ContactsPage.DETAIL -> state.selected?.let { profile(it, state.identity, onAction) }
+                            ContactsPage.DETAIL -> state.selected?.let {
+                                profile(it, state.identity, state.avatarPaths[it.principal], onAction)
+                            }
                             ContactsPage.DECLINE -> state.selected?.let { row ->
-                                identity(row)
+                                identity(row, state.avatarPaths[row.principal])
                                 item("decline", contentType = "body") {
                                     Column(
                                         Modifier.padding(horizontal = theme.gap.dp),
@@ -301,7 +303,7 @@ private fun LazyListScope.list(state: ContactsState, onAction: (ContactsAction) 
             row.label,
             { onAction(ContactsAction.Select(row.id)) },
             value = row.status.render(),
-            leading = { KitAvatar(row.label.take(1), AVATAR, KitAvatarKind.Person) },
+            leading = { KitAvatar(row.label.take(1), AVATAR, KitAvatarKind.Person, imagePath = state.avatarPaths[row.principal]) },
             peer = true,
             testTag = row.id,
             ai = row.ai
@@ -323,14 +325,14 @@ private fun LazyListScope.list(state: ContactsState, onAction: (ContactsAction) 
     }
 }
 
-private fun LazyListScope.identity(row: PersonItem) {
+private fun LazyListScope.identity(row: PersonItem, avatarPath: String? = null) {
     item("identity", contentType = "identity") {
         val theme = LocalRFTheme.current
         Row(
             Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = theme.gap.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            KitAvatar(row.label.take(1), PROFILE_AVATAR, KitAvatarKind.Person)
+            KitAvatar(row.label.take(1), PROFILE_AVATAR, KitAvatarKind.Person, imagePath = avatarPath)
             Column(Modifier.padding(start = theme.gap.dp).weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp / 2)) {
                     UntrustedText(row.label, kind = UntrustedKind.Name, modifier = Modifier.testTag(row.id))
@@ -343,8 +345,13 @@ private fun LazyListScope.identity(row: PersonItem) {
 }
 
 /** MOB-F03 (profile half), F05/F06 (stranger), F13–F17 (stranger actions), sent and blocked variants. */
-private fun LazyListScope.profile(row: PersonItem, identity: ContactIdentityItem?, onAction: (ContactsAction) -> Unit) {
-    identity(row)
+private fun LazyListScope.profile(
+    row: PersonItem,
+    identity: ContactIdentityItem?,
+    avatarPath: String?,
+    onAction: (ContactsAction) -> Unit
+) {
+    identity(row, avatarPath)
     item("details", contentType = "body") {
         val theme = LocalRFTheme.current
         Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp / 2)) {

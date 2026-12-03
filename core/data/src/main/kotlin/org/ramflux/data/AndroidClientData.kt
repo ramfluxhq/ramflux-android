@@ -4,6 +4,7 @@
 package org.ramflux.data
 
 import android.content.Context
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,6 +48,10 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val conversations: ConversationDirectoryRepository = DefaultConversationDirectoryRepository(driver.transport)
     val history: MessageHistoryRepository = DefaultMessageHistoryRepository(driver.transport)
     val calls: CallDirectoryRepository = DefaultCallDirectoryRepository(driver.transport)
+    val avatars: AvatarRepository = DefaultAvatarRepository(driver.transport, File(context.applicationContext.cacheDir, "avatars")).also { store ->
+        accountStores.register(store)
+        accountStores.onActivity(store)
+    }
     val taskDirectory: TaskDirectoryRepository = DefaultTaskDirectoryRepository(driver.transport)
     val agents: AgentDirectoryRepository = DefaultAgentDirectoryRepository(driver.transport)
     val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(driver.transport)

@@ -88,9 +88,10 @@ fun CallSessionScreen(state: CallSessionState, onAction: (CallSessionAction) -> 
     ) {
         Spacer(Modifier.weight(1f))
         val peer = state.peer
-        KitAvatar(peer.firstOrNull()?.uppercase() ?: "", AVATAR, KitAvatarKind.Person)
+        KitAvatar(peer.firstOrNull()?.uppercase() ?: "", AVATAR, KitAvatarKind.Person, imagePath = state.avatarPath)
         if (peer.isNotBlank()) UntrustedText(peer, kind = UntrustedKind.Name)
         KitMeta(stringResource(stageText(state.stage)), centered = true, tag = "call-stage")
+        state.endNotice?.let { KitMeta(it.render(), centered = true, tag = "call-end-reason") }
         if (state.mediaUnavailable) {
             KitTipBar(stringResource(R.string.call_media_unavailable), "mic-off", Modifier.testTag("call-media-unavailable"))
         }
@@ -129,12 +130,24 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
             )
         }
         CallStage.OUTGOING, CallStage.CONNECTING, CallStage.IN_CALL -> {
-            // Mute, speaker and camera need the media engine; with the refusing engine they stay off.
             val media = !state.mediaUnavailable && state.stage == CallStage.IN_CALL
             Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                KitIconButton("mic-off", stringResource(R.string.call_mute), {}, enabled = media, tag = "call-mute")
-                KitIconButton("volume-2", stringResource(R.string.call_speaker), {}, enabled = media, tag = "call-speaker")
-                KitIconButton("switch-camera", stringResource(R.string.call_camera), {}, enabled = media, tag = "call-camera")
+                KitIconButton(
+                    if (state.muted) "mic-off" else "mic",
+                    stringResource(R.string.call_mute),
+                    { onAction(CallSessionAction.ToggleMute) },
+                    enabled = media,
+                    tag = "call-mute"
+                )
+                KitIconButton(
+                    "volume-2",
+                    stringResource(R.string.call_speaker),
+                    { onAction(CallSessionAction.ToggleSpeaker) },
+                    enabled = media,
+                    tag = "call-speaker"
+                )
+                // Video toggle stays disabled until 1:1 video calls land.
+                KitIconButton("switch-camera", stringResource(R.string.call_camera), {}, enabled = false, tag = "call-camera")
             }
             KitButton(
                 stringResource(R.string.call_hang_up),

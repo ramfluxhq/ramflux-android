@@ -3,9 +3,47 @@
 
 package org.ramflux.data
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 enum class CallDirection { INCOMING, OUTGOING, UNKNOWN }
 enum class CallPhase { INCOMING_RINGING, OUTGOING_RINGING, CONNECTING, ACTIVE, ENDED, UNKNOWN }
+enum class CallAudioRoute(val wire: String) {
+    UNAVAILABLE("unavailable"),
+    RECEIVER("receiver"),
+    SPEAKER("speaker"),
+    WIRED("wired"),
+}
+enum class CallAecState(val wire: String) {
+    UNAVAILABLE("unavailable"),
+    ENABLED("enabled"),
+    BYPASSED("bypassed"),
+}
+enum class CallMicPermission(val wire: String) {
+    UNKNOWN("unknown"),
+    GRANTED("granted"),
+    DENIED("denied"),
+}
+data class CallMediaState(
+    val callId: String,
+    val callSeq: ULong,
+    val mediaToken: ULong,
+    val ioGeneration: ULong,
+    val statusRevision: ULong,
+    val phase: String,
+    val authorized: Boolean,
+    val gateReason: String?,
+    val audioActive: Boolean,
+    val muted: Boolean,
+    val routeGeneration: ULong,
+    val route: CallAudioRoute,
+    val aec: CallAecState,
+    val microphonePermission: CallMicPermission,
+    val sampleRateHz: Int,
+    val channels: Int,
+    val frameSamples: Int,
+) {
+    override fun toString() = "CallMediaState(<redacted>)"
+}
 data class CallRecord(val id: String, val conversation: String, val peer: String, val direction: CallDirection, val phase: CallPhase,
     val sequence: ULong, val mediaGeneration: ULong, val created: Long, val answered: Long?, val ended: Long?,
     val endReason: String?, val failure: String?, val peerReason: String?) {
@@ -28,4 +66,55 @@ interface CallDirectoryRepository {
     /** `call.answer` for a ringing incoming call; the record must still be the one shown. */
     suspend fun answer(account: String, call: CallRecord, operationId: String): ClientResult<CallRecord> =
         ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `call.media.open`: open the in-process voice media session for [callId] at [expectedSeq]. */
+    suspend fun mediaOpen(account: String, callId: String, expectedSeq: ULong): ClientResult<CallMediaState> =
+        ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `call.media.status`: read the current `M` row for [mediaToken]. */
+    suspend fun mediaStatus(account: String, mediaToken: ULong): ClientResult<CallMediaState> =
+        ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `call.media.audio_route`: report OS audio route, AEC, and mic permission (rotates `io_generation`). */
+    suspend fun mediaAudioRoute(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        routeGeneration: ULong,
+        route: CallAudioRoute,
+        aec: CallAecState,
+        microphonePermission: CallMicPermission,
+    ): ClientResult<CallMediaState> =
+        ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `call.media.audio_active`: activate or deactivate audio capture/render. */
+    suspend fun mediaAudioActive(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        active: Boolean,
+    ): ClientResult<CallMediaState> =
+        ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `call.media.set_muted`: inform the SDK of mute state changes. */
+    suspend fun mediaSetMuted(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        muted: Boolean,
+    ): ClientResult<CallMediaState> =
+        ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `call.media.close`: close and drain the in-process media session. */
+    suspend fun mediaClose(account: String, mediaToken: ULong): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Real-time SPSC PCM capture (960 samples, 48 kHz mono s16 native-endian). Zero allocations. */
+    fun mediaCapture(mediaToken: ULong, ioGeneration: ULong, pcm: ShortArray, samples: Int = 960): Int = 1
+
+    /** Real-time SPSC PCM render (960 samples, 48 kHz mono s16 native-endian). Zero allocations. */
+    fun mediaRender(mediaToken: ULong, ioGeneration: ULong, pcm: ShortArray, samples: Int = 960): Int = 1
+
+    /** Emits `call.media.changed` `M` rows for [account] so the engine can track `io_generation` changes. */
+    fun mediaUpdates(account: String): Flow<CallMediaState> = emptyFlow()
 }

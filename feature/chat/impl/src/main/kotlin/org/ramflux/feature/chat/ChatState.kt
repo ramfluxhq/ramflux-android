@@ -178,6 +178,7 @@ enum class GroupReason {
     val title: UiText? = null,
     /** The direct peer is an SDK-verified AI agent (the header shows the AI marker). */
     val titleAi: Boolean = false,
+    val peerAvatarPath: String? = null,
     val headerProblem: UiText? = null,
     val rows: ImmutableList<TimelineItem> = persistentListOf(),
     val loading: Boolean = false,

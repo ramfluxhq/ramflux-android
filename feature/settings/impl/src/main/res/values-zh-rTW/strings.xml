@@ -205,4 +205,14 @@
     <string name="settings_recover_networking_confirm_body">你將輸入此帳號的復原短語。復原會為此手機產生此帳號的新金鑰，並可能讓此帳號的其他裝置登出。</string>
     <string name="settings_recover_networking_confirm_title">要復原網路連線嗎？</string>
     <string name="settings_recover_networking_continue">繼續</string>
+    <string name="settings_avatar_change">更換頭像</string>
+    <string name="settings_avatar_remove">移除頭像</string>
+    <string name="settings_avatar_updating">正在更新頭像…</string>
+    <string name="settings_avatar_remove_confirm_title">移除個人頭像？</string>
+    <string name="settings_avatar_remove_confirm_body">你的聯絡人將看到你的首字母頭像。</string>
+    <string name="settings_avatar_conflict">頭像已在其他裝置上變更，請重試。</string>
+    <string name="settings_avatar_rate_limited">每分鐘最多變更兩次頭像，請稍後再試。</string>
+    <string name="settings_avatar_too_large">圖片無法壓縮至 40 KB 以內，請選擇較簡單的圖片。</string>
+    <string name="settings_avatar_invalid">無法使用此圖片，請選擇 PNG 或 JPEG 圖片。</string>
+    <string name="settings_avatar_writer_unavailable">個人頭像必須在主裝置上變更。</string>
 </resources>

@@ -59,6 +59,90 @@ internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() ->
 internal fun LazyListScope.generalPage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
     // The board leaves a band of air under the header before the first group.
     item("top") { Spacer(Modifier.height(LocalRFTheme.current.gap.dp)) }
+    if (state.accountLabel != null) {
+        item("profile-avatar") {
+            val theme = LocalRFTheme.current
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(theme.surface_white)
+                    .padding(theme.gap.dp),
+                verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                ) {
+                    KitAccountAvatar(
+                        name = state.accountLabel,
+                        accountId = state.accountId,
+                        size = 56f,
+                        tag = "settings-own-avatar",
+                        imagePath = state.avatar.localPath
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            state.accountLabel.ifEmpty { stringResource(R.string.settings_account_unknown) },
+                            color = theme.text,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (state.avatar.working) {
+                            KitMeta(stringResource(R.string.settings_avatar_updating), tag = "settings-avatar-working")
+                        }
+                    }
+                }
+                state.avatar.problem?.let { problem ->
+                    KitTipBar(problem.render(), "circle-alert", Modifier.testTag("settings-avatar-problem"))
+                }
+                if (state.avatar.confirmRemove) {
+                    KitSecurityWarning(
+                        stringResource(R.string.settings_avatar_remove_confirm_title),
+                        stringResource(R.string.settings_avatar_remove_confirm_body),
+                        KitWarningTone.Warning
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                        KitButton(
+                            stringResource(R.string.settings_cancel),
+                            { onAction(SettingsAction.CancelRemoveAvatar) },
+                            Modifier.weight(1f),
+                            kind = KitButtonKind.Secondary,
+                            tag = "settings-avatar-remove-cancel"
+                        )
+                        KitButton(
+                            stringResource(R.string.settings_avatar_remove),
+                            { onAction(SettingsAction.ConfirmRemoveAvatar) },
+                            Modifier.weight(1f),
+                            kind = KitButtonKind.Destructive,
+                            enabled = !state.avatar.working,
+                            tag = "settings-avatar-remove-confirm"
+                        )
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                        KitButton(
+                            stringResource(R.string.settings_avatar_change),
+                            { onAction(SettingsAction.PickAvatar) },
+                            Modifier.weight(1f),
+                            kind = KitButtonKind.Secondary,
+                            enabled = !state.avatar.working,
+                            tag = "settings-avatar-change"
+                        )
+                        if (state.avatar.hasAvatar) {
+                            KitButton(
+                                stringResource(R.string.settings_avatar_remove),
+                                { onAction(SettingsAction.RequestRemoveAvatar) },
+                                Modifier.weight(1f),
+                                kind = KitButtonKind.Destructive,
+                                enabled = !state.avatar.working,
+                                tag = "settings-avatar-remove"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     item("group-account") {
         SettingsGroup(stringResource(R.string.settings_group_account)) {
             KitRow(

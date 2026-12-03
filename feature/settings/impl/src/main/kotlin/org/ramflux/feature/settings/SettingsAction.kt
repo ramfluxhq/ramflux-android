@@ -86,4 +86,11 @@ sealed interface SettingsAction {
     data object ConfirmRecoverNetworking : SettingsAction
     data object DismissRecoverNetworking : SettingsAction
     data object CancelReauth : SettingsAction
+
+    /** Own profile avatar actions (`profile.avatar.set` / `profile.avatar.remove`). */
+    data object PickAvatar : SettingsAction
+    class UploadAvatar(val rawImageBytes: ByteArray) : SettingsAction
+    data object RequestRemoveAvatar : SettingsAction
+    data object ConfirmRemoveAvatar : SettingsAction
+    data object CancelRemoveAvatar : SettingsAction
 }
