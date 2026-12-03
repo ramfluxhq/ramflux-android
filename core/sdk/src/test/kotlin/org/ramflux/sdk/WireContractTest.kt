@@ -41,6 +41,8 @@ class WireContractTest {
         val variants = listOf(
             JsonObject(original - "policy_version"),
             JsonObject(original + ("policy_version" to JsonPrimitive(1))),
+            JsonObject(original + ("events" to JsonPrimitive("not-an-array"))),
+            JsonObject(original + ("unexpected" to JsonPrimitive(true))),
             JsonObject(original + ("methods" to JsonArray(rows.drop(1)))),
             JsonObject(original + ("methods" to JsonArray(rows.dropLast(1) + rows.first()))),
         ) + listOf("secret_input", "secret_output", "show_once", "key_export", "bridge_allowed").map { flag ->

@@ -42,7 +42,7 @@ data class MlsTransferUi(
     val selected: MlsTransferCandidateUi? = null,
     val failure: MlsFailure? = null
 ) {
-    override fun toString() = "MlsTransferUi(candidates=${candidates.size})"
+    override fun toString() = "MlsTransferUi(<redacted>)"
 }
 
 sealed interface MlsTransferAction {

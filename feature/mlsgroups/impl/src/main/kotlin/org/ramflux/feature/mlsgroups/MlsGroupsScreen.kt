@@ -169,7 +169,7 @@ private fun GroupList(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit
                     { onAction(MlsGroupsAction.AskCancelPending(it.requestId)) },
                     Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * .25f).dp),
                     kind = KitButtonKind.Secondary,
-                    tag = "mls-join-cancel-${it.requestId}"
+                    tag = "mls-join-cancel-" + it.requestId
                 )
             }
         }

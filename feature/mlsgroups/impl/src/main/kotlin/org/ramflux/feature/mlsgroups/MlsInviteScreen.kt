@@ -192,7 +192,7 @@ fun MlsInviteScreen(
                                     { onAction(MlsInviteAction.ToggleContact(contact.id)) },
                                     enabled = !state.sendingContacts,
                                     label = contact.name,
-                                    tag = "mls-invite-contact-${contact.id}"
+                                    tag = "mls-invite-contact-" + contact.id
                                 )
                             }
                         }

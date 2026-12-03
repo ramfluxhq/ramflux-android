@@ -79,7 +79,7 @@ fun MlsCreateScreen(state: MlsCreateUi, onAction: (MlsCreateAction) -> Unit, mod
                             { onAction(MlsCreateAction.ToggleContact(contact.id)) },
                             enabled = !state.creating,
                             label = contact.name,
-                            tag = "mls-create-contact-${contact.id}"
+                            tag = "mls-create-contact-" + contact.id
                         )
                     }
                 }

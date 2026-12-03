@@ -35,6 +35,7 @@ import java.util.Locale
 import org.ramflux.data.AccountCode
 import org.ramflux.data.AppLanguage
 import org.ramflux.data.ContactRequestPolicy
+import org.ramflux.data.PairingWireResult
 import org.ramflux.data.shortAccountId
 import org.ramflux.designsystem.*
 import org.ramflux.designsystem.kit.*
@@ -80,7 +81,7 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                         tag = "settings-own-avatar",
                         imagePath = state.avatar.localPath
                     )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp)) {
                         Text(
                             state.accountLabel.ifEmpty { stringResource(R.string.settings_account_name_fallback) },
                             color = theme.text,
@@ -922,14 +923,14 @@ private fun Invitation(
 @Composable
 private fun PairingEnded(end: PairingEnd, result: String?) {
     val mapped = when (result) {
-        "SasMismatch" -> R.string.settings_pairing_sas_mismatch
-        "PrimaryRequired" -> R.string.settings_pairing_primary_required
-        "Busy" -> R.string.settings_pairing_busy
-        "HeadChanged" -> R.string.settings_pairing_head_changed
-        "WrongContext" -> R.string.settings_pairing_wrong_context
-        "UpdateRequired" -> R.string.settings_pairing_update_required
-        "VaultUnavailable" -> R.string.settings_pairing_vault_unavailable
-        "NotFound" -> R.string.settings_pairing_not_offered
+        PairingWireResult.SAS_MISMATCH -> R.string.settings_pairing_sas_mismatch
+        PairingWireResult.PRIMARY_REQUIRED -> R.string.settings_pairing_primary_required
+        PairingWireResult.BUSY -> R.string.settings_pairing_busy
+        PairingWireResult.HEAD_CHANGED -> R.string.settings_pairing_head_changed
+        PairingWireResult.WRONG_CONTEXT -> R.string.settings_pairing_wrong_context
+        PairingWireResult.UPDATE_REQUIRED -> R.string.settings_pairing_update_required
+        PairingWireResult.VAULT_UNAVAILABLE -> R.string.settings_pairing_vault_unavailable
+        PairingWireResult.NOT_FOUND -> R.string.settings_pairing_not_offered
         else -> null
     }
     val text = stringResource(

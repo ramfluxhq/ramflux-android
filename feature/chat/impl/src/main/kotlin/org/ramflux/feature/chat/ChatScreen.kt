@@ -811,7 +811,7 @@ private fun Bubble(
         Column(
             modifier
                 .then(if (cap != null) Modifier.widthIn(max = cap) else Modifier)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(theme.radius_card.dp))
                 .background(theme.overlay)
                 .padding(theme.gap.dp)
                 .testTag("dm-group-invite-card"),

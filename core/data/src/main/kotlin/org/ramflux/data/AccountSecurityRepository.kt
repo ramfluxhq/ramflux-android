@@ -43,6 +43,33 @@ data class PairingState(
     val result: String?,
 )
 
+/** SDK wire result/status names for device pairing, shared between data and UI mapping. */
+object PairingWireResult {
+    const val BUSY = "Busy"
+    const val EXPIRED = "Expired"
+    const val HEAD_CHANGED = "HeadChanged"
+    const val NOT_FOUND = "NotFound"
+    const val PRIMARY_REQUIRED = "PrimaryRequired"
+    const val PUBLICATION_PENDING = "PublicationPending"
+    const val SAS_MISMATCH = "SasMismatch"
+    const val UPDATE_REQUIRED = "UpdateRequired"
+    const val VAULT_UNAVAILABLE = "VaultUnavailable"
+    const val WRONG_CONTEXT = "WrongContext"
+}
+
+/** Formats the model label this phone puts in pairing invitations (`display_name` and `device_label`); bounded to 64 chars. */
+fun defaultPairingDeviceName(manufacturer: String?, model: String?): String {
+    val cleanManufacturer = manufacturer?.trim().orEmpty()
+    val cleanModel = model?.trim().orEmpty()
+    val combined = when {
+        cleanManufacturer.isEmpty() -> cleanModel
+        cleanModel.isEmpty() -> cleanManufacturer
+        cleanModel.startsWith(cleanManufacturer, ignoreCase = true) -> cleanModel
+        else -> "$cleanManufacturer $cleanModel"
+    }
+    return combined.ifBlank { "Android" }.take(64)
+}
+
 /**
  * Account and security actions of the settings screen: the inviting side of device pairing, the contact
  * request policy and the account-code change. The joining side (`device.pair.join`) is not here: it needs

@@ -445,7 +445,13 @@ class SettingsViewModel @Inject constructor(
                         eraseInvitation()
                         withBusyRetry { security.cancelPairing(account, operationId, generation) }
                         clearPairingSession()
-                        pairing { SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.EXPIRED, result = "Expired") }
+                        pairing {
+                            SettingsPairing(
+                                step = PairingStep.ENDED,
+                                ended = PairingEnd.EXPIRED,
+                                result = PairingWireResult.EXPIRED
+                            )
+                        }
                         return
                     }
                     if (apply(state)) return
@@ -499,7 +505,7 @@ class SettingsViewModel @Inject constructor(
             PairingPhase.REJECTED -> PairingEnd.REJECTED
             else -> null
         }
-        val finishing = state.phase in FINISHING_PHASES || state.result == "PublicationPending"
+        val finishing = state.phase in FINISHING_PHASES || state.result == PairingWireResult.PUBLICATION_PENDING
         if (step == PairingStep.ENDED) clearPairingSession()
         pairing {
             it.copy(
@@ -1243,20 +1249,20 @@ private fun ClientProblem.codeMessage(): UiText = when (statusName) {
 
 private fun ClientProblem.pairingMessage(): UiText = when (statusName) {
     PAIRING_BUSY -> uiText(R.string.settings_pairing_busy)
-    "PrimaryRequired" -> uiText(R.string.settings_pairing_primary_required)
-    "SasMismatch" -> uiText(R.string.settings_pairing_sas_mismatch)
-    "HeadChanged" -> uiText(R.string.settings_pairing_head_changed)
-    "WrongContext" -> uiText(R.string.settings_pairing_wrong_context)
-    "UpdateRequired" -> uiText(R.string.settings_pairing_update_required)
-    "VaultUnavailable" -> uiText(R.string.settings_pairing_vault_unavailable)
-    "NotFound" -> uiText(R.string.settings_pairing_not_offered)
+    PairingWireResult.PRIMARY_REQUIRED -> uiText(R.string.settings_pairing_primary_required)
+    PairingWireResult.SAS_MISMATCH -> uiText(R.string.settings_pairing_sas_mismatch)
+    PairingWireResult.HEAD_CHANGED -> uiText(R.string.settings_pairing_head_changed)
+    PairingWireResult.WRONG_CONTEXT -> uiText(R.string.settings_pairing_wrong_context)
+    PairingWireResult.UPDATE_REQUIRED -> uiText(R.string.settings_pairing_update_required)
+    PairingWireResult.VAULT_UNAVAILABLE -> uiText(R.string.settings_pairing_vault_unavailable)
+    PairingWireResult.NOT_FOUND -> uiText(R.string.settings_pairing_not_offered)
     else -> message()
 }
 
 /** Invitation characters drawn per chunk; chunks are numbered so they can be checked in order. */
 private const val INVITATION_CHUNK = 32
 private const val PAIRING_POLL_MILLIS = 2_000L
-private const val PAIRING_BUSY = "Busy"
+private const val PAIRING_BUSY = PairingWireResult.BUSY
 private const val MAX_BUSY_WAIT_SECS = 5L
 private val FINISHING_PHASES = setOf(
     PairingPhase.PREPARED,
@@ -1270,17 +1276,7 @@ private const val MAX_USERNAME_NAME = 64
 private const val USERNAME_SIGIL = '@'
 
 /** The model label this phone gives itself in the invitation (`display_name` and `device_label`); bounded to 64 chars. */
-private val DEVICE_NAME: String = run {
-    val manufacturer = android.os.Build.MANUFACTURER?.trim().orEmpty()
-    val model = android.os.Build.MODEL?.trim().orEmpty()
-    val combined = when {
-        manufacturer.isEmpty() -> model
-        model.isEmpty() -> manufacturer
-        model.startsWith(manufacturer, ignoreCase = true) -> model
-        else -> "$manufacturer $model"
-    }
-    combined.ifBlank { "Android" }.take(64)
-}
+private val DEVICE_NAME: String = defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
 private fun ClientProblem.message(): UiText = if (outcome == ClientOutcome.UNKNOWN) {
     uiText(R.string.settings_unknown_outcome)
 } else {

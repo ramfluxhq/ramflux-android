@@ -88,6 +88,7 @@ class FakeAbi : NativeCore {
                 put("product_pin", ContactVerifyCas.PRODUCT_PIN)
             }
         } }))
+        put("events", JsonArray(emptyList()))
     }
     override fun negotiate() = out(0, buildJsonObject {
         put("abi_major", 2); put("abi_minor", 0); put("bus_protocol", "ramflux.local_bus.v1")

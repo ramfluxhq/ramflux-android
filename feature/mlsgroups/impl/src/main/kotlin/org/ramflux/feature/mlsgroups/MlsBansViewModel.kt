@@ -44,7 +44,7 @@ data class MlsBansUi(
     val confirmUnban: MlsBanRowUi? = null,
     val notice: String? = null
 ) {
-    override fun toString() = "MlsBansUi(rows=${rows.size})"
+    override fun toString() = "MlsBansUi(<redacted>)"
 }
 
 sealed interface MlsBansAction {

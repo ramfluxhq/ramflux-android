@@ -65,7 +65,10 @@ fun MlsBansScreen(state: MlsBansUi, onAction: (MlsBansAction) -> Unit, modifier:
                             horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+                                ) {
                                     UntrustedText(row.display ?: stringResource(R.string.group_member_unnamed))
                                     if (row.aiFlag) KitAiMarker()
                                 }
@@ -76,7 +79,7 @@ fun MlsBansScreen(state: MlsBansUi, onAction: (MlsBansAction) -> Unit, modifier:
                                 enabled = !row.unbanning,
                                 loading = row.unbanning,
                                 kind = KitButtonKind.Secondary,
-                                tag = "mls-unban-${row.anchor}"
+                                tag = "mls-unban-" + row.anchor
                             )
                         }
                     }

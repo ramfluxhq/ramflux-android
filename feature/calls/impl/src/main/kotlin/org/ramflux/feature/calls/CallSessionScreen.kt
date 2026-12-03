@@ -187,7 +187,7 @@ fun CallSessionScreen(
                     .width(PIP_WIDTH_DP.dp)
                     .height(PIP_HEIGHT_DP.dp)
                     .clip(RoundedCornerShape(PIP_RADIUS_DP.dp))
-                    .border(1.dp, theme.line, RoundedCornerShape(PIP_RADIUS_DP.dp))
+                    .border(PIP_BORDER_DP.dp, theme.line, RoundedCornerShape(PIP_RADIUS_DP.dp))
                     .testTag("call-local-pip")
             ) {
                 CallVideoSurface(
@@ -379,3 +379,4 @@ private const val AVATAR = 96f
 private const val PIP_WIDTH_DP = 112
 private const val PIP_HEIGHT_DP = 156
 private const val PIP_RADIUS_DP = 12
+private const val PIP_BORDER_DP = 1

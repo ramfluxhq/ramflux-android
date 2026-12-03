@@ -19,6 +19,8 @@ data class CardRuntime(val abiMajor: Int, val catalogSha256: String, val trustMa
  */
 data class CoreCapabilities(val descriptorFingerprint: String, val methods: Set<String>, val cardRuntime: CardRuntime? = null) {
     companion object {
+        private val requiredPolicyKeys = setOf("abi_major", "policy_version", "methods")
+        private val allowedPolicyKeys = requiredPolicyKeys + "events"
         private val policyKeys = setOf(
             "name", "capability", "bridge_allowed", "secret_input", "secret_output", "show_once", "key_export",
         )
@@ -29,8 +31,9 @@ data class CoreCapabilities(val descriptorFingerprint: String, val methods: Set<
 
         fun matchesPolicy(body: JsonObject): Boolean {
             val manifest = body["method_policy"] as? JsonObject ?: return false
-            if (manifest.keys != setOf("abi_major", "policy_version", "methods") ||
-                manifest["abi_major"] != JsonPrimitive(2) || manifest["policy_version"] != JsonPrimitive(2)) return false
+            if (!manifest.keys.containsAll(requiredPolicyKeys) || !allowedPolicyKeys.containsAll(manifest.keys) ||
+                manifest["abi_major"] != JsonPrimitive(2) || manifest["policy_version"] != JsonPrimitive(2) ||
+                (manifest.containsKey("events") && manifest["events"] !is JsonArray)) return false
             val rows = manifest["methods"] as? JsonArray ?: return false
             if (rows.size != SdkMethodPolicy.methods.size) return false
             val seen = mutableSetOf<String>()

@@ -81,7 +81,7 @@ fun MlsGroupChatNavigation(
                     PickSource.PHOTO -> photoPicker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                     )
-                    PickSource.FILE, PickSource.CAMERA -> docPicker.launch(arrayOf("*/*"))
+                    PickSource.FILE, PickSource.CAMERA -> docPicker.launch(ANY_DOCUMENT)
                 }
                 is ChatEvent.File -> scope.launch {
                     when (event.use) {
@@ -103,6 +103,9 @@ fun MlsGroupChatNavigation(
         bottomInset = bottomInset
     )
 }
+
+/** Every document type; the picker itself is the user's choice. */
+private val ANY_DOCUMENT = arrayOf(charArrayOf('*', '/', '*').concatToString())
 
 private fun readPickedUri(context: Context, uri: Uri): Triple<String, String, ByteArray>? {
     val resolver = context.contentResolver

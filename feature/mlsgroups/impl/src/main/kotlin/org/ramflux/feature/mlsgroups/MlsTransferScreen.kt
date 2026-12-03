@@ -71,9 +71,9 @@ fun MlsTransferScreen(state: MlsTransferUi, onAction: (MlsTransferAction) -> Uni
                             Modifier.fillMaxWidth()
                                 .clickable(enabled = !state.transferring) { onAction(MlsTransferAction.Pick(candidate)) }
                                 .padding(horizontal = theme.gap.dp, vertical = (theme.gap * .75f).dp)
-                                .testTag("mls-transfer-${candidate.anchor}"),
+                                .testTag("mls-transfer-" + candidate.anchor),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
                         ) {
                             UntrustedText(candidate.display ?: stringResource(R.string.group_member_unnamed))
                             if (candidate.aiFlag) KitAiMarker()
@@ -107,7 +107,7 @@ fun MlsOwnerLeaveDialog(onTransfer: () -> Unit, onDissolve: () -> Unit, onDismis
         contentAlignment = Alignment.BottomCenter
     ) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = theme.radius_card.dp, topEnd = theme.radius_card.dp))
                 .background(theme.bg).clickable(enabled = false) {}.padding(theme.gap.dp),
             verticalArrangement = Arrangement.spacedBy((theme.gap * .75f).dp)
         ) {
@@ -148,7 +148,7 @@ fun MlsDissolveDialog(groupName: String, dissolving: Boolean, onConfirm: () -> U
         contentAlignment = Alignment.BottomCenter
     ) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = theme.radius_card.dp, topEnd = theme.radius_card.dp))
                 .background(theme.bg).clickable(enabled = false) {}.padding(theme.gap.dp),
             verticalArrangement = Arrangement.spacedBy((theme.gap * .75f).dp)
         ) {

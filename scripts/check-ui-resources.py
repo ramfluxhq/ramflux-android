@@ -89,7 +89,7 @@ def check_source(root, source):
         if not value or re.fullmatch(r'[a-z0-9_:/.$-]+|S\d+|[a-z][a-z0-9_]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+', value):
             continue  # Stable ids, token/schema names, dotted class names (vendor screens) and empty text, never human labels.
         prefix = text[max(0, match.start() - 80):match.start()]
-        if re.search(r'(?:CancellationException|@SuppressLint)\(\s*$', prefix) or value.endswith('(<redacted>)'):
+        if re.search(r'(?:CancellationException|@Suppress(?:Lint)?)\(\s*$', prefix) or value.endswith('(<redacted>)'):
             continue  # Non-user diagnostics have no UI rendering path.
         raise ValueError(f'Hard-coded host text: {source.relative_to(root)}:{text.count(chr(10), 0, match.start()) + 1}: {quoted}')
     if re.search(r'\bColor\(0x|#[0-9a-fA-F]{6}\b|(?<![\w.])\d+(?:\.\d+)?\.(?:dp|sp)\b', text):
