@@ -33,7 +33,7 @@ object H264AvccCodec {
 
     /** Splits an Annex-B byte stream (3-byte or 4-byte start codes) into individual raw NALUs. */
     fun splitAnnexBNalus(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): List<ByteArray> {
-        if (offset < 0 || length <= 0 || offset + length > data.size) return emptyList()
+        if (offset < 0 || length <= 0 || offset > data.size || length > data.size - offset) return emptyList()
         val end = offset + length
         val starts = ArrayList<Pair<Int, Int>>(4)
         var i = offset
@@ -150,7 +150,7 @@ object H264AvccCodec {
                 ((data[pos + 2].toInt() and 0xFF) shl 8) or
                 (data[pos + 3].toInt() and 0xFF)
             pos += 4
-            if (naluLen <= 0 || pos + naluLen > length) return null
+            if (naluLen <= 0 || naluLen > length - pos) return null
             out.write(0)
             out.write(0)
             out.write(0)

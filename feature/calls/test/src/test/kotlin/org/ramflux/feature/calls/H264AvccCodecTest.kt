@@ -85,4 +85,10 @@ class H264AvccCodecTest {
         assertNull(nextReq.newBitrateBps)
         assertTrue(nextReq.requestSyncFrame)
     }
+
+    @Test
+    fun avccToAnnexBRejectsMaxIntLengthWithoutOverflow() {
+        val malformed = byteArrayOf(0x7F, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x65)
+        assertNull(H264AvccCodec.avccToAnnexB(malformed, malformed.size))
+    }
 }
