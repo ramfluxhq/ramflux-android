@@ -306,7 +306,7 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER, DISSOLVED }
     val voiding: Boolean = false,
     val confirmSkip: Boolean = false,
     val confirmVoid: Boolean = false,
-    /** PRX-58: when non-null, names the hosted agent whose shared group history reset (`/new`) is awaiting confirmation. */
+    /** When non-null, names the hosted agent whose shared group history reset (`/new`) is awaiting confirmation. */
     val confirmResetAgent: String? = null,
     val scrollTo: MlsScrollTarget? = null
 ) {

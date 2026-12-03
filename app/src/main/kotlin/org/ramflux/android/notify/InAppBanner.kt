@@ -17,6 +17,7 @@ import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ConversationSummary
 import org.ramflux.data.MessageHistoryRepository
 import org.ramflux.data.MessageSummary
+import org.ramflux.data.MlsGroupDeepLink
 import org.ramflux.data.clientDebugEvent
 
 /**
@@ -141,7 +142,7 @@ class InAppBanners @Inject constructor(
                     return
                 }
                 newest.service -> BannerPreview.Update
-                newest.deleted || newest.placeholder -> BannerPreview.Generic
+                newest.deleted || newest.placeholder || MlsGroupDeepLink.startsWithJoinLink(newest.text) -> BannerPreview.Generic
                 else -> newest.text?.let(BannerText::line)?.takeIf { it.isNotEmpty() }?.let { BannerPreview.Text(it) }
                     ?: if (newest.attachments.isNotEmpty()) BannerPreview.Attachment else BannerPreview.Generic
             }

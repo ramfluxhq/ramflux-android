@@ -55,8 +55,15 @@ suspend fun MlsGroupSession.loadBans(account: String, groupId: String, cursor: S
 suspend fun MlsGroupSession.unbanMember(account: String, groupId: String, anchor: String): ClientResult<MlsUnbanResult> =
     repository.unbanMember(account, groupId, anchor)
 
+private fun MlsGroupSession.isOwner(account: String, groupId: String): Boolean =
+    data.value.accounts[account]?.groups?.get(groupId)?.info?.group?.myRole == MlsGroupRole.OWNER
+
+private fun notOwnerFailure(): ClientResult.Failed =
+    ClientResult.Failed(ClientProblem(ClientFailureKind.AUTHORIZATION, 0, ClientOutcome.REFUSED, statusName = "not_owner"))
+
 /** Transfers group ownership to [toAnchor] (`group.owner.transfer`) with a persisted operation_id. */
 suspend fun MlsGroupSession.transferOwner(account: String, groupId: String, toAnchor: String): ClientResult<MlsOwnerTransferResult> {
+    if (!isOwner(account, groupId)) return notOwnerFailure()
     val opId = MlsPendingOps.idFor(account, "owner_transfer", "$groupId:$toAnchor")
     val result = repository.transferOwner(account, groupId, toAnchor, opId)
     if (result is ClientResult.Ready) {
@@ -74,6 +81,7 @@ suspend fun MlsGroupSession.transferOwner(account: String, groupId: String, toAn
 
 /** Dissolves [groupId] (`group.dissolve`, owner only) with a persisted operation_id. */
 suspend fun MlsGroupSession.dissolveGroup(account: String, groupId: String): ClientResult<MlsGroupCommit> {
+    if (!isOwner(account, groupId)) return notOwnerFailure()
     val opId = MlsPendingOps.idFor(account, "dissolve", groupId)
     val result = repository.dissolve(account, groupId, opId)
     if (result is ClientResult.Ready) {
@@ -160,7 +168,7 @@ suspend fun MlsGroupSession.createInviteNow(
 ): ClientResult<MlsGroupInvite> = repository.createInvite(account, groupId, maxUses, ttlSecs)
 
 /**
- * Resets a hosted agent's shared group history (`PRX-58` contract):
+ * Resets a hosted agent's shared group history:
  * sends clean `text: "/new"` with structured `mentions: [agentAnchor]`.
  * Callers MUST gate this to group owner, group admin, or agent custodian and show an explicit confirmation dialog first.
  */

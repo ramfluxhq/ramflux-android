@@ -148,7 +148,7 @@ fun MlsInviteScreen(
                     )
                     state.rows.isEmpty() && !state.loading -> KitMeta(stringResource(R.string.group_invite_none), tag = "mls-invite-none")
                 }
-                state.rows.forEach { row -> InviteRow(row, onAction) }
+                state.rows.forEach { row -> InviteRow(row, state.canInvite, onAction) }
             }
         }
         val confirm = state.confirmRevoke
@@ -271,7 +271,7 @@ private fun Presets(state: MlsInviteUi, onAction: (MlsInviteAction) -> Unit) {
 }
 
 @Composable
-private fun InviteRow(row: MlsInviteRowUi, onAction: (MlsInviteAction) -> Unit) {
+private fun InviteRow(row: MlsInviteRowUi, canInvite: Boolean, onAction: (MlsInviteAction) -> Unit) {
     val theme = LocalRFTheme.current
     Column(
         Modifier.fillMaxWidth().testTag("mls-invite-row-" + row.id),
@@ -282,7 +282,7 @@ private fun InviteRow(row: MlsInviteRowUi, onAction: (MlsInviteAction) -> Unit) 
         when {
             row.revoked -> KitMeta(stringResource(R.string.group_invite_revoked), tone = theme.danger, tag = "mls-invite-badge-" + row.id)
             row.expired -> KitMeta(stringResource(R.string.group_invite_expired), tone = theme.danger, tag = "mls-invite-badge-" + row.id)
-            else -> KitButton(
+            canInvite -> KitButton(
                 if (row.revoking) stringResource(R.string.group_invite_revoking) else stringResource(R.string.group_invite_revoke),
                 { onAction(MlsInviteAction.AskRevoke(row.id)) },
                 kind = KitButtonKind.Secondary,

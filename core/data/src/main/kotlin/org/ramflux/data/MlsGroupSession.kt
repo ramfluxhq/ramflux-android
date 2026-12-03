@@ -20,9 +20,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** The local check of a join link (S2): trimmed of ASCII whitespace, 1 to 512 printable ASCII characters. */
+/** The local check of a join link (S2): trimmed of ASCII whitespace, 1 to 4096 printable ASCII characters. */
 object MlsJoinLink {
-    const val MAX = 512
+    const val MAX = 4096
 
     /** The trimmed link, or null when it fails the check (the join is then refused locally, with no call). */
     fun check(raw: String): String? {
@@ -435,7 +435,12 @@ class MlsGroupSession(
                         return@update promoted.withGroup(group) { it.copy(info = it.info.copy(loading = false)) }
                     }
                     promoted.withGroup(group) {
-                        val read = adminReadInfo(it, result.value, issued.first, issued.second)
+                        val base = if (result.value.dissolved) {
+                            it.copy(timeline = it.timeline.copy(readOnly = MlsReadOnly.DISSOLVED))
+                        } else {
+                            it
+                        }
+                        val read = adminReadInfo(base, result.value, issued.first, issued.second)
                         rejoined = read.second
                         read.first.copy(info = it.info.copy(group = result.value, loading = false, failure = null))
                     }.withListRow(result.value)
@@ -520,8 +525,12 @@ class MlsGroupSession(
     fun createInvite(account: String, group: String, maxUses: Int, ttlSecs: Long) = launchFor(account) { epoch ->
         val go = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (g.invites.creating || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW) a to false
-            else a.withGroup(group) { it.copy(invites = it.invites.copy(creating = true, failure = null)) } to true
+            val isAdmin = g.info.group?.let { MlsAdminRules.isAdmin(it.myRole) } == true
+            when {
+                g.invites.creating || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW -> a to false
+                !isAdmin -> a.withGroup(group) { it.copy(invites = it.invites.copy(failure = MlsFailure("not_admin"))) } to false
+                else -> a.withGroup(group) { it.copy(invites = it.invites.copy(creating = true, failure = null)) } to true
+            }
         } ?: return@launchFor
         if (!go) return@launchFor
         val result = repository.createInvite(account, group, maxUses, ttlSecs)
@@ -547,8 +556,12 @@ class MlsGroupSession(
     fun revokeInvite(account: String, group: String, inviteId: String) = launchFor(account) { epoch ->
         val go = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (inviteId in g.invites.revoking || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW) a to false
-            else a.withGroup(group) { it.copy(invites = it.invites.copy(revoking = it.invites.revoking + inviteId, failure = null)) } to true
+            val isAdmin = g.info.group?.let { MlsAdminRules.isAdmin(it.myRole) } == true
+            when {
+                inviteId in g.invites.revoking || a.gate(group, MlsGroupCall.COMMIT) != MlsGate.ALLOW -> a to false
+                !isAdmin -> a.withGroup(group) { it.copy(invites = it.invites.copy(failure = MlsFailure("not_admin"))) } to false
+                else -> a.withGroup(group) { it.copy(invites = it.invites.copy(revoking = it.invites.revoking + inviteId, failure = null)) } to true
+            }
         } ?: return@launchFor
         if (!go) return@launchFor
         val result = repository.revokeInvite(account, group, inviteId)

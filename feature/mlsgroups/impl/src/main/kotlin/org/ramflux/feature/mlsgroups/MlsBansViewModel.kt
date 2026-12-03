@@ -11,6 +11,7 @@ import javax.inject.Inject
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +68,9 @@ sealed interface MlsBansEvent {
 class MlsBansViewModel @Inject constructor(private val session: MlsGroupSession) : ViewModel() {
     private var account: String? = null
     private var groupId: String? = null
+    private var lockWatch: Job? = null
+    private var loadJob: Job? = null
+    private var unbanJob: Job? = null
     private val mutable = MutableStateFlow(MlsBansUi())
     val state: StateFlow<MlsBansUi> = mutable.asStateFlow()
     private val channel = MlsScreenEvents<MlsBansEvent>()
@@ -74,11 +78,7 @@ class MlsBansViewModel @Inject constructor(private val session: MlsGroupSession)
 
     fun onAction(action: MlsBansAction) {
         when (action) {
-            is MlsBansAction.Open -> {
-                account = action.account
-                groupId = action.groupId
-                refresh()
-            }
+            is MlsBansAction.Open -> open(action.account, action.groupId)
             MlsBansAction.Refresh -> refresh()
             is MlsBansAction.AskUnban -> mutable.update { it.copy(confirmUnban = action.row) }
             MlsBansAction.CancelUnban -> mutable.update { it.copy(confirmUnban = null) }
@@ -87,11 +87,29 @@ class MlsBansViewModel @Inject constructor(private val session: MlsGroupSession)
         }
     }
 
+    private fun open(acc: String, group: String) {
+        if (account == acc && groupId == group) return
+        account = acc
+        groupId = group
+        channel.reopened()
+        lockWatch?.cancel()
+        lockWatch = dropOnLock(session, acc) {
+            loadJob?.cancel()
+            unbanJob?.cancel()
+            account = null
+            groupId = null
+            mutable.value = MlsBansUi()
+            channel.lockBack(MlsBansEvent.Back)
+        }
+        refresh()
+    }
+
     private fun refresh() {
         val a = account ?: return
         val g = groupId ?: return
         mutable.update { it.copy(loading = true, failure = null) }
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             when (val res = session.loadBans(a, g)) {
                 is ClientResult.Ready -> mutable.update {
                     it.copy(
@@ -121,7 +139,8 @@ class MlsBansViewModel @Inject constructor(private val session: MlsGroupSession)
                 rows = cur.rows.map { if (it.anchor == target.anchor) it.copy(unbanning = true) else it }.toImmutableList()
             )
         }
-        viewModelScope.launch {
+        unbanJob?.cancel()
+        unbanJob = viewModelScope.launch {
             when (val res = session.unbanMember(a, g, target.anchor)) {
                 is ClientResult.Ready -> mutable.update { cur ->
                     cur.copy(
@@ -146,4 +165,8 @@ class MlsBansViewModel @Inject constructor(private val session: MlsGroupSession)
     }
 
     private fun MlsBanEntry.toRow() = MlsBanRowUi(anchor = anchor, display = display, aiFlag = aiFlag)
+
+    override fun onCleared() {
+        mutable.value = MlsBansUi()
+    }
 }

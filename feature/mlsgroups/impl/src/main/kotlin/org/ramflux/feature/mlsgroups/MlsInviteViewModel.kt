@@ -85,12 +85,12 @@ class MlsInviteViewModel(
             MlsInviteAction.New -> if (a != null && g != null && shown.value.canInvite) {
                 session.createInvite(a, g, local.value.uses, local.value.days * SECS_PER_DAY)
             }
-            is MlsInviteAction.AskRevoke -> local.value = local.value.copy(confirm = action.inviteId)
+            is MlsInviteAction.AskRevoke -> if (shown.value.canInvite) local.value = local.value.copy(confirm = action.inviteId)
             MlsInviteAction.CancelRevoke -> local.value = local.value.copy(confirm = null)
             MlsInviteAction.ConfirmRevoke -> {
                 val id = local.value.confirm
                 local.value = local.value.copy(confirm = null)
-                if (a != null && g != null && id != null) session.revokeInvite(a, g, id)
+                if (a != null && g != null && id != null && shown.value.canInvite) session.revokeInvite(a, g, id)
             }
             MlsInviteAction.NoticeSeen -> {
                 if (a != null && g != null) notices.markHostIpSeen(a, g)
@@ -192,7 +192,7 @@ class MlsInviteViewModel(
                 val live = invites.invites.firstOrNull { !it.revoked && !expired(it, now) }
                 val link: MlsGroupInvite? = invites.fresh ?: live
                 ensureQr(link?.link)
-                val canInvite = info.group?.let { MlsAdminRules.isAdmin(it.myRole) } ?: true
+                val canInvite = info.group?.let { MlsAdminRules.isAdmin(it.myRole) } ?: false
                 shown.value = MlsInviteUi(
                     link = link?.link,
                     linkUsesLeft = link?.usesLeft,

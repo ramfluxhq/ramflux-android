@@ -217,7 +217,7 @@ class MlsGroupSessionTest {
         assertEquals(1, fake.count("join"))
         gate.complete(ClientResult.Ready(MlsGroupJoin.Joined("g1")))
         runCurrent()
-        s.submitJoin(account, "x".repeat(513))
+        s.submitJoin(account, "x".repeat(MlsJoinLink.MAX + 1))
         s.submitJoin(account, "rfinv has space")
         assertEquals(1, fake.count("join"))
         val outcome = s.joinNow().outcome as MlsJoinOutcome.Refused

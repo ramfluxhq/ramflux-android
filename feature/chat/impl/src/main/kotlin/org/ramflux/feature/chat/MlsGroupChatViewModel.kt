@@ -79,7 +79,7 @@ class MlsGroupChatViewModel(
         val showPending: Boolean = false,
         val showPages: Int = 0,
         val scrollTo: MlsScrollTarget? = null,
-        /** PRX-58: pending confirmation to reset a hosted agent's shared group history (`anchor to displayName`). */
+        /** Pending confirmation to reset a hosted agent's shared group history (`anchor to displayName`). */
         val resetAgentTarget: Pair<String, String>? = null,
         val downloads: Map<String, String> = emptyMap(),
         val downloading: Set<String> = emptySet()

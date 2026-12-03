@@ -68,7 +68,8 @@ internal class DefaultConversationDirectoryRepository(
     private fun MlsGroupInfoMetadata.groupPreview(): ConversationPreview {
         val last = lastPost ?: return ConversationPreview.None
         if (last.kind == MlsPostKind.ATTACHMENT) return ConversationPreview.Attachment
-        val snippet = last.snippet?.takeIf { it.isNotBlank() } ?: return ConversationPreview.None
+        val snippet = last.snippet?.takeIf { it.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(it) }
+            ?: return ConversationPreview.None
         val author = last.author?.display?.takeIf { it.isNotBlank() }
         return ConversationPreview.Text(if (author != null) "$author: $snippet" else snippet)
     }
@@ -150,9 +151,10 @@ internal class DefaultConversationDirectoryRepository(
         )
     }
 
-    /** Text rows show their text, attachment rows say so; system, unsupported and empty rows have no preview line. */
+    /** Text rows show their text, attachment rows say so; system, unsupported, invite-link and empty rows have no preview line. */
     private fun ConversationDirectoryEntry.preview(): ConversationPreview = when (previewKind) {
-        "text" -> previewText?.takeIf { it.isNotBlank() }?.let { ConversationPreview.Text(it) } ?: ConversationPreview.None
+        "text" -> previewText?.takeIf { it.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(it) }
+            ?.let { ConversationPreview.Text(it) } ?: ConversationPreview.None
         "attachment" -> ConversationPreview.Attachment
         else -> ConversationPreview.None
     }

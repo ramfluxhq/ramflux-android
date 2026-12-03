@@ -15,10 +15,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.ramflux.data.ClientResult
 import org.ramflux.data.MlsFailure
+import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.transferOwner
@@ -61,7 +63,10 @@ sealed interface MlsTransferEvent {
 class MlsTransferViewModel @Inject constructor(private val session: MlsGroupSession) : ViewModel() {
     private var account: String? = null
     private var groupId: String? = null
+    private var isOwner: Boolean = false
     private var collector: Job? = null
+    private var lockWatch: Job? = null
+    private var transferJob: Job? = null
     private val mutable = MutableStateFlow(MlsTransferUi())
     val state: StateFlow<MlsTransferUi> = mutable.asStateFlow()
     private val channel = MlsScreenEvents<MlsTransferEvent>()
@@ -78,12 +83,29 @@ class MlsTransferViewModel @Inject constructor(private val session: MlsGroupSess
     }
 
     private fun open(acc: String, group: String) {
+        if (account == acc && groupId == group) return
         account = acc
         groupId = group
+        isOwner = false
+        channel.reopened()
+        session.loadInfo(acc, group)
         session.loadMembers(acc, group)
+        lockWatch?.cancel()
+        lockWatch = dropOnLock(session, acc) {
+            collector?.cancel()
+            transferJob?.cancel()
+            account = null
+            groupId = null
+            isOwner = false
+            mutable.value = MlsTransferUi()
+            channel.lockBack(MlsTransferEvent.Back)
+        }
         collector?.cancel()
         collector = viewModelScope.launch {
-            session.members(acc, group).collect { members ->
+            combine(session.members(acc, group), session.info(acc, group)) { members, info ->
+                members to info
+            }.collect { (members, info) ->
+                isOwner = info.group?.myRole == MlsGroupRole.OWNER
                 mutable.update {
                     it.copy(
                         candidates = members.rows.filterNot { m -> m.isMe }
@@ -100,8 +122,13 @@ class MlsTransferViewModel @Inject constructor(private val session: MlsGroupSess
         val a = account ?: return
         val g = groupId ?: return
         val candidate = mutable.value.selected ?: return
+        if (!isOwner) {
+            mutable.update { it.copy(selected = null, failure = MlsFailure("not_owner")) }
+            return
+        }
         mutable.update { it.copy(transferring = true, failure = null) }
-        viewModelScope.launch {
+        transferJob?.cancel()
+        transferJob = viewModelScope.launch {
             when (val res = session.transferOwner(a, g, candidate.anchor)) {
                 is ClientResult.Ready -> {
                     mutable.update { it.copy(transferring = false, selected = null) }
@@ -115,5 +142,9 @@ class MlsTransferViewModel @Inject constructor(private val session: MlsGroupSess
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        mutable.value = MlsTransferUi()
     }
 }

@@ -13,10 +13,17 @@ object MlsGroupDeepLink {
     const val HOST = "group"
     const val PATH = "/join"
     const val PREFIX = "ramflux://group/join?l="
+    private const val JOIN_PREFIX = "ramflux://group/join?"
     private const val MAX_LINK_LENGTH = 4096
 
     /** True when [text] is a trimmed MLS group invite deep link (without parsing the opaque payload). */
     fun isGroupJoinLink(text: String?): Boolean = extract(text) != null
+
+    /** True when [text] starts with the MLS group join link prefix (case-insensitive) or is a valid join deep link. */
+    fun startsWithJoinLink(text: String?): Boolean {
+        val trimmed = text?.trim() ?: return false
+        return trimmed.startsWith(JOIN_PREFIX, ignoreCase = true) || isGroupJoinLink(trimmed)
+    }
 
     /** Returns the trimmed verbatim deep link if [text] starts with [PREFIX] and has a non-empty opaque payload; else null. */
     fun extract(text: String?): String? {
