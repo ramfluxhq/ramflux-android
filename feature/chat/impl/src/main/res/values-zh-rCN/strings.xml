@@ -483,4 +483,6 @@
     <string name="chat_erase_done">智能体历史记录已清除</string>
     <string name="chat_erase_failed">无法清除智能体的历史记录。</string>
     <string name="chat_group_not_in_build">此版本的群组中暂不可用。</string>
+    <string name="chat_group_invite_title">群组邀请</string>
+    <string name="chat_group_invite_join">加入群组</string>
 </resources>

@@ -120,6 +120,45 @@ suspend fun MlsGroupSession.agentJoinGroup(account: String, agentId: String, inv
 suspend fun MlsGroupSession.agentLeaveGroup(account: String, agentId: String, groupId: String): ClientResult<MlsAgentGroupResult> =
     repository.agentLeave(account, agentId, groupId)
 
+/** Uploads a static square PNG (`64..512 px`, `<= 40,960` B) via `attachment.prepare.*` (`kind: "group"`) and calls `group.avatar.set`. */
+suspend fun MlsGroupSession.uploadAvatar(account: String, groupId: String, pngBytes: ByteArray): ClientResult<MlsGroupAvatarSet> {
+    val prepared = when (val res = repository.prepareGroupFile(account, groupId, "avatar.png", "image/png", pngBytes)) {
+        is ClientResult.Ready -> res.value
+        is ClientResult.Failed -> return res
+        is ClientResult.Unavailable -> return res
+    }
+    return setAvatar(account, groupId, prepared)
+}
+
+/** Uploads a group attachment via `attachment.prepare.*` (`kind: "group"`) and posts it via `group.send {prepares}`. */
+suspend fun MlsGroupSession.sendAttachment(
+    account: String,
+    groupId: String,
+    fileName: String,
+    mime: String,
+    bytes: ByteArray,
+    caption: String? = null,
+): ClientResult<MlsGroupSend> {
+    val prepared = when (val res = repository.prepareGroupFile(account, groupId, fileName, mime, bytes)) {
+        is ClientResult.Ready -> res.value
+        is ClientResult.Failed -> return res
+        is ClientResult.Unavailable -> return res
+    }
+    return repository.sendWithPrepares(account, groupId, listOf(prepared), text = caption)
+}
+
+/** Downloads a group attachment via `attachment.import.begin {group_id, post_id, index}`. */
+suspend fun MlsGroupSession.downloadAttachment(account: String, groupId: String, postId: String, index: Int): ClientResult<String> =
+    repository.importGroupAttachment(account, groupId, postId, index)
+
+/** Creates an invite link immediately and returns it (used for direct contact invites after group creation). */
+suspend fun MlsGroupSession.createInviteNow(
+    account: String,
+    groupId: String,
+    maxUses: Int,
+    ttlSecs: Long,
+): ClientResult<MlsGroupInvite> = repository.createInvite(account, groupId, maxUses, ttlSecs)
+
 /**
  * Resets a hosted agent's shared group history (`PRX-58` contract):
  * sends clean `text: "/new"` with structured `mentions: [agentAnchor]`.

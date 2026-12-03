@@ -6,13 +6,21 @@ package org.ramflux.feature.mlsgroups
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.UUID
 import javax.inject.Inject
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import org.ramflux.data.ClientResult
+import org.ramflux.data.ContactDirectoryRepository
+import org.ramflux.data.MessageHistoryRepository
+import org.ramflux.data.MlsAdminRules
+import org.ramflux.data.MlsGroupDeepLink
 import org.ramflux.data.MlsGroupInvite
 import org.ramflux.data.MlsGroupNotices
 import org.ramflux.data.MlsGroupSession
@@ -20,21 +28,33 @@ import org.ramflux.data.MlsScreenEvents
 import org.ramflux.designsystem.kit.InvitationQr
 
 /**
- * The invite panel (any member may create invites, r4 item 9; list and revoke cover this account's own invites). The link is
- * held in the state and in the QR modules in memory only; both go with the view model.
+ * The invite panel (admin/owner only for creating invites per Core `1d5820e25`; list and revoke cover this account's own invites).
+ * The link is held in the state and in the QR modules in memory only; both go with the view model.
  */
 @HiltViewModel
 class MlsInviteViewModel(
     private val session: MlsGroupSession,
     private val notices: MlsGroupNotices,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val contacts: ContactDirectoryRepository? = null,
+    private val messages: MessageHistoryRepository? = null
 ) : ViewModel() {
-    @Inject constructor(session: MlsGroupSession, notices: MlsGroupNotices) : this(session, notices, System::currentTimeMillis)
-    private class Local(
+    @Inject constructor(
+        session: MlsGroupSession,
+        notices: MlsGroupNotices,
+        contacts: ContactDirectoryRepository,
+        messages: MessageHistoryRepository
+    ) : this(session, notices, System::currentTimeMillis, contacts, messages)
+
+    private data class Local(
         val days: Int = MlsInviteUi.DEFAULT_DAYS,
         val uses: Int = MlsInviteUi.DEFAULT_USES,
         val confirm: String? = null,
-        val noticePending: Boolean = false
+        val noticePending: Boolean = false,
+        val pickerOpen: Boolean = false,
+        val contacts: ImmutableList<MlsInviteContactUi> = persistentListOf(),
+        val sendingContacts: Boolean = false,
+        val sentContactCount: Int? = null
     )
 
     private var account: String? = null
@@ -60,30 +80,80 @@ class MlsInviteViewModel(
         val g = group
         when (action) {
             is MlsInviteAction.Open -> open(action)
-            is MlsInviteAction.Days -> local.value = copy(days = action.days)
-            is MlsInviteAction.Uses -> local.value = copy(uses = action.uses)
-            MlsInviteAction.New -> if (a != null && g != null) {
+            is MlsInviteAction.Days -> local.value = local.value.copy(days = action.days)
+            is MlsInviteAction.Uses -> local.value = local.value.copy(uses = action.uses)
+            MlsInviteAction.New -> if (a != null && g != null && shown.value.canInvite) {
                 session.createInvite(a, g, local.value.uses, local.value.days * SECS_PER_DAY)
             }
-            is MlsInviteAction.AskRevoke -> local.value = copy(confirm = action.inviteId)
-            MlsInviteAction.CancelRevoke -> local.value = copy(confirm = null)
+            is MlsInviteAction.AskRevoke -> local.value = local.value.copy(confirm = action.inviteId)
+            MlsInviteAction.CancelRevoke -> local.value = local.value.copy(confirm = null)
             MlsInviteAction.ConfirmRevoke -> {
                 val id = local.value.confirm
-                local.value = copy(confirm = null)
+                local.value = local.value.copy(confirm = null)
                 if (a != null && g != null && id != null) session.revokeInvite(a, g, id)
             }
             MlsInviteAction.NoticeSeen -> {
                 if (a != null && g != null) notices.markHostIpSeen(a, g)
-                local.value = copy(noticePending = false)
+                local.value = local.value.copy(noticePending = false)
             }
+            MlsInviteAction.OpenContacts -> if (a != null && shown.value.canInvite) {
+                local.value = local.value.copy(pickerOpen = true, sentContactCount = null)
+                loadContacts(a)
+            }
+            MlsInviteAction.CloseContacts -> local.value = local.value.copy(pickerOpen = false)
+            is MlsInviteAction.ToggleContact -> local.value = local.value.copy(
+                contacts = local.value.contacts.map {
+                    if (it.id == action.id) it.copy(selected = !it.selected) else it
+                }.toImmutableList()
+            )
+            MlsInviteAction.SendContacts -> if (a != null && g != null) sendContacts(a, g)
+            MlsInviteAction.DismissSent -> local.value = local.value.copy(sentContactCount = null)
             // The list is read again; while the membership is unknown that starts one new membership check first.
             MlsInviteAction.Retry -> if (a != null && g != null) session.loadInvites(a, g)
             MlsInviteAction.Back -> channel.send(MlsInviteEvent.Back)
         }
     }
 
-    private fun copy(days: Int? = null, uses: Int? = null, confirm: String? = local.value.confirm, noticePending: Boolean? = null): Local =
-        local.value.let { Local(days ?: it.days, uses ?: it.uses, confirm, noticePending ?: it.noticePending) }
+    private fun loadContacts(accountId: String) {
+        val repo = contacts ?: return
+        viewModelScope.launch {
+            val loaded = (repo.contacts(accountId) as? ClientResult.Ready)?.value.orEmpty()
+            if (account == accountId) {
+                val items = loaded.mapNotNull { c ->
+                    val root = c.root?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    MlsInviteContactUi(c.id, c.name?.takeIf { it.isNotBlank() } ?: c.principal, root)
+                }.toImmutableList()
+                local.value = local.value.copy(contacts = items)
+            }
+        }
+    }
+
+    private fun sendContacts(accountId: String, groupId: String) {
+        val repo = contacts ?: return
+        val msgRepo = messages ?: return
+        val link = shown.value.link ?: return
+        val selected = local.value.contacts.filter { it.selected }
+        if (selected.isEmpty() || local.value.sendingContacts) return
+        local.value = local.value.copy(sendingContacts = true)
+        viewModelScope.launch {
+            val deepLink = MlsGroupDeepLink.asDeepLink(link)
+            var sent = 0
+            selected.forEach { contact ->
+                val convo = (repo.conversation(accountId, contact.root) as? ClientResult.Ready)?.value ?: return@forEach
+                if (msgRepo.send(accountId, convo, deepLink, UUID.randomUUID().toString()) is ClientResult.Ready) {
+                    sent += 1
+                }
+            }
+            if (account == accountId && group == groupId) {
+                local.value = local.value.copy(
+                    pickerOpen = false,
+                    sendingContacts = false,
+                    sentContactCount = sent.takeIf { it > 0 },
+                    contacts = local.value.contacts.map { it.copy(selected = false) }.toImmutableList()
+                )
+            }
+        }
+    }
 
     private fun open(action: MlsInviteAction.Open) {
         if (account == action.account && group == action.groupId) return
@@ -122,6 +192,7 @@ class MlsInviteViewModel(
                 val live = invites.invites.firstOrNull { !it.revoked && !expired(it, now) }
                 val link: MlsGroupInvite? = invites.fresh ?: live
                 ensureQr(link?.link)
+                val canInvite = info.group?.let { MlsAdminRules.isAdmin(it.myRole) } ?: true
                 shown.value = MlsInviteUi(
                     link = link?.link,
                     linkUsesLeft = link?.usesLeft,
@@ -148,7 +219,12 @@ class MlsInviteViewModel(
                     confirmRevoke = local.confirm,
                     failure = invites.failure?.takeIf { invites.loaded },
                     listFailure = invites.failure?.takeIf { !invites.loaded },
-                    hostNotice = if (local.noticePending && info.group != null) info.group?.hostNode.orEmpty() else null
+                    hostNotice = if (local.noticePending && info.group != null) info.group?.hostNode.orEmpty() else null,
+                    canInvite = canInvite,
+                    pickerOpen = local.pickerOpen,
+                    contacts = local.contacts,
+                    sendingContacts = local.sendingContacts,
+                    sentContactCount = local.sentContactCount
                 )
             }
         }

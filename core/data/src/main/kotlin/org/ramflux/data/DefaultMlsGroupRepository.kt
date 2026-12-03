@@ -35,6 +35,7 @@ internal class DefaultMlsGroupRepository(
 ) : MlsGroupRepository {
     private val groups = DefaultGroupsRepository(transport)
     private val agents = DefaultAgentsRepository(transport)
+    private val attachments = DefaultAttachmentsRepository(transport)
 
     /** Read from the pinned method table, so the leave text follows the core this build links, not a build flag. */
     override val ownerTransfer: Boolean = ownerTransferInCore()
@@ -489,6 +490,97 @@ internal class DefaultMlsGroupRepository(
         )
     }
 
+    override suspend fun prepareGroupFile(
+        account: String,
+        groupId: String,
+        fileName: String,
+        mime: String,
+        bytes: ByteArray,
+    ): ClientResult<String> {
+        if (!valid(account) || !valid(groupId) || fileName.isBlank() || mime.isBlank() || bytes.isEmpty()) return invalid()
+        val opId = newOpId()
+        val beginBody = SecretBody.fields {
+            publicText("operation_id", opId)
+            publicText("kind", "group")
+            publicText("group_id", groupId)
+            publicText("file_name", fileName)
+            publicText("mime", mime)
+        }
+        val prepareId = when (val res = attachments.prepareBegin(RepositoryContext(account, opId), beginBody)) {
+            is CoreResult.Failure -> return failed(res)
+            is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.prepareId(res.value)) {
+                is CoreResult.Failure -> return failed(decoded)
+                is CoreResult.Success -> decoded.value
+            }
+        }
+        var offset = 0
+        while (offset < bytes.size) {
+            val end = minOf(offset + CHUNK_BYTES, bytes.size)
+            val slice = bytes.copyOfRange(offset, end)
+            val b64 = java.util.Base64.getEncoder().encodeToString(slice)
+            val chunkBody = SecretBody.fields {
+                publicText("prepare_id", prepareId)
+                publicText("data_b64", b64)
+            }
+            when (val res = attachments.prepareChunk(RepositoryContext(account), chunkBody)) {
+                is CoreResult.Failure -> return failed(res)
+                is CoreResult.Success -> res.value.close()
+            }
+            offset = end
+        }
+        val finishBody = SecretBody.fields { publicText("prepare_id", prepareId) }
+        return when (val res = attachments.prepareFinish(RepositoryContext(account), finishBody)) {
+            is CoreResult.Failure -> failed(res)
+            is CoreResult.Success -> {
+                res.value.close()
+                ClientResult.Ready(prepareId)
+            }
+        }
+    }
+
+    override suspend fun sendWithPrepares(
+        account: String,
+        groupId: String,
+        prepareIds: List<String>,
+        text: String?,
+        replyTo: String?,
+        mentions: List<String>,
+    ): ClientResult<MlsGroupSend> {
+        if (!valid(account) || !valid(groupId) || prepareIds.isEmpty() || prepareIds.size > MAX_ATTACHMENTS || mentions.size > MAX_MENTIONS) {
+            return invalid()
+        }
+        val json = buildJsonObject {
+            put("group_id", groupId)
+            text?.takeIf { it.isNotEmpty() }?.let { put("text", it) }
+            put("prepares", buildJsonArray { prepareIds.forEach { id -> add(buildJsonObject { put("prepare_id", id) }) } })
+            replyTo?.takeIf { it.isNotEmpty() }?.let { put("reply_to", it) }
+            if (mentions.isNotEmpty()) put("mentions", buildJsonArray { mentions.forEach { add(it) } })
+        }
+        val body = SecretBody.takeJson(json.toString().toByteArray(Charsets.UTF_8))
+        return runDecoded(groups.send(mutatingContext(account), body), MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
+    }
+
+    override suspend fun importGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+    ): ClientResult<String> {
+        if (!valid(account) || !valid(groupId) || !valid(postId) || index < 0) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("post_id", postId)
+            publicUnsigned("index", index.toULong())
+        }
+        return when (val res = attachments.importBegin(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> failed(res)
+            is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.importId(res.value)) {
+                is CoreResult.Failure -> failed(decoded)
+                is CoreResult.Success -> ClientResult.Ready(decoded.value)
+            }
+        }
+    }
+
     override fun events(account: String): Flow<MlsGroupSignal> = flow {
         if (!valid(account)) return@flow
         val filter = SubscriptionFilter(account, buildJsonObject { put("topics", buildJsonArray { add(TOPIC) }) })
@@ -568,6 +660,8 @@ internal class DefaultMlsGroupRepository(
         private const val LIST_LIMIT = 50
         private const val MEMBERS_LIMIT = 100
         private const val MAX_MENTIONS = 50
+        private const val MAX_ATTACHMENTS = 16
+        private const val CHUNK_BYTES = 65_536
         private const val OP_DEADLINE_MS = 30_000L
     }
 }

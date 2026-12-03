@@ -106,6 +106,16 @@ data class MlsBanEntry(
     override fun toString() = "MlsBanEntry(<redacted>)"
 }
 
+data class MlsGroupAttachment(
+    val attachmentId: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val expired: Boolean,
+) {
+    override fun toString() = "MlsGroupAttachment(size=$size, expired=$expired)"
+}
+
 data class MlsGroupReaction(val token: String, val count: Long, val mine: Boolean, val by: List<String>) {
     override fun toString() = "MlsGroupReaction(count=$count, mine=$mine)"
 }
@@ -329,6 +339,7 @@ data class MlsGroupPost(
     val revision: Long = 1L,
     val editedAt: Long? = null,
     val reactions: List<MlsGroupReaction> = emptyList(),
+    val attachments: List<MlsGroupAttachment> = emptyList(),
     val closerReason: String? = null,
 ) {
     override fun toString() = "MlsGroupPost(<redacted>)"
@@ -569,6 +580,33 @@ interface MlsGroupRepository {
     /** `agent.group.leave` (custodian owner only). */
     suspend fun agentLeave(account: String, agentId: String, groupId: String): ClientResult<MlsAgentGroupResult> =
         ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Uploads a group file via `attachment.prepare.begin/chunk/finish` (`kind: "group"`), returning `prepare_id`. */
+    suspend fun prepareGroupFile(
+        account: String,
+        groupId: String,
+        fileName: String,
+        mime: String,
+        bytes: ByteArray,
+    ): ClientResult<String> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.send` with prepared attachment ids (`prepares: [{prepare_id}]`) and optional text/reply/mentions. */
+    suspend fun sendWithPrepares(
+        account: String,
+        groupId: String,
+        prepareIds: List<String>,
+        text: String? = null,
+        replyTo: String? = null,
+        mentions: List<String> = emptyList(),
+    ): ClientResult<MlsGroupSend> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Starts a group attachment download via `attachment.import.begin {group_id, post_id, index}`. */
+    suspend fun importGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+    ): ClientResult<String> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** The `group.event` topic of [account]. */
     fun events(account: String): Flow<MlsGroupSignal> = emptyFlow()

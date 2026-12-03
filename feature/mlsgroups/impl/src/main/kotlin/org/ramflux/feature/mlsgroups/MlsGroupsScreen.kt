@@ -28,8 +28,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
-import org.ramflux.designsystem.kit.KitAvatar
-import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitConversationRow
@@ -187,7 +185,7 @@ private fun GroupList(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit
                 title = row.name,
                 preview = row.snippet.orEmpty(),
                 time = activityText(row.lastActivityAt),
-                avatar = { KitAvatar("", AVATAR, KitAvatarKind.Channel) },
+                avatar = { MlsGroupAvatarImage(row.avatarPath, row.name, AVATAR) },
                 onClick = { onAction(MlsGroupsAction.OpenGroup(row.id)) },
                 sender = counts,
                 badge = row.unread.takeIf { it > 0 }?.let { it.toString() },

@@ -156,6 +156,17 @@ data class MlsBanPageMetadata(val rows: List<MlsBanEntryMetadata>, val cursor: S
     override fun toString() = "MlsBanPageMetadata(<redacted>)"
 }
 
+/** One attachment descriptor on a group history row (`attachments[]`). */
+data class MlsAttachmentMetadata(
+    val attachmentId: String,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val expired: Boolean,
+) {
+    override fun toString() = "MlsAttachmentMetadata(size=$size, expired=$expired)"
+}
+
 /** One reaction summary on a group post (`reactions[]`). */
 data class MlsReactionMetadata(val token: String, val count: Long, val mine: Boolean, val by: List<String>) {
     override fun toString() = "MlsReactionMetadata(count=$count, mine=$mine)"
@@ -402,6 +413,7 @@ data class MlsPostMetadata(
     val revision: Long = 1L,
     val editedAt: Long? = null,
     val reactions: List<MlsReactionMetadata> = emptyList(),
+    val attachments: List<MlsAttachmentMetadata> = emptyList(),
     val closerReason: String? = null,
 ) {
     override fun toString() = "MlsPostMetadata(<redacted>)"
@@ -1081,6 +1093,7 @@ object MlsGroupMetadataReader {
                     revision = f.optionalUnsigned(row, "revision") ?: 1L,
                     editedAt = f.optionalUnsigned(row, "edited_at"),
                     reactions = reactions(f, row),
+                    attachments = attachments(f, row),
                 )
             }
         }
@@ -1142,6 +1155,22 @@ object MlsGroupMetadataReader {
                 count = f.optionalUnsigned(item, "count") ?: 0L,
                 mine = f.optionalBoolean(item, "mine") ?: false,
                 by = strings(f, item, "by", PAGE),
+            )
+        }
+    }
+
+    private fun attachments(f: DisplayFields, row: ByteJson.Node): List<MlsAttachmentMetadata> {
+        val array = f.field(row, "attachments")?.takeIf { it.kind == 91 } ?: return emptyList()
+        require(array.children.size <= 16)
+        return array.children.mapNotNull { item ->
+            if (item.kind != 123) return@mapNotNull null
+            val id = text(f, item, "attachment_id", BOUND)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            MlsAttachmentMetadata(
+                attachmentId = id,
+                name = text(f, item, "name", NAME).orEmpty(),
+                mime = text(f, item, "mime", 128).orEmpty(),
+                size = f.optionalUnsigned(item, "size") ?: 0L,
+                expired = token(text(f, item, "state", 64)) == "expired",
             )
         }
     }
@@ -1242,6 +1271,14 @@ object MlsGroupMetadataReader {
         "device_added" -> MlsChangeKind.DEVICE_ADDED
         "device_removed" -> MlsChangeKind.DEVICE_REMOVED
         else -> MlsChangeKind.UNKNOWN
+    }
+
+    fun prepareId(reply: SecretReply): CoreResult<String> = decode(reply) { f ->
+        requireNotNull(text(f, f.root, "prepare_id", BOUND)?.takeIf { it.isNotEmpty() })
+    }
+
+    fun importId(reply: SecretReply): CoreResult<String> = decode(reply) { f ->
+        requireNotNull(text(f, f.root, "import_id", BOUND)?.takeIf { it.isNotEmpty() })
     }
 
     private fun strings(f: DisplayFields, row: ByteJson.Node, key: String, bound: Int): List<String> {

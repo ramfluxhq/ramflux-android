@@ -51,12 +51,15 @@ class ShellNavigation(
     private val policy: RoutePolicy,
     private val global: (NavKey) -> Unit,
     private val atRoot: (Int, Boolean) -> Unit,
-    val shortcuts: ShellShortcutState
+    val shortcuts: ShellShortcutState,
+    private val onJoinGroupLink: (String, String) -> Unit = { _, _ -> }
 ) {
     fun navigate(key: NavKey) = if (policy.isGlobal(key)) global(key) else navigator.push(key)
 
     /** Show [key] as the selection of the tab's list (beside it when there is room for two panes). */
     fun openDetail(key: NavKey) = navigator.openDetail(key)
+
+    fun joinGroupLink(accountId: String, link: String) = onJoinGroupLink(accountId, link)
 
     fun back() {
         navigator.pop()
@@ -81,6 +84,7 @@ fun RamfluxShell(
     navigateGlobal: (NavKey) -> Unit,
     modifier: Modifier = Modifier,
     insets: WindowInsets = WindowInsets.safeDrawing,
+    onJoinGroupLink: (String, String) -> Unit = { _, _ -> },
     entries: EntryProviderScope<NavKey>.(ShellNavigation) -> Unit = { shellEntries(it) }
 ) {
     val theme = LocalRFTheme.current
@@ -92,7 +96,8 @@ fun RamfluxShell(
         policy,
         navigateGlobal,
         { tab, value -> if (rootPages[tab] != value) rootPages[tab] = value },
-        ShellShortcutState(order, hidden, { order = it }, { hidden = it })
+        ShellShortcutState(order, hidden, { order = it }, { hidden = it }),
+        onJoinGroupLink = onJoinGroupLink
     )
     val provider = entryProvider { entries(navigation) }
     AdaptiveShell(

@@ -143,6 +143,7 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
                 onCall = { shell.navigate(CallRoute(route.accountId, route.conversationId)) },
                 onCameraPermission = { shell.navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) },
                 onStorage = { shell.navigate(MediaStorageRoute(route.accountId)) },
+                onJoinGroupLink = { link -> shell.joinGroupLink(route.accountId, link) },
                 bottomInset = LocalShellBottomInset.current
             )
         }

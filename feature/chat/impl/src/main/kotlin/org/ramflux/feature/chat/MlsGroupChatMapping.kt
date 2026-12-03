@@ -40,7 +40,9 @@ internal object MlsGroupChatMapping {
         timeline: MlsTimelineState,
         voided: Set<Long> = emptySet(),
         undecryptable: MlsGroupWarning.Undecryptable? = null,
-        isAdmin: Boolean = false
+        isAdmin: Boolean = false,
+        downloads: Map<String, String> = emptyMap(),
+        downloading: Set<String> = emptySet()
     ): List<TimelineItem> {
         val window = timeline.window
         val undone = voided + MlsAdminRules.voidedBy(window)
@@ -60,7 +62,10 @@ internal object MlsGroupChatMapping {
         val byPost = window.posts.associateBy { it.postId }
         MlsLines.collapse(window.posts).forEach { line ->
             when (line) {
-                is MlsLine.Row -> push(row(line.post, timeline, byPost, undone, isAdmin), line.post.logSeq)
+                is MlsLine.Row -> push(
+                    row(line.post, timeline, byPost, undone, isAdmin, downloads, downloading),
+                    line.post.logSeq
+                )
                 is MlsLine.Group -> push(
                     service(
                         "g" + line.logSeq + ":" + line.kind,
@@ -147,7 +152,9 @@ internal object MlsGroupChatMapping {
         timeline: MlsTimelineState,
         byPost: Map<String, MlsGroupPost>,
         voided: Set<Long>,
-        isAdmin: Boolean
+        isAdmin: Boolean,
+        downloads: Map<String, String>,
+        downloading: Set<String>
     ): MessageItem {
         val id = POSTED + post.logSeq
         when (post.kind) {
@@ -157,19 +164,49 @@ internal object MlsGroupChatMapping {
                 post.logSeq,
                 voided
             )
-            MlsGroupPostKind.ATTACHMENT, MlsGroupPostKind.CARD -> return service(id, GroupLine.Unsupported, post.logSeq, voided)
+            MlsGroupPostKind.CARD -> return service(id, GroupLine.Unsupported, post.logSeq, voided)
             MlsGroupPostKind.UNKNOWN, MlsGroupPostKind.MEMBERSHIP, MlsGroupPostKind.SETTINGS, MlsGroupPostKind.DISSOLVED -> return service(
                 id,
                 GroupLine.Updated,
                 post.logSeq,
                 voided
             )
-            MlsGroupPostKind.TEXT -> Unit
+            MlsGroupPostKind.TEXT, MlsGroupPostKind.ATTACHMENT -> Unit
         }
         val author: MlsGroupAuthor? = post.author
         val deleted = post.state == MlsGroupPostState.Deleted
         val own = author?.isMe == true
         val deleting = post.postId in timeline.deleting
+        val attachments = if (deleted) {
+            emptyList()
+        } else {
+            post.attachments.mapIndexed { index, att ->
+                val key = "$id/$index"
+                val localPath = downloads[key]
+                val kind = when {
+                    att.mime.startsWith("image/") -> AttachmentKind.IMAGE
+                    att.mime.startsWith("video/") -> AttachmentKind.VIDEO
+                    else -> AttachmentKind.FILE
+                }
+                val status = when {
+                    att.expired -> AttachmentStatus.EXPIRED
+                    localPath != null -> AttachmentStatus.READY
+                    key in downloading -> AttachmentStatus.LOADING
+                    else -> AttachmentStatus.AVAILABLE
+                }
+                AttachmentItem(
+                    messageId = id,
+                    index = index,
+                    kind = kind,
+                    fileName = att.name.ifBlank { "attachment" },
+                    size = att.size,
+                    aspect = 1f,
+                    status = status,
+                    localPath = localPath,
+                    mime = att.mime
+                )
+            }
+        }
         return MessageItem(
             id = id,
             sender = if (own) "" else author?.display.orEmpty(),
@@ -187,6 +224,7 @@ internal object MlsGroupChatMapping {
             replyPreview = post.replyTo?.let { byPost[it]?.text }?.takeIf { it.isNotBlank() }?.take(PREVIEW)
                 ?.let { UiText.Untrusted(it, org.ramflux.designsystem.UntrustedKind.Excerpt) },
             reactions = post.reactions.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
+            attachments = attachments.toImmutableList(),
             senderAi = author?.aiFlag == true,
             groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
             deletable = (own || isAdmin) && !deleted && !deleting && post.logSeq != null

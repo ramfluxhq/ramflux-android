@@ -7,12 +7,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -49,9 +51,53 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
             ) {
                 val title = Modifier.padding(horizontal = theme.gap.dp)
                 if (state.name != null) {
-                    UntrustedText(state.name.take(NAME_DISPLAY), title.testTag("mls-info-name"))
+                    Row(
+                        title.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(theme.gap.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        MlsGroupAvatarImage(state.avatarPath, state.name, AVATAR_HEADER, tag = "mls-info-avatar")
+                        UntrustedText(state.name.take(NAME_DISPLAY), Modifier.weight(1f).testTag("mls-info-name"))
+                    }
                 } else if (state.loading) {
                     KitMeta(stringResource(R.string.group_info_loading), title)
+                }
+                if (state.admin.settingsEntry && !state.readOnly) {
+                    Row(
+                        title.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            KitButton(
+                                if (state.avatarSaving) {
+                                    stringResource(R.string.group_avatar_saving)
+                                } else {
+                                    stringResource(R.string.group_avatar_change)
+                                },
+                                { onAction(MlsInfoAction.PickAvatar) },
+                                Modifier.fillMaxWidth(),
+                                kind = KitButtonKind.Secondary,
+                                enabled = !state.avatarSaving,
+                                loading = state.avatarSaving,
+                                tag = "mls-info-avatar-change"
+                            )
+                        }
+                        if (state.avatarPath != null) {
+                            Box(Modifier.weight(1f)) {
+                                KitButton(
+                                    stringResource(R.string.group_avatar_clear),
+                                    { onAction(MlsInfoAction.ClearAvatar) },
+                                    Modifier.fillMaxWidth(),
+                                    kind = KitButtonKind.Secondary,
+                                    enabled = !state.avatarSaving,
+                                    tag = "mls-info-avatar-clear"
+                                )
+                            }
+                        }
+                    }
+                    if (state.avatarInvalid) {
+                        KitMeta(stringResource(R.string.group_avatar_invalid), title, tone = theme.danger, tag = "mls-info-avatar-error")
+                    }
                 }
                 state.removal?.let { MlsRemovalNotice(it, title) }
                 // Until the group is read nothing about it is shown: never "Approval is off" for a group with approval on. Out of
@@ -289,4 +335,5 @@ private const val WARNING_TAG = 40
 private fun Long.toCount(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 
 private const val NAME_DISPLAY = 64
+private const val AVATAR_HEADER = 56f
 private const val HALF = .5f

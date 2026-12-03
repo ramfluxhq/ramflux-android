@@ -3,13 +3,22 @@
 
 package org.ramflux.feature.mlsgroups
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.ramflux.designsystem.rememberAppLockCheckedResult
 
 /** The MLS groups tab root: lists the active account's groups and opens create or group chat. */
 @Composable
@@ -108,6 +117,21 @@ fun MlsGroupInfoNavigation(
     val settings by rememberUpdatedState(onSettings)
     val bans by rememberUpdatedState(onBans)
     val transfer by rememberUpdatedState(onTransfer)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+        rememberAppLockCheckedResult { uri: android.net.Uri? ->
+            if (uri != null) {
+                scope.launch {
+                    val bytes = withContext(Dispatchers.IO) {
+                        runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                    }
+                    if (bytes != null) vm.onAction(MlsInfoAction.UploadAvatar(bytes))
+                }
+            }
+        }
+    )
     LaunchedEffect(vm, accountId, groupId) { vm.onAction(MlsInfoAction.Open(accountId, groupId)) }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
@@ -118,6 +142,9 @@ fun MlsGroupInfoNavigation(
                 is MlsInfoEvent.Settings -> settings()
                 is MlsInfoEvent.Bans -> bans()
                 is MlsInfoEvent.Transfer -> transfer()
+                MlsInfoEvent.PickAvatar -> avatarPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
                 MlsInfoEvent.Back -> back()
             }
         }

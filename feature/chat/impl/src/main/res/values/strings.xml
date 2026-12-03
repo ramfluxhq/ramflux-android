@@ -508,4 +508,6 @@
     <string name="chat_erase_done">Agent history erased</string>
     <string name="chat_erase_failed">The agent\'s history could not be erased.</string>
     <string name="chat_group_not_in_build">Not available in groups in this build.</string>
+    <string name="chat_group_invite_title">Group invite</string>
+    <string name="chat_group_invite_join">Join group</string>
 </resources>

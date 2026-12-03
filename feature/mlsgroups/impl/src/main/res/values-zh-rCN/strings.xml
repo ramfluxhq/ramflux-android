@@ -273,4 +273,20 @@
     <string name="group_member_sent_not_shown">你的更改已发送，但成员列表尚未更新。</string>
     <string name="group_member_sent_not_shown_for">你对 %1$s 的更改已发送，但成员列表尚未更新。</string>
     <string name="group_member_sent_refresh">刷新</string>
+    <!-- Core 801121f6 account restore group notices -->
+    <string name="group_restore_authorize">内容已恢复 — 请授权此设备</string>
+    <string name="group_restore_connecting">正在连接…</string>
+    <string name="group_restore_need_invite">账号已上线 — 群组需要新的邀请</string>
+    <string name="group_restore_waiting">等待审批 / 正在加入…</string>
+    <string name="group_restore_joined">已加入</string>
+    <string name="group_restore_owner_unavailable">群主权限不可用 — 请重新创建群组</string>
+    <!-- Group avatar & invite contacts picker -->
+    <string name="group_avatar_saving">正在更新头像…</string>
+    <string name="group_avatar_invalid">无法使用这张照片，请选择其他图片。</string>
+    <string name="group_invite_contacts">邀请联系人</string>
+    <string name="group_invite_contacts_send">发送邀请</string>
+    <string name="group_invite_contacts_empty">还没有联系人</string>
+    <plurals name="group_invite_contacts_sent">
+        <item quantity="other">已向 %d 位联系人发送邀请</item>
+    </plurals>
 </resources>

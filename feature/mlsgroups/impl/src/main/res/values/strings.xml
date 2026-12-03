@@ -285,4 +285,21 @@
     <string name="group_member_sent_not_shown">Your change was sent, but the member list hasn\'t updated yet.</string>
     <string name="group_member_sent_not_shown_for">Your change for %1$s was sent, but the member list hasn\'t updated yet.</string>
     <string name="group_member_sent_refresh">Refresh</string>
+    <!-- Core 801121f6 account restore group notices -->
+    <string name="group_restore_authorize">Content restored — authorize this device</string>
+    <string name="group_restore_connecting">Connecting…</string>
+    <string name="group_restore_need_invite">Account online — groups need a new invite</string>
+    <string name="group_restore_waiting">Waiting for approval / Joining…</string>
+    <string name="group_restore_joined">Joined</string>
+    <string name="group_restore_owner_unavailable">Owner authority unavailable — recreate the group</string>
+    <!-- Group avatar & invite contacts picker -->
+    <string name="group_avatar_saving">Updating photo…</string>
+    <string name="group_avatar_invalid">Couldn\'t use this photo. Choose another image.</string>
+    <string name="group_invite_contacts">Invite contacts</string>
+    <string name="group_invite_contacts_send">Send invite</string>
+    <string name="group_invite_contacts_empty">No contacts yet</string>
+    <plurals name="group_invite_contacts_sent">
+        <item quantity="one">Invite sent to %d contact</item>
+        <item quantity="other">Invite sent to %d contacts</item>
+    </plurals>
 </resources>

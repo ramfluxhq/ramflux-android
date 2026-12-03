@@ -173,7 +173,15 @@ class MainActivity : ComponentActivity() {
                                         StartupHost(navigate, shell = {
                                             // Shown only for an unlocked session: a tapped notification waits here behind the unlock.
                                             NotificationOpener(notificationRoutes, tabs)
-                                            RamfluxShell(tabs, SHELL_ROUTE_POLICY, navigate)
+                                            RamfluxShell(
+                                                tabs,
+                                                SHELL_ROUTE_POLICY,
+                                                navigate,
+                                                onJoinGroupLink = { account, link ->
+                                                    mlsGroups.submitJoin(account, link)
+                                                    tabs.select(1)
+                                                }
+                                            )
                                             DeliverySheetHost(onSetUp = { navigate(DeliveryRoute) })
                                         }, lockPage = { add -> AppLockCover(lock, asPage = true, onAddAccount = add) })
                                     }

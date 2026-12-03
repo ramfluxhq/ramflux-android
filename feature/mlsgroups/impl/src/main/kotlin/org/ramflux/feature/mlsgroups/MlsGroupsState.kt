@@ -21,7 +21,8 @@ data class MlsGroupRowUi(
     val unread: Long,
     val unreadMentions: Long,
     val snippet: String?,
-    val catchUp: Boolean
+    val catchUp: Boolean,
+    val avatarPath: String? = null
 ) {
     override fun toString() = "MlsGroupRowUi(<redacted>)"
 }
@@ -114,12 +115,18 @@ sealed interface MlsGroupsEvent {
 // ---- create ----------------------------------------------------------------------------------------------------------
 
 @Immutable
+data class MlsInviteContactUi(val id: String, val name: String, val root: String, val selected: Boolean = false) {
+    override fun toString() = "MlsInviteContactUi(<redacted>)"
+}
+
+@Immutable
 data class MlsCreateUi(
     val name: String = "",
     val approval: Boolean = true,
     val creating: Boolean = false,
     val nameError: org.ramflux.data.MlsNameError? = null,
-    val failure: MlsFailure? = null
+    val failure: MlsFailure? = null,
+    val contacts: ImmutableList<MlsInviteContactUi> = persistentListOf()
 ) {
     override fun toString() = "MlsCreateUi(<redacted>)"
 }
@@ -128,6 +135,7 @@ sealed interface MlsCreateAction {
     data class Open(val account: String) : MlsCreateAction
     data class Name(val text: String) : MlsCreateAction
     data class Approval(val on: Boolean) : MlsCreateAction
+    data class ToggleContact(val id: String) : MlsCreateAction
     data object Submit : MlsCreateAction
     data object Back : MlsCreateAction
 }
@@ -173,7 +181,12 @@ data class MlsInviteUi(
     /** The invite list could not be read (nor the membership check it waits for): the failure with "Try again" replaces the list. */
     val listFailure: MlsFailure? = null,
     /** The one-time `host_ip_visible` notice, after the panel of a new group. */
-    val hostNotice: String? = null
+    val hostNotice: String? = null,
+    val canInvite: Boolean = true,
+    val pickerOpen: Boolean = false,
+    val contacts: ImmutableList<MlsInviteContactUi> = persistentListOf(),
+    val sendingContacts: Boolean = false,
+    val sentContactCount: Int? = null
 ) {
     override fun toString() = "MlsInviteUi(<redacted>)"
 
@@ -197,6 +210,11 @@ sealed interface MlsInviteAction {
 
     /** "Try again" on a list that could not be read: one new read (behind the membership check while that is unknown). */
     data object Retry : MlsInviteAction
+    data object OpenContacts : MlsInviteAction
+    data object CloseContacts : MlsInviteAction
+    data class ToggleContact(val id: String) : MlsInviteAction
+    data object SendContacts : MlsInviteAction
+    data object DismissSent : MlsInviteAction
     data object Back : MlsInviteAction
 }
 
@@ -237,7 +255,10 @@ data class MlsInfoUi(
      */
     val removal: org.ramflux.data.MlsReadOnly? = null,
     /** The core offers ownership transfer: an owner whose leave is refused is told to transfer ownership first. */
-    val ownerTransfer: Boolean = false
+    val ownerTransfer: Boolean = false,
+    val avatarPath: String? = null,
+    val avatarSaving: Boolean = false,
+    val avatarInvalid: Boolean = false
 ) {
     override fun toString() = "MlsInfoUi(<redacted>)"
 }
@@ -259,6 +280,11 @@ sealed interface MlsInfoAction {
     data object Settings : MlsInfoAction
     data class Push(val push: org.ramflux.data.MlsGroupPush) : MlsInfoAction
     data object Members : MlsInfoAction
+    data object PickAvatar : MlsInfoAction
+    data class UploadAvatar(val bytes: ByteArray) : MlsInfoAction {
+        override fun toString() = "UploadAvatar(<redacted>)"
+    }
+    data object ClearAvatar : MlsInfoAction
     data object Back : MlsInfoAction
 }
 
@@ -269,6 +295,7 @@ sealed interface MlsInfoEvent {
     data class Settings(val account: String, val groupId: String) : MlsInfoEvent
     data class Bans(val account: String, val groupId: String) : MlsInfoEvent
     data class Transfer(val account: String, val groupId: String) : MlsInfoEvent
+    data object PickAvatar : MlsInfoEvent
     data object Back : MlsInfoEvent
 }
 

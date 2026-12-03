@@ -28,6 +28,7 @@ import org.ramflux.data.MlsJoinOutcome
 import org.ramflux.data.MlsJoinState
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.cancelPendingJoin
+import org.ramflux.data.loadAvatar
 
 /**
  * The groups list and its join sheet. It owns no call: every call runs in the process-wide [MlsGroupSession], so a result is
@@ -52,6 +53,8 @@ class MlsGroupsViewModel(
     private val account = MutableStateFlow<String?>(null)
     val currentAccount: StateFlow<String?> = account
     private val sheet = MutableStateFlow(Sheet())
+    private val avatarPaths = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val loadedAvatarIds = mutableMapOf<String, String>()
     private var lockWatch: Job? = null
     private val channel = MlsScreenEvents<MlsGroupsEvent>()
     val events = channel.flow
@@ -61,14 +64,33 @@ class MlsGroupsViewModel(
         if (id == null) flowOf(MlsGroupListState() to MlsJoinState()) else combine(session.groups(id), session.join(id)) { l, j -> l to j }
     }
 
-    val state: StateFlow<MlsGroupsState> = combine(remote, sheet) { (list, join), sheet -> build(list, join, sheet) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsGroupsState())
+    val state: StateFlow<MlsGroupsState> = combine(remote, sheet, avatarPaths) { (list, join), sheet, avatars ->
+        build(list, join, sheet, avatars)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsGroupsState())
 
     init {
-        // A joined group clears the field (the result line stays).
+        // A joined group clears the field (the result line stays); fetch local PNG paths for groups with avatars.
         viewModelScope.launch {
-            remote.collect { (_, join) ->
+            remote.collect { (list, join) ->
                 if (join.outcome is MlsJoinOutcome.Joined && sheet.value.link.isNotEmpty()) sheet.value = Sheet(sheet.value.open, "")
+                val acc = account.value ?: return@collect
+                list.rows.forEach { row ->
+                    val avatarId = row.avatar?.avatarId
+                    if (avatarId == null) {
+                        if (loadedAvatarIds.remove(row.groupId) != null) {
+                            avatarPaths.value = avatarPaths.value - row.groupId
+                        }
+                    } else if (loadedAvatarIds[row.groupId] != avatarId) {
+                        loadedAvatarIds[row.groupId] = avatarId
+                        viewModelScope.launch {
+                            val file = (session.loadAvatar(acc, row.groupId) as? ClientResult.Ready)?.value
+                            val path = file?.path
+                            if (account.value == acc && path != null) {
+                                avatarPaths.value = avatarPaths.value + (row.groupId to path)
+                            }
+                        }
+                    }
+                }
             }
         }
         if (accounts != null && clientSession != null) {
@@ -89,13 +111,14 @@ class MlsGroupsViewModel(
         }
     }
 
-    private fun build(list: MlsGroupListState, join: MlsJoinState, sheet: Sheet): MlsGroupsState {
+    private fun build(list: MlsGroupListState, join: MlsJoinState, sheet: Sheet, avatars: Map<String, String>): MlsGroupsState {
         val now = clock()
         return MlsGroupsState(
             rows = list.rows.map {
                 MlsGroupRowUi(
                     it.groupId, it.name, it.members, it.agents, it.lastActivityAt, it.unread, it.unreadMentions,
-                    it.lastPost?.snippet, it.catchUp != org.ramflux.data.MlsGroupCatchUp.IDLE
+                    it.lastPost?.snippet, it.catchUp != org.ramflux.data.MlsGroupCatchUp.IDLE,
+                    avatarPath = avatars[it.groupId]
                 )
             }.toImmutableList(),
             pending = join.pending.filter { (it.expiresAt ?: Long.MAX_VALUE) > now }

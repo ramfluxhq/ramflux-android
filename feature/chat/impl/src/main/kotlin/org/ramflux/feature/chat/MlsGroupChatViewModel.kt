@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.ramflux.data.ClientResult
 import org.ramflux.data.MlsAdminKind
 import org.ramflux.data.MlsAdminRules
 import org.ramflux.data.MlsAdminState
@@ -33,9 +34,11 @@ import org.ramflux.data.MlsReadOnly
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.MlsTimelineState
 import org.ramflux.data.admin
+import org.ramflux.data.downloadAttachment
 import org.ramflux.data.epoch
 import org.ramflux.data.hideWarning
 import org.ramflux.data.resetGroupAgent
+import org.ramflux.data.sendAttachment
 import org.ramflux.data.skipCatchUp
 import org.ramflux.data.voidCommit
 import org.ramflux.designsystem.UiText
@@ -77,7 +80,9 @@ class MlsGroupChatViewModel(
         val showPages: Int = 0,
         val scrollTo: MlsScrollTarget? = null,
         /** PRX-58: pending confirmation to reset a hosted agent's shared group history (`anchor to displayName`). */
-        val resetAgentTarget: Pair<String, String>? = null
+        val resetAgentTarget: Pair<String, String>? = null,
+        val downloads: Map<String, String> = emptyMap(),
+        val downloading: Set<String> = emptySet()
     ) {
         override fun toString() = "Local(<redacted>)"
     }
@@ -117,7 +122,7 @@ class MlsGroupChatViewModel(
     private fun build(ids: Ids?, remote: Remote, local: Local): ChatState {
         if (ids == null) return ChatState()
         val t = remote.timeline
-        val surfaces = surfaces(remote)
+        val surfaces = surfaces(remote, local)
         val rows = surfaces.rows.toImmutableList()
         val now = clock()
         val limited = t.limitedUntil?.takeIf { it > now }
@@ -220,7 +225,7 @@ class MlsGroupChatViewModel(
         val placeholderId: String?
     )
 
-    private fun surfaces(remote: Remote): Surfaces {
+    private fun surfaces(remote: Remote, local: Local = Local()): Surfaces {
         val t = remote.timeline
         val admin = remote.admin
         val group = remote.info.group
@@ -232,7 +237,9 @@ class MlsGroupChatViewModel(
             t,
             admin.voided,
             undecryptable,
-            isAdmin = group?.let { MlsAdminRules.isAdmin(it.myRole) } == true
+            isAdmin = group?.let { MlsAdminRules.isAdmin(it.myRole) } == true,
+            downloads = local.downloads,
+            downloading = local.downloading
         )
         val rejoin = warnings.filterIsInstance<MlsGroupWarning.RejoinNeeded>().firstOrNull()
         val record = admin.catchUp
@@ -361,10 +368,49 @@ class MlsGroupChatViewModel(
             ChatAction.MentionMore -> target?.let { session.loadMoreMembers(it.account, it.group) }
             ChatAction.MentionClose -> local.value = local.value.copy(mentionOpen = false)
             is ChatAction.MentionPick -> pick(action.anchor)
+            is ChatAction.Pick -> if (target != null && state.value.canSend) channel.send(ChatEvent.Pick(action.source))
+            is ChatAction.OpenAttachment -> openAttachment(target, action.key)
             ChatAction.Back -> channel.send(ChatEvent.Back)
             ChatAction.Details -> channel.send(ChatEvent.Details)
-            // Attachments, cards, forwarding, editing, reactions and the gallery are not part of M2 groups (L2).
             else -> Unit
+        }
+    }
+
+    /** Uploads a picked file via `attachment.prepare.*` (`kind: "group"`) and sends it via `group.send {prepares}`. */
+    fun sendPickedAttachment(fileName: String, mime: String, bytes: ByteArray) {
+        val target = ids.value ?: return
+        if (!state.value.canSend) return
+        val caption = local.value.draft.trim().takeIf { it.isNotEmpty() }
+        local.value = local.value.copy(draft = "")
+        viewModelScope.launch {
+            val res = session.sendAttachment(target.account, target.group, fileName, mime, bytes, caption)
+            if (res is ClientResult.Ready) session.refreshGroup(target.account, target.group)
+        }
+    }
+
+    private fun openAttachment(target: Ids?, key: String) {
+        if (target == null) return
+        val rowId = key.substringBeforeLast('/', "")
+        val index = key.substringAfterLast('/', "").toIntOrNull() ?: return
+        val post = postOf(rowId) ?: return
+        val att = post.attachments.getOrNull(index) ?: return
+        if (att.expired) return
+        val existing = local.value.downloads[key]
+        if (existing != null) {
+            channel.send(ChatEvent.File(existing, att.mime, att.name, FileUse.OPEN))
+            return
+        }
+        if (key in local.value.downloading || post.postId.isEmpty()) return
+        local.value = local.value.copy(downloading = local.value.downloading + key)
+        viewModelScope.launch {
+            val res = session.downloadAttachment(target.account, target.group, post.postId, index)
+            val cur = local.value
+            val path = (res as? ClientResult.Ready)?.value
+            local.value = cur.copy(
+                downloading = cur.downloading - key,
+                downloads = if (path != null) cur.downloads + (key to path) else cur.downloads
+            )
+            if (path != null) channel.send(ChatEvent.File(path, att.mime, att.name, FileUse.OPEN))
         }
     }
 

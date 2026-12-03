@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.ramflux.data.ClientResult
 import org.ramflux.data.MlsAdminRules
 import org.ramflux.data.MlsAdminState
 import org.ramflux.data.MlsGroupPush
@@ -27,9 +30,12 @@ import org.ramflux.data.MlsRequestsState
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.MlsTimelineState
 import org.ramflux.data.admin
+import org.ramflux.data.clearAvatar
 import org.ramflux.data.dissolveGroup
+import org.ramflux.data.loadAvatar
 import org.ramflux.data.loadRequests
 import org.ramflux.data.setPush
+import org.ramflux.data.uploadAvatar
 
 /**
  * The info page: counts, the host row, approval, the per-device push picker, the requests and settings entries for an owner or
@@ -44,7 +50,10 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         val confirmLeave: Boolean = false,
         val ownerLeaveSheet: Boolean = false,
         val dissolveDialog: Boolean = false,
-        val dissolving: Boolean = false
+        val dissolving: Boolean = false,
+        val avatarPath: String? = null,
+        val avatarSaving: Boolean = false,
+        val avatarInvalid: Boolean = false
     )
 
     private val dialogs = MutableStateFlow(Dialogs())
@@ -52,6 +61,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
     val events = channel.flow
     private var current: Ids? = null
     private var requestedFirst = false
+    private var loadedAvatarId: String? = null
     private var collector: Job? = null
     private var lockWatch: Job? = null
 
@@ -61,7 +71,10 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             confirmLeave = dlg.confirmLeave,
             ownerLeaveSheet = dlg.ownerLeaveSheet || info.leaveFailure?.code == "owner_must_transfer",
             dissolveDialog = dlg.dissolveDialog,
-            dissolving = dlg.dissolving
+            dissolving = dlg.dissolving,
+            avatarPath = dlg.avatarPath,
+            avatarSaving = dlg.avatarSaving,
+            avatarInvalid = dlg.avatarInvalid
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsInfoUi())
 
@@ -104,6 +117,40 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             MlsInfoAction.Requests -> target?.let { channel.send(MlsInfoEvent.Requests(it.account, it.group)) }
             MlsInfoAction.Settings -> target?.let { channel.send(MlsInfoEvent.Settings(it.account, it.group)) }
             is MlsInfoAction.Push -> target?.let { session.setPush(it.account, it.group, action.push) }
+            MlsInfoAction.PickAvatar -> if (target != null && remote.value.admin.settingsEntry && !remote.value.readOnly) {
+                dialogs.value = dialogs.value.copy(avatarInvalid = false)
+                channel.send(MlsInfoEvent.PickAvatar)
+            }
+            is MlsInfoAction.UploadAvatar -> if (target != null && remote.value.admin.settingsEntry && !remote.value.readOnly) {
+                dialogs.value = dialogs.value.copy(avatarSaving = true, avatarInvalid = false)
+                viewModelScope.launch {
+                    val png = withContext(Dispatchers.Default) { MlsGroupAvatarCodec.encodeSquarePng(action.bytes) }
+                    if (png == null) {
+                        dialogs.value = dialogs.value.copy(avatarSaving = false, avatarInvalid = true)
+                        return@launch
+                    }
+                    val res = session.uploadAvatar(target.account, target.group, png)
+                    if (res is ClientResult.Ready) {
+                        val file = (session.loadAvatar(target.account, target.group) as? ClientResult.Ready)?.value
+                        loadedAvatarId = res.value.avatar?.avatarId
+                        dialogs.value = dialogs.value.copy(avatarPath = file?.path, avatarSaving = false, avatarInvalid = false)
+                    } else {
+                        dialogs.value = dialogs.value.copy(avatarSaving = false)
+                    }
+                }
+            }
+            MlsInfoAction.ClearAvatar -> if (target != null && remote.value.admin.settingsEntry && !remote.value.readOnly) {
+                dialogs.value = dialogs.value.copy(avatarSaving = true, avatarInvalid = false)
+                viewModelScope.launch {
+                    val res = session.clearAvatar(target.account, target.group)
+                    if (res is ClientResult.Ready) {
+                        loadedAvatarId = null
+                        dialogs.value = dialogs.value.copy(avatarPath = null, avatarSaving = false)
+                    } else {
+                        dialogs.value = dialogs.value.copy(avatarSaving = false)
+                    }
+                }
+            }
             MlsInfoAction.Back -> channel.send(MlsInfoEvent.Back)
         }
     }
@@ -113,6 +160,8 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         current = Ids(account, group)
         channel.reopened()
         requestedFirst = false
+        loadedAvatarId = null
+        dialogs.value = Dialogs()
         session.watch(account)
         session.loadInfo(account, group)
         lockWatch?.cancel()
@@ -137,6 +186,21 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
                 if (eligible && !requestedFirst && !admin.requests.loaded && !admin.requests.loading) {
                     requestedFirst = true
                     session.loadRequests(account, group)
+                }
+                val avatarId = info.group?.avatar?.avatarId
+                if (avatarId == null) {
+                    if (loadedAvatarId != null || dialogs.value.avatarPath != null) {
+                        loadedAvatarId = null
+                        dialogs.value = dialogs.value.copy(avatarPath = null)
+                    }
+                } else if (avatarId != loadedAvatarId) {
+                    loadedAvatarId = avatarId
+                    viewModelScope.launch {
+                        val file = (session.loadAvatar(account, group) as? ClientResult.Ready)?.value
+                        if (current?.account == account && current?.group == group) {
+                            dialogs.value = dialogs.value.copy(avatarPath = file?.path)
+                        }
+                    }
                 }
                 remote.value = map(info, timeline, admin)
             }

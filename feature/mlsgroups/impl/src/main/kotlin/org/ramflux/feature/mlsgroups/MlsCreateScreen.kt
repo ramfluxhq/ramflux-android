@@ -69,6 +69,21 @@ fun MlsCreateScreen(state: MlsCreateUi, onAction: (MlsCreateAction) -> Unit, mod
                 tag = "mls-create-help"
             )
             KitMeta(stringResource(R.string.group_create_size), tag = "mls-create-size")
+            if (state.contacts.isNotEmpty()) {
+                KitMeta(stringResource(R.string.group_invite_contacts), tag = "mls-create-contacts-title")
+                state.contacts.forEach { contact ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                        KitMeta(contact.name, Modifier.weight(1f))
+                        KitSwitch(
+                            contact.selected,
+                            { onAction(MlsCreateAction.ToggleContact(contact.id)) },
+                            enabled = !state.creating,
+                            label = contact.name,
+                            tag = "mls-create-contact-${contact.id}"
+                        )
+                    }
+                }
+            }
             state.failure?.let { KitMeta(failureText(it), tone = theme.danger, tag = "mls-create-error") }
             KitButton(
                 if (state.creating) stringResource(R.string.group_create_creating) else stringResource(R.string.group_create_submit),

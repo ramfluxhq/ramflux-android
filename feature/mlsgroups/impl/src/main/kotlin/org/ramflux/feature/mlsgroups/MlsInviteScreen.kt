@@ -31,6 +31,7 @@ import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitQrCode
 import org.ramflux.designsystem.kit.KitSegmented
+import org.ramflux.designsystem.kit.KitSwitch
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.LtrCode
 import org.ramflux.feature.mlsgroups.impl.R
@@ -99,20 +100,40 @@ fun MlsInviteScreen(
                         }
                     }
                     if (copied) KitMeta(stringResource(R.string.group_invite_copied), tag = "mls-invite-copied")
+                    if (state.canInvite) {
+                        KitButton(
+                            stringResource(R.string.group_invite_contacts),
+                            { onAction(MlsInviteAction.OpenContacts) },
+                            Modifier.fillMaxWidth(),
+                            kind = KitButtonKind.Secondary,
+                            tag = "mls-invite-contacts"
+                        )
+                    }
+                    state.sentContactCount?.let { count ->
+                        KitTipBar(
+                            pluralStringResource(R.plurals.group_invite_contacts_sent, count, count),
+                            "check",
+                            tag = "mls-invite-contacts-sent"
+                        )
+                    }
                     if (state.qrModules > 0) {
                         KitQrCode(state.qrModules, drawQr, stringResource(R.string.group_invite_qr), tag = "mls-invite-qr")
                     }
                 }
-                Presets(state, onAction)
-                state.failure?.let { KitMeta(failureText(it), tone = theme.danger, tag = "mls-invite-error") }
-                KitButton(
-                    if (state.creating) stringResource(R.string.group_invite_creating) else stringResource(R.string.group_invite_new),
-                    { onAction(MlsInviteAction.New) },
-                    Modifier.fillMaxWidth(),
-                    enabled = !state.creating,
-                    loading = state.creating,
-                    tag = "mls-invite-new"
-                )
+                if (state.canInvite) {
+                    Presets(state, onAction)
+                    state.failure?.let { KitMeta(failureText(it), tone = theme.danger, tag = "mls-invite-error") }
+                    KitButton(
+                        if (state.creating) stringResource(R.string.group_invite_creating) else stringResource(R.string.group_invite_new),
+                        { onAction(MlsInviteAction.New) },
+                        Modifier.fillMaxWidth(),
+                        enabled = !state.creating,
+                        loading = state.creating,
+                        tag = "mls-invite-new"
+                    )
+                } else {
+                    KitMeta(stringResource(R.string.group_invite_admin_only), tag = "mls-invite-admin-only")
+                }
                 KitMeta(stringResource(R.string.group_invite_list), tag = "mls-invite-list-title")
                 val listFailure = state.listFailure
                 when {
@@ -141,6 +162,65 @@ fun MlsInviteScreen(
                 { onAction(MlsInviteAction.CancelRevoke) },
                 "mls-invite-revoke-confirm"
             )
+        }
+        if (state.pickerOpen) {
+            Column(
+                Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(theme.overlay)
+                    .padding(theme.gap.dp)
+                    .testTag("mls-invite-contacts-sheet"),
+                verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+            ) {
+                KitMeta(stringResource(R.string.group_invite_contacts))
+                if (state.contacts.isEmpty()) {
+                    KitMeta(stringResource(R.string.group_invite_contacts_empty))
+                } else {
+                    Column(
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+                    ) {
+                        state.contacts.forEach { contact ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                            ) {
+                                KitMeta(contact.name, Modifier.weight(1f))
+                                KitSwitch(
+                                    contact.selected,
+                                    { onAction(MlsInviteAction.ToggleContact(contact.id)) },
+                                    enabled = !state.sendingContacts,
+                                    label = contact.name,
+                                    tag = "mls-invite-contact-${contact.id}"
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
+                    Box(Modifier.weight(1f)) {
+                        KitButton(
+                            stringResource(R.string.group_invite_cancel),
+                            { onAction(MlsInviteAction.CloseContacts) },
+                            Modifier.fillMaxWidth(),
+                            kind = KitButtonKind.Secondary,
+                            enabled = !state.sendingContacts,
+                            tag = "mls-invite-contacts-cancel"
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        KitButton(
+                            stringResource(R.string.group_invite_contacts_send),
+                            { onAction(MlsInviteAction.SendContacts) },
+                            Modifier.fillMaxWidth(),
+                            enabled = !state.sendingContacts && state.contacts.any { it.selected },
+                            loading = state.sendingContacts,
+                            tag = "mls-invite-contacts-send"
+                        )
+                    }
+                }
+            }
         }
         state.hostNotice?.let { host ->
             val shown = host.ifEmpty { stringResource(R.string.group_info_host_unknown) }

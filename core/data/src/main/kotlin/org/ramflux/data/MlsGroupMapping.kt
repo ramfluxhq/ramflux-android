@@ -4,6 +4,7 @@
 package org.ramflux.data
 
 import org.ramflux.sdk.MlsAgentGroupMetadata
+import org.ramflux.sdk.MlsAttachmentMetadata
 import org.ramflux.sdk.MlsAuthor
 import org.ramflux.sdk.MlsBanEntryMetadata
 import org.ramflux.sdk.MlsCatchUpState
@@ -76,6 +77,9 @@ internal object MlsGroupMapping {
     fun ban(value: MlsBanEntryMetadata) = MlsBanEntry(value.anchor, value.display, value.aiFlag, value.bannedAt, value.by?.let(::author))
 
     fun reaction(value: MlsReactionMetadata) = MlsGroupReaction(value.token, value.count, value.mine, value.by)
+
+    fun attachment(value: MlsAttachmentMetadata) =
+        MlsGroupAttachment(value.attachmentId, value.name, value.mime, value.size, value.expired)
 
     fun edit(value: MlsEditResultMetadata) = MlsGroupEdit(value.postId, value.revision, value.editedAt, value.logSeq)
 
@@ -256,6 +260,7 @@ internal object MlsGroupMapping {
         revision = value.revision,
         editedAt = value.editedAt,
         reactions = value.reactions.map(::reaction),
+        attachments = value.attachments.map(::attachment),
         closerReason = value.closerReason,
     )
 

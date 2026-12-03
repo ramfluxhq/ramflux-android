@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -37,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -645,7 +648,7 @@ private fun Message(
                     Attachments(row.attachments, own, stamps.time(row.sentAt), cap, onAction)
                     val text = (row.content as? UiText.Data)?.value
                     if (row.attachments.isEmpty() || !text.isNullOrBlank()) {
-                        Bubble(row, own, state.groupId != null, stamps, cap, press)
+                        Bubble(row, own, state.groupId != null, stamps, cap, press, onAction)
                     } else {
                         Box(press)
                     }
@@ -769,7 +772,15 @@ private fun failedActions(row: MessageItem): List<FailedAction> = buildList {
 }
 
 @Composable
-private fun Bubble(row: MessageItem, own: Boolean, group: Boolean, stamps: Stamps, cap: Dp?, modifier: Modifier = Modifier) {
+private fun Bubble(
+    row: MessageItem,
+    own: Boolean,
+    group: Boolean,
+    stamps: Stamps,
+    cap: Dp?,
+    modifier: Modifier = Modifier,
+    onAction: (ChatAction) -> Unit = {}
+) {
     val paused = row.attachments.isNotEmpty() && row.attachments.all { it.status == AttachmentStatus.PAUSED }
     val status = when {
         // A paused media send says the same in its footer as in its status row.
@@ -779,6 +790,33 @@ private fun Bubble(row: MessageItem, own: Boolean, group: Boolean, stamps: Stamp
             LocalDelivery.SENDING -> stringResource(R.string.chat_sending)
             LocalDelivery.FAILED, null -> stamps.time(row.sentAt)
         }
+    }
+    val joinLink = if (!group && !row.deleted) {
+        org.ramflux.data.MlsGroupDeepLink.extract((row.content as? UiText.Data)?.value)
+    } else {
+        null
+    }
+    if (joinLink != null) {
+        val theme = LocalRFTheme.current
+        Column(
+            modifier
+                .then(if (cap != null) Modifier.widthIn(max = cap) else Modifier)
+                .clip(RoundedCornerShape(12.dp))
+                .background(theme.overlay)
+                .padding(theme.gap.dp)
+                .testTag("dm-group-invite-card"),
+            verticalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)
+        ) {
+            KitMeta(stringResource(R.string.chat_group_invite_title), tag = "dm-group-invite-title")
+            KitButton(
+                stringResource(R.string.chat_group_invite_join),
+                { onAction(ChatAction.JoinGroupFromLink(joinLink)) },
+                Modifier.fillMaxWidth(),
+                tag = "dm-group-invite-join"
+            )
+            if (!status.isNullOrBlank()) KitMeta(status)
+        }
+        return
     }
     KitBubble(
         row.content.render(),
@@ -859,8 +897,7 @@ private fun Composer(state: ChatState, onAction: (ChatAction) -> Unit, bottomIns
         { onAction(ChatAction.Send) },
         onAttach,
         sendActive = state.canSend && !state.sending && state.draft.isNotBlank(),
-        // Group attachments arrive with batch GROUP-MLS-UI.
-        attachEnabled = state.canSend && !state.sending && state.composer == ComposerMode.SEND && state.groupId == null,
+        attachEnabled = state.canSend && !state.sending && state.composer == ComposerMode.SEND,
         replyAuthor = author,
         replyExcerpt = if (author == null) null else target?.content?.render(),
         onCloseReply = if (state.composer == ComposerMode.SEND) null else ({ onAction(ChatAction.CancelComposer) }),
