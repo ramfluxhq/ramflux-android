@@ -51,6 +51,7 @@ what is missing.
 | `RAMFLUX_REALRUN_ENV` | optional | a shell file to source first, for example your build environment (keep it untracked as `scripts/realrun.build.env`, which git ignores) |
 | `RAMFLUX_REALRUN_PYTHON` | optional | the Python 3 interpreter (default `python3`) |
 | `RAMFLUX_REALRUN_GATEWAY_CONTAINER`, `RAMFLUX_REALRUN_CONTAINER_ENGINE` | optional | a gateway container (engine default `podman`) used to warn about clock skew between the node and this machine |
+| `RAMFLUX_REALRUN_DEVICE_PROFILE` | optional | the brand profile (`redmi`, `oppo`, `generic`); without it the suite picks one by device serial, then by `ro.product.brand`, then falls back to `generic` |
 | `RAMFLUX_REALRUN_TAP_DELAY` | optional | seconds to wait before tapping an install confirmation (default 2.5) |
 
 ## Running
@@ -128,6 +129,28 @@ appears (with retries); replacing an installed package shows no prompt.
 - **Peer control** `scripts/realrun/peer_control.py` on a loopback port of the machine running the script: allow-listed `rf`
   commands for alice and bob, results, screenshots. `scripts/realrun/flow_table.py` writes
   `flow-table.md` (PASS / FAIL / BLOCKED / NOT RUN).
+
+## Device profiles
+
+The flows are one shared set. What differs per brand lives in a profile
+(`app/src/androidTest/kotlin/org/ramflux/android/realrun/DeviceProfile.kt`): how long a tag is awaited before the soft
+keyboard is closed and the list scrolled, scroll distance and steps, press or click taps, an extra wait budget, and
+the brand's system prompts (permission, battery, autostart) that are dismissed while a tag is missing and after launch.
+The shared helper `Ui.need` is robust on every brand: when a tag is absent it closes the keyboard with Back (only while
+one is shown), scrolls the app's scrollable down and up until the tag appears, and keeps the caller's total budget.
+
+| Profile | Phone | Notes |
+|---|---|---|
+| `redmi` | Redmi, MIUI, serial `49cuqgtgjnof8lvo` (retired, kept) | the layout the suite was written against |
+| `oppo` | OPPO CPH2701, ColorOS, Gboard, 1080x2400, zh-CN, serial `T4WS6DI7H6DMZXOB` | looks 1 s, then closes the keyboard that covers the lower part of the screen |
+| `generic` | any other brand | defaults of the shared helpers |
+
+Selection order: `RAMFLUX_REALRUN_DEVICE_PROFILE`, then the serial (`RAMFLUX_REALRUN_SERIAL`), then the brand
+(`Build.BRAND` or manufacturer), then `generic`. An unknown profile name fails the run at start.
+
+To add a brand: add a `val` to `DeviceProfile.companion` with its serial and brand names and only the values that
+differ from the defaults, append it to `ALL`, add a row above, and run the suite once with
+`RAMFLUX_REALRUN_DEVICE_PROFILE=<name>` to confirm. Do not copy flows per brand.
 
 ## Reaching the node
 

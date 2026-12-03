@@ -13,7 +13,7 @@ import kotlinx.serialization.json.longOrNull
  * never logged and every type that holds a link, name, anchor or text prints `<redacted>`.
  *
  * Shapes follow method table r3 as changed by r4 (MLS-GUI-M2-r4-deltas): service rows have no `author` and only `by` names the
- * actor; `settings` has no `push`; `group.read` is `group.refresh`; unread state and `last_post` ride on the group rows; own
+ * actor; `settings` has no `push`; refresh uses `group.refresh`; unread state and `last_post` ride on the group rows; own
  * unsent rows are `state: pending` with a `send{state, params}`. The event frame carries the payload in `body` (the frame
  * root is the fallback), a `post` event carries the history row under `post`, and `membership` and `settings` events carry
  * their body under `body`. Where r4 does not give a wire position (the `post` event nesting, the `body` nesting) the reader

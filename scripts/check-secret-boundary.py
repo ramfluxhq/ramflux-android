@@ -37,7 +37,7 @@ assert 'decodeToString' not in scanner and 'String(' not in scanner, 'secret sca
 # Methods the MLS GUI batches call by name before the core pin carries them. The transport refuses them with
 # UnsupportedVersion while they are missing from the generated policy. Batch W regenerates the policy and empties this set:
 # PENDING_PIN must be empty at the W pin, and the assertion below fails the build as soon as a listed method is classified.
-PENDING_PIN = {'conversation.security', 'contact.trust.accept_change'}
+PENDING_PIN = set()
 classified = sorted(PENDING_PIN & set(expected))
 assert not classified, f'PENDING_PIN must be empty at the W pin; the policy now classifies {classified}: remove them from PENDING_PIN'
 for file in (root / 'core/data/src/main/kotlin/org/ramflux/data').glob('*Repository.kt'):

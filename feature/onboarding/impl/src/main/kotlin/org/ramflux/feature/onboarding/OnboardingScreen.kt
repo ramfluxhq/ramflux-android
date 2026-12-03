@@ -91,6 +91,17 @@ fun OnboardingScreen(
                                 OnboardingPage.START, OnboardingPage.CONTINUE, OnboardingPage.WELCOME, OnboardingPage.RESUME ->
                                     WelcomePage(state, onAction, openAdd)
                                 OnboardingPage.CONNECTION, OnboardingPage.REPAIR -> {
+                                    // Built-in node presets come first; picking one runs the ordinary inspection with its pin.
+                                    if (state.builtinNodes.isNotEmpty()) Text(stringResource(R.string.ui_builtin_nodes))
+                                    for (node in state.builtinNodes) {
+                                        KitRow(
+                                            node.label,
+                                            { onAction(OnboardingAction.ChooseBuiltin(node.address)) },
+                                            value = node.address,
+                                            enabled = !state.busy,
+                                            testTag = "builtin:" + node.address
+                                        )
+                                    }
                                     Text(stringResource(R.string.ui_saved_nodes))
                                     if (state.nodesLoaded && state.nodes.isEmpty()) Text(stringResource(R.string.ui_no_saved_nodes))
                                     for (node in state.nodes) {

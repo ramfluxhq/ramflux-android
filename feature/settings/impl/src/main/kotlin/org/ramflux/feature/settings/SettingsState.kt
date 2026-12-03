@@ -143,6 +143,13 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
     /** The "I understand" box of the removal confirmation; it resets whenever the confirmation closes. */
     val exitUnderstood: Boolean = false,
     val status: SettingsStatus? = null,
+    /**
+     * The active account is a restored account whose networking is pending and whose `account.status` reports
+     * `local_device_authorized == false`: Settings offers networking recovery.
+     */
+    val networkingRecovery: Boolean = false,
+    /** The networking recovery waits for the person to confirm that other devices may be signed out. */
+    val confirmNetworkingRecovery: Boolean = false,
     val pairing: SettingsPairing = SettingsPairing(),
     val privacy: SettingsPrivacy = SettingsPrivacy(),
     val appLock: SettingsAppLock = SettingsAppLock(),

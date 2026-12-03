@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="card_gallery_title">卡片展示區（測試版本）</string>
+    <string name="card_gallery_runtime_missing">此版本未包含卡片執行階段的測試素材程式庫。</string>
+    <string name="card_gallery_dark">深色</string>
+    <string name="card_gallery_run">執行相容性測試</string>
+    <string name="card_gallery_not_run">尚未執行相容性測試</string>
+    <string name="card_gallery_fixtures">測試素材</string>
+    <string name="card_gallery_scenarios">情境</string>
+</resources>

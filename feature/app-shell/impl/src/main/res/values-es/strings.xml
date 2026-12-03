@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_">›</string>
+    <string name="ui_appearance">Apariencia</string>
+    <string name="ui_client_ready">Cliente listo</string>
+    <string name="ui_closing_private_data">Cerrando datos privados…</string>
+    <string name="ui_conversations">Chats</string>
+    <string name="ui_dark">Oscuro</string>
+    <string name="ui_dismiss">Descartar</string>
+    <string name="ui_get_started">Empezar</string>
+    <string name="ui_light">Claro</string>
+    <string name="ui_not_available_yet">Aún no disponible</string>
+    <string name="ui_opening_private_data">Abriendo datos privados…</string>
+    <string name="ui_people">Personas</string>
+    <string name="ui_please_wait">Espera, por favor</string>
+    <string name="ui_private_data_is_closed_494e48">Los datos privados están cerrados</string>
+    <string name="ui_private_data_is_still_in_use_try_again">Los datos privados siguen en uso. Inténtalo de nuevo en breve.</string>
+    <string name="ui_ramflux">Ramflux</string>
+    <string name="ui_secure_account_access_is_not_available_on_this">El acceso seguro a la cuenta aún no está disponible en este dispositivo.</string>
+    <string name="ui_set_up_your_account">Configura tu cuenta</string>
+    <string name="ui_settings">Ajustes</string>
+    <string name="ui_the_outcome_is_unknown_check_the_current_state">El resultado es desconocido. Comprueba el estado actual antes de intentarlo de nuevo.</string>
+    <string name="ui_the_setting_or_private_data_could_not_be">No se pudo guardar el ajuste o los datos privados.</string>
+    <string name="ui_this_account_cannot_perform_that_action">Esta cuenta no puede realizar esa acción.</string>
+    <string name="ui_this_action_is_not_available_in_this_version">Esta acción no está disponible en esta versión.</string>
+    <string name="ui_this_action_is_not_available_on_this_device">Esta acción aún no está disponible en este dispositivo.</string>
+    <string name="ui_this_app_and_its_account_library_are_not">Esta app y su biblioteca de cuentas no son compatibles. Actualiza la app para continuar.</string>
+    <string name="ui_this_feature_is_not_included_in_this_build">Esta función aún no está incluida en esta compilación.</string>
+    <string name="ui_try_again">Intentar de nuevo</string>
+    <string name="ui_unable_to_continue">No se puede continuar</string>
+    <string name="ui_unable_to_open_private_data">No se pueden abrir los datos privados</string>
+    <string name="ui_use_device_setting">Usar ajuste del dispositivo</string>
+    <string name="ui_selected_theme_is_unavailable_choose_another_theme">El tema seleccionado no está disponible. Elige otro tema.</string>
+    <string name="ui_groups">Grupos</string>
+    <string name="ui_calls">Llamadas</string>
+    <string name="ui_agents">Agentes</string>
+    <string name="ui_tasks">Tareas</string>
+    <string name="ui_cards">Tarjetas</string>
+</resources>

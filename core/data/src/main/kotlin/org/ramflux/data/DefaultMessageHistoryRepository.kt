@@ -20,6 +20,7 @@ import org.ramflux.sdk.CallHistoryEntry
 import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.CoreUpdate
+import org.ramflux.sdk.HistoryErase
 import org.ramflux.sdk.MessageDelivery
 import org.ramflux.sdk.MessageHistoryEntry
 import org.ramflux.sdk.MessageHistoryMetadataReader
@@ -33,7 +34,6 @@ private const val TITLE_PAGES = 50
 class DefaultMessageHistoryRepository(private val transport: RepositoryTransport) : MessageHistoryRepository, AttachmentHost {
     constructor(client: org.ramflux.sdk.CoreClient) : this(SdkRepositoryTransport { client })
     private val source = DefaultConversationsRepository(transport)
-    private val groups = DefaultGroupDirectoryRepository(transport)
     private val sends = linkedMapOf<String, Attempt<SendReceipt>>()
     private val mutations = linkedMapOf<String, Attempt<Unit>>()
     private val devices = DefaultDeviceDirectoryRepository(transport)
@@ -41,20 +41,6 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
     private val directory = PeerDirectory(DefaultContactDirectoryRepository(transport))
 
     override fun repositoryTransport(): RepositoryTransport = transport
-
-    override suspend fun groupHeader(account: String, group: String, conversation: String): ClientResult<ConversationHeader> {
-        if (!identity(account) || !identity(group) || !identity(conversation)) return invalid()
-        when (val canonical = groups.conversation(account, group)) {
-            is ClientResult.Ready -> if (canonical.value != conversation) return invalid()
-            is ClientResult.Failed -> return canonical
-            is ClientResult.Unavailable -> return canonical
-        }
-        return when (val detail = groups.detail(account, group)) {
-            is ClientResult.Ready -> ClientResult.Ready(ConversationHeader(detail.value.group.name, detail.value.group.id))
-            is ClientResult.Failed -> detail
-            is ClientResult.Unavailable -> detail
-        }
-    }
 
     override suspend fun read(account: String, conversation: String): ClientResult<List<TimelineSummary>> =
         when (val result = page(account, conversation, null)) {
@@ -354,10 +340,13 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
         source.updates(filter).collect { update ->
             when (update) {
                 is CoreUpdate.Events -> {
-                    val typing = MessageHistoryMetadataReader.peerTyping(update.body, System.currentTimeMillis())
+                    val signal = MessageHistoryMetadataReader.signal(update.body, System.currentTimeMillis())
+                    val typing = signal.typing
+                    val erase = signal.erase
                     emit(ClientResult.Ready(ChatSignal(
-                        refresh = true,
+                        refresh = erase == null,
                         peerTyping = typing?.let { PeerTyping(it.conversationId, it.active, it.expiresAtMs) },
+                        erase = erase?.let { HistoryEraseStep(it.conversationId, it.agentId, it.attempt, HistoryEraseState.of(it.state)) },
                     )))
                 }
                 is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
@@ -506,7 +495,11 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
     internal companion object {
         private const val PAGE = 100
         fun subscriptionTopics(): List<String> = TOPICS
-        private val TOPICS = listOf("message.received", "group.message.received", "message.updated", "conversation.changed", "message.transient")
+
+        /** `group.event` (MLS group posts and changes) is delivered on every account subscription even when not listed. */
+        private val TOPICS = listOf(
+            "message.received", "group.event", "message.updated", "conversation.changed", "message.transient", HistoryErase.TOPIC,
+        )
     }
 
     private class Attempt<T>(val operationId: String, val fingerprint: String, var result: ClientResult<T>?)

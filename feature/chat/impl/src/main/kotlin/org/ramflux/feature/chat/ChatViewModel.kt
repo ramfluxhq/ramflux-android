@@ -189,6 +189,12 @@ class ChatViewModel @Inject constructor(
     private var typingExpiry: Job? = null
     private var typingActive = false
     private var typingRefused = false
+
+    /** The PRX history erase steps of the open conversation, by PRX target (null: PRX named none). */
+    private val eraseSteps = LinkedHashMap<String?, HistoryEraseState>()
+
+    /** The last message this chat deleted for everyone, which a PRX history erase retry deletes again. */
+    private var lastErased: Pair<Target, String>? = null
     private var needsRefresh = false
     private var ticket = 0L
 
@@ -261,7 +267,7 @@ class ChatViewModel @Inject constructor(
 
     /** The decoded outbox leaves memory (its account closed); nothing is written over the store until it is read back. */
     private fun dropOutbox() {
-        local.update { it.copy(cancelSend = null, removeSend = null) }
+        local.update { it.copy(cancelSend = null, removeSend = null, confirmDelete = null) }
         outbox.clear()
         recentlySent.clear()
         outboxRestored = null
@@ -285,6 +291,11 @@ class ChatViewModel @Inject constructor(
     }
 
     fun onAction(action: ChatAction) {
+        if (target?.group != null && groupUnavailable(action)) {
+            // Media, edit, reply, reactions, forward and delete in MLS groups arrive with batch GROUP-MLS-UI.
+            local.update { it.copy(selectedId = null, problem = uiText(R.string.chat_group_not_in_build)) }
+            return
+        }
         when (action) {
             is ChatAction.Load -> {
                 val next = Target(action.accountId, action.conversationId, action.groupId)
@@ -299,6 +310,7 @@ class ChatViewModel @Inject constructor(
                     clearPeerTypingClock()
                     stopTyping()
                     typingRefused = false
+                    eraseSteps.clear()
                     ticket++
                     resetTimeline()
                     target = next
@@ -380,19 +392,15 @@ class ChatViewModel @Inject constructor(
                 local.update { it.copy(selectedId = null) }
                 if (text != null && !row.deleted && !row.placeholder) viewModelScope.launch { channel.send(ChatEvent.Copy(text)) }
             }
-            ChatAction.DeleteForMe -> mutate(local.value.selectedId) { account, conversation, id, operation ->
-                history.delete(account, conversation, id, MessageDeleteScope.LOCAL, operation).also {
-                    if (it is ClientResult.Ready) media.purge(account, id)
-                }
-            }
-            ChatAction.DeleteForEveryone -> mutate(local.value.selectedId) { account, conversation, id, operation ->
-                val hasMedia = references.values.any { it.messageId == id }
-                history.delete(account, conversation, id, MessageDeleteScope.EVERYONE, operation).also {
-                    if (it is ClientResult.Ready && hasMedia) {
-                        // The author also revokes the relay grants of the erased message.
-                        media.revoke(account, id)
-                        media.purge(account, id)
-                    }
+            ChatAction.DeleteForMe -> askDelete(MessageDeleteScope.LOCAL)
+            ChatAction.DeleteForEveryone -> askDelete(MessageDeleteScope.EVERYONE)
+            ChatAction.RetryErase -> retryErase()
+            ChatAction.DismissDelete -> local.update { it.copy(confirmDelete = null) }
+            ChatAction.ConfirmDelete -> local.value.confirmDelete?.let { ask ->
+                local.update { it.copy(confirmDelete = null) }
+                when (ask.scope) {
+                    MessageDeleteScope.LOCAL -> deleteForMe(ask.id)
+                    MessageDeleteScope.EVERYONE -> deleteForEveryone(ask.id)
                 }
             }
             ChatAction.CancelComposer -> {
@@ -473,7 +481,7 @@ class ChatViewModel @Inject constructor(
             ChatAction.CloseGallery -> closeGallery()
             ChatAction.Storage -> if (target != null) viewModelScope.launch { channel.send(ChatEvent.Storage) }
             // The MLS group chat's actions: a direct chat has no confirmation or mention picker of this kind.
-            ChatAction.JumpToNewest, ChatAction.ConfirmDelete, ChatAction.CancelDelete, ChatAction.MentionOpen, ChatAction.MentionMore,
+            ChatAction.JumpToNewest, ChatAction.CancelDelete, ChatAction.MentionOpen, ChatAction.MentionMore,
             ChatAction.MentionClose, ChatAction.MlsSkip, ChatAction.MlsConfirmSkip, ChatAction.MlsCancelSkip,
             ChatAction.MlsShowUndecryptable, ChatAction.MlsConfirmUndo, ChatAction.MlsCancelUndo, ChatAction.MlsOpenInvite,
             ChatAction.MlsOpenAlerts,
@@ -577,6 +585,8 @@ class ChatViewModel @Inject constructor(
                         }
                     )
                 }
+                // MLS group chats send text (`group.send`); media, edit, reply, reactions and delete in groups arrive
+                // with batch GROUP-MLS-UI.
                 val capability = history.sendAvailability()
                 current(expected, generation, currentTarget)
                 when (result) {
@@ -1642,6 +1652,32 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /** Asks to confirm a delete of the selected message; the actions sheet closes and nothing is deleted yet. */
+    private fun askDelete(scope: MessageDeleteScope) {
+        val id = local.value.selectedId ?: return
+        local.update { it.copy(selectedId = null, confirmDelete = DeleteConfirm(id, scope)) }
+    }
+
+    private fun deleteForMe(messageId: String) = mutate(messageId) { account, conversation, id, operation ->
+        history.delete(account, conversation, id, MessageDeleteScope.LOCAL, operation).also {
+            if (it is ClientResult.Ready) media.purge(account, id)
+        }
+    }
+
+    private fun deleteForEveryone(messageId: String) = mutate(messageId) { account, conversation, id, operation ->
+        val hasMedia = references.values.any { it.messageId == id }
+        history.delete(account, conversation, id, MessageDeleteScope.EVERYONE, operation).also {
+            // A delete for everyone in an agent conversation also erases the agent's history; Retry repeats it.
+            val now = target
+            if (it is ClientResult.Ready && now?.account == account && now.conversation == conversation) lastErased = now to id
+            if (it is ClientResult.Ready && hasMedia) {
+                // The author also revokes the relay grants of the erased message.
+                media.revoke(account, id)
+                media.purge(account, id)
+            }
+        }
+    }
+
     private fun mutate(id: String?, call: suspend (String, String, String, String) -> ClientResult<Unit>) {
         val currentTarget = target ?: return
         val messageId = id ?: return
@@ -1843,6 +1879,7 @@ class ChatViewModel @Inject constructor(
                     if (target != current || session.status.value.phase != ClientPhase.OPEN) return@collect
                     if (result is ClientResult.Ready) {
                         result.value.peerTyping?.let { typing -> applyPeerTyping(current, typing) }
+                        result.value.erase?.let { step -> applyErase(current, step) }
                         if (result.value.refresh) {
                             if (request?.isActive == true) needsRefresh = true else read()
                         }
@@ -1852,6 +1889,38 @@ class ChatViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * One PRX history erase step of the open conversation: in progress until every target PRX named completed (then the
+     * local notification), and a final failure offers erasing again when this chat started the erase.
+     */
+    private fun applyErase(current: Target, step: HistoryEraseStep) {
+        if (step.conversationId != current.conversation) return
+        val before = eraseSteps.values.toList()
+        eraseSteps[step.agentId] = step.state
+        val states = eraseSteps.values
+        val notice = when {
+            HistoryEraseState.FAILED_FINAL in states ->
+                EraseNotice(uiText(R.string.chat_erase_failed), failed = true, retry = lastErased?.first == current)
+            states.all { it == HistoryEraseState.COMPLETED } -> EraseNotice(uiText(R.string.chat_erase_done))
+            else -> EraseNotice(uiText(R.string.chat_erase_progress))
+        }
+        local.update { it.copy(erase = notice) }
+        val done = states.all { it == HistoryEraseState.COMPLETED }
+        if (done && !(before.isNotEmpty() && before.all { it == HistoryEraseState.COMPLETED })) {
+            viewModelScope.launch { channel.send(ChatEvent.HistoryErased) }
+        }
+    }
+
+    private fun retryErase() {
+        val current = target ?: return
+        val (erasedIn, message) = lastErased ?: return
+        if (erasedIn != current) return
+        eraseSteps.clear()
+        local.update { it.copy(erase = EraseNotice(uiText(R.string.chat_erase_progress))) }
+        deleteForEveryone(message)
+    }
+
     private fun applyPeerTyping(current: Target, typing: PeerTyping) {
         if (typing.conversationId != current.conversation) return
         val now = System.currentTimeMillis()
@@ -3142,4 +3211,11 @@ private fun serviceLine(action: String?): Int = when (action) {
     "pin_added" -> R.string.chat_service_pin_added
     "pin_removed" -> R.string.chat_service_pin_removed
     else -> R.string.ui_service_message
+}
+
+/** Message actions an MLS group chat does not offer in this build (batch GROUP-MLS-UI). */
+private fun groupUnavailable(action: ChatAction) = when (action) {
+    ChatAction.Reply, ChatAction.Edit, ChatAction.DeleteForMe, ChatAction.DeleteForEveryone, is ChatAction.React,
+    is ChatAction.Forward, is ChatAction.Pick, is ChatAction.Picked, ChatAction.PreviewSend -> true
+    else -> false
 }

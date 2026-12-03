@@ -51,6 +51,10 @@ class RealRunArgs(private val bundle: Bundle) {
     val fingerprint get() = bundle.getString("rf_fingerprint").orEmpty()
     val nodeId get() = bundle.getString("rf_node_id").orEmpty()
 
+    /** The device profile named in the run settings (blank: chosen by serial or brand), and the serial the run uses. */
+    val deviceProfile get() = bundle.getString("rf_device_profile").orEmpty()
+    val deviceSerial get() = bundle.getString("rf_serial").orEmpty()
+
     /**
      * The device checks of the app-lock cover gating (`scripts/realrun.sh --cover-checks`): extra steps inside f11, f20
      * and f22 that drive windows and picker results across an engaged cover. Off by default, so the normal flows are
@@ -186,6 +190,9 @@ class Ui(private val control: PeerControl) {
     val packageName: String = InstrumentationRegistry.getInstrumentation().targetContext.packageName
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+
+    /** The brand profile of the phone under test; see [DeviceProfile]. */
+    val profile: DeviceProfile = RealRunArgs.current().let { DeviceProfile.select(it.deviceProfile, it.deviceSerial) }
     val targetContext: android.content.Context = instrumentation.targetContext
 
     fun launch() {
@@ -196,6 +203,7 @@ class Ui(private val control: PeerControl) {
         context.startActivity(intent)
         device.wait(Until.hasObject(By.pkg(packageName).depth(0)), LONG)
         portrait()
+        dismissSystemDialogs()
     }
 
     /**
@@ -330,8 +338,14 @@ class Ui(private val control: PeerControl) {
 
     /** The first edit field under [tag] (or anywhere on screen without a tag). */
     fun field(tag: String? = null, timeout: Long = SHORT): UiObject2 {
-        val end = System.currentTimeMillis() + timeout
+        val start = System.currentTimeMillis()
+        val end = start + timeout
+        var revealed = false
         while (System.currentTimeMillis() < end) {
+            if (tag != null && !revealed && System.currentTimeMillis() - start >= profile.firstLookMillis) {
+                revealed = true
+                runCatching { reveal(tag) }
+            }
             val scope = tag?.let { device.findObject(By.res(it)) }
             val found = if (tag == null) {
                 device.findObject(By.pkg(packageName).clazz(EDIT_TEXT))
@@ -460,10 +474,60 @@ class Ui(private val control: PeerControl) {
         }
     }
 
-    fun need(tag: String, timeout: Long = SHORT, step: String = tag): UiObject2 = find(tag, timeout) ?: throw FlowStop(
-        "FAIL",
-        "step '$step': '$tag' did not appear within ${timeout / 1000} s; screen: ${texts().take(400)}"
-    )
+    /** Taps the brand's system prompts (from the [profile]) that cover the app; a generic phone has none. */
+    fun dismissSystemDialogs() {
+        for (dialog in profile.dialogs) {
+            runCatching { device.findObject(By.pkg(dialog.pkg).text(dialog.button)) }.getOrNull()?.let {
+                runCatching { it.click() }
+                device.waitForIdle()
+            }
+        }
+    }
+
+    /** Whether a soft keyboard window is on screen. */
+    fun keyboardShown(): Boolean = runCatching {
+        instrumentation.uiAutomation.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+    }.getOrDefault(false)
+
+    /**
+     * Brings [tag] into the tree when it is missing: a soft keyboard covers the lower part of the screen and UiAutomator
+     * lists only what is visible, so the keyboard is closed first (Back, only while it is shown, so no screen is left),
+     * then the app's scrollable is moved down and back up until the tag appears. True when it is on screen.
+     */
+    fun reveal(tag: String): Boolean {
+        dismissSystemDialogs()
+        if (keyboardShown()) {
+            device.pressBack()
+            eventually(KEYBOARD_CLOSE_MILLIS, 200) { !keyboardShown() }
+            device.waitForIdle()
+        }
+        if (device.hasObject(By.res(tag))) return true
+        for (direction in listOf(androidx.test.uiautomator.Direction.DOWN, androidx.test.uiautomator.Direction.UP)) {
+            repeat(profile.scrollSteps) {
+                val list = device.findObject(By.pkg(packageName).scrollable(true)) ?: return false
+                runCatching { list.scroll(direction, profile.scrollFraction) }
+                device.waitForIdle()
+                if (device.hasObject(By.res(tag))) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * The node [tag], waited for within [timeout] in total. A tag that is still absent after a short look gets one
+     * [reveal] (keyboard closed, list scrolled), and the rest of the budget is spent waiting for it.
+     */
+    fun need(tag: String, timeout: Long = SHORT, step: String = tag): UiObject2 {
+        val start = System.currentTimeMillis()
+        val budget = timeout + profile.waitBonusMillis
+        find(tag, minOf(budget, profile.firstLookMillis))?.let { return it }
+        runCatching { reveal(tag) }
+        val left = budget - (System.currentTimeMillis() - start)
+        return find(tag, maxOf(left, 1_000L)) ?: throw FlowStop(
+            "FAIL",
+            "step '$step': '$tag' did not appear within ${timeout / 1000} s; screen: ${texts().take(400)}"
+        )
+    }
 
     /**
      * Taps [tag], which opens a screen showing [next], and taps it again (bounded) while [tag] is still shown without
@@ -494,7 +558,7 @@ class Ui(private val control: PeerControl) {
             // node's centre, so it waits until the node is laid out where it stays (a screen sliding in moves it).
             val clicked = try {
                 settled(By.res(tag))?.let {
-                    it.press()
+                    if (profile.tapByClick) it.click() else it.press()
                     true
                 } ?: false
             } catch (_: androidx.test.uiautomator.StaleObjectException) {
@@ -737,6 +801,7 @@ class Ui(private val control: PeerControl) {
         const val LONG = 60_000L
         private val blockedShots = mutableListOf<String>()
         const val POLL = 300L
+        const val KEYBOARD_CLOSE_MILLIS = 2_000L
         private const val OPEN_ATTEMPTS = 3
         private const val OPEN_WAIT = 5_000L
         private const val SCROLL_TO_TOP_SWIPES = 30

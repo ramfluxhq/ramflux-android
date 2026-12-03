@@ -5,6 +5,8 @@ package org.ramflux.feature.mlsgroups
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,11 +30,13 @@ import org.ramflux.data.requests
  * only its confirm button calls the session (A1), after checking the row again at the tap. The state lives in the session;
  * closing the screen loses nothing (A8). W: a `@HiltViewModel` constructor.
  */
+@HiltViewModel
 class MlsRequestsViewModel(
     private val session: MlsGroupSession,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newActionId: () -> String = { java.util.UUID.randomUUID().toString() }
 ) : ViewModel() {
+    @Inject constructor(session: MlsGroupSession) : this(session, System::currentTimeMillis, { java.util.UUID.randomUUID().toString() })
     private class Ids(val account: String, val group: String)
 
     private var eligible = false

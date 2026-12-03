@@ -109,9 +109,10 @@ internal fun AppLockState?.phase(enabled: Boolean): AppLockPhase = when (this) {
 /** The refusal the SDK returns for any call while the app lock holds the account. */
 const val APP_LOCKED_REASON = "app_locked"
 
-/** Lifecycle states sent to `account.app_lock.lifecycle`. */
+/** Lifecycle states sent to `account.app_lock.lifecycle`: background and device_locked arm the deadline, foreground cancels it. */
 internal const val APP_LOCK_FOREGROUND = "foreground"
 internal const val APP_LOCK_BACKGROUND = "background"
+internal const val APP_LOCK_DEVICE_LOCKED = "device_locked"
 
 internal fun ClientProblem.isAppLocked(): Boolean = check == APP_LOCKED_REASON || statusName == APP_LOCKED_REASON
 
@@ -299,18 +300,30 @@ internal class AppLockReader(
     private suspend fun listed(): AccountCatalog? = (accounts.list() as? ClientResult.Ready)?.value
 
     /**
-     * Sends the lifecycle state to the unlocked account the window shows (the presented one when it is open) and returns
-     * the state its reply carries. With no account on the phone there is nothing to lock, so the answer is unlocked; with
-     * accounts but none unlocked, it is unknown.
+     * Sends the lifecycle state to every unlocked account (the SDK arms and cancels one deadline per account) and returns
+     * the state the reply of the account the window shows carries (the presented one when it is open). With no account on
+     * the phone there is nothing to lock, so the answer is unlocked; with accounts but none unlocked, it is unknown. The
+     * other accounts' replies are best effort: a failure there is traced and changes nothing the window shows.
      */
     suspend fun lifecycle(state: String): AppLockState? {
         val catalog = listed() ?: return null
         if (catalog.accounts.isEmpty()) return AppLockState.UNLOCKED
-        val account = catalog.accounts.firstOrNull { it.unlocked && it.id == presented.id }?.id
-            ?: catalog.accounts.firstOrNull { it.unlocked && it.id == catalog.activeId }?.id
-            ?: catalog.accounts.firstOrNull { it.unlocked }?.id
+        val open = catalog.accounts.filter { it.unlocked }.map { it.id }
+        val account = open.firstOrNull { it == presented.id }
+            ?: open.firstOrNull { it == catalog.activeId }
+            ?: open.firstOrNull()
             ?: return null
-        return (security.appLockLifecycle(account, state) as? ClientResult.Ready)?.value
+        val others = open.filter { it != account }
+        val send: suspend () -> AppLockState? = {
+            val reply = (security.appLockLifecycle(account, state) as? ClientResult.Ready)?.value
+            for (other in others) {
+                val result = security.appLockLifecycle(other, state)
+                if (result !is ClientResult.Ready) clientDebugEvent("app_lock.lifecycle.other:$state:failed")
+            }
+            reply
+        }
+        // Core refuses app-lock calls for another account on an attended connection: several accounts go in one lease.
+        return if (others.isEmpty()) send() else transport.unattended(null) { send() }
     }
 }
 
@@ -333,6 +346,10 @@ internal class AppLockRefusalTransport(
         inner.withAttendedCode(account, answer, body)
 
     override suspend fun <T> unattended(account: String?, body: suspend () -> T): T = inner.unattended(account, body)
+
+    override fun subscriptionTerminations() = inner.subscriptionTerminations()
+
+    override fun resubscribeAfterUnlock(account: String) = inner.resubscribeAfterUnlock(account)
 
     private fun <T> CoreResult<T>.noteRefusal() {
         if (this is CoreResult.Failure && error.appProblem().isAppLocked()) onRefused()

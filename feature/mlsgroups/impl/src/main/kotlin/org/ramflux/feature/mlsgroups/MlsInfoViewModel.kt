@@ -5,6 +5,8 @@ package org.ramflux.feature.mlsgroups
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +35,8 @@ import org.ramflux.data.setPush
  * admin, the quota, privacy-delay and warning rows, the entries and Leave. A read-only group shows none of the admin rows (A16).
  * Opening it as an owner or admin of an approval group reads the first page of requests once. W: a `@HiltViewModel` constructor.
  */
-class MlsInfoViewModel(private val session: MlsGroupSession) : ViewModel() {
+@HiltViewModel
+class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession) : ViewModel() {
     private class Ids(val account: String, val group: String)
 
     private val confirm = MutableStateFlow(false)

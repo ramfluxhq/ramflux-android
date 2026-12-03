@@ -582,7 +582,7 @@ class MediaDataTest {
 
     /** Answers chosen calls with a stable refusal code, as the SDK's error frame carries it; the rest go through. */
     private class Refusing(private val inner: RepositoryTransport, private val refuse: (String, Int) -> String?) : RepositoryTransport by inner {
-        val counts = HashMap<String, Int>()
+        val counts: MutableMap<String, Int> = java.util.concurrent.ConcurrentHashMap()
         override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
             val count = counts.merge(request.method, 1, Int::plus)!!
             refuse(request.method, count)?.let {

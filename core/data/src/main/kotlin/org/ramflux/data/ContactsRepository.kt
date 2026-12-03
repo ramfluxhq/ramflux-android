@@ -30,6 +30,8 @@ interface ContactsRepository {
     suspend fun unblock(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun verificationStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun verify(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun trustAccept_change(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun avatarGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
 }
 
 class DefaultContactsRepository(transport: RepositoryTransport) : SdkRepository(transport), ContactsRepository {
@@ -92,4 +94,10 @@ class DefaultContactsRepository(transport: RepositoryTransport) : SdkRepository(
 
     override suspend fun verify(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("contact.verify", "contact.verify.cas", context, body)
+
+    override suspend fun trustAccept_change(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("contact.trust.accept_change", "contact", context, body)
+
+    override suspend fun avatarGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("contact.avatar.get", "contact", context, SecretBody.publicJson("contact.avatar.get", body))
 }

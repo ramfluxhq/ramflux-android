@@ -7,9 +7,9 @@ import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.bouncycastle.crypto.digests.Blake3Digest
+import org.ramflux.sdk.AccountListMetadataReader
 import org.ramflux.sdk.ConversationDirectoryMetadataReader
 import org.ramflux.sdk.CoreResult
-import org.ramflux.sdk.GroupMetadataReader
 
 /**
  * The SDK's ordinary direct conversation id of two root anchors (`ramflux-protocol` `message/dm_scope.rs`):
@@ -65,9 +65,9 @@ class DirectConversations(transport: RepositoryTransport) {
         if (account.isEmpty() || account.length > 256 || peer.isEmpty() || peer.length > 128) return invalid()
         val root = when (val status = accounts.accountStatus(RepositoryContext(account), buildJsonObject {})) {
             is CoreResult.Failure -> null
-            is CoreResult.Success -> when (val read = GroupMetadataReader.authority(status.value)) {
+            is CoreResult.Success -> when (val read = AccountListMetadataReader.principalCommitment(status.value)) {
                 is CoreResult.Failure -> null
-                is CoreResult.Success -> read.value.root.takeIf { read.value.account == account }
+                is CoreResult.Success -> read.value.second.takeIf { read.value.first == account }
             }
         }
         if (root != null && DirectConversationId.anchor(root)) {

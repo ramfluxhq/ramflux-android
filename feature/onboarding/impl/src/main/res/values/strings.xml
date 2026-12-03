@@ -137,45 +137,53 @@
     <!-- Button that picks an archive to restore. -->
     <string name="backup_restore">Restore from a file</string>
     <!-- Where archives live while a job runs. -->
-    <string name="backup_storage_help">Archives stay in this app\'s private storage until you save them with the system file picker.</string>
+    <string name="backup_storage_help">Backup files stay in this app\'s private storage until you save them with the system file picker.</string>
     <!-- No backup or restore jobs yet. -->
     <string name="backup_empty">No backups yet</string>
     <!-- Label of the archive passphrase field. -->
-    <string name="backup_passphrase">Archive passphrase</string>
+    <string name="backup_passphrase">Backup passphrase</string>
     <!-- Rule for the archive passphrase; it is not the account code. -->
-    <string name="backup_passphrase_help">The archive has its own passphrase: at least 15 characters and not a common password. It is not your six-digit account code.</string>
+    <string name="backup_passphrase_help">The backup has its own backup passphrase: at least 15 characters and not a common password. It is not your account code or your recovery phrase.</string>
     <!-- Button that writes the backup. -->
     <string name="backup_create_confirm">Start backup</string>
     <!-- Shown while an archive is copied or checked. -->
     <string name="backup_working">Working…</string>
     <!-- Instruction before checking an archive. -->
-    <string name="backup_verify_help">Enter the archive\'s passphrase to check it before anything is restored.</string>
+    <string name="backup_verify_help">Enter the backup passphrase to check the backup before anything is restored.</string>
     <!-- Button that checks the archive. -->
-    <string name="backup_verify">Check archive</string>
+    <string name="backup_verify">Check backup</string>
     <!-- Caption under the archive's account name. -->
-    <string name="backup_archive_account">Account in this archive</string>
+    <string name="backup_archive_account">Account in this backup</string>
     <!-- When the archive was made; %1$s is a date. -->
     <string name="backup_archive_created">Created %1$s</string>
     <!-- The archive's account exists here: merge. -->
-    <string name="backup_merge_help">This account is already on this phone. Restoring merges the archive into it; newer local data is kept.</string>
+    <string name="backup_merge_help">This account is already on this phone. Restoring merges the backup into it; newer data on this phone is kept.</string>
     <!-- Button that asks to merge. -->
     <string name="backup_merge">Merge into this account</string>
     <!-- Host confirmation title before merging. -->
-    <string name="backup_merge_confirm_title">Merge the archive?</string>
+    <string name="backup_merge_confirm_title">Merge the backup?</string>
     <!-- Host confirmation body before merging. -->
-    <string name="backup_merge_confirm_body">The account is paused while the archive is merged.</string>
+    <string name="backup_merge_confirm_body">The account is paused while the backup is merged.</string>
     <!-- Button that confirms the merge. -->
     <string name="backup_merge_confirm">Merge</string>
     <!-- The archive's account is new here: set a code. -->
-    <string name="backup_new_account_help">This restores the account as a new account on this phone. Set the six-digit code that will open it here.</string>
+    <string name="backup_new_account_help">This restores the account as a new account on this phone. Choose a new account code for it.</string>
     <!-- Label of the new account code. -->
     <string name="backup_new_code">New account code</string>
+    <!-- Label of the repeat field for the new account code. -->
+    <string name="backup_new_code_repeat">Repeat new account code</string>
+    <!-- Help under the new account code fields: a local code, distinct from the backup passphrase and the recovery phrase. -->
+    <string name="backup_code_help">This account code works only on this device. It is not your backup passphrase or your recovery phrase.</string>
+    <!-- Shown under the repeat field when the two account codes differ. -->
+    <string name="backup_code_mismatch">The two account codes do not match.</string>
     <!-- Button that restores as a new account. -->
     <string name="backup_install_new">Restore account</string>
     <!-- Job row title: a backup. -->
     <string name="backup_job_backup">Backup</string>
     <!-- Job row title: a restore. -->
     <string name="backup_job_restore">Restore</string>
+    <!-- Job row title of a backup; %1$s is when it was started. -->
+    <string name="backup_job_backup_named">Backup from %1$s</string>
     <!-- Job state: writing the archive. -->
     <string name="backup_state_writing">Writing</string>
     <!-- Job state: checking the archive. -->
@@ -194,6 +202,34 @@
     <string name="backup_progress">%1$d%% · %2$s</string>
     <!-- Progress without a total; %1$s is the service's current step name. -->
     <string name="backup_progress_open">In progress · %1$s</string>
+    <!-- Progress of a job whose current phase has no label. -->
+    <string name="backup_progress_percent">%1$d%%</string>
+    <!-- Progress without a total and without a phase label. -->
+    <string name="backup_progress_open_plain">In progress</string>
+    <!-- Progress phase: account keys and devices. -->
+    <string name="backup_phase_identity">Keys and devices</string>
+    <!-- Progress phase: contacts. -->
+    <string name="backup_phase_contacts">Contacts</string>
+    <!-- Progress phase: conversations. -->
+    <string name="backup_phase_conversations">Conversations</string>
+    <!-- Progress phase: messages. -->
+    <string name="backup_phase_messages">Messages</string>
+    <!-- Progress phase: groups. -->
+    <string name="backup_phase_groups">Groups</string>
+    <!-- Progress phase: agent cards. -->
+    <string name="backup_phase_surfaces">Agent cards</string>
+    <!-- Progress phase: tasks. -->
+    <string name="backup_phase_tasks">Tasks</string>
+    <!-- Progress phase: settings. -->
+    <string name="backup_phase_settings">Settings</string>
+    <!-- Progress phase: attachments. -->
+    <string name="backup_phase_attachments">Attachments</string>
+    <!-- Second line of a job row: the kind of job and when it started. -->
+    <string name="backup_job_detail">%1$s · %2$s</string>
+    <!-- Button on a checked restore or a finished backup still on this phone: discard it. -->
+    <string name="backup_discard">Discard</string>
+    <!-- The backup file kept in app storage was removed. -->
+    <string name="backup_discarded">The backup file was removed from this phone.</string>
     <!-- Button that cancels a job. -->
     <string name="backup_cancel">Cancel</string>
     <!-- Button that saves a finished archive with the system file picker. -->
@@ -205,19 +241,106 @@
     <!-- Backup needs an open account. -->
     <string name="backup_account_needed">Open an account to back it up.</string>
     <!-- Refusal: the archive passphrase is too short or common. -->
-    <string name="backup_weak_passphrase">Use at least 15 characters that are not a common password.</string>
+    <string name="backup_weak_passphrase">Use a backup passphrase of at least 15 characters that is not a common password.</string>
     <!-- Refusal: the archive passphrase is wrong. -->
-    <string name="backup_wrong_passphrase">The passphrase does not open this archive.</string>
+    <string name="backup_wrong_passphrase">This backup passphrase does not open the backup. Nothing on this phone was changed.</string>
     <!-- Refusal: the archive is above the import limit. -->
     <string name="backup_too_large">This file is larger than 256 MiB and cannot be restored on a phone.</string>
     <!-- Refusal: the new account code is too easy. -->
-    <string name="backup_code_refused">Choose six digits that are not all the same or a straight run.</string>
+    <string name="backup_code_refused">Choose an account code whose six digits are not all the same or a straight run.</string>
     <!-- Refusal: the account must be unlocked. -->
     <string name="backup_account_locked">Unlock the account first.</string>
     <!-- The outcome is not known. -->
     <string name="backup_unknown">The result is not known yet. Check the job list.</string>
+    <string name="backup_install_unknown">We don\'t know yet whether the restore started. Wait, or discard it and check the backup again.</string>
+    <string name="backup_install_wait">Wait</string>
+    <string name="backup_install_discard_check">Discard and check again</string>
     <!-- Generic backup failure. -->
     <string name="backup_failed">The backup step did not succeed.</string>
+    <!-- Archive passphrase entered a second time. -->
+    <string name="backup_passphrase_repeat">Repeat the backup passphrase</string>
+    <!-- Refusal: the archive passphrase has fewer than 15 characters. -->
+    <string name="backup_passphrase_too_short">Use at least 15 characters.</string>
+    <!-- Refusal: the archive passphrase is on the common-password list. -->
+    <string name="backup_passphrase_too_common">This backup passphrase is too common. Choose another one.</string>
+    <!-- Refusal: the two archive passphrase entries differ. -->
+    <string name="backup_passphrase_mismatch">The two backup passphrases do not match.</string>
+    <!-- Install refusal: restoring as a new account needs its new six-digit code; the checked archive is kept. -->
+    <string name="backup_restore_setup_required">Choose a new account code for this device to finish the restore.</string>
+    <!-- Job failure: not enough free storage. -->
+    <string name="backup_failure_space">There is not enough free storage on this phone.</string>
+    <!-- Job failure: the archive is damaged or was changed. -->
+    <string name="backup_failure_damaged">The backup file is damaged or was changed.</string>
+    <!-- Job failure: the archive needs a newer app. -->
+    <string name="backup_failure_version">This backup needs a newer version of the app.</string>
+    <!-- Job failure: the archive file cannot be read. -->
+    <string name="backup_failure_unreadable">The backup file cannot be read.</string>
+    <!-- Job failure: the archive file cannot be written. -->
+    <string name="backup_failure_not_writable">The backup file cannot be written.</string>
+    <!-- Job failure: some attachments are not on this phone. -->
+    <string name="backup_failure_attachments">Some attachments are not on this phone.</string>
+    <!-- Job failure: the job stopped before it finished. -->
+    <string name="backup_failure_interrupted">The job stopped before it finished. Try again.</string>
+    <!-- Job failure: the checked archive expired before it was restored. -->
+    <string name="backup_failure_expired">The check expired. Check the backup again.</string>
+    <!-- Job failure: the account is in use. -->
+    <string name="backup_failure_busy">The account is busy. Try again in a moment.</string>
+    <!-- Job failure: the archive conflicts with data on this phone. -->
+    <string name="backup_failure_conflict">The backup conflicts with data on this phone.</string>
+    <!-- Job failure: the account authority refused the restore. -->
+    <string name="backup_failure_rejected">The restore was not authorised for this account.</string>
+    <!-- Job failure: app lock must be opened first. -->
+    <string name="backup_failure_app_locked">Open the app lock first.</string>
+    <!-- Job failure: the secure key storage on this phone is not available. -->
+    <string name="backup_failure_custody">Secure key storage on this phone is not available.</string>
+    <!-- Job failure: the job no longer exists or cannot continue. -->
+    <string name="backup_failure_job_gone">This job can no longer continue. Start again.</string>
+    <!-- Checking step: the archive is being checked before anything is restored. -->
+    <string name="backup_verifying_help">Checking the backup. Nothing is restored until you confirm.</string>
+    <!-- Restoring step: content is being installed. -->
+    <string name="backup_installing_help">Restoring content…</string>
+    <!-- Facts heading on the install step. -->
+    <string name="backup_archive_contents">In this backup</string>
+    <!-- Count label: contacts in the archive. -->
+    <string name="backup_count_contacts">Contacts</string>
+    <!-- Count label: conversations in the archive. -->
+    <string name="backup_count_conversations">Conversations</string>
+    <!-- Count label: messages in the archive. -->
+    <string name="backup_count_messages">Messages</string>
+    <!-- Count label: groups in the archive. -->
+    <string name="backup_count_groups">Groups</string>
+    <!-- Count label: attachments in the archive. -->
+    <string name="backup_count_attachments">Attachments</string>
+    <!-- Fact label: how the archive is restored. -->
+    <string name="backup_restore_mode">Restore as</string>
+    <!-- Restore mode value: a new account on this phone (no merge). -->
+    <string name="backup_mode_new">New account on this phone</string>
+    <!-- Restore mode value: merged into the existing account. -->
+    <string name="backup_mode_merge">Merge into the existing account</string>
+    <!-- Button on a checked restore job: continue to install. -->
+    <string name="backup_install">Continue restore</string>
+    <!-- Done step title: archive content was restored. -->
+    <string name="backup_restored_title">Content restored</string>
+    <!-- Done step body: content restored, the account's network setup is still pending. -->
+    <string name="backup_restored_networking_pending">Networking pending.</string>
+    <!-- Done step body of a new-account restore: networking is pending; unlock first, then recover networking. -->
+    <string name="backup_restored_body">Networking pending. Unlock with the new account code, then recover networking with your recovery phrase.</string>
+    <!-- Done step body of a merge restore. -->
+    <string name="backup_restored_merged">The backup was merged into this account. Newer data on this phone was kept.</string>
+    <!-- Button: open the restored account with its new code. -->
+    <string name="backup_unlock_restored">Unlock with new code</string>
+    <!-- Help above the networking recovery button. -->
+    <string name="backup_recover_networking_help">Recovering networking uses your recovery phrase and may sign out the account\'s other devices.</string>
+    <!-- Button: start phrase recovery of the restored account's networking. -->
+    <string name="backup_recover_networking">Recover networking</string>
+    <!-- Confirmation before networking recovery starts. -->
+    <string name="backup_recover_confirm_title">Recover networking?</string>
+    <!-- Confirmation body: what networking recovery does, including signing out other devices. -->
+    <string name="backup_recover_confirm_body">You will enter the account\'s recovery phrase. Recovery gives this phone new keys for the account and may sign out the account\'s other devices.</string>
+    <!-- Confirmation button: continue to networking recovery. -->
+    <string name="backup_recover_confirm">Continue</string>
+    <!-- Button: leave the done step. -->
+    <string name="backup_done">Done</string>
     <!-- Code page heading: %1$s is the display name of the account being unlocked. -->
     <!-- Button after the service refused to open a locked account for a reason other than the code; it removes the account and its local data from this phone, nothing on the node. -->
     <string name="ui_forget_account_on_device">Remove this account from this phone</string>
@@ -274,4 +397,5 @@
     <string name="ui_node_key_changed_body">Don\'t continue unless you expected this change.</string>
     <string name="ui_node_already_trusted">You already trust this node.</string>
     <string name="ui_create_one_try">You have one try. If a word does not match, this setup ends and you have to start again.</string>
+    <string name="ui_builtin_nodes">Built-in nodes</string>
 </resources>

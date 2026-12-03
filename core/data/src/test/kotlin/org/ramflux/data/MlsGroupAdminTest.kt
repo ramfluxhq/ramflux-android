@@ -392,6 +392,6 @@ class MlsGroupAdminTest {
         assertFalse(ownerTransferIn(old))
         assertTrue(ownerTransferIn(old + "group.catch_up"))
         assertFalse(ownerTransferIn(setOf("group.catch_up", "group.list")))
-        assertFalse(ownerTransferInCore())
+        assertTrue(ownerTransferInCore())
     }
 }

@@ -30,4 +30,5 @@
     <string name="identity_accept_already">此更改已处理。</string>
     <string name="identity_accept_again">身份再次更改。请重新查看。</string>
     <string name="identity_accept_failed">无法接受新身份。请重试。</string>
+    <string name="failure_credential_input_refused">输入已取消或被拒绝。请重试。</string>
 </resources>

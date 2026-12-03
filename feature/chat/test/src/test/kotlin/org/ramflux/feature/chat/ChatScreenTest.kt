@@ -415,5 +415,15 @@ class ChatScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Keep sending").assertExists()
         compose.onNodeWithTag("cancel-send-dismiss", useUnmergedTree = true).assertIsFocused()
+
+        state = state.copy(cancelSend = null, confirmDelete = DeleteConfirm("m", org.ramflux.data.MessageDeleteScope.EVERYONE))
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete for everyone?").assertExists()
+        compose.onNodeWithText("This removes the message for everyone in the chat.").assertExists()
+        compose.onNodeWithTag("delete-message-confirm", useUnmergedTree = true).assertExists()
+        state = state.copy(confirmDelete = DeleteConfirm("m", org.ramflux.data.MessageDeleteScope.LOCAL))
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete from your own devices?").assertExists()
+        compose.onNodeWithText("This does not erase copies on other people's devices.").assertExists()
     }
 }

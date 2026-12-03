@@ -41,23 +41,34 @@ internal class DefaultClientSessionRepository(
     init {
         // A refusal that names the app lock covers the screens at once, outside the transition lock, so no card call or
         // lifecycle step can delay the cover. The cards suspend afterwards; they cannot resume while the lock is not open.
-        driver.onAppLockRefused {
-            // The cover rises at once; only a read that finds the presented account held marks the screens as locked
-            // behind it (a refusal for an account that does not cover changes nothing the screens read).
-            mutable.update { if (it.phase == ClientPhase.OPEN) it.copy(appLock = AppLockPhase.LOCKED, appLockPage = false) else it }
-            // A refusal during a read is that read's own answer. Any other refusal is followed by a read, so the lock rule
-            // decides which account the lock names: the cover stays only when the presented account is held.
-            val recheck = !readingLock
-            if (!recheck) refusedDuringRead = true
-            refusals.launch {
-                transitions.withLock {
-                    withContext(io + NonCancellable) {
-                        if (mutable.value.phase == ClientPhase.OPEN) {
-                            dropCards()
-                            // A refusal met by a read was settled by that read, which ran first: when it left the lock open,
-                            // the cards come back at once instead of staying down under an open phase.
-                            if (recheck && !mutable.value.suspended) readAppLock() else resumeCards()
-                        }
+        driver.onAppLockRefused { locked(null) }
+        // The core closed the event subscription for good (a terminal `stream.lagged`): the account it names is locked,
+        // or a permission check failed. Only the account the window shows is covered; another account's close changes
+        // nothing here. The subscription opens afresh once a read finds that account open again (see [readAppLock]).
+        // Configuring the app lock while unlocked no longer closes the subscription, so nothing reopens it after a configure.
+        driver.onSubscriptionTerminated { account ->
+            val current = mutable.value
+            if (current.phase == ClientPhase.OPEN && (current.shownAccount == null || current.shownAccount == account)) locked(account)
+        }
+    }
+
+    /** An app-lock refusal ([account] null: whichever account) or a terminal subscription close for [account]. */
+    private fun locked(account: String?) {
+        // The cover rises at once; only a read that finds the presented account held marks the screens as locked
+        // behind it (a refusal for an account that does not cover changes nothing the screens read).
+        mutable.update { if (it.phase == ClientPhase.OPEN) it.copy(appLock = AppLockPhase.LOCKED, appLockPage = false) else it }
+        // A refusal during a read is that read's own answer. Any other refusal is followed by a read, so the lock rule
+        // decides which account the lock names: the cover stays only when the presented account is held.
+        val recheck = !readingLock
+        if (!recheck) refusedDuringRead = true
+        refusals.launch {
+            transitions.withLock {
+                withContext(io + NonCancellable) {
+                    if (mutable.value.phase == ClientPhase.OPEN) {
+                        dropCards(account)
+                        // A refusal met by a read was settled by that read, which ran first: when it left the lock open,
+                        // the cards come back at once instead of staying down under an open phase.
+                        if (recheck && !mutable.value.suspended) readAppLock() else resumeCards()
                     }
                 }
             }
@@ -134,6 +145,22 @@ internal class DefaultClientSessionRepository(
             }
         }
     }
+    /**
+     * The screen went off or the device locked: every open account gets `device_locked`, which arms an enabled app lock's
+     * deadline as the background does. Nothing is sent while the client is suspended (its suspend armed every enabled lock
+     * and it refuses calls) or not open. Serialized with foreground and background.
+     */
+    override suspend fun deviceLocked() {
+        transitions.withLock {
+            withContext(io + NonCancellable) {
+                val current = mutable.value
+                if (current.phase != ClientPhase.OPEN || current.suspended) return@withContext
+                driver.appLockLifecycle(APP_LOCK_DEVICE_LOCKED)
+                clientDebugEvent("session.device_locked")
+            }
+        }
+    }
+
     /** Whether the lock was on, engaged or unread before the session left OPEN: a later failure keeps the cover up. */
     private fun holdsLock(current: ClientSnapshot): Boolean =
         current.appLockEnabled || lockEngaged || current.appLock != AppLockPhase.OPEN
@@ -199,6 +226,9 @@ internal class DefaultClientSessionRepository(
             }
         }
         clientDebugEvent("session.app_lock:$phase")
+        // The shown account reads open (after the account code, or it never locked): a subscription the core closed for good
+        // on its lock opens afresh. The event hub ignores this when it holds no termination for that account.
+        if (phase == AppLockPhase.OPEN && mutable.value.phase == ClientPhase.OPEN) reading.account?.let { driver.resubscribeAfterUnlock(it) }
         // Cards come back only after the cover is down, so a card never draws behind the lock. Idempotent: a recheck
         // that reads OPEN after a failed read still resumes cards an earlier cover suspended.
         resumeCards()

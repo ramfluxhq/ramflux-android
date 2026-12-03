@@ -32,6 +32,7 @@ class RamfluxApplication : Application() {
         }
         super.onCreate()
         ProcessLifecycleOwner.get().lifecycle.addObserver(sessionLifecycle)
+        DeviceLockReceiver.register(this) { sessionLifecycle.deviceLocked() }
         notifications.start()
     }
 }

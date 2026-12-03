@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <string name="marked_unread">Marcado como no leído</string>
+    <string name="kit_info_label">Más información</string>
+    <string name="time_unavailable">Hora no disponible</string>
+    <string name="unread_count">%1$s sin leer</string>
+    <plurals name="unread_messages">
+        <item quantity="one">%1$s mensaje sin leer</item>
+        <item quantity="other">%1$s mensajes sin leer</item>
+    </plurals>
+    <string name="kit_ai_marker">IA</string>
+    <string name="kit_ai_marker_description">Agente de IA</string>
+    <string name="failure_detail_code">código %1$s</string>
+    <string name="failure_detail_name">código %1$s, %2$s</string>
+    <string name="failure_detail_name_reason">código %1$s, %2$s: %3$s</string>
+    <string name="failure_directory_unavailable">Los nombres de usuario no están disponibles en este nodo por ahora.</string>
+    <string name="kit_navigate_up">Subir</string>
+    <string name="time_yesterday">Ayer</string>
+    <string name="failure_generic">Algo salió mal. Inténtalo de nuevo.</string>
+    <string name="failure_network">No se puede acceder a tu nodo. Revisa tu conexión e inténtalo de nuevo.</string>
+    <string name="failure_unsupported">Aún no disponible.</string>
+    <string name="failure_credential_input_refused">La entrada se canceló o se rechazó. Inténtalo de nuevo.</string>
+</resources>

@@ -74,7 +74,7 @@ class ChatScreenshotTest(
             ).map { arrayOf<Any>(360, false, it, 2f) }
             val darkSmall = darkMedia.flatMap { listOf(arrayOf<Any>(360, true, it, 1f), arrayOf<Any>(360, true, it, 2f)) }
             // The real cancel-send and Remove confirmations over the chat, at the narrowest phone width.
-            val dialog = listOf("cancel-dialog", "remove-dialog").flatMap { dialog ->
+            val dialog = listOf("cancel-dialog", "remove-dialog", "delete-everyone-dialog", "delete-me-dialog").flatMap { dialog ->
                 listOf(false, true).flatMap { theme -> listOf(1f, 2f).map { arrayOf<Any>(320, theme, dialog, it) } }
             }
             return (light + dark + large + darkSmall + dialog).flatMap { row ->
@@ -458,6 +458,9 @@ class ChatScreenshotTest(
                 deleting("local:a0", 3, AttachmentStatus.DELETING, at(10, 20)),
                 deleting("local:a1", 4, AttachmentStatus.DELETE_FAILED, at(10, 21))
             )
+            // The real confirmations of Delete for everyone and Delete for me on a message, over the chat.
+            "delete-everyone-dialog" -> ChatState().copy(confirmDelete = DeleteConfirm("m", org.ramflux.data.MessageDeleteScope.EVERYONE))
+            "delete-me-dialog" -> ChatState().copy(confirmDelete = DeleteConfirm("m", org.ramflux.data.MessageDeleteScope.LOCAL))
             // The real confirmation of a cancel while sending, over the chat.
             "cancel-dialog" -> transfers(
                 MessageItem(
@@ -793,7 +796,11 @@ class ChatScreenshotTest(
         }
         if (dialog) {
             // The dialog has its own window; the capture takes every window of the screen.
-            val confirm = if (kind == "remove-dialog") "remove-send-confirm" else "cancel-send-confirm"
+            val confirm = when (kind) {
+                "remove-dialog" -> "remove-send-confirm"
+                "delete-everyone-dialog", "delete-me-dialog" -> "delete-message-confirm"
+                else -> "cancel-send-confirm"
+            }
             compose.onNodeWithTag(confirm, useUnmergedTree = true).assertExists()
             com.github.takahirom.roborazzi.captureScreenRoboImage(path)
         } else {

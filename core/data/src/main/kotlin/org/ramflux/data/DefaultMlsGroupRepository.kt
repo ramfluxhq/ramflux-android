@@ -16,7 +16,7 @@ import org.ramflux.sdk.SubscriptionFilter
 
 /**
  * The native MLS groups repository. Five of the M2 method names (`group.history`, `group.leave`, `group.members`,
- * `group.send`, and the old `group.read`) already exist at the pinned core with the old sender-key shapes, and the other
+ * `group.send`) are wired in batch G2; until then every method returns the typed unavailable result so screens stay safe.
  * methods do not exist, so no M2 call is made before the pin batch (W): every call returns the typed unavailable result without
  * touching the SDK. Nothing is retried. Only the `group.event` subscription is live; the current SDK accepts the unknown topic
  * and delivers nothing.

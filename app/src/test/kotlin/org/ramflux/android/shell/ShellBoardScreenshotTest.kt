@@ -34,7 +34,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.ramflux.designsystem.RamfluxTheme
-import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.agents.AgentRow
 import org.ramflux.feature.agents.AgentsScreen
@@ -63,12 +62,11 @@ import org.ramflux.feature.contacts.impl.R as ContactsR
 import org.ramflux.feature.conversations.ConversationsScreen
 import org.ramflux.feature.conversations.ConversationsState
 import org.ramflux.feature.conversations.api.ConversationsRoute
-import org.ramflux.feature.groups.GroupRow
-import org.ramflux.feature.groups.GroupsPage
-import org.ramflux.feature.groups.GroupsScreen
-import org.ramflux.feature.groups.GroupsState
-import org.ramflux.feature.groups.api.GroupsRoute
-import org.ramflux.feature.groups.impl.R as GroupsR
+import org.ramflux.feature.mlsgroups.MlsGroupRowUi
+import org.ramflux.feature.mlsgroups.MlsGroupsScreen
+import org.ramflux.feature.mlsgroups.MlsGroupsState
+import org.ramflux.feature.mlsgroups.api.MlsGroupsRoute
+import org.ramflux.feature.mlsgroups.rememberMlsLinkActions
 import org.ramflux.feature.onboarding.OnboardingPage
 import org.ramflux.feature.onboarding.OnboardingScreen
 import org.ramflux.feature.onboarding.OnboardingState
@@ -206,7 +204,7 @@ private data class ShellFixture(
     val pushed: NavKey? = null,
     val conversations: ConversationsState = ConversationBoards.list,
     val chat: ChatState = ChatBoards.conversation(),
-    val groups: GroupsState = GroupsState(page = GroupsPage.LIST, account = ACCOUNT, loaded = true),
+    val groups: MlsGroupsState = MlsGroupsState(loaded = true),
     val agents: AgentsState = AgentsState(),
     val contacts: ContactsState = ContactsState(loaded = true)
 )
@@ -225,7 +223,9 @@ private fun EntryProviderScope<NavKey>.fixtureEntries(fixture: ShellFixture) {
             clock = ChatBoards.clock
         )
     }
-    entry<GroupsRoute>(metadata = pane(PaneRole.LIST)) { GroupsScreen(fixture.groups, {}, rooted = true) }
+    entry<MlsGroupsRoute>(metadata = pane(PaneRole.LIST)) {
+        MlsGroupsScreen(fixture.groups, {}, rememberMlsLinkActions())
+    }
     entry<AgentsRoute> { AgentsScreen(fixture.agents, {}, rooted = true) }
     entry<MoreRoute> { MoreHub(DEFAULT_SHELL_ORDER, "", {}, {}, {}) }
     entry<NavigationEditorRoute> { NavigationEditor(DEFAULT_SHELL_ORDER, "", {}, {}, {}) }
@@ -251,8 +251,8 @@ private fun FixtureShell(fixture: ShellFixture, insets: WindowInsets = BOARD_INS
 }
 
 private val GROUPS_C01 = persistentListOf(
-    GroupRow("product", "产品探索", UiText.Quantity(GroupsR.plurals.groups_member_count, 3uL)),
-    GroupRow("design", "设计协作", UiText.Data("频道与帖子"))
+    MlsGroupRowUi("product", "产品探索", 3L, 0L, null, 0L, 0L, null, false),
+    MlsGroupRowUi("design", "设计协作", 2L, 0L, null, 0L, 0L, "频道与帖子", false)
 )
 
 /** MOB-D01: three agents; the status line is the record's lifecycle (the board's collaboration state has no SDK field). */
@@ -272,7 +272,7 @@ private val BOARDS: Map<String, @Composable () -> Unit> = mapOf(
     "MOB-B02" to { FixtureShell(ShellFixture(pushed = ChatRoute("a", "lin-yue"))) },
     "MOB-B02E" to { FixtureShell(ShellFixture(pushed = ChatRoute("a", "lin-yue"), chat = ChatBoards.empty)) },
     "MOB-C01" to {
-        val groups = GroupsState(page = GroupsPage.LIST, account = ACCOUNT, loaded = true, groups = GROUPS_C01)
+        val groups = MlsGroupsState(loaded = true, rows = GROUPS_C01)
         FixtureShell(ShellFixture(tab = 1, groups = groups))
     },
     "MOB-C15" to { FixtureShell(ShellFixture(tab = 1)) },
@@ -326,7 +326,7 @@ private val PHRASE = listOf("apple", "river", "stone", "cloud", "amber", "orbit"
 private val MATRIX_STATES: Map<String, @Composable () -> Unit> = mapOf(
     "messages-chat" to { FixtureShell(ShellFixture(pushed = ChatRoute("a", "lin-yue")), NO_INSETS) },
     "groups" to {
-        val groups = GroupsState(page = GroupsPage.LIST, account = ACCOUNT, loaded = true, groups = GROUPS_C01)
+        val groups = MlsGroupsState(loaded = true, rows = GROUPS_C01)
         FixtureShell(ShellFixture(tab = 1, groups = groups), NO_INSETS)
     },
     "agents" to { FixtureShell(ShellFixture(tab = 2, agents = AGENTS_LIST), NO_INSETS) },

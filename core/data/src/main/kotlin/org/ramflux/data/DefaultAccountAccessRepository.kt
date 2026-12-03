@@ -221,6 +221,26 @@ internal class DefaultAccountAccessRepository(
             }
         }
     }
+    override suspend fun localDeviceAuthorized(id: String): ClientResult<Boolean?> {
+        if (!acceptable(id)) return invalid()
+        return when (val status = accounts.accountStatus(RepositoryContext(id), JsonObject(emptyMap()))) {
+            is CoreResult.Failure -> ClientResult.Failed(status.error.appProblem())
+            is CoreResult.Success -> when (val authorized = AccountListMetadataReader.localDeviceAuthorized(status.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(authorized.error.appProblem())
+                is CoreResult.Success -> ClientResult.Ready(authorized.value)
+            }
+        }
+    }
+    override suspend fun networkingRecoveryNeeded(id: String): ClientResult<Boolean> {
+        if (!acceptable(id)) return invalid()
+        return when (val status = accounts.accountStatus(RepositoryContext(id), JsonObject(emptyMap()))) {
+            is CoreResult.Failure -> ClientResult.Failed(status.error.appProblem())
+            is CoreResult.Success -> when (val needed = AccountListMetadataReader.networkingRecoveryNeeded(status.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(needed.error.appProblem())
+                is CoreResult.Success -> ClientResult.Ready(needed.value)
+            }
+        }
+    }
     private fun codeRefused() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "not_six_digits"))
     private fun storageFailed() = ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE))
     private fun acceptable(id: String) = id.isNotEmpty() && id.length <= 128

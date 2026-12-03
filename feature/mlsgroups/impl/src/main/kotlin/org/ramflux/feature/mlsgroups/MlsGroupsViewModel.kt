@@ -5,6 +5,8 @@ package org.ramflux.feature.mlsgroups
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -16,6 +18,10 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.ramflux.data.AccountAccessRepository
+import org.ramflux.data.ClientPhase
+import org.ramflux.data.ClientResult
+import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.MlsGroupListState
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsJoinOutcome
@@ -26,15 +32,24 @@ import org.ramflux.data.MlsScreenEvents
  * The groups list and its join sheet. It owns no call: every call runs in the process-wide [MlsGroupSession], so a result is
  * recorded when this screen is gone. The join field is plain view state: it is never saved, restored or logged (S1), and it is
  * cleared when the sheet closes and after a join.
- * W: a `@HiltViewModel` constructor taking the session and the active account.
  */
+@HiltViewModel
 class MlsGroupsViewModel(
     private val session: MlsGroupSession,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val accounts: AccountAccessRepository? = null,
+    private val clientSession: ClientSessionRepository? = null
 ) : ViewModel() {
+    @Inject constructor(
+        session: MlsGroupSession,
+        accounts: AccountAccessRepository,
+        clientSession: ClientSessionRepository
+    ) : this(session, System::currentTimeMillis, accounts, clientSession)
+
     private class Sheet(val open: Boolean = false, val link: String = "")
 
     private val account = MutableStateFlow<String?>(null)
+    val currentAccount: StateFlow<String?> = account
     private val sheet = MutableStateFlow(Sheet())
     private var lockWatch: Job? = null
     private val channel = MlsScreenEvents<MlsGroupsEvent>()
@@ -53,6 +68,22 @@ class MlsGroupsViewModel(
         viewModelScope.launch {
             remote.collect { (_, join) ->
                 if (join.outcome is MlsJoinOutcome.Joined && sheet.value.link.isNotEmpty()) sheet.value = Sheet(sheet.value.open, "")
+            }
+        }
+        if (accounts != null && clientSession != null) {
+            viewModelScope.launch {
+                clientSession.status.collect { status ->
+                    if (status.phase != ClientPhase.OPEN) return@collect
+                    val active = (accounts.list() as? ClientResult.Ready)?.value?.activeId ?: return@collect
+                    if (account.value != active) onAction(MlsGroupsAction.Open(active))
+                }
+            }
+            viewModelScope.launch {
+                accounts.revisions.collect {
+                    if (clientSession.status.value.phase != ClientPhase.OPEN) return@collect
+                    val active = (accounts.list() as? ClientResult.Ready)?.value?.activeId ?: return@collect
+                    if (account.value != active) onAction(MlsGroupsAction.Open(active))
+                }
             }
         }
     }

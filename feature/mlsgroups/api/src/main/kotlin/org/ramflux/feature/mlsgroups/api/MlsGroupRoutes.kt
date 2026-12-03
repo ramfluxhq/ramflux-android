@@ -7,10 +7,14 @@ import androidx.navigation3.runtime.NavKey
 import kotlinx.serialization.Serializable
 import org.ramflux.navigation.AccountScoped
 
-// W: register these routes in ShellEntries when the groups module goes live; until then they are reachable from the gallery only.
-
 /** The MLS groups list. */
 @Serializable data object MlsGroupsRoute : NavKey
+
+/** The create-group form. */
+@Serializable data class MlsGroupCreateRoute(val accountId: String) : NavKey, AccountScoped
+
+/** The invite panel of one MLS group. */
+@Serializable data class MlsGroupInvitesRoute(val accountId: String, val groupId: String, val fromCreate: Boolean = false) : NavKey, AccountScoped
 
 /** The info page of one MLS group. */
 @Serializable data class MlsGroupInfoRoute(val accountId: String, val groupId: String) : NavKey, AccountScoped

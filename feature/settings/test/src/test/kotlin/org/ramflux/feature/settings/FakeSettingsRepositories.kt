@@ -29,6 +29,14 @@ class FakeSettingsAccounts : AccountAccessRepository {
     override fun announceRemoved(name: String?) {
         announced += name
     }
+
+    /** `account.status` of a restored account: networking pending and this device not authorized. */
+    var recovery: ClientResult<Boolean> = ClientResult.Ready(false)
+    val recoveryReads = mutableListOf<String>()
+    override suspend fun networkingRecoveryNeeded(id: String): ClientResult<Boolean> {
+        recoveryReads += id
+        return recovery
+    }
 }
 class FakeDeviceDirectory : DeviceDirectoryRepository {
     var reads = 0

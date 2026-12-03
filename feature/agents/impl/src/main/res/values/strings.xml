@@ -126,4 +126,8 @@
     <string name="agents_pending_expires">Expires %1$s</string>
     <!-- Access value: a list of chosen people; %1$s is how many -->
     <plurals name="agents_access_allowlist"><item quantity="one">%1$s chosen person</item><item quantity="other">%1$s chosen people</item></plurals>
+    <string name="agents_field_not_accepted">%1$s was not accepted.</string>
+    <string name="agents_value_rejected">PRX rejected one of the values.</string>
+    <string name="agents_field_avatar">Avatar</string>
+    <string name="agents_field_instructions">Instructions</string>
 </resources>

@@ -174,7 +174,7 @@ fun ChatScreen(
                         tag = "mls-jump-newest"
                     )
                 }
-                Notices(state)
+                Notices(state, onAction)
                 mls?.notice?.let {
                     KitTipBar(
                         groupDeliveryText(it),
@@ -231,6 +231,20 @@ fun ChatScreen(
                     { onAction(ChatAction.ConfirmCancelSend) },
                     { onAction(ChatAction.DismissCancelSend) },
                     tag = "cancel-send",
+                    destructive = true
+                )
+            }
+            state.confirmDelete?.let { ask ->
+                // A message delete is confirmed first, with the copy of its own scope.
+                val everyone = ask.scope == org.ramflux.data.MessageDeleteScope.EVERYONE
+                org.ramflux.designsystem.kit.KitConfirmDialog(
+                    stringResource(if (everyone) R.string.chat_delete_everyone_title else R.string.chat_delete_me_title),
+                    stringResource(if (everyone) R.string.chat_delete_everyone_body else R.string.chat_delete_me_body),
+                    stringResource(if (everyone) R.string.ui_delete_for_everyone else R.string.ui_delete_for_me),
+                    stringResource(R.string.ui_cancel),
+                    { onAction(ChatAction.ConfirmDelete) },
+                    { onAction(ChatAction.DismissDelete) },
+                    tag = "delete-message",
                     destructive = true
                 )
             }
@@ -784,7 +798,7 @@ private fun receiptLabel(receipt: Receipt) = when (receipt) {
 }
 
 @Composable
-private fun Notices(state: ChatState) {
+private fun Notices(state: ChatState, onAction: (ChatAction) -> Unit) {
     val gap = LocalRFTheme.current.gap
     val failures =
         listOfNotNull(
@@ -795,13 +809,23 @@ private fun Notices(state: ChatState) {
             state.typingProblem
         )
     val notes = listOfNotNull(state.deliveryNotice)
-    if (failures.isEmpty() && notes.isEmpty()) return
+    val erase = state.erase
+    if (failures.isEmpty() && notes.isEmpty() && erase == null) return
     Column(
         Modifier.fillMaxWidth().padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
         verticalArrangement = Arrangement.spacedBy((gap * .5f).dp)
     ) {
         failures.forEach { KitTipBar(it.render(), "circle-alert") }
         notes.forEach { KitTipBar(it.render(), "info") }
+        erase?.let {
+            KitTipBar(
+                it.text.render(),
+                if (it.failed) "circle-alert" else "info",
+                action = if (it.retry) stringResource(R.string.chat_retry) else null,
+                onAction = if (it.retry) ({ onAction(ChatAction.RetryErase) }) else null,
+                tag = "chat-erase"
+            )
+        }
     }
 }
 
@@ -822,7 +846,8 @@ private fun Composer(state: ChatState, onAction: (ChatAction) -> Unit, bottomIns
         { onAction(ChatAction.Send) },
         onAttach,
         sendActive = state.canSend && !state.sending && state.draft.isNotBlank(),
-        attachEnabled = state.canSend && !state.sending && state.composer == ComposerMode.SEND,
+        // Group attachments arrive with batch GROUP-MLS-UI.
+        attachEnabled = state.canSend && !state.sending && state.composer == ComposerMode.SEND && state.groupId == null,
         replyAuthor = author,
         replyExcerpt = if (author == null) null else target?.content?.render(),
         onCloseReply = if (state.composer == ComposerMode.SEND) null else ({ onAction(ChatAction.CancelComposer) }),

@@ -5,6 +5,8 @@ package org.ramflux.feature.mlsgroups
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +27,8 @@ import org.ramflux.data.setName
  * approval on are their own confirmation; turning approval off opens a confirmation first (A1). One field per call: a settings
  * call never carries the push mode (A14). W: a `@HiltViewModel` constructor.
  */
-class MlsSettingsViewModel(private val session: MlsGroupSession) : ViewModel() {
+@HiltViewModel
+class MlsSettingsViewModel @Inject constructor(private val session: MlsGroupSession) : ViewModel() {
     private class Ids(val account: String, val group: String)
 
     private val clock: () -> Long = System::currentTimeMillis

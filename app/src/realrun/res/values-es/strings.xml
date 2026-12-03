@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="card_gallery_title">Galería de tarjetas (compilación de prueba)</string>
+    <string name="card_gallery_runtime_missing">La biblioteca de datos de prueba del entorno de tarjetas no está incluida en esta compilación.</string>
+    <string name="card_gallery_dark">Oscuro</string>
+    <string name="card_gallery_run">Ejecutar conformidad</string>
+    <string name="card_gallery_not_run">Conformidad no ejecutada</string>
+    <string name="card_gallery_fixtures">Datos de prueba</string>
+    <string name="card_gallery_scenarios">Escenarios</string>
+</resources>

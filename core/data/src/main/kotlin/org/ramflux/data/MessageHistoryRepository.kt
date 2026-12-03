@@ -5,6 +5,7 @@ package org.ramflux.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import org.ramflux.sdk.HistoryErase
 
 sealed interface TimelineSummary { val id: String; val createdAt: Long? }
 data class MessageReaction(val token: String, val count: Int) {
@@ -66,10 +67,29 @@ data class SendReceipt(val messageId: String) {
 data class PeerTyping(val conversationId: String, val active: Boolean, val expiresAtMs: Long) {
     override fun toString() = "PeerTyping(<redacted>)"
 }
+/** The state of one PRX history erase step (`prx.history.erase.changed`). */
+enum class HistoryEraseState {
+    IN_PROGRESS, COMPLETED, FAILED_FINAL;
+
+    companion object {
+        fun of(wire: String) = when (wire) {
+            HistoryErase.COMPLETED -> COMPLETED
+            HistoryErase.FAILED_FINAL -> FAILED_FINAL
+            else -> IN_PROGRESS
+        }
+    }
+}
+
+/** One PRX history erase step of [conversationId] for the PRX target [agentId] (null when PRX named none). */
+data class HistoryEraseStep(val conversationId: String, val agentId: String?, val attempt: Int, val state: HistoryEraseState) {
+    override fun toString() = "HistoryEraseStep(<redacted>)"
+}
+
 data class ChatSignal(
     val refresh: Boolean,
     val peerTyping: PeerTyping? = null,
     val resubscribe: Boolean = false,
+    val erase: HistoryEraseStep? = null,
 )
 enum class MessageDeleteScope { LOCAL, EVERYONE }
 

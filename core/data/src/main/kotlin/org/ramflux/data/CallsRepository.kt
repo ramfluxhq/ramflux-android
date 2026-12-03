@@ -20,8 +20,12 @@ interface CallsRepository {
     suspend fun mediaOpen(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun mediaSet_muted(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun mediaStatus(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
-    suspend fun mediaSession(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun reject(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun transportClose(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun transportPush_frame(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun transportPush_pcm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun transportStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
+    suspend fun transportTake_pcm(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
 }
 
 class DefaultCallsRepository(transport: RepositoryTransport) : SdkRepository(transport), CallsRepository {
@@ -55,9 +59,21 @@ class DefaultCallsRepository(transport: RepositoryTransport) : SdkRepository(tra
     override suspend fun mediaStatus(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("call.media.status", "call", context, body)
 
-    override suspend fun mediaSession(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
-        executeSecret("call.media.session", "call", context, body)
-
     override suspend fun reject(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("call.reject", "call", context, body)
+
+    override suspend fun transportClose(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("call.transport.close", "call", context, body)
+
+    override suspend fun transportPush_frame(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("call.transport.push_frame", "call", context, body)
+
+    override suspend fun transportPush_pcm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("call.transport.push_pcm", "call", context, body)
+
+    override suspend fun transportStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("call.transport.status", "call", context, SecretBody.publicJson("call.transport.status", body))
+
+    override suspend fun transportTake_pcm(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("call.transport.take_pcm", "call", context, SecretBody.publicJson("call.transport.take_pcm", body))
 }

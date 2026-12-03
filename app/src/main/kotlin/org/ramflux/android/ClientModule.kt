@@ -80,7 +80,9 @@ object ClientModule {
 
     @Provides fun agents(data: AndroidClientData): AgentDirectoryRepository = data.agents
 
-    @Provides fun groups(data: AndroidClientData): GroupDirectoryRepository = data.groups
+    @Provides fun mlsGroups(data: AndroidClientData): MlsGroupSession = data.mlsGroups
+
+    @Provides fun mlsGroupNotices(data: AndroidClientData): MlsGroupNotices = data.mlsGroupNotices
 
     @Provides fun contacts(data: AndroidClientData): ContactDirectoryRepository = data.contacts
 

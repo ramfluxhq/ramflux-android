@@ -17,7 +17,8 @@ import org.ramflux.sdk.*
 
 internal class DefaultNodeSetupRepository(
     transport: RepositoryTransport,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    override val builtinNodes: List<BuiltinNode> = emptyList(),
 ) : NodeSetupRepository {
     private val nodes = DefaultNodesRepository(transport)
     private val probed: MutableSet<String> = ConcurrentHashMap.newKeySet()

@@ -37,9 +37,11 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
      */
     val mlsGroups = MlsGroupSession(DefaultMlsGroupRepository(driver.transport), CoroutineScope(SupervisorJob() + Dispatchers.IO))
         .also { it.attach(accountStores) }
+    val mlsGroupNotices: MlsGroupNotices = AndroidMlsGroupNotices(context.applicationContext)
+        .also { notices -> accountStores.register { account -> notices.clearAccount(account) } }
     val session: ClientSessionRepository = DefaultClientSessionRepository(driver, cards = cardPool, stores = accountStores)
 
-    val nodes: NodeSetupRepository = DefaultNodeSetupRepository(driver.transport)
+    val nodes: NodeSetupRepository = DefaultNodeSetupRepository(driver.transport, builtinNodes = BuiltinNodes.load(context.applicationContext))
     val accounts: AccountAccessRepository = DefaultAccountAccessRepository(driver.transport, accountStores, presented)
     val ceremony: AccountCeremonyRepository = DefaultAccountCeremonyRepository(driver.transport)
     val conversations: ConversationDirectoryRepository = DefaultConversationDirectoryRepository(driver.transport)
@@ -47,7 +49,6 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val calls: CallDirectoryRepository = DefaultCallDirectoryRepository(driver.transport)
     val taskDirectory: TaskDirectoryRepository = DefaultTaskDirectoryRepository(driver.transport)
     val agents: AgentDirectoryRepository = DefaultAgentDirectoryRepository(driver.transport)
-    val groups: GroupDirectoryRepository = DefaultGroupDirectoryRepository(driver.transport)
     val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(driver.transport)
     val identity: ContactIdentityRepository = DefaultContactIdentityRepository(driver.transport)
     val devices: DeviceDirectoryRepository = DefaultDeviceDirectoryRepository(driver.transport)

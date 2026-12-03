@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_account_state">帳號狀態</string>
+    <string name="ui_account_state_unavailable">無法取得帳號狀態</string>
+    <string name="ui_an_unlocked_active_account_is_required">需要已解鎖的使用中帳號。</string>
+    <string name="ui_archived">已封存</string>
+    <string name="ui_back">返回</string>
+    <string name="ui_chat">聊天</string>
+    <string name="ui_conversation">聊天</string>
+    <string name="ui_conversations">聊天</string>
+    <string name="ui_messages">聊天</string>
+    <string name="ui_load_more">載入更多</string>
+    <string name="ui_open_an_account">開啟帳號</string>
+    <string name="ui_page_conflict_refresh_the_list">頁面有衝突。請重新整理清單。</string>
+    <string name="ui_private_data_is_closed">私人資料已關閉。</string>
+    <string name="ui_search_conversations">搜尋聊天</string>
+    <string name="ui_set_up_your_account">設定你的帳號</string>
+    <string name="ui_the_active_account_changed_refresh_the_list">使用中的帳號已變更。請重新整理清單。</string>
+    <string name="ui_time_unavailable">無法顯示時間</string>
+    <string name="ui_value_is_not_available_in_this_version">此版本無法使用 %1$s。</string>
+    <string name="ui_value_is_not_included_in_this_build_yet">此版本尚未包含 %1$s。</string>
+    <string name="ui_value_requires_secure_account_access_on_this_device">%1$s 需要此裝置上的安全帳號存取權。</string>
+    <string name="ui_new_message">新訊息</string>
+    <string name="ui_message_requests">訊息邀請</string>
+    <string name="ui_messages_from_non_contacts">來自非聯絡人的訊息</string>
+    <string name="ui_no_conversations_yet">還沒有聊天</string>
+    <string name="ui_add_a_contact_to_start_a_conversation">新增聯絡人即可開始聊天。對方接受後，對話會出現在這裡。</string>
+    <string name="ui_add_contact">新增聯絡人</string>
+    <string name="ui_cannot_connect_right_now">目前無法連線</string>
+    <string name="ui_retry">重試</string>
+    <string name="ui_sorted_within_loaded">依最近活動排序，僅限目前已載入的聊天。</string>
+    <string name="ui_attachment">附件</string>
+</resources>

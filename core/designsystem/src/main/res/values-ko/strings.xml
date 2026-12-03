@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <string name="marked_unread">읽지 않음으로 표시됨</string>
+    <string name="kit_info_label">자세한 정보</string>
+    <string name="time_unavailable">시간을 표시할 수 없음</string>
+    <string name="unread_count">읽지 않음 %1$s개</string>
+    <plurals name="unread_messages">
+        <item quantity="other">읽지 않은 메시지 %1$s개</item>
+    </plurals>
+    <string name="kit_ai_marker">AI</string>
+    <string name="kit_ai_marker_description">AI 에이전트</string>
+    <string name="failure_detail_code">코드 %1$s</string>
+    <string name="failure_detail_name">코드 %1$s, %2$s</string>
+    <string name="failure_detail_name_reason">코드 %1$s, %2$s: %3$s</string>
+    <string name="failure_directory_unavailable">이 노드에서는 지금 사용자 이름을 사용할 수 없어요.</string>
+    <string name="kit_navigate_up">위로 이동</string>
+    <string name="time_yesterday">어제</string>
+    <string name="failure_generic">문제가 발생했어요. 다시 시도해 주세요.</string>
+    <string name="failure_network">노드에 연결할 수 없어요. 연결을 확인한 뒤 다시 시도해 주세요.</string>
+    <string name="failure_unsupported">아직 사용할 수 없어요.</string>
+    <string name="failure_credential_input_refused">입력이 취소되었거나 거부되었어요. 다시 시도해 주세요.</string>
+</resources>

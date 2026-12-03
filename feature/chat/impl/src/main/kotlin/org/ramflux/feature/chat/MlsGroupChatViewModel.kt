@@ -5,6 +5,8 @@ package org.ramflux.feature.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -46,11 +48,13 @@ import org.ramflux.feature.chat.impl.R
  * mentions, reply and copy. Attachments and cards are not sent from a group (L2). W: a `@HiltViewModel` constructor and the
  * navigation entry.
  */
+@HiltViewModel
 class MlsGroupChatViewModel(
     private val session: MlsGroupSession,
     private val notices: MlsGroupNotices,
     private val clock: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
+    @Inject constructor(session: MlsGroupSession, notices: MlsGroupNotices) : this(session, notices, System::currentTimeMillis)
     private data class Ids(val account: String, val group: String, val title: String?)
 
     private data class Local(

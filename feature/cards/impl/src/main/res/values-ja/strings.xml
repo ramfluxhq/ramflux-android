@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cards_title">カード</string>
+    <string name="cards_back">戻る</string>
+    <string name="cards_retry">再確認</string>
+    <string name="cards_checking">カードの利用可否を確認しています…</string>
+    <string name="cards_unavailable">カードは利用できません</string>
+    <string name="cards_missing">この端末ではまだカードを利用できません。カードの内容や操作は読み込まれていません。</string>
+    <string name="cards_unsupported">このバージョンではカードに対応していません。</string>
+    <string name="cards_access">カードを表示するには安全なアカウントアクセスが必要です。</string>
+    <string name="cards_failed">カードの利用可否を確認できませんでした</string>
+    <string name="cards_in_conversations">カードは会話に表示されます</string>
+    <string name="cards_in_conversations_body">エージェントからのカードは、そのチャットに表示され、そこで回答できます。</string>
+    <string name="cards_closed">プライベートデータは閉じられています。</string>
+</resources>

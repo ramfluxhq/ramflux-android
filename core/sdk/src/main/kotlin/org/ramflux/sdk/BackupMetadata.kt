@@ -22,11 +22,27 @@ data class BackupJobDisplay(
     val archiveCreatedAt: Long?,
     val merge: Boolean?,
     val installedAccount: String?,
+    /** The installed account's networking state (`networking_pending`, `live`), when the SDK reports it. */
+    val networking: String?,
     val failure: String?,
     val retryable: Boolean,
+    /** Upfront or verified content counts (`counts`), when the job has them. */
+    val counts: BackupCountsDisplay? = null,
 ) {
     override fun toString() = "BackupJobDisplay($id, $kind, $state)"
 }
+
+/** Per-category content counts (`ramflux-storage` `BackupCounts`). */
+data class BackupCountsDisplay(
+    val contacts: Long,
+    val conversations: Long,
+    val messages: Long,
+    val groups: Long,
+    val surfaces: Long,
+    val tasks: Long,
+    val attachments: Long,
+    val attachmentBytes: Long,
+)
 
 object BackupMetadataReader {
     private val KINDS = setOf("backup", "restore")
@@ -47,6 +63,7 @@ object BackupMetadataReader {
         val archive = f.field(row, "archive")?.takeIf { it.kind == 123 }
         val installed = f.field(row, "installed_account")?.takeIf { it.kind == 123 }
         val error = f.field(row, "error")?.takeIf { it.kind == 123 }
+        val counts = f.field(row, "counts")?.takeIf { it.kind == 123 }
         return BackupJobDisplay(
             text(f, row, "job_id"), kind, state, f.unsigned(row, "seq"), text(f, row, "path"),
             requireNotNull(f.optionalUnsigned(row, "created_at")), f.optionalUnsigned(row, "finished_at"),
@@ -54,8 +71,16 @@ object BackupMetadataReader {
             requireNotNull(f.optionalUnsigned(progress, "bytes_done")), f.optionalUnsigned(progress, "bytes_total"),
             archive?.let { text(f, it, "local_account_id") }, archive?.let { f.text(it, "account_label") },
             archive?.let { f.optionalUnsigned(it, "created_at") }, archive?.let { f.boolean(it, "merge") },
-            installed?.let { text(f, it, "local_account_id") },
+            installed?.let { text(f, it, "local_account_id") }, installed?.let { f.text(it, "networking") },
             error?.let { text(f, it, "code") }, error?.let { f.optionalBoolean(it, "retryable") } ?: false,
+            counts?.let { counts(f, it) },
+        )
+    }
+    private fun counts(f: DisplayFields, node: ByteJson.Node): BackupCountsDisplay {
+        fun count(key: String) = f.optionalUnsigned(node, key) ?: 0L
+        return BackupCountsDisplay(
+            count("contacts"), count("conversations"), count("messages"), count("groups"),
+            count("surfaces"), count("tasks"), count("attachments"), count("attachment_bytes"),
         )
     }
     private fun text(f: DisplayFields, row: ByteJson.Node, key: String) = requireNotNull(f.text(row, key, true))

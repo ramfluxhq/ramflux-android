@@ -5,6 +5,8 @@ package org.ramflux.feature.mlsgroups
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,13 +21,15 @@ import org.ramflux.designsystem.kit.InvitationQr
 
 /**
  * The invite panel (any member may create invites, r4 item 9; list and revoke cover this account's own invites). The link is
- * held in the state and in the QR modules in memory only; both go with the view model. W: a `@HiltViewModel` constructor.
+ * held in the state and in the QR modules in memory only; both go with the view model.
  */
+@HiltViewModel
 class MlsInviteViewModel(
     private val session: MlsGroupSession,
     private val notices: MlsGroupNotices,
     private val clock: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
+    @Inject constructor(session: MlsGroupSession, notices: MlsGroupNotices) : this(session, notices, System::currentTimeMillis)
     private class Local(
         val days: Int = MlsInviteUi.DEFAULT_DAYS,
         val uses: Int = MlsInviteUi.DEFAULT_USES,

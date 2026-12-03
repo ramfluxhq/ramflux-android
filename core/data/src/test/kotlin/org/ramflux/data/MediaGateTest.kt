@@ -130,6 +130,19 @@ class MediaGateTest {
         assertTrue(mock.calls.isEmpty())
     }
 
+    @Test fun unlockPassSkipsAHeldUploadAndResumesTheOnesAfterIt() = engine {
+        until("opened") { repo.gate.epoch("a") != null }
+        val epoch = repo.gate.epoch("a")!!
+        mock.paused += setOf("held", "free")
+        // The person's pause on the first listed upload is skipped; the SDK-paused one after it is resumed.
+        repo.resumeListed("a", epoch, listOf("held", "free")) { it == "held" }
+        val resumed = mock.of("attachment.transfer.resume").map { it.toString() }
+        assertEquals(1, resumed.size)
+        assertTrue(resumed.single().contains("free") && !resumed.single().contains("held"))
+        assertTrue("held" in mock.paused)
+        assertTrue("free" !in mock.paused)
+    }
+
     @Test fun appLockedEventClosesTheAccount() = engine {
         until("opened") { repo.gate.epoch("a") != null }
         val epoch = repo.gate.epoch("a")!!

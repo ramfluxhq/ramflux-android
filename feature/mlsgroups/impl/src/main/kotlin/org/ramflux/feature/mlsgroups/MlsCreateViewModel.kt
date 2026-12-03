@@ -5,6 +5,8 @@ package org.ramflux.feature.mlsgroups
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +25,8 @@ import org.ramflux.data.MlsScreenEvents
  * The create form. One tap makes one `group.create` in the session; the group opens only with the `group_id` the call returned
  * (S6). W: a `@HiltViewModel` constructor.
  */
-class MlsCreateViewModel(private val session: MlsGroupSession) : ViewModel() {
+@HiltViewModel
+class MlsCreateViewModel @Inject constructor(private val session: MlsGroupSession) : ViewModel() {
     private val account = MutableStateFlow<String?>(null)
     private val form = MutableStateFlow(MlsCreateUi())
     private val channel = MlsScreenEvents<MlsCreateEvent>()

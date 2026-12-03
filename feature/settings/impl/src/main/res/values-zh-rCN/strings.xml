@@ -59,6 +59,11 @@
     <string name="settings_revoke_confirm">撤销设备</string>
     <!-- Button that closes the revoke confirmation without revoking. -->
     <string name="settings_cancel">取消</string>
+    <string name="settings_recover_networking">恢复网络连接</string>
+    <string name="settings_networking_pending">网络连接待恢复</string>
+    <string name="settings_recover_networking_confirm_title">恢复网络连接？</string>
+    <string name="settings_recover_networking_confirm_body">接下来需要输入此账户的恢复短语。恢复会为本手机生成此账户的新密钥，并可能让此账户的其他设备退出登录。</string>
+    <string name="settings_recover_networking_continue">继续</string>
     <!-- Section title on the settings page: account and device rows. -->
     <string name="settings_group_account">账户与设备</string>
     <!-- Settings row and page title: account and security. -->
@@ -96,7 +101,7 @@
     <!-- Row that changes the six-digit account code. -->
     <string name="settings_change_code">修改账户码</string>
     <!-- Value under the change-code row. -->
-    <string name="settings_change_code_help">在此手机上打开账户的六位数字密码</string>
+    <string name="settings_change_code_help">在此手机上打开账户的六位账户码</string>
     <!-- Row and page title: privacy settings. -->
     <string name="settings_privacy">隐私</string>
     <!-- Value under the privacy row. -->

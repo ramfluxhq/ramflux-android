@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <string name="marked_unread">未読にしました</string>
+    <string name="kit_info_label">詳細情報</string>
+    <string name="time_unavailable">時刻を表示できません</string>
+    <string name="unread_count">未読 %1$s 件</string>
+    <plurals name="unread_messages">
+        <item quantity="other">未読メッセージ %1$s 件</item>
+    </plurals>
+    <string name="kit_ai_marker">AI</string>
+    <string name="kit_ai_marker_description">AI エージェント</string>
+    <string name="failure_detail_code">コード %1$s</string>
+    <string name="failure_detail_name">コード %1$s、%2$s</string>
+    <string name="failure_detail_name_reason">コード %1$s、%2$s：%3$s</string>
+    <string name="failure_directory_unavailable">このノードでは現在、ユーザー名を利用できません。</string>
+    <string name="kit_navigate_up">上の階層へ</string>
+    <string name="time_yesterday">昨日</string>
+    <string name="failure_generic">問題が発生しました。もう一度お試しください。</string>
+    <string name="failure_network">ノードに接続できません。接続を確認して、もう一度お試しください。</string>
+    <string name="failure_unsupported">まだ利用できません。</string>
+    <string name="failure_credential_input_refused">入力がキャンセルされたか、拒否されました。もう一度お試しください。</string>
+</resources>

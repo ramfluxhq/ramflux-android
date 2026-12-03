@@ -22,8 +22,11 @@ interface AgentsRepository {
     suspend fun agentJobSession(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentJobSessions(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentProgress(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
+    suspend fun agentTurnStop(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentCreate(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentCreationDecide(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
+    suspend fun agentGroupJoin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun agentGroupLeave(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun agentGet(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentHostManage(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
     suspend fun agentList(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject>
@@ -78,11 +81,20 @@ class DefaultAgentsRepository(transport: RepositoryTransport) : SdkRepository(tr
     override suspend fun agentProgress(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
         execute("agent.progress", "agent", context, body)
 
+    override suspend fun agentTurnStop(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
+        execute("agent.turn.stop", "agent", context, body)
+
     override suspend fun agentCreate(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
         execute("agent.create", "agent", context, body)
 
     override suspend fun agentCreationDecide(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
         execute("agent.creation.decide", "agent", context, body)
+
+    override suspend fun agentGroupJoin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("agent.group.join", "agent", context, body)
+
+    override suspend fun agentGroupLeave(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("agent.group.leave", "agent", context, body)
 
     override suspend fun agentGet(context: RepositoryContext, body: JsonObject): CoreResult<JsonObject> =
         execute("agent.get", "agent", context, body)

@@ -82,6 +82,24 @@ class AppLockReaderTest {
         assertEquals(listOf("a", "b", null, "c", "c"), heard)
     }
 
+    /** The SDK keeps one deadline per account, so each lifecycle state goes to every unlocked account; a locked one gets none. */
+    @Test fun lifecycleGoesToEveryUnlockedAccountAndAnswersForTheShownOne() = runTest(timeout = 5.seconds) {
+        for (state in listOf(APP_LOCK_BACKGROUND, APP_LOCK_DEVICE_LOCKED, APP_LOCK_FOREGROUND)) {
+            val list = rows("unlocked", "unlocked", "locked")
+            val abi = FakeAbi().apply {
+                bodyFor = { if (it == "account.list") list else lock(true, "unlocked") }
+                completionBody = lock(true, "unlocked")
+            }
+            val client = (CoreClient.open(abi, "/test/app-lock-lifecycle", "a".repeat(64)) as CoreResult.Success).value
+            try {
+                assertEquals(AppLockState.UNLOCKED, AppLockReader(SdkRepositoryTransport { client }).lifecycle(state))
+                val sent = abi.submitted.filter { it["method"]?.jsonPrimitive?.content == "account.app_lock.lifecycle" }
+                assertEquals(listOf("acc0", "acc1"), sent.map { it["account_id"]?.jsonPrimitive?.content })
+                assertTrue(sent.all { it["body"]?.jsonObject?.get("state")?.jsonPrimitive?.content == state })
+            } finally { client.close() }
+        }
+    }
+
     @Test fun lockedRowWithTheLockOffIsNotCovered() = runTest(timeout = 5.seconds) {
         val reading = read(rows("locked"), lock(false, "unlocked"))
         assertEquals(AppLockPhase.OPEN, reading.phase)

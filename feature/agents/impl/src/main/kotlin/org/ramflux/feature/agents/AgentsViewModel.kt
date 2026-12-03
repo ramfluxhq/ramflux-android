@@ -431,7 +431,29 @@ class AgentsViewModel @Inject constructor(
     }
 }
 
-private fun ClientProblem.message() = failureSentence(code, statusName, check)
+private fun ClientProblem.message() = if (check == "field_invalid" || statusName == "field_invalid") {
+    fieldInvalid(cause)
+} else {
+    failureSentence(code, statusName, check)
+}
+
+/**
+ * PRX refused an agent profile value (`field_invalid`). A known profile field is named by its label; any other field
+ * gets the generic line. The PRX field key and message are never shown.
+ */
+internal fun fieldInvalid(cause: String?): UiText {
+    val label = PROFILE_FIELDS.entries.firstOrNull { (key, _) -> cause?.contains(key) == true }?.value
+        ?: return uiText(R.string.agents_value_rejected)
+    return uiText(R.string.agents_field_not_accepted, uiText(label))
+}
+
+/** PRX agent configuration keys and the labels of the profile fields they hold; the longest keys are matched first. */
+private val PROFILE_FIELDS = linkedMapOf(
+    "profile.display_name" to R.string.agents_name,
+    "profile.description" to R.string.agents_responsibility,
+    "profile.avatar" to R.string.agents_field_avatar,
+    "system_prompt" to R.string.agents_field_instructions
+)
 
 /** The Kit glyph for a stored avatar token; anything else is the generic agent glyph. */
 private fun avatarIcon(avatar: String) = when (avatar.lowercase()) {

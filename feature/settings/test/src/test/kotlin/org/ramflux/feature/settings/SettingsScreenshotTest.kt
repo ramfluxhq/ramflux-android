@@ -49,6 +49,10 @@ class SettingsScreenshotTest(
                 add(arrayOf(SettingsPage.ACCOUNT, dark, locale, 400, "remove-unnamed"))
                 // The largest font scale (200 %), portrait and landscape.
                 for (width in listOf(400, 900)) add(arrayOf(SettingsPage.ACCOUNT, dark, locale, width, "remove-200"))
+                // Glossary rule 3: networking recovery of a restored account, and its confirmation, at 100 % and 200 %.
+                for (kind in listOf("recover-networking", "recover-networking-confirm")) for (suffix in listOf("", "-200")) {
+                    add(arrayOf(SettingsPage.GENERAL, dark, locale, 400, kind + suffix))
+                }
             }
         }
     }
@@ -78,6 +82,9 @@ class SettingsScreenshotTest(
                 exitAccountId = "account-AbCdEfGhIjKlMnOp",
                 exitAccountName = if (kind == "remove-unnamed") null else "Work"
             )
+            "recover-networking", "recover-networking-200" -> populated.copy(networkingRecovery = true)
+            "recover-networking-confirm", "recover-networking-confirm-200" ->
+                populated.copy(networkingRecovery = true, confirmNetworkingRecovery = true)
             "invited" -> populated.copy(
                 pairing = SettingsPairing(
                     step = PairingStep.INVITED,
@@ -97,6 +104,9 @@ class SettingsScreenshotTest(
             }
         }
         if (kind.startsWith("remove")) compose.onNode(hasScrollToKeyAction()).performScrollToKey("confirm-exit")
+        if (kind.startsWith("recover-networking-confirm")) {
+            compose.onNode(hasScrollToKeyAction()).performScrollToKey("recover-networking-confirm")
+        }
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/settings-${page.name}-$dark-$locale-$width-$kind.png")
     }
 }

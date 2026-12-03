@@ -9,6 +9,9 @@ sealed interface ChatEvent {
     data object Call : ChatEvent
     data object Storage : ChatEvent
 
+    /** Every PRX target erased the agent's history of this conversation: post the local notification. */
+    data object HistoryErased : ChatEvent
+
     data class Pick(val source: PickSource) : ChatEvent
 
     /** A decrypted app-private file to hand to the system (view after confirmation, share or save). */

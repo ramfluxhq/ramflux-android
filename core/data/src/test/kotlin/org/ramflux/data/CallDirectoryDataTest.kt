@@ -79,7 +79,7 @@ class CallDirectoryDataTest {
             assertEquals("call", frame["body"]?.jsonObject?.get("call_id")?.jsonPrimitive?.content)
             repo.list("account")
             assertNull(repo.pending("account"))
-            assertFalse(native.abi.submitted.any { it["method"]?.jsonPrimitive?.content in setOf("call.invite", "call.answer", "call.media.session") })
+            assertFalse(native.abi.submitted.any { it["method"]?.jsonPrimitive?.content in setOf("call.invite", "call.answer") })
         } finally { client.close() }
     }
     @Test fun admittedCancellationRetainsOriginalSignalAndClosesItsNativeWaiter() = runTest(timeout = 5.seconds) {

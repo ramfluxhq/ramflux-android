@@ -5,6 +5,8 @@ package org.ramflux.feature.mlsgroups
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,10 +34,12 @@ import org.ramflux.data.setRole
  * the session, and only the outcome for that id ends its wait: a change someone else made never produces a line. Once this account
  * is out of the group no row is listed. W: a `@HiltViewModel` constructor.
  */
+@HiltViewModel
 class MlsMembersViewModel(
     private val session: MlsGroupSession,
     private val newActionId: () -> String = { java.util.UUID.randomUUID().toString() }
 ) : ViewModel() {
+    @Inject constructor(session: MlsGroupSession) : this(session, { java.util.UUID.randomUUID().toString() })
     private var account: String? = null
     private var group: String? = null
     private var collector: Job? = null

@@ -33,14 +33,14 @@ import org.ramflux.designsystem.kit.KitTabBar
 import org.ramflux.feature.agents.api.AgentsRoute
 import org.ramflux.feature.appshell.api.MoreRoute
 import org.ramflux.feature.conversations.api.ConversationsRoute
-import org.ramflux.feature.groups.api.GroupsRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupsRoute
 import org.ramflux.navigation.AdaptiveShell
 import org.ramflux.navigation.PaneMetrics
 import org.ramflux.navigation.RoutePolicy
 import org.ramflux.navigation.TopLevelNavigator
 
 /** Roots of the four top-level tabs, in tab-bar order. */
-val SHELL_TAB_ROOTS: List<NavKey> = listOf(ConversationsRoute, GroupsRoute, AgentsRoute, MoreRoute)
+val SHELL_TAB_ROOTS: List<NavKey> = listOf(ConversationsRoute, MlsGroupsRoute, AgentsRoute, MoreRoute)
 
 /**
  * What a tab entry may do with navigation. Global keys (see [RoutePolicy.isGlobal]) open over the

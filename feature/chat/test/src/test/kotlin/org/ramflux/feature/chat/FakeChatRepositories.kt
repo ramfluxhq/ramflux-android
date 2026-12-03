@@ -8,6 +8,10 @@ import org.ramflux.data.*
 import org.ramflux.data.cards.CardSessionRepository
 import org.ramflux.data.cards.UnavailableCardSessionRepository
 class FakeChatHistory : MessageHistoryRepository {
+    /** When set, `groupHeader` confirms the group with this header (an MLS group chat is the group id itself). */
+    var groupHeading: ClientResult<ConversationHeader>? = null
+    override suspend fun groupHeader(account: String, group: String, conversation: String): ClientResult<ConversationHeader> =
+        groupHeading ?: super.groupHeader(account, group, conversation)
     var reads = 0
     var sends = 0
     var reading: suspend (String) -> ClientResult<List<TimelineSummary>> = { ClientResult.Ready(emptyList()) }

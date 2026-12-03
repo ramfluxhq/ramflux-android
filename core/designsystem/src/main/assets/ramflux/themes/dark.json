@@ -3,7 +3,11 @@
   "dark": true,
   "names": {
     "en": "Dark",
-    "zh-CN": "深色"
+    "zh-CN": "深色",
+    "zh-TW": "深色",
+    "ja": "ダーク",
+    "ko": "다크",
+    "es": "Oscuro"
   },
   "source_sha256": "c5e89c13d06da9477088fe34f0dfd119cd99f68983e151eb6d3584d1ea5f89bb",
   "tokens": {
