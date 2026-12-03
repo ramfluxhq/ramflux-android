@@ -20,4 +20,12 @@
     <string name="failure_network">ノードに接続できません。接続を確認して、もう一度お試しください。</string>
     <string name="failure_unsupported">まだ利用できません。</string>
     <string name="failure_credential_input_refused">入力がキャンセルされたか、拒否されました。もう一度お試しください。</string>
+    <string name="identity_sheet_title">%1$s の新しい ID</string>
+    <string name="identity_sheet_body">%1$s さんは現在新しい ID を使用しています。再インストール、復元、または新しいデバイスへの移行時に発生することがありますが、誰かがアカウントを乗っ取ろうとしている可能性もあります。心当たりがある場合、または別の方法で本人に確認済みの場合にのみ受け入れてください。</string>
+    <string name="identity_sheet_accept">新しい ID を受け入れる</string>
+    <string name="identity_sheet_later">今はしない</string>
+    <string name="identity_sheet_waiting">新しい ID を待機中…</string>
+    <string name="identity_accept_already">この変更はすでに処理されています。</string>
+    <string name="identity_accept_again">ID が再度変更されました。もう一度確認してください。</string>
+    <string name="identity_accept_failed">新しい ID を受け入れられませんでした。もう一度お試しください。</string>
 </resources>

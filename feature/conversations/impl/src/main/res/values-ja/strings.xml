@@ -30,4 +30,5 @@
     <string name="ui_retry">再試行</string>
     <string name="ui_sorted_within_loaded">読み込み済みのチャットの中で最近のアクティビティ順に並んでいます。</string>
     <string name="ui_attachment">添付ファイル</string>
+    <string name="identity_state_changed">ID が変更されました</string>
 </resources>

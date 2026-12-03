@@ -30,4 +30,5 @@
     <string name="ui_retry">재시도</string>
     <string name="ui_sorted_within_loaded">지금까지 불러온 채팅 중에서 최근 활동순으로 정렬돼요.</string>
     <string name="ui_attachment">첨부 파일</string>
+    <string name="identity_state_changed">신원이 변경됨</string>
 </resources>

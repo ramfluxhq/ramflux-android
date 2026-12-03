@@ -3,7 +3,6 @@
     <string name="contacts_title">연락처</string>
     <string name="contacts_profile">연락처 세부 정보</string>
     <string name="contacts_add">연락처 추가</string>
-    <string name="contacts_safety">안전 번호</string>
     <string name="contacts_message">메시지</string>
     <string name="contacts_no_conversation">이 연락처와는 채팅을 열 수 없어요.</string>
     <string name="contacts_decline">거절</string>
@@ -23,8 +22,6 @@
     <string name="contacts_requests_empty">요청이 없어요</string>
     <string name="contacts_empty_explanation">최신 계정 기록을 읽으려면 새로고침하세요.</string>
     <string name="contacts_expires">만료: %1$s</string>
-    <string name="contacts_safety_explanation">계속 보내기 전에 새 안전 번호를 확인하세요. 확인할 때까지 전송이 일시 중지돼요.</string>
-    <string name="contacts_scan">안전 코드 스캔</string>
     <string name="contacts_decline_explanation">요청이 모르는 사람 목록에서 사라져요. 차단하면 이 사람의 추가 요청도 막혀요.</string>
     <string name="contacts_block">차단</string>
     <string name="contacts_report">신고</string>
@@ -55,8 +52,6 @@
     <string name="contacts_blocked">차단됨</string>
     <string name="contacts_expired">만료됨</string>
     <string name="contacts_unknown">상태를 사용할 수 없음</string>
-    <string name="contacts_verified">안전 번호 확인됨</string>
-    <string name="contacts_unverified">안전 번호 확인 안 됨</string>
     <plurals name="contacts_messages">
         <item quantity="other">보류된 메시지 %1$s개</item>
     </plurals>
@@ -65,30 +60,23 @@
     <string name="contacts_deny">거부</string>
     <string name="contacts_confirmed_refresh">계정이 이 작업을 확인했어요. 새로고침해서 현재 관계를 확인하세요.</string>
     <string name="contacts_unknown_operation">작업 %1$s의 결과를 알 수 없어요. 새로고침해서 대조하세요. 반복하지 마세요.</string>
-    <string name="contacts_safety_binding_unavailable">SDK가 이 번호의 비교 스탬프를 제공하지 않아 지금은 확인됨으로 표시할 수 없어요. 확인 기록은 남기지 않았어요.</string>
-    <string name="contacts_fingerprint">지문: %1$s</string>
     <string name="contacts_confirm_action">확인</string>
     <string name="contacts_confirm_accessibility">확인: %1$s</string>
-    <string name="contacts_safety_title">연락처와 안전 번호</string>
     <string name="contacts_tab_blocked">차단됨</string>
     <string name="contacts_retry">다시 시도</string>
     <string name="contacts_blocked_empty">차단된 연락처가 없어요</string>
     <string name="contacts_requests_empty_explanation">연락처가 아닌 사람의 요청이 여기에 표시돼요.</string>
     <string name="contacts_load_more">더 불러오기</string>
-    <string name="contacts_safety_state_unverified">확인 안 됨</string>
-    <string name="contacts_safety_state_verified">확인됨</string>
-    <string name="contacts_safety_state_changed">확인 후 변경됨</string>
-    <string name="contacts_safety_state_blocked">정책에 의해 차단됨</string>
     <string name="contacts_blocked_explanation">차단을 해제할 때까지 이 사람의 메시지와 요청을 받지 않아요.</string>
-    <string name="contacts_verification_state">확인 상태</string>
-    <string name="contacts_safety_compare_title">번호 비교</string>
-    <string name="contacts_safety_changed_title">신원 불일치 또는 변경</string>
-    <string name="contacts_not_now">나중에</string>
-    <string name="contacts_numbers_match">번호가 일치해요</string>
     <string name="contacts_remove">연락처 삭제</string>
     <string name="contacts_unblock">차단 해제</string>
     <string name="contacts_remove_explanation">이 기기의 이 계정에서 연락처가 제거돼요. 나중에 다시 추가할 수 있어요.</string>
     <string name="contacts_block_explanation">차단된 사람은 메시지나 요청을 보낼 수 없어요. 나중에 차단을 해제할 수 있어요.</string>
     <string name="contacts_unblock_explanation">이 사람은 다시 요청을 보낼 수 있어요.</string>
-    <string name="contacts_verify_explanation">상대방 기기의 번호가 이 번호와 정확히 같을 때만 확인하세요.</string>
+    <string name="security_section_title">암호화</string>
+    <string name="identity_state_verified">확인됨</string>
+    <string name="identity_state_tofu">이 기기에서 처음 확인된 신원</string>
+    <string name="identity_state_changed">신원이 변경됨</string>
+    <string name="identity_changed_banner">%1$s님의 신원이 바뀌었어요. 계속하기 전에 확인해 주세요.</string>
+    <string name="identity_changed_review">확인</string>
 </resources>

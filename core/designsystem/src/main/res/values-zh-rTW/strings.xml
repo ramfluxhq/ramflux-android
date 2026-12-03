@@ -20,4 +20,12 @@
     <string name="failure_network">無法連線到你的節點。請檢查連線後再試一次。</string>
     <string name="failure_unsupported">尚無法使用。</string>
     <string name="failure_credential_input_refused">輸入已取消或遭拒絕。請再試一次。</string>
+    <string name="identity_sheet_title">%1$s 的新身分</string>
+    <string name="identity_sheet_body">%1$s 目前使用新的身分。重新安裝、還原或換用新裝置時會出現這種情況，但也可能是有人試圖接管該帳號。只有在你預料到這項變化，或已透過其他方式與對方確認後再接受。</string>
+    <string name="identity_sheet_accept">接受新身分</string>
+    <string name="identity_sheet_later">稍後再說</string>
+    <string name="identity_sheet_waiting">正在等待新身分…</string>
+    <string name="identity_accept_already">此變更已處理。</string>
+    <string name="identity_accept_again">身分再次變更。請重新檢視。</string>
+    <string name="identity_accept_failed">無法接受新身分。請再試一次。</string>
 </resources>

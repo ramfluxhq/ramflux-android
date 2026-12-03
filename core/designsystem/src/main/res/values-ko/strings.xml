@@ -20,4 +20,12 @@
     <string name="failure_network">노드에 연결할 수 없어요. 연결을 확인한 뒤 다시 시도해 주세요.</string>
     <string name="failure_unsupported">아직 사용할 수 없어요.</string>
     <string name="failure_credential_input_refused">입력이 취소되었거나 거부되었어요. 다시 시도해 주세요.</string>
+    <string name="identity_sheet_title">%1$s님의 새 신원</string>
+    <string name="identity_sheet_body">%1$s님이 이제 새 신원을 사용합니다. 앱을 다시 설치하거나 복원하거나 새 기기로 옮길 때 발생할 수 있지만, 누군가 계정을 탈취하려 할 때도 나타날 수 있습니다. 예상된 변경이거나 다른 경로로 본인에게 확인한 경우에만 수락하세요.</string>
+    <string name="identity_sheet_accept">새 신원 수락</string>
+    <string name="identity_sheet_later">나중에</string>
+    <string name="identity_sheet_waiting">새 신원을 기다리는 중…</string>
+    <string name="identity_accept_already">이 변경 사항은 이미 처리되었어요.</string>
+    <string name="identity_accept_again">신원이 다시 바뀌었어요. 다시 확인해 주세요.</string>
+    <string name="identity_accept_failed">새 신원을 수락할 수 없어요. 다시 시도해 주세요.</string>
 </resources>

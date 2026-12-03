@@ -21,4 +21,12 @@
     <string name="failure_network">No se puede acceder a tu nodo. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="failure_unsupported">Aún no disponible.</string>
     <string name="failure_credential_input_refused">La entrada se canceló o se rechazó. Inténtalo de nuevo.</string>
+    <string name="identity_sheet_title">Nueva identidad de %1$s</string>
+    <string name="identity_sheet_body">%1$s usa ahora una nueva identidad. Esto ocurre al reinstalar, restaurar o cambiar de dispositivo, pero también puede indicar que alguien intenta hacerse con la cuenta. Acéptala solo si la esperabas o si ya lo confirmaste con esa persona por otra vía.</string>
+    <string name="identity_sheet_accept">Aceptar nueva identidad</string>
+    <string name="identity_sheet_later">Ahora no</string>
+    <string name="identity_sheet_waiting">Esperando la nueva identidad…</string>
+    <string name="identity_accept_already">Este cambio ya se ha gestionado.</string>
+    <string name="identity_accept_again">La identidad volvió a cambiar. Revísala de nuevo.</string>
+    <string name="identity_accept_failed">No se pudo aceptar la nueva identidad. Inténtalo de nuevo.</string>
 </resources>

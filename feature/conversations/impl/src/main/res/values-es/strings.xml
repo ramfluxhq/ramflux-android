@@ -30,4 +30,5 @@
     <string name="ui_retry">Reintentar</string>
     <string name="ui_sorted_within_loaded">Ordenados por actividad reciente entre los chats cargados hasta ahora.</string>
     <string name="ui_attachment">Adjunto</string>
+    <string name="identity_state_changed">Identidad cambiada</string>
 </resources>
