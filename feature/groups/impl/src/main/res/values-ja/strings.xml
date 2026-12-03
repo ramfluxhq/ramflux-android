@@ -21,7 +21,6 @@
     <string name="groups_creator_only">作成者が最初の唯一のメンバーになります。</string>
     <string name="groups_review_create">グループ作成の内容を確認</string>
     <string name="groups_name">グループ名</string>
-    <string name="groups_epoch">グループのエポック: %1$s</string>
     <string name="groups_last_confirmed">最後に確認されたデータです。権限を再確認しています。</string>
     <string name="groups_messages">グループのチャットを開く</string>
     <string name="groups_rename">グループ名を変更</string>
@@ -40,7 +39,6 @@
     <string name="groups_deny">拒否</string>
     <string name="groups_fact_account">アカウント: %1$s</string>
     <string name="groups_fact_group">グループ: %1$s</string>
-    <string name="groups_fact_epoch">確認されたエポック: %1$s</string>
     <string name="groups_fact_name">名前: %1$s</string>
     <string name="groups_pending">操作 %1$s の結果は未確定です。この ID を保持して、アカウントの記録を更新してください。</string>
     <string name="groups_account_changed">有効なアカウントが変わりました。グループをもう一度開いてください。</string>
@@ -89,4 +87,7 @@
     <string name="groups_remove_explanation">メンバーは新しいグループメッセージを受け取れなくなります。すでに受信したメッセージは各端末に残ります。</string>
     <string name="groups_leave_explanation">このグループのメッセージを受信しなくなります。グループのオーナーの端末に退出が記録されます。</string>
     <string name="groups_leave_owner">オーナーは、オーナー権限を譲渡した後にのみ退出できます。</string>
+    <string name="groups_not_in_build">このビルドでは利用できません</string>
+    <string name="groups_not_in_build_notice">この操作には新しいグループ機能が必要ですが、このビルドにはまだ含まれていません。何も変更されていません。</string>
+    <string name="groups_leaving">退出しています…</string>
 </resources>

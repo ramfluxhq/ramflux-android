@@ -59,6 +59,7 @@ class FakeAccountAccess : AccountAccessRepository {
     private fun unavailable() = ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.CUSTODY_PROVIDER_REQUIRED)
 }
 class FakeNodeSetup : NodeSetupRepository {
+    override var builtinNodes: List<BuiltinNode> = emptyList()
     var reads = 0
     var discoveries = 0
     var lastAddress: String? = null

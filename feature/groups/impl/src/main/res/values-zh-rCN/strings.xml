@@ -21,7 +21,6 @@
     <string name="groups_creator_only">创建者最初是唯一成员。</string>
     <string name="groups_review_create">核对群组创建</string>
     <string name="groups_name">群组名称</string>
-    <string name="groups_epoch">群组代次：%1$s</string>
     <string name="groups_last_confirmed">上次确认的数据；正在重新核对权限。</string>
     <string name="groups_messages">打开群会话</string>
     <string name="groups_rename">重命名群组</string>
@@ -40,7 +39,6 @@
     <string name="groups_deny">拒绝</string>
     <string name="groups_fact_account">账号：%1$s</string>
     <string name="groups_fact_group">群组：%1$s</string>
-    <string name="groups_fact_epoch">已观察的代次：%1$s</string>
     <string name="groups_fact_name">名称：%1$s</string>
     <string name="groups_pending">操作 %1$s 的结果待核对。请保留此标识并刷新账号记录。</string>
     <string name="groups_account_changed">当前账号已更改。请重新打开群组。</string>
@@ -108,4 +106,7 @@
     <string name="groups_leave_explanation">你将不再收到此群组的消息。群主的设备会记录你已退出。</string>
     <!-- Next to Leave group when this phone owns the group. -->
     <string name="groups_leave_owner">群主须先转让群组才能退出。</string>
+    <string name="groups_not_in_build">此版本暂不支持</string>
+    <string name="groups_not_in_build_notice">此操作需要新的群组功能，此版本尚未包含。未做任何更改。</string>
+    <string name="groups_leaving">正在退出…</string>
 </resources>

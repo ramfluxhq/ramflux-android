@@ -13,7 +13,10 @@ import org.ramflux.data.CallRecord
 
 /** Why the media engine cannot carry a call. */
 enum class CallMediaRefusal {
-    /** The SDK has no audio or video engine yet (request R28): `call.media.session` returns only relay credentials and SFrame keys. */
+    /**
+     * This build has no audio or video engine: the core removed `call.media.session`, and its replacement
+     * (`call.transport.*`) arrives with batch CALL-TRANSPORT.
+     */
     NO_ENGINE
 }
 
@@ -23,8 +26,8 @@ sealed interface CallMediaResult {
 }
 
 /**
- * The audio and video engine boundary. An engine receives the live call and would fetch
- * `call.media.session` itself, so relay credentials and SFrame keys never pass through UI state.
+ * The audio and video engine boundary. An engine receives the live call and drives the core's call transport
+ * itself, so relay credentials and media keys never pass through UI state.
  */
 interface CallMediaEngine {
     suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult

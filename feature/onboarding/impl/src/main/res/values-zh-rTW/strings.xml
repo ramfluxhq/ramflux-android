@@ -261,4 +261,5 @@
     <string name="backup_restored_title">內容已還原</string>
     <string name="backup_unlock_restored">用新帳號碼解鎖</string>
     <string name="backup_verifying_help">正在檢查備份檔。確認之前，不會還原任何內容。</string>
+    <string name="ui_builtin_nodes">內建節點</string>
 </resources>

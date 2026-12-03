@@ -94,6 +94,9 @@ class RealRunFlowTest {
 
     private fun blocked(message: String): Nothing = throw FlowStop("BLOCKED", message)
 
+    /** Whether this build can add members to a group and post in it (batch GROUP-MLS-UI); flow 09 stops before them otherwise. */
+    private val mlsGroupMembers = false
+
     // Flow 1: custom node, account, recovery phrase, word check, account code, completion networking.
 
     /**
@@ -937,6 +940,14 @@ class RealRunFlowTest {
             ui.tapText(name, 30_000)
         }
         ui.tap("groups-open-members", Ui.LONG)
+        if (!mlsGroupMembers) {
+            // Adding members to an MLS group and sending group posts arrive with batch GROUP-MLS-UI; until then the add
+            // row says "Not available in this build" and the rest of this flow cannot run.
+            ui.text(ui.str("groups_not_in_build"), Ui.LONG)
+                ?: fail("the add-member row does not say it is not in this build: ${ui.screen()}")
+            ui.shot("09-group-members")
+            blocked("group created; adding members and group posts arrive with batch GROUP-MLS-UI; ${notes.joinToString("; ")}")
+        }
         for (peer in listOf("alice", "bob")) {
             ui.tap("groups-open-invite", Ui.LONG)
             ui.text(peerName(peer), 30_000)?.press() ?: fail("$peer is not offered in the invite picker: ${ui.screen()}")
@@ -1217,8 +1228,8 @@ class RealRunFlowTest {
         }
     }
 
-    // Flow 5 (invitations): the Groups tab reads group.invitations.list together with the group list; it must load
-    // without an error. Both peers are contacts by now, so the SDK joins their groups directly and no invitation is held.
+    // Flow 5 (invitations): the Groups tab must load without an error. MLS groups have no held invitations (joining by
+    // invite link arrives with batch GROUP-MLS-UI), so no invitation is listed.
 
     @Test fun f13_invitationList() = flow("13-invitations") {
         ensureShell()
@@ -1233,8 +1244,8 @@ class RealRunFlowTest {
         }
         val pending = ui.hasText(ui.str("groups_invitations"))
         ui.shot("13-invitations")
-        "group.invitations.list loaded with the group list and no error; " +
-            if (pending) "pending invitations are listed" else "no pending invitation (both peers are contacts; their groups join directly)"
+        "the group list loaded with no error; " +
+            if (pending) "an invitations section is shown" else "no invitation section (MLS groups hold no invitations in this build)"
     }
 
     // Flow 10 (account actions): sign out on this phone, then sign back in with the run's code.

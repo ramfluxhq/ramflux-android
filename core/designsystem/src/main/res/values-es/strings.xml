@@ -20,4 +20,5 @@
     <string name="failure_generic">Algo salió mal. Inténtalo de nuevo.</string>
     <string name="failure_network">No se puede acceder a tu nodo. Revisa tu conexión e inténtalo de nuevo.</string>
     <string name="failure_unsupported">Aún no disponible.</string>
+    <string name="failure_credential_input_refused">La entrada se canceló o se rechazó. Inténtalo de nuevo.</string>
 </resources>

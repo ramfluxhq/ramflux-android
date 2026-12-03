@@ -272,7 +272,6 @@ private fun LazyListScope.detail(state: GroupsState, onAction: (GroupsAction) ->
         val theme = LocalRFTheme.current
         Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp / 2)) {
             LtrCode(state.selected.orEmpty(), tag = "groups-id")
-            Text(stringResource(R.string.groups_epoch, state.epoch.render()), color = theme.secondary)
             if (!state.authorityFresh && state.loaded) Text(stringResource(R.string.groups_last_confirmed), color = theme.secondary)
         }
     }
@@ -303,15 +302,14 @@ private fun LazyListScope.detail(state: GroupsState, onAction: (GroupsAction) ->
     item("manage", contentType = "body") {
         val theme = LocalRFTheme.current
         Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            // Renaming moves to `group.settings.set` with batch GROUP-MLS-UI; the row explains it until then.
             if (state.canManage) {
-                GroupName(state.name, onAction)
-                KitButton(
+                KitRow(
                     stringResource(R.string.groups_rename),
-                    { onAction(GroupsAction.Rename) },
-                    Modifier.fillMaxWidth(),
-                    KitButtonKind.Secondary,
-                    enabled = !state.busy && state.pending == null && state.name.isNotBlank(),
-                    tag = "groups-rename"
+                    { onAction(GroupsAction.Unavailable(GroupControl.RENAME)) },
+                    icon = "pencil",
+                    value = stringResource(R.string.groups_not_in_build),
+                    testTag = "groups-rename"
                 )
             } else if (state.loaded) {
                 Text(stringResource(R.string.groups_permissions), color = theme.secondary)
@@ -353,11 +351,13 @@ private fun LazyListScope.members(state: GroupsState, onAction: (GroupsAction) -
     }
     if (state.canManage) {
         item("invite", contentType = "rows") {
+            // Adding a contact used `group.member.add`, which the MLS core removed; invite links arrive with batch
+            // GROUP-MLS-UI, so the row explains that instead of opening the picker.
             KitRow(
                 stringResource(R.string.groups_add),
-                { onAction(GroupsAction.Page(GroupsPage.INVITE, state.selected)) },
+                { onAction(GroupsAction.Unavailable(GroupControl.ADD)) },
                 icon = "user-plus",
-                enabled = !state.busy && state.pending == null,
+                value = stringResource(R.string.groups_not_in_build),
                 testTag = "groups-open-invite"
             )
         }

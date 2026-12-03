@@ -164,6 +164,7 @@ fun ChatNavigation(
                 ChatEvent.Details -> details?.invoke() ?: run { if (groupId == null) directDetails = true }
                 ChatEvent.Call -> call?.invoke()
                 ChatEvent.Storage -> openStorage?.invoke()
+                ChatEvent.HistoryErased -> HistoryEraseNotification.post(context)
                 is ChatEvent.Copy -> clipboard.setText(AnnotatedString(event.text))
                 is ChatEvent.OpenUrl -> runCatching {
                     // Only web links leave the app; any other scheme in a card link is dropped.

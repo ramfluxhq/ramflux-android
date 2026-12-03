@@ -19,4 +19,5 @@
     <string name="failure_generic">문제가 발생했어요. 다시 시도해 주세요.</string>
     <string name="failure_network">노드에 연결할 수 없어요. 연결을 확인한 뒤 다시 시도해 주세요.</string>
     <string name="failure_unsupported">아직 사용할 수 없어요.</string>
+    <string name="failure_credential_input_refused">입력이 취소되었거나 거부되었어요. 다시 시도해 주세요.</string>
 </resources>

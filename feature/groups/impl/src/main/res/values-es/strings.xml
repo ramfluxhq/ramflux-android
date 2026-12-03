@@ -21,7 +21,6 @@
     <string name="groups_creator_only">El creador empieza como único miembro.</string>
     <string name="groups_review_create">Revisar la creación del grupo</string>
     <string name="groups_name">Nombre del grupo</string>
-    <string name="groups_epoch">Época del grupo: %1$s</string>
     <string name="groups_last_confirmed">Últimos datos confirmados; los permisos se están comprobando de nuevo.</string>
     <string name="groups_messages">Abrir conversación del grupo</string>
     <string name="groups_rename">Cambiar nombre del grupo</string>
@@ -40,7 +39,6 @@
     <string name="groups_deny">Denegar</string>
     <string name="groups_fact_account">Cuenta: %1$s</string>
     <string name="groups_fact_group">Grupo: %1$s</string>
-    <string name="groups_fact_epoch">Época observada: %1$s</string>
     <string name="groups_fact_name">Nombre: %1$s</string>
     <string name="groups_pending">Resultado sin resolver para la operación %1$s. Conserva esta identidad y actualiza los registros de la cuenta.</string>
     <string name="groups_account_changed">La cuenta activa ha cambiado. Vuelve a abrir Grupos.</string>
@@ -90,4 +88,7 @@
     <string name="groups_remove_explanation">El miembro pierde el acceso a los nuevos mensajes del grupo. Los mensajes que ya recibió se quedan en sus dispositivos.</string>
     <string name="groups_leave_explanation">Dejarás de recibir los mensajes de este grupo. El dispositivo del propietario del grupo registra que saliste.</string>
     <string name="groups_leave_owner">El propietario solo puede salir después de transferir la propiedad.</string>
+    <string name="groups_not_in_build">No disponible en esta versión</string>
+    <string name="groups_not_in_build_notice">Esto requiere las nuevas funciones de grupo, que aún no están en esta versión. No se cambió nada.</string>
+    <string name="groups_leaving">Saliendo…</string>
 </resources>

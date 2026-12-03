@@ -130,6 +130,24 @@ class MessageHistoryMetadataTest {
         assertNull(MessageHistoryMetadataReader.peerTyping(checkNotNull(delivered.value), now))
     }
 
+    @Test fun aPrxHistoryEraseStepIsReadAndAnOutOfRangeAttemptIsIgnored() {
+        fun signal(body: String): EventSignal {
+            val frame = (
+                """{"bus_protocol":"ramflux.local_bus.v1","frame_id":"f","kind":"event","request_id":"","account_id":"acct",""" +
+                    """"sdk_api":"prx","method":"prx.history.erase.changed","body":$body,"subscription_generation":"7"}"""
+                ).toByteArray()
+            val secret = checkNotNull((ReplyCodec.decodeEvent(NativeReply(0, frame), "acct", 7u) as CoreResult.Success).value)
+            return MessageHistoryMetadataReader.signal(secret, 0)
+        }
+        assertEquals(
+            HistoryErase("c", "agent", 3, HistoryErase.FAILED_FINAL),
+            signal("""{"conversation_id":"c","agent_id":"agent","attempt":3,"state":"failed_final"}""").erase
+        )
+        assertEquals(HistoryErase("c", null, 1, HistoryErase.IN_PROGRESS), signal("""{"conversation_id":"c","agent_id":null,"attempt":1,"state":"in_progress"}""").erase)
+        assertNull(signal("""{"conversation_id":"c","agent_id":null,"attempt":9,"state":"completed"}""").erase)
+        assertNull(signal("""{"conversation_id":"c","agent_id":null,"attempt":1,"state":"unknown"}""").erase)
+    }
+
     @Test fun earlyEpochMillisStayMillisecondsAndAQuotedTimestampFailsClosed() {
         val early = page(message("one", 1000, """"text":"approved","author":{"device_id":"peer"}"""))
         assertEquals(1L, read(early).single().createdAt)

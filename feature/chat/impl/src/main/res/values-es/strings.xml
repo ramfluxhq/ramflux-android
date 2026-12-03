@@ -217,4 +217,8 @@
     <string name="chat_media_the_album">el álbum</string>
     <string name="chat_media_open_elsewhere">Abrir en otra app</string>
     <string name="chat_media_send_stopped">El envío se ha detenido.</string>
+    <string name="chat_erase_progress">Borrando el historial del agente… Recibirás un aviso.</string>
+    <string name="chat_erase_done">Historial del agente borrado</string>
+    <string name="chat_erase_failed">No se pudo borrar el historial del agente.</string>
+    <string name="chat_group_not_in_build">No disponible en grupos en esta versión.</string>
 </resources>

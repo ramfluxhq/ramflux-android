@@ -43,6 +43,9 @@ enum class OnboardingPage(val board: String, val title: UiText) {
     val unlocked: Boolean
 )
 
+/** A node this build suggests ([label] comes from the checked-in node file). */
+@Immutable data class BuiltinNodeItem(val address: String, val label: String)
+
 @Immutable data class NodeItem(val id: String, val url: String, val keyChanged: Boolean, val isDefault: Boolean, val enabled: Boolean)
 
 @Immutable data class IdentityFacts(
@@ -72,6 +75,8 @@ enum class CreatedNetworking { CONNECTING, LIVE, NOT_CONFIRMED }
     val page: OnboardingPage = OnboardingPage.START,
     val accounts: ImmutableList<AccountItem> = persistentListOf(),
     val nodes: ImmutableList<NodeItem> = persistentListOf(),
+    /** Built-in nodes not saved yet, offered on the connection page. */
+    val builtinNodes: ImmutableList<BuiltinNodeItem> = persistentListOf(),
     val accountsLoaded: Boolean = false,
     val nodesLoaded: Boolean = false,
     val address: String = "",

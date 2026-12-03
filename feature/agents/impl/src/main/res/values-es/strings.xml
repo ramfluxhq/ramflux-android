@@ -65,4 +65,8 @@
         <item quantity="one">%1$s persona elegida</item>
         <item quantity="other">%1$s personas elegidas</item>
     </plurals>
+    <string name="agents_field_not_accepted">No se aceptó: %1$s.</string>
+    <string name="agents_value_rejected">PRX rechazó uno de los valores.</string>
+    <string name="agents_field_avatar">Avatar</string>
+    <string name="agents_field_instructions">Instrucciones</string>
 </resources>

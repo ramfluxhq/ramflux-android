@@ -125,4 +125,8 @@
     <string name="agents_pending_expires">%1$s 过期</string>
     <!-- Access value: a list of chosen people; %1$s is how many -->
     <plurals name="agents_access_allowlist"><item quantity="other">%1$s 位指定的人</item></plurals>
+    <string name="agents_field_not_accepted">%1$s 未被接受。</string>
+    <string name="agents_value_rejected">PRX 拒绝了其中一个值。</string>
+    <string name="agents_field_avatar">头像</string>
+    <string name="agents_field_instructions">指令</string>
 </resources>

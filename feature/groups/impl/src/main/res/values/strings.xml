@@ -21,7 +21,6 @@
     <string name="groups_creator_only">The creator starts as the only member.</string>
     <string name="groups_review_create">Review group creation</string>
     <string name="groups_name">Group name</string>
-    <string name="groups_epoch">Group epoch: %1$s</string>
     <string name="groups_last_confirmed">Last confirmed data; permissions are being rechecked.</string>
     <string name="groups_messages">Open group conversation</string>
     <string name="groups_rename">Rename group</string>
@@ -40,7 +39,6 @@
     <string name="groups_deny">Deny</string>
     <string name="groups_fact_account">Account: %1$s</string>
     <string name="groups_fact_group">Group: %1$s</string>
-    <string name="groups_fact_epoch">Observed epoch: %1$s</string>
     <string name="groups_fact_name">Name: %1$s</string>
     <string name="groups_pending">Outcome unresolved for operation %1$s. Preserve this identity and refresh account records.</string>
     <string name="groups_account_changed">The active account changed. Reopen groups.</string>
@@ -108,4 +106,7 @@
     <string name="groups_leave_explanation">You stop receiving this group\'s messages. The group\'s owner device records that you left.</string>
     <!-- Next to Leave group when this phone owns the group. -->
     <string name="groups_leave_owner">The owner leaves only after transferring ownership.</string>
+    <string name="groups_not_in_build">Not available in this build</string>
+    <string name="groups_not_in_build_notice">This needs the new group features, which are not in this build yet. Nothing was changed.</string>
+    <string name="groups_leaving">Leaving…</string>
 </resources>

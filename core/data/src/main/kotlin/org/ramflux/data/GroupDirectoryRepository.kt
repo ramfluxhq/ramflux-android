@@ -5,10 +5,14 @@ package org.ramflux.data
 import kotlinx.coroutines.flow.Flow
 
 enum class GroupRole { OWNER, ADMIN, MEMBER, BOT, UNKNOWN }
-data class GroupSummary(val id: String, val name: String?, val epoch: ULong, val members: List<String>)
-/** [name] and [ai] come from the contact list (display name, SDK-verified AI marker); both are absent for strangers. */
+/** [epoch] is the MLS group log head (`last_log_seq`); [memberCount] is the roster count. */
+data class GroupSummary(val id: String, val name: String?, val epoch: ULong, val memberCount: Int)
+/**
+ * [name] and [ai] come from the SDK roster row (contact name or the member's own name, SDK-verified AI marker). In an
+ * MLS group [principal] and [root] are both the member's stable anchor and [device] its first device; [me] marks this account.
+ */
 data class GroupMember(val principal: String, val root: String?, val device: String, val role: GroupRole, val active: Boolean,
-    val name: String? = null, val ai: Boolean = false) {
+    val name: String? = null, val ai: Boolean = false, val me: Boolean = false) {
     val id get() = root.orEmpty().length.toString() + ":" + root.orEmpty() + device
 }
 data class GroupAuthority(val principal: String, val root: String, val device: String, val authorized: Boolean)
@@ -42,8 +46,7 @@ interface GroupDirectoryRepository {
     fun pending(account: String): PendingGroupOperation?
 
     /**
-     * Window pages over the unpaged SDK lists (`group.list`, `group.members`, `group.invitations.list`,
-     * `group.requests.list`). A null cursor takes a fresh snapshot; the page cursors continue it in either
+     * Window pages over snapshots of the SDK's paged lists (`group.list`, `group.members`, `group.requests.list`). A null cursor takes a fresh snapshot; the page cursors continue it in either
      * direction. [query] filters by name or id (members: principal or device), case-insensitive.
      */
     suspend fun groupPage(account: String, query: String = "", cursor: String? = null): ClientResult<WindowedPage<GroupSummary>> =

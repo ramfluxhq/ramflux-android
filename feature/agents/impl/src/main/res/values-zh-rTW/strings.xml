@@ -64,4 +64,8 @@
     <plurals name="agents_access_allowlist">
         <item quantity="other">已選取 %1$s 人</item>
     </plurals>
+    <string name="agents_field_not_accepted">%1$s 未被接受。</string>
+    <string name="agents_value_rejected">PRX 拒絕了其中一個值。</string>
+    <string name="agents_field_avatar">頭像</string>
+    <string name="agents_field_instructions">指示</string>
 </resources>

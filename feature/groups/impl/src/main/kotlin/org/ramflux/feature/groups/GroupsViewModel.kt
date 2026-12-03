@@ -164,22 +164,10 @@ class GroupsViewModel @Inject constructor(
             GroupsAction.Create -> if (!local.value.loading && local.value.name.isNotBlank()) {
                 prepare(GroupChange(GroupOperation.CREATE, UUID.randomUUID().toString(), name = local.value.name))
             }
-            GroupsAction.Rename -> manageable()?.let {
-                prepare(GroupChange(GroupOperation.RENAME, it.group.id, it.group.epoch, name = local.value.name))
-            }
-            is GroupsAction.Add -> manageable()?.let { current ->
-                contactFeed.window.rows().find { it.id == action.id && it.root != null }?.let {
-                    prepare(
-                        GroupChange(
-                            GroupOperation.ADD,
-                            current.group.id,
-                            current.group.epoch,
-                            principal = it.principal,
-                            root = requireNotNull(it.root)
-                        )
-                    )
-                }
-            }
+            // Renaming, adding a contact and answering an invitation used group methods the MLS core removed; their
+            // replacements arrive with batch GROUP-MLS-UI, so the controls explain that instead of acting.
+            GroupsAction.Rename -> unavailable()
+            is GroupsAction.Add -> unavailable()
             is GroupsAction.Role -> member(action.id)?.let { (current, selected) ->
                 prepare(
                     GroupChange(
@@ -197,17 +185,14 @@ class GroupsViewModel @Inject constructor(
             is GroupsAction.Remove -> member(action.id)?.let { (current, selected) ->
                 prepare(GroupChange(GroupOperation.REMOVE, current.group.id, current.group.epoch, member = selected))
             }
-            is GroupsAction.Invitation -> inviteFeed.window.rows().find {
-                it.id == local.value.selected && it.expiresAt > System.currentTimeMillis() / 1000
-            }?.let {
-                prepare(GroupChange(if (action.accept) GroupOperation.ACCEPT else GroupOperation.DECLINE, it.id, invitation = it))
-            }
+            is GroupsAction.Invitation -> unavailable()
             GroupsAction.OpenChat -> navigateChat()
             is GroupsAction.Unavailable -> local.update {
                 it.copy(
                     notice = uiText(
                         when (action.control) {
                             GroupControl.TRANSFER -> R.string.groups_transfer_unavailable
+                            GroupControl.RENAME, GroupControl.ADD -> R.string.groups_not_in_build_notice
                         }
                     )
                 )
@@ -220,6 +205,7 @@ class GroupsViewModel @Inject constructor(
             GroupsAction.Confirm -> if (local.value.confirmation != null && !local.value.busy) mutate()
         }
     }
+    private fun unavailable() = local.update { it.copy(notice = uiText(R.string.groups_not_in_build_notice)) }
     private fun manageable(): GroupDetail? = header?.first?.takeIf { local.value.authorityFresh && it.canManage }
     private fun member(id: String): Pair<GroupDetail, GroupMember>? {
         val current = manageable() ?: return null
@@ -351,11 +337,12 @@ class GroupsViewModel @Inject constructor(
 
     /** The windowed lists the current page shows. */
     private fun GroupsPage.lists(): List<GroupList> = when (this) {
-        GroupsPage.LIST -> listOf(GroupList.GROUPS, GroupList.INVITATIONS)
+        // MLS groups have no invitations held for consent (batch GROUP-MLS-UI brings invite links).
+        GroupsPage.LIST -> listOf(GroupList.GROUPS)
         GroupsPage.MEMBERS, GroupsPage.MEMBER -> listOf(GroupList.MEMBERS)
-        GroupsPage.INVITE -> listOf(GroupList.CONTACTS)
+        GroupsPage.INVITE -> emptyList()
         GroupsPage.REQUESTS -> listOf(GroupList.REQUESTS)
-        GroupsPage.INVITATION -> listOf(GroupList.INVITATIONS)
+        GroupsPage.INVITATION -> emptyList()
         GroupsPage.CREATE, GroupsPage.DETAIL -> emptyList()
     }
 
@@ -397,7 +384,7 @@ class GroupsViewModel @Inject constructor(
                     is ClientResult.Ready -> {
                         val value = detail.value
                         val own = value.roster.filter { it.active && it.root == value.own.root && it.device == value.own.device }
-                        header = value.copy(group = value.group.copy(members = emptyList()), roster = own) to value.roster.size
+                        header = value.copy(roster = own) to value.group.memberCount
                     }
                     else -> {
                         header = null
@@ -480,7 +467,7 @@ class GroupsViewModel @Inject constructor(
         local.update { screen ->
             screen.copy(
                 groups = groupFeed.window.rows().map { row ->
-                    GroupRow(row.id, row.name ?: row.id, UiText.Quantity(R.plurals.groups_member_count, row.members.size.toULong()))
+                    GroupRow(row.id, row.name ?: row.id, UiText.Quantity(R.plurals.groups_member_count, row.memberCount.toULong()))
                 }.toPersistentList(),
                 invitations = invitations,
                 members = members,
@@ -512,7 +499,6 @@ class GroupsViewModel @Inject constructor(
         val values = buildList {
             add(uiText(R.string.groups_fact_account, UiText.Data(requireNotNull(owner))))
             add(uiText(R.string.groups_fact_group, UiText.Data(change.group)))
-            change.epoch?.let { add(uiText(R.string.groups_fact_epoch, UiText.Unsigned(it))) }
             if (change.name.isNotEmpty()) add(uiText(R.string.groups_fact_name, UiText.Data(change.name)))
             change.member?.let {
                 add(UiText.Data(it.principal))
@@ -622,6 +608,14 @@ class GroupsViewModel @Inject constructor(
                             }
                             needsRefresh = true
                         }
+                    }
+                    // A leave the SDK paces (`rate_limited`) still goes through: it is shown as leaving, not as an error.
+                    is ClientResult.Failed -> if (attempt.second.operation == GroupOperation.LEAVE &&
+                        result.problem.check == "rate_limited"
+                    ) {
+                        local.update { it.copy(notice = uiText(R.string.groups_leaving)) }
+                    } else {
+                        failure(result)
                     }
                     else -> failure(result)
                 }

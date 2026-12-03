@@ -21,7 +21,6 @@
     <string name="groups_creator_only">만든 사람이 처음에는 유일한 멤버예요.</string>
     <string name="groups_review_create">그룹 만들기 검토</string>
     <string name="groups_name">그룹 이름</string>
-    <string name="groups_epoch">그룹 에포크: %1$s</string>
     <string name="groups_last_confirmed">마지막으로 확인된 데이터예요. 권한을 다시 확인하는 중이에요.</string>
     <string name="groups_messages">그룹 채팅 열기</string>
     <string name="groups_rename">그룹 이름 바꾸기</string>
@@ -40,7 +39,6 @@
     <string name="groups_deny">거부</string>
     <string name="groups_fact_account">계정: %1$s</string>
     <string name="groups_fact_group">그룹: %1$s</string>
-    <string name="groups_fact_epoch">확인된 에포크: %1$s</string>
     <string name="groups_fact_name">이름: %1$s</string>
     <string name="groups_pending">작업 %1$s의 결과가 아직 확인되지 않았어요. 이 식별자를 보관하고 계정 기록을 새로고침하세요.</string>
     <string name="groups_account_changed">활성 계정이 바뀌었어요. 그룹을 다시 열어 주세요.</string>
@@ -89,4 +87,7 @@
     <string name="groups_remove_explanation">멤버는 새 그룹 메시지에 접근할 수 없게 돼요. 이미 받은 메시지는 해당 기기에 남아요.</string>
     <string name="groups_leave_explanation">이 그룹의 메시지를 더 이상 받지 않아요. 그룹 소유자 기기에 탈퇴 기록이 남아요.</string>
     <string name="groups_leave_owner">소유자는 소유권을 양도한 뒤에만 나갈 수 있어요.</string>
+    <string name="groups_not_in_build">이 빌드에서는 사용할 수 없어요</string>
+    <string name="groups_not_in_build_notice">새 그룹 기능이 필요하지만 이 빌드에는 아직 없어요. 변경된 내용은 없어요.</string>
+    <string name="groups_leaving">나가는 중…</string>
 </resources>

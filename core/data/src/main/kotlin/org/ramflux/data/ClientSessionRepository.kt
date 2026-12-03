@@ -22,7 +22,15 @@ data class ClientProblem(
     val retryAfterSecs: Long? = null,
     /** Account-code attempts left before exhaustion, as a wrong-code refusal reports them; null when not reported. */
     val codeAttemptsLeft: Long? = null,
-)
+    /**
+     * The refusal's field or cause text (`field`, `cause` and `message` of the error frame), at most 1024 characters. It only selects a known
+     * field label (for example an agent profile field PRX refused) and is never shown.
+     */
+    val cause: String? = null,
+) {
+    override fun toString() = "ClientProblem(kind=$kind, code=$code, outcome=$outcome, reason=$reason, statusName=$statusName, " +
+        "check=$check, retryAfterSecs=$retryAfterSecs, codeAttemptsLeft=$codeAttemptsLeft, cause=${if (cause == null) "null" else "<redacted>"})"
+}
 /**
  * [suspended] is true while the app is in the background: the open client has released its files and network but
  * keeps its unlocked accounts, so [phase] stays OPEN and [generation] is unchanged; screens keep their state.

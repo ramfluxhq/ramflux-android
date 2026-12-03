@@ -261,4 +261,5 @@
     <string name="backup_restored_title">コンテンツを復元しました</string>
     <string name="backup_unlock_restored">新しいコードでロック解除</string>
     <string name="backup_verifying_help">バックアップを確認しています。確認するまで何も復元されません。</string>
+    <string name="ui_builtin_nodes">組み込みノード</string>
 </resources>

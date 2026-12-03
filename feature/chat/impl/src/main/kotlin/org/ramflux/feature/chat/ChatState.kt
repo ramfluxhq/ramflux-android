@@ -103,6 +103,9 @@ enum class LocalDelivery {
     override fun toString() = "MessageItem(<redacted>)"
 }
 
+/** The PRX history erase of this conversation as shown under the timeline; [retry] offers erasing again. */
+@Immutable data class EraseNotice(val text: UiText, val failed: Boolean = false, val retry: Boolean = false)
+
 @Immutable data class ChatState(
     val conversationId: String = "",
     val groupId: String? = null,
@@ -149,7 +152,9 @@ enum class LocalDelivery {
     /** The undecided delete whose "Remove from this phone" waits for confirmation. */
     val removeSend: String? = null,
     /** The message whose delete waits for its confirmation, with the scope asked about; null when none is asked. */
-    val confirmDelete: DeleteConfirm? = null
+    val confirmDelete: DeleteConfirm? = null,
+    /** The agent history erase that a delete for everyone started (`prx.history.erase.changed`); null when none runs. */
+    val erase: EraseNotice? = null
 ) {
     override fun toString() = "ChatState(<redacted>)"
 }

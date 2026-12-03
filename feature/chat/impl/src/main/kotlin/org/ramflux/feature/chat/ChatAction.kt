@@ -52,6 +52,9 @@ sealed interface ChatAction {
     /** Asks to delete the selected message for everyone; nothing is deleted until [ConfirmDelete]. */
     data object DeleteForEveryone : ChatAction
 
+    /** Erases the agent's history again after PRX gave up (re-issues the delete for everyone that started it). */
+    data object RetryErase : ChatAction
+
     /** The person confirmed the delete that was asked. */
     data object ConfirmDelete : ChatAction
 

@@ -161,9 +161,10 @@ row budget:
   densest frame and is still accepted). Scalars share one empty child list, so a
   frame costs one small offset node per value.
 
-Unpaged list replies (`contact.list`, `contact.requests.list`, `group.list`,
-`group.members`, `group.invitations.list`, `group.requests.list`) are whole snapshots
-in one frame. Their readers decode through `ListReplyDecoder`: the parse and the row
+Unpaged list replies (`contact.list`, `contact.requests.list`) are whole snapshots
+in one frame; the MLS group lists (`group.list`, `group.members`,
+`group.requests.list`, `group.history`) are paged by the SDK (at most 200 rows a
+page) and the data layer follows their cursors into one snapshot. Their readers decode through `ListReplyDecoder`: the parse and the row
 projection run on a background dispatcher (never the caller's main thread), rows are
 mapped in chunks of 256 with a cancellation check between chunks, and the reply bytes
 are borrowed once and erased on success, failure and cancellation. Windowed pages are

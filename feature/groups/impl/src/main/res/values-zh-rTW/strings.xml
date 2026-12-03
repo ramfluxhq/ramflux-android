@@ -21,7 +21,6 @@
     <string name="groups_creator_only">建立者一開始是唯一成員。</string>
     <string name="groups_review_create">檢視群組建立內容</string>
     <string name="groups_name">群組名稱</string>
-    <string name="groups_epoch">群組世代：%1$s</string>
     <string name="groups_last_confirmed">最後確認的資料；正在重新檢查權限。</string>
     <string name="groups_messages">開啟群組聊天</string>
     <string name="groups_rename">重新命名群組</string>
@@ -40,7 +39,6 @@
     <string name="groups_deny">拒絕</string>
     <string name="groups_fact_account">帳號：%1$s</string>
     <string name="groups_fact_group">群組：%1$s</string>
-    <string name="groups_fact_epoch">觀察到的世代：%1$s</string>
     <string name="groups_fact_name">名稱：%1$s</string>
     <string name="groups_pending">操作 %1$s 的結果尚未確定。請保留此身分並重新整理帳號紀錄。</string>
     <string name="groups_account_changed">使用中的帳號已變更。請重新開啟群組。</string>
@@ -89,4 +87,7 @@
     <string name="groups_remove_explanation">該成員將無法存取新的群組訊息。他們已收到的訊息會保留在其裝置上。</string>
     <string name="groups_leave_explanation">你將停止接收此群組的訊息。群組擁有者的裝置會記錄你已離開。</string>
     <string name="groups_leave_owner">擁有者必須先轉移擁有權才能離開。</string>
+    <string name="groups_not_in_build">此版本無法使用</string>
+    <string name="groups_not_in_build_notice">此操作需要新的群組功能，此版本尚未提供。沒有任何變更。</string>
+    <string name="groups_leaving">正在離開…</string>
 </resources>

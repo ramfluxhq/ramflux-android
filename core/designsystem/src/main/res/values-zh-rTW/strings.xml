@@ -19,4 +19,5 @@
     <string name="failure_generic">發生問題，請再試一次。</string>
     <string name="failure_network">無法連線到你的節點。請檢查連線後再試一次。</string>
     <string name="failure_unsupported">尚無法使用。</string>
+    <string name="failure_credential_input_refused">輸入已取消或遭拒絕。請再試一次。</string>
 </resources>

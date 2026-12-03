@@ -73,6 +73,25 @@ data class CallHistoryEntry(
     override fun toString() = "CallHistoryEntry(<redacted>)"
 }
 /** One peer typing indicator. `active` is false when the protobuf flag is omitted or the deadline has passed. */
+/**
+ * One step of the PRX history erase of [conversationId] for one PRX target ([agentId]; null when PRX could not name the
+ * targets). [state] is `in_progress`, `completed` or `failed_final`; [attempt] runs from 1 to 8.
+ */
+data class HistoryErase(val conversationId: String, val agentId: String?, val attempt: Int, val state: String) {
+    override fun toString() = "HistoryErase(<redacted>)"
+
+    companion object {
+        const val TOPIC = "prx.history.erase.changed"
+        const val IN_PROGRESS = "in_progress"
+        const val COMPLETED = "completed"
+        const val FAILED_FINAL = "failed_final"
+        val STATES = setOf(IN_PROGRESS, COMPLETED, FAILED_FINAL)
+    }
+}
+
+/** What one event frame tells the chat; both are null for every other event. */
+data class EventSignal(val typing: PeerTyping? = null, val erase: HistoryErase? = null)
+
 data class PeerTyping(val conversationId: String, val active: Boolean, val expiresAtMs: Long) {
     override fun toString() = "PeerTyping(<redacted>)"
 }
@@ -151,19 +170,33 @@ object MessageHistoryMetadataReader {
     }
 
     /** Null when the frame is not a typing indicator for one conversation. Never fails the subscription. */
-    fun peerTyping(reply: SecretReply, nowMs: Long): PeerTyping? = try {
+    fun peerTyping(reply: SecretReply, nowMs: Long): PeerTyping? = signal(reply, nowMs).typing
+
+    /** Reads one event frame once: a peer's typing state, or a PRX history erase step (`prx.history.erase.changed`). */
+    fun signal(reply: SecretReply, nowMs: Long): EventSignal = try {
         reply.useOnce { raw ->
             val fields = DisplayFields(raw)
-            val typing = findTyping(fields, fields.root, 0) ?: return@useOnce null
-            val conversation = conversationOf(fields) ?: return@useOnce null
+            if (fields.text(fields.root, "method") == HistoryErase.TOPIC) return@useOnce EventSignal(erase = historyErase(fields))
+            val typing = findTyping(fields, fields.root, 0) ?: return@useOnce EventSignal()
+            val conversation = conversationOf(fields) ?: return@useOnce EventSignal()
             val expiresAtMs = expiresMillis(fields, typing)
             val active = fields.optionalBoolean(typing, "active") == true && expiresAtMs > nowMs
-            PeerTyping(conversation, active, expiresAtMs)
+            EventSignal(typing = PeerTyping(conversation, active, expiresAtMs))
         }
     } catch (_: Exception) {
-        null
+        EventSignal()
     } finally {
         reply.close()
+    }
+
+    /** `{conversation_id, agent_id|null, attempt 1..8, state}`; anything else is not an erase step. */
+    private fun historyErase(fields: DisplayFields): HistoryErase? {
+        val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 } ?: return null
+        val conversation = fields.text(body, "conversation_id")?.takeIf { it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= 256 } ?: return null
+        val agent = fields.text(body, "agent_id")?.takeIf { it.isNotEmpty() && it.length <= 256 }
+        val attempt = fields.optionalUnsigned(body, "attempt")?.takeIf { it in 1..8 } ?: return null
+        val state = fields.text(body, "state")?.takeIf { it in HistoryErase.STATES } ?: return null
+        return HistoryErase(conversation, agent, attempt.toInt(), state)
     }
 
     private fun rowOf(

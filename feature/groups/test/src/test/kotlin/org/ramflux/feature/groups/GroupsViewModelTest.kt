@@ -12,6 +12,8 @@ import org.junit.Test
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import org.ramflux.data.*
+import org.ramflux.designsystem.uiText
+import org.ramflux.feature.groups.impl.R
 @OptIn(ExperimentalCoroutinesApi::class)
 class GroupsViewModelTest {
     @get:Rule val main = object : TestWatcher() {
@@ -181,7 +183,7 @@ class GroupsViewModelTest {
     }
 
     @Test fun groupListHasNoRowCapAndPagesThroughCursors() = runTest(timeout = 10.seconds) {
-        val rows = List(1_500) { GroupSummary("g$it", "Group $it", 1u, listOf("own")) }
+        val rows = List(1_500) { GroupSummary("g$it", "Group $it", 1u, 1) }
         val repo = FakeGroups().apply { listing = { ClientResult.Ready(rows) } }
         val vm = load(repo)
         assertTrue(vm.state.value.loaded)
@@ -238,25 +240,38 @@ class GroupsViewModelTest {
         assertTrue(repo.changes.isEmpty())
     }
 
-    @Test fun invitePickerReadsAcceptedContactPagesAndAddsTheRootQualifiedContact() = runTest(timeout = 5.seconds) {
+    @Test fun renameAddAndInvitationsSayNotInThisBuildAndChangeNothing() = runTest(timeout = 5.seconds) {
         val repo = FakeGroups()
-        val people = FakeGroupContacts().apply {
-            this.people = listOf(
-                ContactSummary("link", "peer-new", "New peer", true, "new-root"),
-                ContactSummary("rootless", "x", "No root", false)
-            )
+        val vm = load(repo)
+        vm.onAction(GroupsAction.Page(GroupsPage.DETAIL, "g"))
+        runCurrent()
+        for (action in listOf(
+            GroupsAction.Rename,
+            GroupsAction.Add("link"),
+            GroupsAction.Invitation(true),
+            GroupsAction.Unavailable(GroupControl.ADD)
+        )) {
+            vm.onAction(action)
+            runCurrent()
+            assertEquals(uiText(R.string.groups_not_in_build_notice), vm.state.value.notice)
+            assertNull(vm.state.value.confirmation)
         }
-        val vm = load(repo, people = people)
-        vm.onAction(GroupsAction.Page(GroupsPage.MEMBERS, "g"))
+        assertTrue(repo.changes.isEmpty())
+    }
+
+    @Test fun aRateLimitedLeaveShowsLeavingNotAnError() = runTest(timeout = 5.seconds) {
+        val repo = FakeGroups().apply {
+            detailing = { ClientResult.Ready(groupDetail(GroupRole.MEMBER).copy(group = groupDetail().group.copy(id = it))) }
+            outcome = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, check = "rate_limited"))
+        }
+        val vm = load(repo)
+        vm.onAction(GroupsAction.Page(GroupsPage.DETAIL, "g"))
         runCurrent()
-        vm.onAction(GroupsAction.Page(GroupsPage.INVITE, "g"))
-        runCurrent()
-        assertEquals(listOf(ContactListScope.ACCEPTED), people.scopes)
-        assertEquals(listOf("link"), vm.state.value.contacts.map { it.id })
-        vm.onAction(GroupsAction.Add("link"))
+        vm.onAction(GroupsAction.Leave)
         confirm(vm)
-        val change = repo.changes.single().second
-        assertEquals(GroupOperation.ADD to "new-root", change.operation to change.root)
+        assertEquals(GroupOperation.LEAVE, repo.changes.single().second.operation)
+        assertEquals(uiText(R.string.groups_leaving), vm.state.value.notice)
+        assertNull(vm.state.value.problem)
     }
 
     @Test fun enteringAtGroupDetailsReturnsToTheCallerOnBackButMembersStillBackToDetails() = runTest(timeout = 5.seconds) {

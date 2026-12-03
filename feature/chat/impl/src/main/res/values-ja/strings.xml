@@ -216,4 +216,8 @@
     <string name="chat_media_the_album">このアルバム</string>
     <string name="chat_media_open_elsewhere">他のアプリで開く</string>
     <string name="chat_media_send_stopped">送信を停止しました。</string>
+    <string name="chat_erase_progress">エージェントの履歴を消去しています… 完了したらお知らせします。</string>
+    <string name="chat_erase_done">エージェントの履歴を消去しました</string>
+    <string name="chat_erase_failed">エージェントの履歴を消去できませんでした。</string>
+    <string name="chat_group_not_in_build">このビルドではグループで利用できません。</string>
 </resources>

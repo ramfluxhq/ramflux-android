@@ -20,6 +20,9 @@ class FakeAgentDirectory : AgentDirectoryRepository {
     var changed: List<AgentSummary> = emptyList()
     var waiting: PendingAgentCreation? = null
     var dm: String? = "dm:nova"
+
+    /** When set, `editPersona` is refused with this problem and changes nothing. */
+    var editRefusal: ClientProblem? = null
     val cursors = mutableListOf<String?>()
     val edits = mutableListOf<Pair<String, AgentPersona>>()
     val deletes = mutableListOf<String>()
@@ -55,6 +58,7 @@ class FakeAgentDirectory : AgentDirectoryRepository {
         confirmed: Boolean
     ): ClientResult<AgentSummary> {
         if (!confirmed) return ClientResult.Failed(ClientProblem(ClientFailureKind.AUTHORIZATION, 12, ClientOutcome.REFUSED))
+        editRefusal?.let { return ClientResult.Failed(it) }
         edits.add(anchor to persona)
         val updated = records.first { it.anchor == anchor }.copy(persona = persona)
         records = records.map { if (it.anchor == anchor) updated else it }

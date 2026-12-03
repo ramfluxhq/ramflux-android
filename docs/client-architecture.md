@@ -183,18 +183,17 @@ share as text). The card names the home node and its key fingerprint, so a peer 
 pins that node; one that adds it by principal lookup alone has no home node pinned and cannot deliver media
 (`authority_unavailable`).
 
-Groups (list, invitations, roster, invite picker and group requests) read through windowed pages
-(`GroupDirectoryRepository.groupPage` / `memberPage` / `invitationPage` / `requestPage`, and the contacts'
-`contactPage` for the picker), each into its own bounded `PageWindow` of six 100-row pages. `group.list`,
-`group.members` and both request lists are unpaged in the pinned SDK, so the data layer wraps them in
-`SnapshotPager` as for contacts. The group header (name, epoch, own role) comes from a separate
-`group.members` read of which only the own roster row and the member count are kept. While visible the
-screen follows `group.changed` and `conversation.changed` (never `*`); an event revokes the management
-controls and any open review until the header has been read again. Rename, add an accepted contact, change
-a role and remove a member need the host confirmation and are re-validated against a fresh read in the data
-layer. Ownership transfer needs a creator certificate that a phone cannot produce and the SDK has no leave
-method; both rows explain this instead of acting. One unpaged reply is bounded by the
-1 MiB frame, about 2,490 roster rows with real-width ids; see "Reply size limits" in [bridge](bridge.md).
+Groups (list, roster and group requests) read through windowed pages
+(`GroupDirectoryRepository.groupPage` / `memberPage` / `requestPage`), each into its own bounded `PageWindow` of
+six 100-row pages. All groups are MLS groups: `group.list`, `group.members` and `group.requests.list` are paged by
+the SDK, and the data layer follows their cursors into one snapshot served by `SnapshotPager`. The group header
+(name, log head, member count, own role) comes from `group.info` and the own roster row. While visible the screen
+follows `group.event` and `conversation.changed` (never `*`); an event revokes the management controls and any
+open review until the header has been read again. Change a role, remove a member and leave need the host
+confirmation and are re-validated against a fresh read in the data layer; a `rate_limited` leave is shown as
+leaving. Rename, add a member and invitations show "Not available in this build" until batch GROUP-MLS-UI brings
+the MLS settings, invite-link and join flows. A group chat reads `group.history` of the group id and sends text with
+`group.send`; group attachments, edit, reply, reactions, forward and delete wait for GROUP-MLS-UI. One SDK page is bounded by the 1 MiB frame; see "Reply size limits" in [bridge](bridge.md).
 
 Agents read `agent.list` (eight records per page: one agent reply is serialized into at most 8 KiB by the
 SDK) into a bounded `PageWindow` of twelve pages. `agent.list` pages forward only, so the data layer remembers

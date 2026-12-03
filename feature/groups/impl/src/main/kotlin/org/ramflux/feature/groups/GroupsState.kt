@@ -12,8 +12,11 @@ enum class GroupsPage { LIST, CREATE, DETAIL, MEMBERS, MEMBER, INVITE, REQUESTS,
 /** The windowed lists of the groups screen; each reads through its own repository pages. */
 enum class GroupList { GROUPS, INVITATIONS, MEMBERS, CONTACTS, REQUESTS }
 
-/** Controls the SDK cannot perform from a phone today; tapping one explains why instead of acting. */
-enum class GroupControl { TRANSFER }
+/**
+ * Controls that cannot act in this build; tapping one explains why instead of acting. RENAME and ADD wait for the MLS
+ * group methods of batch GROUP-MLS-UI.
+ */
+enum class GroupControl { TRANSFER, RENAME, ADD }
 
 @Immutable data class GroupRow(val id: String, val title: String, val count: UiText)
 

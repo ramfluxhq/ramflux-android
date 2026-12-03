@@ -27,7 +27,7 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val cardSessions: CardSessionRepository = cardPool
     val session: ClientSessionRepository = DefaultClientSessionRepository(driver, cards = cardPool)
 
-    val nodes: NodeSetupRepository = DefaultNodeSetupRepository(driver.transport)
+    val nodes: NodeSetupRepository = DefaultNodeSetupRepository(driver.transport, builtinNodes = BuiltinNodes.load(context.applicationContext))
     val accounts: AccountAccessRepository = DefaultAccountAccessRepository(driver.transport, accountStores, presented)
     val ceremony: AccountCeremonyRepository = DefaultAccountCeremonyRepository(driver.transport)
     val conversations: ConversationDirectoryRepository = DefaultConversationDirectoryRepository(driver.transport)

@@ -139,7 +139,7 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
 
     /** The `AgentConfigResult` variant [variant] of a reply, or the reply's failure. */
     private fun result(reply: CoreResult<JsonObject>, variant: String): ClientResult<JsonObject> = when (reply) {
-        is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
+        is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
         is CoreResult.Success -> ((reply.value["body"] as? JsonObject)?.get(variant) as? JsonObject)?.let { ClientResult.Ready(it) } ?: malformed()
     }
 

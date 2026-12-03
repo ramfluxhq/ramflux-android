@@ -79,7 +79,11 @@ class OnboardingViewModel @Inject constructor(
             val rows = (nodes.list() as? ClientResult.Ready)?.value ?: return@collect
             savedNodes = rows
             local.update { state ->
-                if (state.nodesLoaded) state.copy(nodes = rows.map { row -> row.item() }.toPersistentList()) else state
+                if (state.nodesLoaded) {
+                    state.copy(nodes = rows.map { row -> row.item() }.toPersistentList(), builtinNodes = unsavedBuiltins())
+                } else {
+                    state
+                }
             }
         }
     }
@@ -151,6 +155,20 @@ class OnboardingViewModel @Inject constructor(
             OnboardingAction.ReviewAddress -> reviewAddress()
             OnboardingAction.Discover -> discover()
             OnboardingAction.Confirm -> confirm()
+            is OnboardingAction.ChooseBuiltin -> nodes.builtinNodes.find { it.address == action.address }?.let { node ->
+                // The file's operator key is checked against the discovered node exactly as a typed key would be.
+                candidate = null
+                local.update {
+                    it.copy(
+                        address = node.address,
+                        operatorKey = node.pin,
+                        operatorKeyIssue = null,
+                        identity = null,
+                        notice = null
+                    )
+                }
+                reviewAddress()
+            }
             is OnboardingAction.ChooseNode -> savedNodes.find { it.id == action.id }?.let { node ->
                 local.update { it.copy(page = OnboardingPage.DEFAULT_NODE, selectedNode = node.item(), notice = null) }
             }
@@ -260,6 +278,7 @@ class OnboardingViewModel @Inject constructor(
                     )
                 }?.toPersistentList() ?: kotlinx.collections.immutable.persistentListOf(),
                 nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
+                builtinNodes = unsavedBuiltins(),
                 accountsLoaded = accountRows != null,
                 nodesLoaded = nodeRows != null,
                 // With accounts listed the node list is not needed here; core refuses it while its active account is
@@ -268,6 +287,13 @@ class OnboardingViewModel @Inject constructor(
             )
         }
     }
+
+    /** Built-in nodes whose address is not among the saved nodes yet. */
+    private fun unsavedBuiltins() = nodes.builtinNodes
+        .filter { node -> savedNodes.none { it.url.trimEnd('/') == node.address.trimEnd('/') } }
+        .map { BuiltinNodeItem(it.address, it.label) }
+        .toPersistentList()
+
     private fun reviewAddress() {
         val preview = DiscoveryOriginParser.preview(local.value.address)
         if (preview == null) {

@@ -10,6 +10,9 @@ sealed interface OnboardingAction {
     data object ReviewAddress : OnboardingAction
     data object Discover : OnboardingAction
     data class ChooseNode(val id: String) : OnboardingAction
+
+    /** A built-in node: its address and operator key fill the form, then the address is reviewed as if typed. */
+    data class ChooseBuiltin(val address: String) : OnboardingAction
     data object UseNode : OnboardingAction
     data object Confirm : OnboardingAction
     data class SelectAccount(val id: String) : OnboardingAction

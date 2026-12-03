@@ -216,4 +216,8 @@
     <string name="chat_media_the_album">此相簿</string>
     <string name="chat_media_open_elsewhere">在其他 App 中開啟</string>
     <string name="chat_media_send_stopped">已停止傳送。</string>
+    <string name="chat_erase_progress">正在清除代理人的歷史記錄… 完成後會通知你。</string>
+    <string name="chat_erase_done">代理人歷史記錄已清除</string>
+    <string name="chat_erase_failed">無法清除代理人的歷史記錄。</string>
+    <string name="chat_group_not_in_build">此版本的群組中暫不可用。</string>
 </resources>

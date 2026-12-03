@@ -64,4 +64,8 @@
     <plurals name="agents_access_allowlist">
         <item quantity="other">선택한 사람 %1$s명</item>
     </plurals>
+    <string name="agents_field_not_accepted">%1$s 값이 받아들여지지 않았어요.</string>
+    <string name="agents_value_rejected">PRX가 값 중 하나를 거부했어요.</string>
+    <string name="agents_field_avatar">아바타</string>
+    <string name="agents_field_instructions">지침</string>
 </resources>

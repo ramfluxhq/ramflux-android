@@ -216,4 +216,8 @@
     <string name="chat_media_the_album">앨범</string>
     <string name="chat_media_open_elsewhere">다른 앱에서 열기</string>
     <string name="chat_media_send_stopped">전송이 중지되었어요.</string>
+    <string name="chat_erase_progress">에이전트 기록을 지우는 중… 완료되면 알려 드려요.</string>
+    <string name="chat_erase_done">에이전트 기록을 지웠어요</string>
+    <string name="chat_erase_failed">에이전트 기록을 지우지 못했어요.</string>
+    <string name="chat_group_not_in_build">이 빌드에서는 그룹에서 사용할 수 없어요.</string>
 </resources>

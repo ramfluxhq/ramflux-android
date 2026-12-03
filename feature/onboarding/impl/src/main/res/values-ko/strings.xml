@@ -261,4 +261,5 @@
     <string name="backup_restored_title">콘텐츠를 복원했어요</string>
     <string name="backup_unlock_restored">새 코드로 잠금 해제</string>
     <string name="backup_verifying_help">백업을 확인하는 중이에요. 확인하기 전에는 아무것도 복원되지 않아요.</string>
+    <string name="ui_builtin_nodes">기본 제공 노드</string>
 </resources>

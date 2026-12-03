@@ -389,4 +389,5 @@
     <string name="ui_node_key_changed_body">除非你预期此变化，否则请勿继续。</string>
     <string name="ui_node_already_trusted">你已信任此节点。</string>
     <string name="ui_create_one_try">只有一次机会。如有词语不匹配，本次设置将结束，你需要重新开始。</string>
+    <string name="ui_builtin_nodes">内置节点</string>
 </resources>

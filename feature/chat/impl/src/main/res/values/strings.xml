@@ -373,4 +373,8 @@
     <string name="chat_media_open_elsewhere">Open in another app</string>
     <!-- A send this phone stopped without knowing whether it reached anyone. -->
     <string name="chat_media_send_stopped">Sending stopped.</string>
+    <string name="chat_erase_progress">Erasing the agent\'s history… You will be notified.</string>
+    <string name="chat_erase_done">Agent history erased</string>
+    <string name="chat_erase_failed">The agent\'s history could not be erased.</string>
+    <string name="chat_group_not_in_build">Not available in groups in this build.</string>
 </resources>

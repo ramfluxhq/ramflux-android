@@ -12,6 +12,9 @@ import org.junit.Test
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import org.ramflux.data.*
+import org.ramflux.designsystem.UiText
+import org.ramflux.designsystem.uiText
+import org.ramflux.feature.agents.impl.R
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AgentsViewModelTest {
@@ -135,6 +138,42 @@ class AgentsViewModelTest {
         assertEquals(AgentsPage.LIST, vm.state.value.page)
         assertFalse(vm.state.value.rows.any { it.id == "nova" })
         assertNotNull(vm.state.value.notice)
+    }
+
+    @Test fun aPrxFieldRefusalNamesTheKnownFieldOrSaysAValueWasRejectedNeverTheKey() = runTest(timeout = 5.seconds) {
+        val repo = FakeAgentDirectory()
+        val vm = open(repo)
+        vm.onAction(AgentsAction.Select("nova"))
+        settle()
+        fun refusedWith(cause: String?): UiText? {
+            repo.editRefusal = ClientProblem(
+                ClientFailureKind.FAILED,
+                1,
+                ClientOutcome.REFUSED,
+                statusName = "field_invalid",
+                check = "field_invalid",
+                cause = cause
+            )
+            vm.onAction(AgentsAction.Edit)
+            vm.onAction(AgentsAction.Name("Nova 2"))
+            vm.onAction(AgentsAction.Responsibility("Plans"))
+            vm.onAction(AgentsAction.Save)
+            settle()
+            vm.onAction(AgentsAction.Confirm)
+            settle()
+            return vm.state.value.problem
+        }
+        assertEquals(
+            uiText(R.string.agents_field_not_accepted, uiText(R.string.agents_name)),
+            refusedWith("field_invalid invalid config value for profile.display_name")
+        )
+        assertEquals(
+            uiText(R.string.agents_field_not_accepted, uiText(R.string.agents_field_instructions)),
+            refusedWith("system_prompt is too long")
+        )
+        assertEquals(uiText(R.string.agents_value_rejected), refusedWith("field_invalid"))
+        assertEquals(uiText(R.string.agents_value_rejected), refusedWith(null))
+        assertTrue(repo.edits.isEmpty())
     }
 
     @Test fun messageOpensTheExistingConversationOrExplainsThereIsNone() = runTest(timeout = 5.seconds) {

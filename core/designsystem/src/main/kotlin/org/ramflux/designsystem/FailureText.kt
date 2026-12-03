@@ -18,7 +18,7 @@ fun failureSentence(code: Int, statusName: String?, reason: String?): UiText {
     } catch (_: RuntimeException) {
         // The platform logger is absent in a plain JVM test; the sentence does not depend on it.
     }
-    failureWords(reason)?.let { return it }
+    (failureWords(reason) ?: failureWords(statusName))?.let { return it }
     val token = listOfNotNull(statusName, reason).joinToString("/").lowercase()
     return when {
         NOT_OFFERED.any { token.contains(it) } -> uiText(R.string.failure_unsupported)
@@ -39,11 +39,13 @@ private val UNREACHABLE = listOf("network", "unreachable", "offline", "timeout",
  * else keeps the typed status name and the reason token next to the numeric code, never a bare number.
  */
 fun failureText(@StringRes generic: Int, code: Int, statusName: String?, reason: String?): UiText =
-    failureWords(reason) ?: uiText(generic, failureDetail(code, statusName, reason))
+    failureWords(reason) ?: failureWords(statusName) ?: uiText(generic, failureDetail(code, statusName, reason))
 
 /** The words for a reason token the app knows, or null. */
 fun failureWords(reason: String?): UiText? = when (reason) {
     "directory_unavailable" -> uiText(R.string.failure_directory_unavailable)
+    // The provider refused or the person cancelled a pairing or local credential prompt (account code, passphrase).
+    "credential_input_refused" -> uiText(R.string.failure_credential_input_refused)
     else -> null
 }
 

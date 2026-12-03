@@ -89,6 +89,44 @@ class OnboardingViewModelTest {
         assertNull(vm.state.value.identity)
     }
 
+    @Test fun aBuiltinNodeIsOfferedUntilSavedAndChecksItsOperatorPinLikeATypedKey() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup().apply { builtinNodes = listOf(BuiltinNode("https://node.example", "public-key", "Test node")) }
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.Refresh)
+        runCurrent()
+        assertEquals(listOf(BuiltinNodeItem("https://node.example", "Test node")), vm.state.value.builtinNodes)
+        vm.onAction(OnboardingAction.ChooseBuiltin("https://node.example"))
+        runCurrent()
+        assertEquals(OnboardingPage.CONFIRM, vm.state.value.page)
+        assertEquals("public-key", vm.state.value.operatorKey)
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        assertEquals("https://node.example", nodes.lastAddress)
+        assertEquals(OnboardingPage.IDENTITY, vm.state.value.page)
+        vm.onAction(OnboardingAction.Confirm)
+        runCurrent()
+        assertEquals("public-key", nodes.lastOperatorKey)
+        nodes.listing = ClientResult.Ready(listOf(FakeNodeSetup.candidate().node.copy(url = "https://node.example/")))
+        vm.onAction(OnboardingAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.builtinNodes.isEmpty())
+    }
+
+    @Test fun aBuiltinNodeWhosePinDoesNotMatchIsRefusedAsAKeyMismatch() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup().apply { builtinNodes = listOf(BuiltinNode("https://node.example", "other-key", "Test node")) }
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.ChooseBuiltin("https://node.example"))
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        assertEquals(OnboardingPage.ADDRESS, vm.state.value.page)
+        assertEquals(OperatorKeyIssue.MISMATCH, vm.state.value.operatorKeyIssue)
+        assertEquals(0, nodes.confirmations)
+    }
+
     @Test fun changedKeyWithoutOperatorKeyCannotAdvanceConfirmation() = runTest(timeout = 5.seconds) {
         val nodes = FakeNodeSetup().apply { discoverResult = { ClientResult.Ready(FakeNodeSetup.candidate(true)) } }
         val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())

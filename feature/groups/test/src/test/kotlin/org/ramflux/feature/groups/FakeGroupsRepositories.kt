@@ -5,7 +5,7 @@ package org.ramflux.feature.groups
 import kotlinx.coroutines.flow.*
 import org.ramflux.data.*
 fun groupDetail(role: GroupRole = GroupRole.OWNER) = GroupDetail(
-    GroupSummary("g", "Actual group", 7u, listOf("own", "peer")),
+    GroupSummary("g", "Actual group", 7u, 2),
     listOf(GroupMember("self", "root", "own", role, true), GroupMember("peer", "peer-root", "peer", GroupRole.MEMBER, true)),
     GroupAuthority("self", "root", "own", true)
 )
