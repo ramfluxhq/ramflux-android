@@ -1197,6 +1197,20 @@ class MlsGroupSession(
                     val id = group ?: return@update a
                     a.withGroup(id) { it.copy(admin = it.admin.copy(warnings = MlsAdminRules.applyWarning(it.admin.warnings, signal.warning, signal.cleared))) }
                 }
+                is MlsGroupSignal.PostEdited -> {
+                    val id = group ?: return@update a
+                    a.withGroup(id) {
+                        val window = if (live) it.timeline.window.applyEdit(signal.postId, signal.text, signal.revision, signal.editedAt) else it.timeline.window
+                        it.copy(timeline = it.timeline.copy(window = window))
+                    }
+                }
+                is MlsGroupSignal.Reaction -> {
+                    val id = group ?: return@update a
+                    a.withGroup(id) {
+                        val window = if (live) it.timeline.window.applyReactions(signal.postId, signal.reactions) else it.timeline.window
+                        it.copy(timeline = it.timeline.copy(window = window))
+                    }
+                }
                 MlsGroupSignal.Resync -> {
                     resync = true
                     a
@@ -1513,8 +1527,25 @@ class MlsGroupSession(
         is ClientResult.Ready -> MlsFailure(null)
     }
 
+    /** `group.refresh {}` for all groups of [account] (called on foreground or group wake). */
+    fun refreshAll(account: String) {
+        launchFor(account) {
+            repository.refreshAll(account)
+        }
+    }
+
+    /** `group.message.edit` for an author's sent text post. */
+    suspend fun editPost(account: String, groupId: String, postId: String, text: String, expectedRevision: Long): ClientResult<MlsGroupEdit> =
+        repository.editPost(account, groupId, postId, text, expectedRevision)
+
+    /** `group.message.react` on a group post. */
+    suspend fun reactPost(account: String, groupId: String, postId: String, token: String, remove: Boolean = false): ClientResult<MlsGroupReact> =
+        repository.reactPost(account, groupId, postId, token, remove)
+
     companion object {
-        private val ADMIN_ROW_KINDS = setOf(MlsGroupPostKind.VOID, MlsGroupPostKind.MEMBERSHIP, MlsGroupPostKind.SETTINGS)
+        private val ADMIN_ROW_KINDS = setOf(
+            MlsGroupPostKind.VOID, MlsGroupPostKind.MEMBERSHIP, MlsGroupPostKind.SETTINGS, MlsGroupPostKind.DISSOLVED,
+        )
         const val NAME_MAX = 64
         internal const val TIMER_SEPARATOR = '\u0000'
         const val PAGE = 50

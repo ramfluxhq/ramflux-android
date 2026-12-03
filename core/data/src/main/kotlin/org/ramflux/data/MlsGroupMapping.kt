@@ -3,15 +3,26 @@
 
 package org.ramflux.data
 
+import org.ramflux.sdk.MlsAgentGroupMetadata
 import org.ramflux.sdk.MlsAuthor
+import org.ramflux.sdk.MlsBanEntryMetadata
 import org.ramflux.sdk.MlsCatchUpState
 import org.ramflux.sdk.MlsChangeKind
+import org.ramflux.sdk.MlsEditResultMetadata
 import org.ramflux.sdk.MlsEventMetadata
+import org.ramflux.sdk.MlsGroupAvatarFileMetadata
+import org.ramflux.sdk.MlsGroupAvatarMetadata
+import org.ramflux.sdk.MlsGroupAvatarSetMetadata
 import org.ramflux.sdk.MlsGroupInfoMetadata
 import org.ramflux.sdk.MlsHistoryMetadata
 import org.ramflux.sdk.MlsHostUnusualKind
+import org.ramflux.sdk.MlsJoinCancelMetadata
 import org.ramflux.sdk.MlsJoinRequestMetadata
+import org.ramflux.sdk.MlsOwnerTransferMetadata
+import org.ramflux.sdk.MlsReactResultMetadata
+import org.ramflux.sdk.MlsReactionMetadata
 import org.ramflux.sdk.MlsRejoinReason
+import org.ramflux.sdk.MlsUnbanMetadata
 import org.ramflux.sdk.MlsWarningCode
 import org.ramflux.sdk.MlsInviteMetadata
 import org.ramflux.sdk.MlsJoinMetadata
@@ -52,8 +63,40 @@ internal object MlsGroupMapping {
         MlsPostKind.MEMBERSHIP -> MlsGroupPostKind.MEMBERSHIP
         MlsPostKind.SETTINGS -> MlsGroupPostKind.SETTINGS
         MlsPostKind.VOID -> MlsGroupPostKind.VOID
+        MlsPostKind.DISSOLVED -> MlsGroupPostKind.DISSOLVED
         MlsPostKind.UNKNOWN -> MlsGroupPostKind.UNKNOWN
     }
+
+    fun avatar(value: MlsGroupAvatarMetadata) = MlsGroupAvatar(value.avatarId, value.updatedAt)
+
+    fun avatarFile(value: MlsGroupAvatarFileMetadata) = MlsGroupAvatarFile(value.avatar?.let(::avatar), value.path)
+
+    fun avatarSet(value: MlsGroupAvatarSetMetadata) = MlsGroupAvatarSet(value.logSeq, value.avatar?.let(::avatar))
+
+    fun ban(value: MlsBanEntryMetadata) = MlsBanEntry(value.anchor, value.display, value.aiFlag, value.bannedAt, value.by?.let(::author))
+
+    fun reaction(value: MlsReactionMetadata) = MlsGroupReaction(value.token, value.count, value.mine, value.by)
+
+    fun edit(value: MlsEditResultMetadata) = MlsGroupEdit(value.postId, value.revision, value.editedAt, value.logSeq)
+
+    fun react(value: MlsReactResultMetadata) = MlsGroupReact(
+        value.postId, value.token, value.remove, value.changed, value.reactions.map(::reaction), value.logSeq,
+    )
+
+    fun joinCancel(value: MlsJoinCancelMetadata): MlsJoinCancel = when (value) {
+        is MlsJoinCancelMetadata.Pending -> MlsJoinCancel.Pending(value.requestId)
+        is MlsJoinCancelMetadata.Cancelled -> MlsJoinCancel.Cancelled(value.requestId)
+        is MlsJoinCancelMetadata.Joined -> MlsJoinCancel.Joined(value.groupId)
+        is MlsJoinCancelMetadata.Refused -> MlsJoinCancel.Refused(value.groupId, refusal(value.refusal))
+    }
+
+    fun unban(value: MlsUnbanMetadata) = MlsUnbanResult(value.applied, value.logSeq)
+
+    fun ownerTransfer(value: MlsOwnerTransferMetadata) = MlsOwnerTransferResult(
+        value.committed, value.unchanged, value.logSeq, value.epoch, value.ownerAnchor, value.previousOwnerAnchor,
+    )
+
+    fun agentGroup(value: MlsAgentGroupMetadata) = MlsAgentGroupResult(value.state, value.groupId)
 
     fun group(value: MlsGroupInfoMetadata) = MlsGroup(
         groupId = value.groupId,
@@ -89,6 +132,13 @@ internal object MlsGroupMapping {
         readLogSeq = value.readLogSeq,
         lastPost = value.lastPost?.let { MlsGroupLastPost(it.logSeq, kind(it.kind), it.author?.let(::author), it.snippet, it.appendedAt) },
         warnings = value.warnings.filterNot { it.cleared }.map { warning(it.code) },
+        dissolved = value.state == "dissolved",
+        dissolvedAtLogSeq = value.dissolvedAtLogSeq,
+        owner = value.owner?.let(::author),
+        closerReason = value.closerReason,
+        pendingRequests = value.pendingRequests,
+        headCommitLogSeq = value.headCommitLogSeq,
+        avatar = value.avatar?.let(::avatar),
     )
 
     fun warning(code: MlsWarningCode): MlsGroupWarning = when (code) {
@@ -190,6 +240,7 @@ internal object MlsGroupMapping {
                     MlsChangeKind.LEFT -> MlsGroupChangeKind.LEFT
                     MlsChangeKind.REMOVED -> MlsGroupChangeKind.REMOVED
                     MlsChangeKind.BANNED -> MlsGroupChangeKind.BANNED
+                    MlsChangeKind.UNBANNED -> MlsGroupChangeKind.UNBANNED
                     MlsChangeKind.ROLE_CHANGED -> MlsGroupChangeKind.ROLE_CHANGED
                     MlsChangeKind.DEVICE_ADDED -> MlsGroupChangeKind.DEVICE_ADDED
                     MlsChangeKind.DEVICE_REMOVED -> MlsGroupChangeKind.DEVICE_REMOVED
@@ -202,6 +253,10 @@ internal object MlsGroupMapping {
         settingsApproval = value.settings?.approval,
         by = value.by?.let(::author),
         voidedLogSeq = value.voidedLogSeq,
+        revision = value.revision,
+        editedAt = value.editedAt,
+        reactions = value.reactions.map(::reaction),
+        closerReason = value.closerReason,
     )
 
     fun history(value: MlsHistoryMetadata) =
@@ -230,6 +285,12 @@ internal object MlsGroupMapping {
             value.catchUp.done, value.catchUp.total,
         )
         is MlsEventMetadata.Warning -> MlsGroupSignal.Warning(value.groupId, warning(value.warning.code), value.warning.cleared)
+        is MlsEventMetadata.PostEdited -> MlsGroupSignal.PostEdited(
+            value.groupId, value.postId, value.text, value.revision, value.editedAt, value.logSeq,
+        )
+        is MlsEventMetadata.Reaction -> MlsGroupSignal.Reaction(
+            value.groupId, value.postId, value.token, value.remove, value.reactions.map(::reaction), value.logSeq,
+        )
         is MlsEventMetadata.Skipped -> null
     }
 }

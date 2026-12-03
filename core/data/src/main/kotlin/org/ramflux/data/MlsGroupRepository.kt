@@ -83,8 +83,82 @@ data class MlsJoinRequest(
     override fun toString() = "MlsJoinRequest(<redacted>)"
 }
 
-/** An admin call the SDK committed: the group log position the matching event will carry. */
-data class MlsGroupCommit(val logSeq: Long) {
+/** Group avatar metadata (`avatar: {avatar_id, updated_at}`). */
+data class MlsGroupAvatar(val avatarId: String, val updatedAt: Long?) {
+    override fun toString() = "MlsGroupAvatar(<redacted>)"
+}
+
+data class MlsGroupAvatarFile(val avatar: MlsGroupAvatar?, val path: String?) {
+    override fun toString() = "MlsGroupAvatarFile(<redacted>)"
+}
+
+data class MlsGroupAvatarSet(val logSeq: Long?, val avatar: MlsGroupAvatar?) {
+    override fun toString() = "MlsGroupAvatarSet(<redacted>)"
+}
+
+data class MlsBanEntry(
+    val anchor: String,
+    val display: String?,
+    val aiFlag: Boolean,
+    val bannedAt: Long?,
+    val by: MlsGroupAuthor?,
+) {
+    override fun toString() = "MlsBanEntry(<redacted>)"
+}
+
+data class MlsGroupReaction(val token: String, val count: Long, val mine: Boolean, val by: List<String>) {
+    override fun toString() = "MlsGroupReaction(count=$count, mine=$mine)"
+}
+
+data class MlsGroupEdit(val postId: String, val revision: Long?, val editedAt: Long?, val logSeq: Long?) {
+    override fun toString() = "MlsGroupEdit(<redacted>)"
+}
+
+data class MlsGroupReact(
+    val postId: String,
+    val token: String?,
+    val remove: Boolean,
+    val changed: Boolean,
+    val reactions: List<MlsGroupReaction>,
+    val logSeq: Long?,
+) {
+    override fun toString() = "MlsGroupReact(<redacted>)"
+}
+
+sealed interface MlsJoinCancel {
+    data class Pending(val requestId: String) : MlsJoinCancel {
+        override fun toString() = "Pending(<redacted>)"
+    }
+    data class Cancelled(val requestId: String) : MlsJoinCancel {
+        override fun toString() = "Cancelled(<redacted>)"
+    }
+    data class Joined(val groupId: String) : MlsJoinCancel {
+        override fun toString() = "Joined(<redacted>)"
+    }
+    data class Refused(val groupId: String?, val refusal: MlsGroupJoin.Refused) : MlsJoinCancel {
+        override fun toString() = "Refused(reason=${refusal.reason})"
+    }
+}
+
+data class MlsUnbanResult(val applied: Boolean, val logSeq: Long?)
+
+data class MlsOwnerTransferResult(
+    val committed: Boolean,
+    val unchanged: Boolean,
+    val logSeq: Long?,
+    val epoch: Long?,
+    val ownerAnchor: String?,
+    val previousOwnerAnchor: String?,
+) {
+    override fun toString() = "MlsOwnerTransferResult(<redacted>)"
+}
+
+data class MlsAgentGroupResult(val state: String, val groupId: String?) {
+    override fun toString() = "MlsAgentGroupResult(state=$state)"
+}
+
+/** An admin call the SDK committed (or queued when [pending] is true): the group log position the matching event will carry. */
+data class MlsGroupCommit(val logSeq: Long, val pending: Boolean = false) {
     override fun toString() = "MlsGroupCommit(<redacted>)"
 }
 
@@ -126,6 +200,13 @@ data class MlsGroup(
     val warnings: List<MlsGroupWarning> = emptyList(),
     /** The size tier of the group (1000 for a large group); shown under "Technical details" of the member list. */
     val tier: Long = 0L,
+    val dissolved: Boolean = false,
+    val dissolvedAtLogSeq: Long? = null,
+    val owner: MlsGroupAuthor? = null,
+    val closerReason: String? = null,
+    val pendingRequests: Long? = null,
+    val headCommitLogSeq: Long? = null,
+    val avatar: MlsGroupAvatar? = null,
 ) {
     override fun toString() = "MlsGroup(<redacted>)"
 }
@@ -200,9 +281,9 @@ data class MlsGroupPending(
     override fun toString() = "MlsGroupPending(<redacted>)"
 }
 
-enum class MlsGroupPostKind { TEXT, ATTACHMENT, CARD, MEMBERSHIP, SETTINGS, VOID, UNKNOWN }
+enum class MlsGroupPostKind { TEXT, ATTACHMENT, CARD, MEMBERSHIP, SETTINGS, VOID, DISSOLVED, UNKNOWN }
 
-enum class MlsGroupChangeKind { JOINED, LEFT, REMOVED, BANNED, ROLE_CHANGED, DEVICE_ADDED, DEVICE_REMOVED, UNKNOWN }
+enum class MlsGroupChangeKind { JOINED, LEFT, REMOVED, BANNED, UNBANNED, ROLE_CHANGED, DEVICE_ADDED, DEVICE_REMOVED, UNKNOWN }
 
 enum class MlsGroupQueuedReason { CATCHING_UP, HOST_UNREACHABLE, FETCHING_TOKENS, UNKNOWN }
 
@@ -245,6 +326,10 @@ data class MlsGroupPost(
     val by: MlsGroupAuthor?,
     /** `void` rows only: the commit the row undoes. */
     val voidedLogSeq: Long? = null,
+    val revision: Long = 1L,
+    val editedAt: Long? = null,
+    val reactions: List<MlsGroupReaction> = emptyList(),
+    val closerReason: String? = null,
 ) {
     override fun toString() = "MlsGroupPost(<redacted>)"
 }
@@ -301,6 +386,28 @@ sealed interface MlsGroupSignal {
 
     data class Warning(override val groupId: String?, val warning: MlsGroupWarning, val cleared: Boolean) : MlsGroupSignal {
         override fun toString() = "Warning(code=${warning.key}, cleared=$cleared)"
+    }
+
+    data class PostEdited(
+        override val groupId: String?,
+        val postId: String,
+        val text: String?,
+        val revision: Long?,
+        val editedAt: Long?,
+        val logSeq: Long?,
+    ) : MlsGroupSignal {
+        override fun toString() = "PostEdited(<redacted>)"
+    }
+
+    data class Reaction(
+        override val groupId: String?,
+        val postId: String,
+        val token: String?,
+        val remove: Boolean,
+        val reactions: List<MlsGroupReaction>,
+        val logSeq: Long?,
+    ) : MlsGroupSignal {
+        override fun toString() = "Reaction(<redacted>)"
     }
 
     /** The subscription lost events: re-read what is on screen. */
@@ -400,6 +507,68 @@ interface MlsGroupRepository {
 
     /** `group.void` on the head commit at [logSeq]. */
     suspend fun voidCommit(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupCommit>
+
+    /** `group.refresh {}` for all groups of [account] (foreground and group wake). */
+    suspend fun refreshAll(account: String): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.join.cancel` with persisted [operationId] and 30 s deadline. */
+    suspend fun cancelJoin(account: String, requestId: String, operationId: String = java.util.UUID.randomUUID().toString()): ClientResult<MlsJoinCancel> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.member.unban`. */
+    suspend fun unbanMember(account: String, groupId: String, anchor: String): ClientResult<MlsUnbanResult> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.bans.list` (admin/owner only). */
+    suspend fun bans(account: String, groupId: String, cursor: String?, limit: Int = 200): ClientResult<MlsGroupPage<MlsBanEntry>> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.owner.transfer` with persisted [operationId] and 30 s deadline. */
+    suspend fun transferOwner(
+        account: String,
+        groupId: String,
+        toAnchor: String,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+    ): ClientResult<MlsOwnerTransferResult> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.dissolve` with persisted [operationId] and 30 s deadline. */
+    suspend fun dissolve(account: String, groupId: String, operationId: String = java.util.UUID.randomUUID().toString()): ClientResult<MlsGroupCommit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.avatar.get`. */
+    suspend fun avatarGet(account: String, groupId: String): ClientResult<MlsGroupAvatarFile> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.avatar.set` using a finished `attachment.prepare.*` id (`kind: "group"`). */
+    suspend fun avatarSet(account: String, groupId: String, prepareId: String): ClientResult<MlsGroupAvatarSet> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.avatar.clear`. */
+    suspend fun avatarClear(account: String, groupId: String): ClientResult<MlsGroupAvatarSet> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.message.edit` (author only, sent text posts). */
+    suspend fun editPost(account: String, groupId: String, postId: String, text: String, expectedRevision: Long): ClientResult<MlsGroupEdit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `group.message.react`. */
+    suspend fun reactPost(account: String, groupId: String, postId: String, token: String, remove: Boolean = false): ClientResult<MlsGroupReact> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `agent.group.join` (custodian owner only, with [operationId] and 30 s deadline). */
+    suspend fun agentJoin(
+        account: String,
+        agentId: String,
+        invite: String,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+    ): ClientResult<MlsAgentGroupResult> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `agent.group.leave` (custodian owner only). */
+    suspend fun agentLeave(account: String, agentId: String, groupId: String): ClientResult<MlsAgentGroupResult> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** The `group.event` topic of [account]. */
     fun events(account: String): Flow<MlsGroupSignal> = emptyFlow()

@@ -12,6 +12,7 @@ internal class DefaultConversationDirectoryRepository(
     private val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(transport)
 ) : ConversationDirectoryRepository {
     private val source = DefaultConversationsRepository(transport)
+    private val groups = DefaultGroupsRepository(transport)
     private val directory = PeerDirectory(contacts)
     override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> {
         if (account.isBlank() || account.length > 4096 || (cursor?.length ?: 0) > 8192) {
@@ -27,10 +28,49 @@ internal class DefaultConversationDirectoryRepository(
                     // Names come from the SDK; the AI marker of direct peers from one contact lookup per page.
                     val wanted = visible.filter { it.isDirect() }.flatMapTo(HashSet()) { it.directPeerKeys() }
                     val peers = directory.peers(account, wanted)
-                    ClientResult.Ready(ConversationPage(visible.map { it.summary(peers) }, decoded.value.nextCursor))
+                    val dmRows = visible.map { it.summary(peers) }
+                    val merged = if (cursor == null) mergeMlsGroups(account, dmRows) else dmRows
+                    ClientResult.Ready(ConversationPage(merged, decoded.value.nextCursor))
                 }
             }
         }
+    }
+
+    /**
+     * Merges MLS groups (`group.list`) into the first page of the conversation list, sorted by `last_activity_at` desc.
+     * MLS groups do not appear in `conversation.directory` (A4). A failed/unavailable group read leaves DM rows intact.
+     */
+    private suspend fun mergeMlsGroups(account: String, dmRows: List<ConversationSummary>): List<ConversationSummary> {
+        val reply = groups.list(RepositoryContext(account), buildJsonObject { put("limit", MLS_GROUP_LIMIT) }) as? CoreResult.Success
+            ?: return dmRows
+        val page = (MlsGroupMetadataReader.list(reply.value) as? CoreResult.Success)?.value ?: return dmRows
+        if (page.groups.isEmpty()) return dmRows
+        val existing = dmRows.mapTo(HashSet()) { it.id }
+        val groupRows = page.groups.filterNot { it.groupId in existing }.map { g ->
+            ConversationSummary(
+                id = g.groupId,
+                title = g.name.ifBlank { g.groupId },
+                unread = g.unread.toULong(),
+                archived = false,
+                isUnread = g.unread > 0L,
+                lastActivity = g.lastActivityAt,
+                muted = g.push == MlsPush.NONE,
+                group = true,
+                groupId = g.groupId,
+                preview = g.groupPreview(),
+                unreadMentions = g.unreadMentions,
+                dissolved = g.state == "dissolved",
+            )
+        }
+        return (dmRows + groupRows).sortedWith(compareByDescending<ConversationSummary> { it.lastActivity ?: Long.MIN_VALUE }.thenBy { it.id })
+    }
+
+    private fun MlsGroupInfoMetadata.groupPreview(): ConversationPreview {
+        val last = lastPost ?: return ConversationPreview.None
+        if (last.kind == MlsPostKind.ATTACHMENT) return ConversationPreview.Attachment
+        val snippet = last.snippet?.takeIf { it.isNotBlank() } ?: return ConversationPreview.None
+        val author = last.author?.display?.takeIf { it.isNotBlank() }
+        return ConversationPreview.Text(if (author != null) "$author: $snippet" else snippet)
     }
 
     override suspend fun pendingRequests(account: String): ClientResult<Int> = when (val listed = contacts.requests(account)) {
@@ -119,9 +159,10 @@ internal class DefaultConversationDirectoryRepository(
 
     companion object {
         const val PAGE = 100
+        private const val MLS_GROUP_LIMIT = 200
 
-        /** Journal topics of the pinned SDK (`bus/journal/project.rs`): rows, new messages and inbound requests. */
+        /** Journal topics of the pinned SDK (`bus/journal/project.rs`): rows, new messages, MLS group events and inbound requests. */
         private val REQUEST_TOPICS = setOf("contact.requested", "contact.accepted", "contact.declined", "contact.blocked", "contact.request.expired")
-        val TOPICS = listOf("conversation.changed", "message.received") + REQUEST_TOPICS
+        val TOPICS = listOf("conversation.changed", "message.received", "group.event") + REQUEST_TOPICS
     }
 }

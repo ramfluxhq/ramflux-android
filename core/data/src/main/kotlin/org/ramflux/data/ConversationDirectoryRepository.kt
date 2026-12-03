@@ -25,7 +25,11 @@ data class ConversationSummary(
     /** The direct peer's contact identifier (the route's root commitment), when the directory row names it. */
     val peer: String? = null,
     /** What the row's last message is, from core's `preview`: its text, an attachment, or nothing to say. */
-    val preview: ConversationPreview = ConversationPreview.None
+    val preview: ConversationPreview = ConversationPreview.None,
+    /** Unread `@`-mentions count for MLS groups (`group.list`). */
+    val unreadMentions: Long = 0L,
+    /** True when an MLS group has been dissolved (read-only). */
+    val dissolved: Boolean = false,
 )
 
 /** The last-message line of a conversation row (`preview` of `conversation.directory`); core gives no sender or attachment type. */

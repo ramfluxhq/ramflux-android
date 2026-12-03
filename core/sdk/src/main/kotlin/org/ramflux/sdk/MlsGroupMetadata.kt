@@ -126,6 +126,110 @@ data class MlsPushResultMetadata(val push: MlsPush)
 /** A typed refusal of an M3 call: the lower-case [code] and the one number it carries (`retry_at`, `head_log_seq`). */
 data class MlsRefusalMetadata(val code: String, val detail: Long?)
 
+/** Group avatar metadata (`avatar: {avatar_id, updated_at}`). */
+data class MlsGroupAvatarMetadata(val avatarId: String, val updatedAt: Long?) {
+    override fun toString() = "MlsGroupAvatarMetadata(<redacted>)"
+}
+
+/** `group.avatar.get` result: metadata and account-local sanitized PNG path. */
+data class MlsGroupAvatarFileMetadata(val avatar: MlsGroupAvatarMetadata?, val path: String?) {
+    override fun toString() = "MlsGroupAvatarFileMetadata(<redacted>)"
+}
+
+/** `group.avatar.set` / `group.avatar.clear` result. */
+data class MlsGroupAvatarSetMetadata(val applied: Boolean, val logSeq: Long?, val avatar: MlsGroupAvatarMetadata?) {
+    override fun toString() = "MlsGroupAvatarSetMetadata(<redacted>)"
+}
+
+/** One row of `group.bans.list`. */
+data class MlsBanEntryMetadata(
+    val anchor: String,
+    val display: String?,
+    val aiFlag: Boolean,
+    val bannedAt: Long?,
+    val by: MlsAuthor?,
+) {
+    override fun toString() = "MlsBanEntryMetadata(<redacted>)"
+}
+
+data class MlsBanPageMetadata(val rows: List<MlsBanEntryMetadata>, val cursor: String?) {
+    override fun toString() = "MlsBanPageMetadata(<redacted>)"
+}
+
+/** One reaction summary on a group post (`reactions[]`). */
+data class MlsReactionMetadata(val token: String, val count: Long, val mine: Boolean, val by: List<String>) {
+    override fun toString() = "MlsReactionMetadata(count=$count, mine=$mine)"
+}
+
+/** `group.message.edit` result. */
+data class MlsEditResultMetadata(
+    val postId: String,
+    val state: String,
+    val revision: Long?,
+    val editedAt: Long?,
+    val logSeq: Long?,
+) {
+    override fun toString() = "MlsEditResultMetadata(<redacted>)"
+}
+
+/** `group.message.react` result. */
+data class MlsReactResultMetadata(
+    val postId: String,
+    val state: String,
+    val token: String?,
+    val remove: Boolean,
+    val changed: Boolean,
+    val reactions: List<MlsReactionMetadata>,
+    val logSeq: Long?,
+) {
+    override fun toString() = "MlsReactResultMetadata(<redacted>)"
+}
+
+/** `group.join.cancel` result. */
+sealed interface MlsJoinCancelMetadata {
+    data class Pending(val requestId: String) : MlsJoinCancelMetadata {
+        override fun toString() = "Pending(<redacted>)"
+    }
+    data class Cancelled(val requestId: String) : MlsJoinCancelMetadata {
+        override fun toString() = "Cancelled(<redacted>)"
+    }
+    data class Joined(val groupId: String) : MlsJoinCancelMetadata {
+        override fun toString() = "Joined(<redacted>)"
+    }
+    data class Refused(val groupId: String?, val refusal: MlsJoinMetadata.Refused) : MlsJoinCancelMetadata {
+        override fun toString() = "Refused(reason=${refusal.reason})"
+    }
+}
+
+/** `group.requests.approve` result: committed or queued (`pending`, `log_seq: 0`). */
+data class MlsApproveMetadata(val pending: Boolean, val committed: Boolean, val logSeq: Long?)
+
+/** `group.member.unban` result: applied or unchanged. */
+data class MlsUnbanMetadata(val applied: Boolean, val logSeq: Long?)
+
+/** `group.owner.transfer` result. */
+data class MlsOwnerTransferMetadata(
+    val committed: Boolean,
+    val unchanged: Boolean,
+    val logSeq: Long?,
+    val epoch: Long?,
+    val ownerAnchor: String?,
+    val previousOwnerAnchor: String?,
+) {
+    override fun toString() = "MlsOwnerTransferMetadata(<redacted>)"
+}
+
+/** `group.dissolve` result. */
+data class MlsDissolveMetadata(val dissolved: Boolean, val logSeq: Long?)
+
+/** `group.void` result: `{state: "voided", epoch}`. */
+data class MlsVoidMetadata(val voided: Boolean, val epoch: Long?)
+
+/** `agent.group.join` / `agent.group.leave` result. */
+data class MlsAgentGroupMetadata(val state: String, val groupId: String?) {
+    override fun toString() = "MlsAgentGroupMetadata(state=$state)"
+}
+
 /** A `group.list` row or the `group.info` result. */
 data class MlsGroupInfoMetadata(
     val groupId: String,
@@ -151,6 +255,13 @@ data class MlsGroupInfoMetadata(
     val unreadMentions: Long = 0,
     val readLogSeq: Long = 0,
     val lastPost: MlsLastPost? = null,
+    val state: String = "active",
+    val dissolvedAtLogSeq: Long? = null,
+    val owner: MlsAuthor? = null,
+    val closerReason: String? = null,
+    val pendingRequests: Long? = null,
+    val headCommitLogSeq: Long? = null,
+    val avatar: MlsGroupAvatarMetadata? = null,
 ) {
     override fun toString() = "MlsGroupInfoMetadata(<redacted>)"
 }
@@ -232,9 +343,9 @@ sealed interface MlsJoinMetadata {
     }
 }
 
-enum class MlsPostKind { TEXT, ATTACHMENT, CARD, MEMBERSHIP, SETTINGS, VOID, UNKNOWN }
+enum class MlsPostKind { TEXT, ATTACHMENT, CARD, MEMBERSHIP, SETTINGS, VOID, DISSOLVED, UNKNOWN }
 
-enum class MlsChangeKind { JOINED, LEFT, REMOVED, BANNED, ROLE_CHANGED, DEVICE_ADDED, DEVICE_REMOVED, UNKNOWN }
+enum class MlsChangeKind { JOINED, LEFT, REMOVED, BANNED, UNBANNED, ROLE_CHANGED, DEVICE_ADDED, DEVICE_REMOVED, UNKNOWN }
 
 enum class MlsQueuedReason { CATCHING_UP, HOST_UNREACHABLE, FETCHING_TOKENS, UNKNOWN }
 
@@ -261,11 +372,16 @@ data class MlsMembershipChange(
 }
 
 /** The settings a `settings` row changed; absent fields are null. Push mode is a per-device setting and not part of a row. */
-data class MlsSettingsChange(val name: String?, val approval: Boolean?) {
+data class MlsSettingsChange(
+    val name: String?,
+    val approval: Boolean?,
+    val avatar: MlsGroupAvatarMetadata? = null,
+    val avatarCleared: Boolean = false,
+) {
     override fun toString() = "MlsSettingsChange(<redacted>)"
 }
 
-/** One history row, or the row a `post`, `membership` or `settings` event carries. */
+/** One history row, or the row a `post`, `membership`, `settings`, `void` or `dissolved` event carries. */
 data class MlsPostMetadata(
     val logSeq: Long?,
     val postId: String,
@@ -283,6 +399,10 @@ data class MlsPostMetadata(
     /** `void` rows only: the commit the row undoes and the epoch the group returns to. */
     val voidedLogSeq: Long? = null,
     val epoch: Long? = null,
+    val revision: Long = 1L,
+    val editedAt: Long? = null,
+    val reactions: List<MlsReactionMetadata> = emptyList(),
+    val closerReason: String? = null,
 ) {
     override fun toString() = "MlsPostMetadata(<redacted>)"
 }
@@ -361,6 +481,30 @@ sealed interface MlsEventMetadata {
         override fun toString() = "Warning(code=${warning.code.key}, cleared=${warning.cleared})"
     }
 
+    data class PostEdited(
+        override val groupId: String?,
+        override val seq: Long?,
+        val postId: String,
+        val text: String?,
+        val revision: Long?,
+        val editedAt: Long?,
+        val logSeq: Long?,
+    ) : MlsEventMetadata {
+        override fun toString() = "PostEdited(<redacted>)"
+    }
+
+    data class Reaction(
+        override val groupId: String?,
+        override val seq: Long?,
+        val postId: String,
+        val token: String?,
+        val remove: Boolean,
+        val reactions: List<MlsReactionMetadata>,
+        val logSeq: Long?,
+    ) : MlsEventMetadata {
+        override fun toString() = "Reaction(<redacted>)"
+    }
+
     /** Any unknown kind: skipped without reading the payload. */
     data class Skipped(override val groupId: String?, override val seq: Long?, val kind: String?) : MlsEventMetadata {
         override fun toString() = "Skipped(kind=$kind)"
@@ -404,14 +548,19 @@ object MlsGroupMetadataReader {
     /** `group.join`: `joined`, `pending` or `refused`. An unknown top-level state is a failure of the read, not a refusal. */
     fun join(reply: SecretReply): CoreResult<MlsJoinMetadata> = decode(reply) { f -> join(f, f.root) }
 
-    /** `group.members`: `{rows[], cursor?}`. */
+    /** `group.members`: `{rows[], cursor?}`. Core `bd16a383d` sends `devices: string[]`; unsigned count is also accepted. */
     fun members(reply: SecretReply): CoreResult<MlsMemberPageMetadata> = decode(reply) { f ->
         MlsMemberPageMetadata(
             f.rows("rows", PAGE).map { row ->
                 val author = author(f, row, "anchor")
+                val devNode = f.field(row, "devices")
+                val devices = when {
+                    devNode != null && devNode.kind == 91 -> devNode.children.size.toLong()
+                    else -> f.optionalUnsigned(row, "devices") ?: 0L
+                }
                 MlsMemberMetadata(
                     author.anchor, author.display, role(f, row, "role"), author.aiFlag,
-                    f.optionalUnsigned(row, "devices") ?: 0L, author.isMe,
+                    devices, author.isMe,
                 )
             },
             cursor(f, f.root),
@@ -433,7 +582,133 @@ object MlsGroupMetadataReader {
         MlsSendMetadata(requireNotNull(text(f, f.root, "post_id", BOUND)), postState(f, f.root, obj(f, f.root, "params") ?: f.root))
     }
 
-    /** `group.leave`: committed only when `state` is `committed`. */
+    /** `group.leave`: `{state: "left"}` (or legacy `committed`). */
+    fun left(reply: SecretReply): CoreResult<Boolean> = decode(reply) { f ->
+        val s = text(f, f.root, "state", 64)
+        s == "left" || s == "committed"
+    }
+
+    /** `group.settings.set`: `{state: "applied", log_seq?}` (or `committed`). */
+    fun applied(reply: SecretReply): CoreResult<MlsCommitMetadata> = decode(reply) { f ->
+        val s = text(f, f.root, "state", 64)
+        MlsCommitMetadata(s == "applied" || s == "committed", f.optionalUnsigned(f.root, "log_seq"))
+    }
+
+    /** `group.requests.approve`: `{state: "pending", log_seq: 0}` (queued) or `{state: "committed", log_seq}`. */
+    fun approved(reply: SecretReply): CoreResult<MlsApproveMetadata> = decode(reply) { f ->
+        val s = text(f, f.root, "state", 64)
+        MlsApproveMetadata(s == "pending", s == "committed", f.optionalUnsigned(f.root, "log_seq"))
+    }
+
+    /** `group.void`: `{state: "voided", epoch}`. */
+    fun voided(reply: SecretReply): CoreResult<MlsVoidMetadata> = decode(reply) { f ->
+        val s = text(f, f.root, "state", 64)
+        MlsVoidMetadata(s == "voided" || s == "committed", f.optionalUnsigned(f.root, "epoch"))
+    }
+
+    /** `group.join.cancel`: `pending`, `cancelled`, `joined`, or `refused`. */
+    fun joinCancelled(reply: SecretReply): CoreResult<MlsJoinCancelMetadata> = decode(reply) { f ->
+        val params = obj(f, f.root, "params") ?: f.root
+        when (token(text(f, f.root, "state", 64))) {
+            "pending" -> MlsJoinCancelMetadata.Pending(requireNotNull(text(f, f.root, "request_id", BOUND)))
+            "cancelled" -> MlsJoinCancelMetadata.Cancelled(requireNotNull(text(f, f.root, "request_id", BOUND)))
+            "joined" -> MlsJoinCancelMetadata.Joined(requireNotNull(text(f, f.root, "group_id", BOUND) ?: text(f, params, "group_id", BOUND)))
+            "refused" -> MlsJoinCancelMetadata.Refused(
+                text(f, f.root, "group_id", BOUND) ?: text(f, params, "group_id", BOUND),
+                refusal(f, f.root, text(f, f.root, "reason", 64)),
+            )
+            else -> throw IllegalArgumentException("join cancel state")
+        }
+    }
+
+    /** `group.member.unban`: `{state: "applied", log_seq}` or `{state: "unchanged"}`. */
+    fun unbanned(reply: SecretReply): CoreResult<MlsUnbanMetadata> = decode(reply) { f ->
+        val s = text(f, f.root, "state", 64)
+        MlsUnbanMetadata(s == "applied" || s == "committed", f.optionalUnsigned(f.root, "log_seq"))
+    }
+
+    /** `group.owner.transfer`: `{state: "committed", log_seq, epoch, owner, previous_owner}` or `{state: "unchanged", owner}`. */
+    fun ownerTransferred(reply: SecretReply): CoreResult<MlsOwnerTransferMetadata> = decode(reply) { f ->
+        val s = text(f, f.root, "state", 64)
+        val ownerAnchor = obj(f, f.root, "owner")?.let { text(f, it, "anchor", BOUND) }
+        val prevAnchor = obj(f, f.root, "previous_owner")?.let { text(f, it, "anchor", BOUND) }
+        MlsOwnerTransferMetadata(
+            committed = s == "committed",
+            unchanged = s == "unchanged",
+            logSeq = f.optionalUnsigned(f.root, "log_seq"),
+            epoch = f.optionalUnsigned(f.root, "epoch"),
+            ownerAnchor = ownerAnchor,
+            previousOwnerAnchor = prevAnchor,
+        )
+    }
+
+    /** `group.dissolve`: `{state: "dissolved", log_seq}`. */
+    fun dissolved(reply: SecretReply): CoreResult<MlsDissolveMetadata> = decode(reply) { f ->
+        MlsDissolveMetadata(text(f, f.root, "state", 64) == "dissolved", f.optionalUnsigned(f.root, "log_seq"))
+    }
+
+    /** `group.avatar.get`: `{avatar: {avatar_id, updated_at} | null, path: string | null}`. */
+    fun avatarGet(reply: SecretReply): CoreResult<MlsGroupAvatarFileMetadata> = decode(reply) { f ->
+        MlsGroupAvatarFileMetadata(avatar(f, f.root), text(f, f.root, "path", BOUND)?.takeIf { it.isNotEmpty() })
+    }
+
+    /** `group.avatar.set` / `group.avatar.clear`: `{state: "applied", log_seq, avatar}`. */
+    fun avatarSet(reply: SecretReply): CoreResult<MlsGroupAvatarSetMetadata> = decode(reply) { f ->
+        MlsGroupAvatarSetMetadata(
+            text(f, f.root, "state", 64) == "applied",
+            f.optionalUnsigned(f.root, "log_seq"),
+            avatar(f, f.root),
+        )
+    }
+
+    /** `group.bans.list`: `{rows: [{anchor, display, display_source, ai_flag, banned_at, by}], cursor?}`. */
+    fun bans(reply: SecretReply): CoreResult<MlsBanPageMetadata> = decode(reply) { f ->
+        MlsBanPageMetadata(
+            f.rows("rows", PAGE).map { row ->
+                val who = author(f, row, "anchor")
+                MlsBanEntryMetadata(
+                    who.anchor, who.display, who.aiFlag,
+                    f.optionalUnsigned(row, "banned_at"),
+                    by(f, row),
+                )
+            },
+            cursor(f, f.root),
+        )
+    }
+
+    /** `group.message.edit`: `{post_id, state: "edited", revision, edited_at, log_seq}`. */
+    fun edited(reply: SecretReply): CoreResult<MlsEditResultMetadata> = decode(reply) { f ->
+        MlsEditResultMetadata(
+            requireNotNull(text(f, f.root, "post_id", BOUND)),
+            requireNotNull(token(text(f, f.root, "state", 64))),
+            f.optionalUnsigned(f.root, "revision"),
+            f.optionalUnsigned(f.root, "edited_at"),
+            f.optionalUnsigned(f.root, "log_seq"),
+        )
+    }
+
+    /** `group.message.react`: `{post_id, state: "reacted", token, remove, reactions, log_seq}` or `{changed: false}`. */
+    fun reacted(reply: SecretReply): CoreResult<MlsReactResultMetadata> = decode(reply) { f ->
+        MlsReactResultMetadata(
+            text(f, f.root, "post_id", BOUND).orEmpty(),
+            token(text(f, f.root, "state", 64)) ?: "reacted",
+            text(f, f.root, "token", 64),
+            f.optionalBoolean(f.root, "remove") ?: false,
+            f.optionalBoolean(f.root, "changed") ?: true,
+            reactions(f, f.root),
+            f.optionalUnsigned(f.root, "log_seq"),
+        )
+    }
+
+    /** `agent.group.join` / `agent.group.leave`. */
+    fun agentGroup(reply: SecretReply): CoreResult<MlsAgentGroupMetadata> = decode(reply) { f ->
+        MlsAgentGroupMetadata(
+            token(text(f, f.root, "state", 64)) ?: "ok",
+            text(f, f.root, "group_id", BOUND),
+        )
+    }
+
+    /** `group.role.set`, `group.member.remove`, `group.member.ban`: committed only when `state` is `committed`. */
     fun committed(reply: SecretReply): CoreResult<MlsCommitMetadata> = decode(reply) { f ->
         MlsCommitMetadata(text(f, f.root, "state", 64) == "committed", f.optionalUnsigned(f.root, "log_seq"))
     }
@@ -493,17 +768,22 @@ object MlsGroupMetadataReader {
      * `void_not_head` carries `head_log_seq`. A code that is not a lower-case token is `unknown`; a token is kept raw.
      */
     fun refusal(statusName: String?, details: JsonObject?): MlsRefusalMetadata {
-        val name = token(statusName) ?: return MlsRefusalMetadata("unknown", null)
-        fun number(key: String) = (details?.get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it >= 0 }
+        val inner = (details?.get("details") as? JsonObject) ?: details
+        val rawCode = (details?.get("reason_code") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: statusName
+        val name = token(rawCode) ?: return MlsRefusalMetadata("unknown", null)
+        fun number(key: String) = (inner?.get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it >= 0 }
         return when (name) {
             "not_admin" ->
-                if ((details?.get("required") as? JsonPrimitive)?.takeIf { it.isString }?.content == "owner") {
+                if ((inner?.get("required") as? JsonPrimitive)?.takeIf { it.isString }?.content == "owner") {
                     MlsRefusalMetadata("not_owner", null)
                 } else {
                     MlsRefusalMetadata("not_admin", null)
                 }
             "paced" -> MlsRefusalMetadata(name, number("retry_at"))
             "void_not_head" -> MlsRefusalMetadata(name, number("head_log_seq"))
+            "host_unreachable", "rate_limited" -> MlsRefusalMetadata(name, number("retry_after_s") ?: number("resets_at"))
+            "delayed_privacy" -> MlsRefusalMetadata(name, number("send_after"))
+            "group_dissolved" -> MlsRefusalMetadata(name, number("log_seq"))
             else -> MlsRefusalMetadata(name, null)
         }
     }
@@ -621,6 +901,32 @@ object MlsGroupMetadataReader {
                 val row = obj(f, body, "body") ?: body
                 MlsEventMetadata.Service(group, seq, voidRow(f, row, f.optionalUnsigned(body, "log_seq")))
             }
+            "dissolved" -> {
+                val row = obj(f, body, "body") ?: body
+                MlsEventMetadata.Service(group, seq, dissolvedRow(f, row, f.optionalUnsigned(body, "log_seq")))
+            }
+            "post_edited" -> {
+                val row = obj(f, body, "body") ?: body
+                MlsEventMetadata.PostEdited(
+                    group, seq,
+                    requireNotNull(text(f, row, "post_id", BOUND)),
+                    text(f, row, "text", BODY),
+                    f.optionalUnsigned(row, "revision"),
+                    f.optionalUnsigned(row, "edited_at"),
+                    f.optionalUnsigned(row, "log_seq") ?: f.optionalUnsigned(body, "log_seq"),
+                )
+            }
+            "reaction" -> {
+                val row = obj(f, body, "body") ?: body
+                MlsEventMetadata.Reaction(
+                    group, seq,
+                    requireNotNull(text(f, row, "post_id", BOUND)),
+                    text(f, row, "token", 64),
+                    f.optionalBoolean(row, "remove") ?: false,
+                    reactions(f, row),
+                    f.optionalUnsigned(row, "log_seq") ?: f.optionalUnsigned(body, "log_seq"),
+                )
+            }
             "pending_join" -> MlsEventMetadata.PendingJoin(group, seq, request(f, obj(f, body, "body") ?: body))
             "catch_up" -> MlsEventMetadata.CatchUp(group, seq, catchUp(f, obj(f, body, "body") ?: body))
             "warning" -> MlsEventMetadata.Warning(group, seq, requireNotNull(warning(f, obj(f, body, "body") ?: body)))
@@ -664,7 +970,20 @@ object MlsGroupMetadataReader {
                 )
             },
             warnings = warnings.mapNotNull { warning(f, it) },
+            state = token(text(f, row, "state", 64)) ?: "active",
+            dissolvedAtLogSeq = f.optionalUnsigned(row, "dissolved_at_log_seq"),
+            owner = obj(f, row, "owner")?.let { authorOrPseudonym(f, it) },
+            closerReason = token(text(f, row, "closer_reason", 64)),
+            pendingRequests = f.optionalUnsigned(row, "pending_requests"),
+            headCommitLogSeq = f.optionalUnsigned(row, "head_commit_log_seq"),
+            avatar = avatar(f, row),
         )
+    }
+
+    private fun avatar(f: DisplayFields, row: ByteJson.Node): MlsGroupAvatarMetadata? {
+        val node = obj(f, row, "avatar") ?: return null
+        val id = text(f, node, "avatar_id", BOUND)?.takeIf { it.isNotEmpty() } ?: return null
+        return MlsGroupAvatarMetadata(id, f.optionalUnsigned(node, "updated_at"))
     }
 
     private fun invite(f: DisplayFields, row: ByteJson.Node) = MlsInviteMetadata(
@@ -737,6 +1056,11 @@ object MlsGroupMetadataReader {
                 appendedAt = f.optionalUnsigned(row, "appended_at"),
                 state = postState(f, row, obj(f, row, "params") ?: row),
             )
+            MlsPostKind.DISSOLVED -> dissolvedRow(f, obj(f, row, "body") ?: row, logSeq).copy(
+                postId = text(f, row, "post_id", BOUND).orEmpty(),
+                appendedAt = f.optionalUnsigned(row, "appended_at"),
+                state = postState(f, row, obj(f, row, "params") ?: row),
+            )
             else -> {
                 val bodyNode = f.field(row, "body")
                 val bodyObject = bodyNode?.takeIf { it.kind == 123 }
@@ -754,6 +1078,9 @@ object MlsGroupMetadataReader {
                     changes = emptyList(),
                     settings = null,
                     by = bodyObject?.let { by(f, it) },
+                    revision = f.optionalUnsigned(row, "revision") ?: 1L,
+                    editedAt = f.optionalUnsigned(row, "edited_at"),
+                    reactions = reactions(f, row),
                 )
             }
         }
@@ -776,9 +1103,13 @@ object MlsGroupMetadataReader {
             emptyList()
         }
         val settings = if (kind == MlsPostKind.SETTINGS) {
+            val avatarField = f.field(body, "avatar")
+            val parsedAvatar = avatar(f, body)
             MlsSettingsChange(
                 text(f, body, "name", NAME),
                 f.optionalBoolean(body, "approval"),
+                avatar = parsedAvatar,
+                avatarCleared = avatarField != null && avatarField.kind == 110,
             )
         } else {
             null
@@ -794,14 +1125,49 @@ object MlsGroupMetadataReader {
         voidedLogSeq = requireNotNull(f.optionalUnsigned(body, "voided_log_seq")), epoch = f.optionalUnsigned(body, "epoch"),
     )
 
-    /** `by`: an author object, or a bare anchor (Q2). */
+    /** The body of a `dissolved` row or event: `{by|null, closer_reason?}`. */
+    private fun dissolvedRow(f: DisplayFields, body: ByteJson.Node, logSeq: Long?): MlsPostMetadata = MlsPostMetadata(
+        logSeq, "", null, null, MlsPostKind.DISSOLVED, null, null, null, emptyList(), MlsPostState.Sent(logSeq), emptyList(), null, by(f, body),
+        closerReason = token(text(f, body, "closer_reason", 64)),
+    )
+
+    private fun reactions(f: DisplayFields, row: ByteJson.Node): List<MlsReactionMetadata> {
+        val array = f.field(row, "reactions")?.takeIf { it.kind == 91 } ?: return emptyList()
+        require(array.children.size <= PAGE)
+        return array.children.mapNotNull { item ->
+            if (item.kind != 123) return@mapNotNull null
+            val tok = text(f, item, "token", 64)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            MlsReactionMetadata(
+                token = tok,
+                count = f.optionalUnsigned(item, "count") ?: 0L,
+                mine = f.optionalBoolean(item, "mine") ?: false,
+                by = strings(f, item, "by", PAGE),
+            )
+        }
+    }
+
+    /** `by`: an author object (or `{pseudonym}` when the original signer left before join), or a bare anchor. */
     private fun by(f: DisplayFields, body: ByteJson.Node): MlsAuthor? {
         val node = f.field(body, "by") ?: return null
         return when (node.kind) {
-            123 -> author(f, node, "anchor")
+            123 -> authorOrPseudonym(f, node)
             34 -> MlsAuthor(requireNotNull(text(f, body, "by", BOUND)), null, false, false)
             else -> null
         }
+    }
+
+    private fun authorOrPseudonym(f: DisplayFields, row: ByteJson.Node): MlsAuthor? {
+        val anchor = text(f, row, "anchor", BOUND)?.takeIf { it.isNotEmpty() }
+        if (anchor != null) {
+            return MlsAuthor(
+                anchor,
+                text(f, row, "display", NAME)?.takeIf { it.isNotEmpty() },
+                f.optionalBoolean(row, "ai_flag") ?: false,
+                f.optionalBoolean(row, "is_me") ?: false,
+            )
+        }
+        val pseudonym = text(f, row, "pseudonym", NAME)?.takeIf { it.isNotEmpty() } ?: return null
+        return MlsAuthor("", pseudonym, false, false)
     }
 
     private fun postState(f: DisplayFields, row: ByteJson.Node, params: ByteJson.Node): MlsPostState {
@@ -848,6 +1214,7 @@ object MlsGroupMetadataReader {
         "membership" -> MlsPostKind.MEMBERSHIP
         "settings" -> MlsPostKind.SETTINGS
         "void" -> MlsPostKind.VOID
+        "dissolved" -> MlsPostKind.DISSOLVED
         else -> MlsPostKind.UNKNOWN
     }
 
@@ -870,6 +1237,7 @@ object MlsGroupMetadataReader {
         "left" -> MlsChangeKind.LEFT
         "removed" -> MlsChangeKind.REMOVED
         "banned" -> MlsChangeKind.BANNED
+        "unbanned" -> MlsChangeKind.UNBANNED
         "role_changed" -> MlsChangeKind.ROLE_CHANGED
         "device_added" -> MlsChangeKind.DEVICE_ADDED
         "device_removed" -> MlsChangeKind.DEVICE_REMOVED

@@ -82,6 +82,7 @@ internal object MlsGroupChatMapping {
                             when (line.change.change) {
                                 MlsGroupChangeKind.REMOVED -> GroupLine.Removed(actor, target)
                                 MlsGroupChangeKind.BANNED -> GroupLine.Banned(actor, target)
+                                MlsGroupChangeKind.UNBANNED -> GroupLine.Updated
                                 else -> GroupLine.Role(actor, target, line.change.role == org.ramflux.data.MlsGroupRole.ADMIN)
                             },
                             line.logSeq,
@@ -149,7 +150,7 @@ internal object MlsGroupChatMapping {
                 voided
             )
             MlsGroupPostKind.ATTACHMENT, MlsGroupPostKind.CARD -> return service(id, GroupLine.Unsupported, post.logSeq, voided)
-            MlsGroupPostKind.UNKNOWN, MlsGroupPostKind.MEMBERSHIP, MlsGroupPostKind.SETTINGS -> return service(
+            MlsGroupPostKind.UNKNOWN, MlsGroupPostKind.MEMBERSHIP, MlsGroupPostKind.SETTINGS, MlsGroupPostKind.DISSOLVED -> return service(
                 id,
                 GroupLine.Updated,
                 post.logSeq,

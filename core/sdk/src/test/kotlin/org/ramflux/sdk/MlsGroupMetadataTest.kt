@@ -323,4 +323,71 @@ class MlsGroupMetadataTest {
         assertEquals(250L, history.posts.single().voidedLogSeq)
         assertTrue(MlsGroupMetadataReader.history(reply("""{"posts":[{"log_seq":251,"post_id":"p","kind":"void","body":{}}]}""")) is CoreResult.Failure)
     }
+
+    @Test fun coreBd16a383dShapesAndEightNewMethodsParse() {
+        // group.members with devices as string[]
+        val memPage = ok(MlsGroupMetadataReader.members(reply("""{"rows":[{"anchor":"a1","display":"Ann","role":"owner","ai_flag":false,"devices":["d1","d2"],"is_me":true}],"cursor":null}""")))
+        assertEquals(2L, memPage.rows.single().devices)
+
+        // group.info with dissolved, closer_unverified, avatar, pending_requests, head_commit_log_seq
+        val info = ok(MlsGroupMetadataReader.info(reply(
+            """{"group_id":"g1","name":"Closed","state":"dissolved","dissolved_at_log_seq":50,"owner":null,"closer_reason":"closer_unverified","pending_requests":3,"head_commit_log_seq":49,"avatar":{"avatar_id":"av1","updated_at":123},"my_role":"admin","push":"none"}""",
+        )))
+        assertEquals("dissolved", info.state)
+        assertEquals(50L, info.dissolvedAtLogSeq)
+        assertNull(info.owner)
+        assertEquals("closer_unverified", info.closerReason)
+        assertEquals(3L, info.pendingRequests)
+        assertEquals(49L, info.headCommitLogSeq)
+        assertEquals(MlsGroupAvatarMetadata("av1", 123L), info.avatar)
+
+        // group.leave, settings.set, requests.approve (queued), void, join.cancel, unban, owner.transfer, dissolve
+        assertTrue(ok(MlsGroupMetadataReader.left(reply("""{"state":"left"}"""))))
+        assertEquals(MlsCommitMetadata(true, 11L), ok(MlsGroupMetadataReader.applied(reply("""{"state":"applied","log_seq":11}"""))))
+        assertEquals(MlsApproveMetadata(true, false, 0L), ok(MlsGroupMetadataReader.approved(reply("""{"state":"pending","log_seq":0}"""))))
+        assertEquals(MlsVoidMetadata(true, 9L), ok(MlsGroupMetadataReader.voided(reply("""{"state":"voided","epoch":9}"""))))
+        assertEquals(MlsJoinCancelMetadata.Cancelled("r1"), ok(MlsGroupMetadataReader.joinCancelled(reply("""{"state":"cancelled","request_id":"r1"}"""))))
+        assertEquals(MlsUnbanMetadata(true, 12L), ok(MlsGroupMetadataReader.unbanned(reply("""{"state":"applied","log_seq":12}"""))))
+        assertEquals(MlsUnbanMetadata(false, null), ok(MlsGroupMetadataReader.unbanned(reply("""{"state":"unchanged"}"""))))
+        val xfer = ok(MlsGroupMetadataReader.ownerTransferred(reply("""{"state":"committed","log_seq":13,"epoch":8,"owner":{"anchor":"a2"},"previous_owner":{"anchor":"a1"}}""")))
+        assertTrue(xfer.committed)
+        assertEquals("a2", xfer.ownerAnchor)
+        assertEquals(MlsDissolveMetadata(true, 14L), ok(MlsGroupMetadataReader.dissolved(reply("""{"state":"dissolved","log_seq":14}"""))))
+
+        // 8 new methods: avatar get/set/clear, bans.list, message.edit, message.react, agent.group.join/leave
+        val avFile = ok(MlsGroupMetadataReader.avatarGet(reply("""{"avatar":{"avatar_id":"av1","updated_at":10},"path":"/a/b.png"}""")))
+        assertEquals("/a/b.png", avFile.path)
+        val avSet = ok(MlsGroupMetadataReader.avatarSet(reply("""{"state":"applied","log_seq":15,"avatar":{"avatar_id":"av2","updated_at":11}}""")))
+        assertTrue(avSet.applied)
+        assertEquals("av2", avSet.avatar?.avatarId)
+        val bans = ok(MlsGroupMetadataReader.bans(reply("""{"rows":[{"anchor":"a9","display":"Eve","ai_flag":false,"banned_at":55,"by":{"pseudonym":"former"}}],"cursor":null}""")))
+        assertEquals("former", bans.rows.single().by?.display)
+        val ed = ok(MlsGroupMetadataReader.edited(reply("""{"post_id":"p1","state":"edited","revision":2,"edited_at":77,"log_seq":16}""")))
+        assertEquals(2L, ed.revision)
+        val rx = ok(MlsGroupMetadataReader.reacted(reply("""{"post_id":"p1","state":"reacted","token":"👍","remove":false,"reactions":[{"token":"👍","count":2,"mine":true,"by":["a1","a2"]}],"log_seq":17}""")))
+        assertEquals(2L, rx.reactions.single().count)
+        assertEquals(MlsAgentGroupMetadata("joined", "g1"), ok(MlsGroupMetadataReader.agentGroup(reply("""{"state":"joined","group_id":"g1"}"""))))
+
+        // history with revision, edited_at, reactions, and dissolved/post_edited/reaction/settings-pseudonym events
+        val hist = ok(MlsGroupMetadataReader.history(reply(
+            """{"posts":[{"log_seq":20,"post_id":"p1","kind":"text","body":"hi2","revision":2,"edited_at":77,"reactions":[{"token":"🔥","count":1,"mine":true,"by":["a1"]}],"author":{"anchor":"a1","display":"Ann","ai_flag":false,"is_me":true}}],"floor_log_seq":1,"last_log_seq":20,"more":false}""",
+        )))
+        assertEquals(2L, hist.posts.single().revision)
+        assertEquals(77L, hist.posts.single().editedAt)
+        assertEquals("🔥", hist.posts.single().reactions.single().token)
+
+        val dissEv = event("""{"body":{"group_id":"g1","kind":"dissolved","log_seq":21,"body":{"by":null,"closer_reason":"closer_unverified"}}}""") as MlsEventMetadata.Service
+        assertEquals(MlsPostKind.DISSOLVED, dissEv.post.kind)
+        assertEquals("closer_unverified", dissEv.post.closerReason)
+
+        val setEv = event("""{"body":{"group_id":"g1","kind":"settings","log_seq":22,"body":{"avatar":null,"by":{"pseudonym":"ghost"}}}}""") as MlsEventMetadata.Service
+        assertTrue(setEv.post.settings?.avatarCleared == true)
+        assertEquals("ghost", setEv.post.by?.display)
+
+        val editEv = event("""{"body":{"group_id":"g1","kind":"post_edited","seq":9,"body":{"post_id":"p1","text":"hi3","revision":3,"edited_at":88,"log_seq":23}}}""") as MlsEventMetadata.PostEdited
+        assertEquals(3L, editEv.revision)
+
+        val reactEv = event("""{"body":{"group_id":"g1","kind":"reaction","seq":10,"body":{"post_id":"p1","token":"👍","remove":false,"reactions":[{"token":"👍","count":1,"mine":true,"by":["a1"]}],"log_seq":24}}}""") as MlsEventMetadata.Reaction
+        assertEquals("👍", reactEv.token)
+    }
 }

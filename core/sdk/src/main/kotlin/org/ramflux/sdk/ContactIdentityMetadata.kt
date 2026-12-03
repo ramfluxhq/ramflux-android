@@ -70,10 +70,10 @@ object ContactIdentityMetadataReader {
             val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 } ?: fields.root
             when (fields.text(fields.root, "method")?.takeIf { it.length <= 128 }) {
                 "contact.identity_changed" -> {
-                    val contact = requireNotNull(anchor(fields, body, "contact"))
-                    val username = fields.text(body, "username")?.takeIf { it.isNotEmpty() && it.length <= 256 }
                     val previous = requireNotNull(anchor(fields, body, "previous_anchor"))
-                    val next = requireNotNull(anchor(fields, body, "new_anchor"))
+                    val contact = anchor(fields, body, "contact") ?: previous
+                    val username = fields.text(body, "username")?.takeIf { it.isNotEmpty() && it.length <= 256 }
+                    val next = requireNotNull(anchor(fields, body, "pending_anchor") ?: anchor(fields, body, "new_anchor"))
                     ContactIdentitySignalMetadata.Changed(
                         ContactIdentityEvent(contact, username, previous, next, fields.optionalBoolean(body, "ai_flag") ?: false)
                     )
@@ -100,11 +100,11 @@ object ContactIdentityMetadataReader {
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.close() }
 
-    /** `contact.trust.accept_change`: only `state: accepted` confirms. */
+    /** `contact.trust.accept_change`: `{accepted: true, contact}` (or legacy `state: accepted`) confirms. */
     fun accepted(reply: SecretReply): Boolean = try {
         reply.useOnce { raw ->
             val fields = DisplayFields(raw)
-            fields.text(fields.root, "state") == "accepted"
+            fields.optionalBoolean(fields.root, "accepted") == true || fields.text(fields.root, "state") == "accepted"
         }
     } catch (_: Exception) { false }
     finally { reply.close() }

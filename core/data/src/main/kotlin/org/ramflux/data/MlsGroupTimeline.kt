@@ -186,6 +186,24 @@ data class MlsTimelineWindow(
         return copy(posts = marked, deleted = deleted + postId)
     }
 
+    /** A post was edited (`post_edited` event): updates text, revision and editedAt in place. */
+    fun applyEdit(postId: String, text: String?, revision: Long?, editedAt: Long?): MlsTimelineWindow =
+        copy(posts = posts.map {
+            if (it.postId == postId && it.state != MlsGroupPostState.Deleted) {
+                it.copy(
+                    text = text ?: it.text,
+                    revision = revision ?: it.revision,
+                    editedAt = editedAt ?: it.editedAt,
+                )
+            } else {
+                it
+            }
+        })
+
+    /** Reactions changed on a post (`reaction` event): replaces the reaction summary list in place. */
+    fun applyReactions(postId: String, reactions: List<MlsGroupReaction>): MlsTimelineWindow =
+        copy(posts = posts.map { if (it.postId == postId) it.copy(reactions = reactions) else it })
+
     /** A `post_state` for a loaded row: only `sent` carries a slot. */
     fun withState(postId: String, state: MlsGroupPostState): MlsTimelineWindow =
         copy(posts = posts.map { if (it.postId == postId && it.state != MlsGroupPostState.Deleted) it.copy(state = state) else it })

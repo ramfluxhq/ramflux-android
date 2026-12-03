@@ -67,7 +67,7 @@ internal class DefaultContactIdentityRepository(
                     ConversationSecurity(
                         when (read.value.state) {
                             "ok" -> SecurityState.OK
-                            "pending" -> SecurityState.PENDING
+                            "pending", "awaiting_primary_consent" -> SecurityState.PENDING
                             "re_established" -> SecurityState.RE_ESTABLISHED
                             else -> SecurityState.UNKNOWN
                         },
@@ -85,7 +85,7 @@ internal class DefaultContactIdentityRepository(
         if (!valid(account) || !valid(contact) || !valid(newAnchor)) return AcceptOutcome.Failed(null)
         val body = SecretBody.fields {
             publicText("contact", contact)
-            publicText("new_anchor", newAnchor)
+            publicText("pending_anchor", newAnchor)
         }
         return when (val reply = calls.acceptChange(RepositoryContext(account, java.util.UUID.randomUUID().toString()), body)) {
             is CoreResult.Failure -> when (reply.error.statusName ?: reply.error.reasonCode) {
