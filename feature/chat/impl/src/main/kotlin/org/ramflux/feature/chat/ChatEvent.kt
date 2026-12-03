@@ -34,6 +34,11 @@ sealed interface ChatEvent {
     data class Copy(val text: String) : ChatEvent {
         override fun toString() = "Copy(<redacted>)"
     }
+
+    /** The person tapped "Join group" on a DM Join card (`ramflux://group/join?l=...`); link is never logged. */
+    data class JoinGroupLink(val link: String) : ChatEvent {
+        override fun toString() = "JoinGroupLink(<redacted>)"
+    }
 }
 
 enum class FileUse { OPEN, SHARE, SAVE }

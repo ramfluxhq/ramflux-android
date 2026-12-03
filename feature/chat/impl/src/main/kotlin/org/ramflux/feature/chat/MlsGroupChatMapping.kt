@@ -3,6 +3,7 @@
 
 package org.ramflux.feature.chat
 
+import kotlinx.collections.immutable.toImmutableList
 import org.ramflux.data.MlsAdminRules
 import org.ramflux.data.MlsGroupAuthor
 import org.ramflux.data.MlsGroupChangeKind
@@ -38,7 +39,8 @@ internal object MlsGroupChatMapping {
     fun rows(
         timeline: MlsTimelineState,
         voided: Set<Long> = emptySet(),
-        undecryptable: MlsGroupWarning.Undecryptable? = null
+        undecryptable: MlsGroupWarning.Undecryptable? = null,
+        isAdmin: Boolean = false
     ): List<TimelineItem> {
         val window = timeline.window
         val undone = voided + MlsAdminRules.voidedBy(window)
@@ -58,7 +60,7 @@ internal object MlsGroupChatMapping {
         val byPost = window.posts.associateBy { it.postId }
         MlsLines.collapse(window.posts).forEach { line ->
             when (line) {
-                is MlsLine.Row -> push(row(line.post, timeline, byPost, undone), line.post.logSeq)
+                is MlsLine.Row -> push(row(line.post, timeline, byPost, undone, isAdmin), line.post.logSeq)
                 is MlsLine.Group -> push(
                     service(
                         "g" + line.logSeq + ":" + line.kind,
@@ -140,7 +142,13 @@ internal object MlsGroupChatMapping {
         undone = logSeq != null && logSeq in voided
     )
 
-    private fun row(post: MlsGroupPost, timeline: MlsTimelineState, byPost: Map<String, MlsGroupPost>, voided: Set<Long>): MessageItem {
+    private fun row(
+        post: MlsGroupPost,
+        timeline: MlsTimelineState,
+        byPost: Map<String, MlsGroupPost>,
+        voided: Set<Long>,
+        isAdmin: Boolean
+    ): MessageItem {
         val id = POSTED + post.logSeq
         when (post.kind) {
             MlsGroupPostKind.VOID -> return service(
@@ -175,11 +183,13 @@ internal object MlsGroupChatMapping {
                 UiText.Data(post.text.orEmpty())
             },
             sentAt = post.appendedAt?.let { it / MILLIS },
+            edited = !deleted && (post.editedAt != null || post.revision > 1L),
             replyPreview = post.replyTo?.let { byPost[it]?.text }?.takeIf { it.isNotBlank() }?.take(PREVIEW)
                 ?.let { UiText.Untrusted(it, org.ramflux.designsystem.UntrustedKind.Excerpt) },
+            reactions = post.reactions.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
             senderAi = author?.aiFlag == true,
             groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
-            deletable = own && !deleted && !deleting && post.logSeq != null
+            deletable = (own || isAdmin) && !deleted && !deleting && post.logSeq != null
         )
     }
 

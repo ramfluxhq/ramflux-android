@@ -299,6 +299,13 @@
     <string name="group_chat_history_unavailable">Messages from this group can\'t be loaded because you\'re no longer a member.</string>
     <string name="group_chat_history_unavailable_not_member">Messages from this group can\'t be loaded because you\'re not a member.</string>
     <string name="group_state_banned">You were banned from this group.</string>
+    <string name="group_state_dissolved">Group closed.</string>
+    <string name="group_state_dissolved_by">Group closed by %1$s.</string>
+    <string name="group_agent_reset_title">Reset %1$s\'s memory?</string>
+    <string name="group_agent_reset_body">This clears the shared group conversation history for %1$s for all members.</string>
+    <string name="group_agent_reset_confirm">Reset</string>
+    <string name="group_dm_invite_title">Group invite</string>
+    <string name="group_dm_invite_join">Join group</string>
     <string name="group_state_left">You left this group.</string>
     <string name="group_delete_action">Delete for everyone</string>
     <string name="group_delete_title">Delete this message for everyone?</string>

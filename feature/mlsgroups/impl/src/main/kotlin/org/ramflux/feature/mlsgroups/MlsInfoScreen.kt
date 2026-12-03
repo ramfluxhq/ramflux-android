@@ -136,6 +136,23 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                         { onAction(MlsInfoAction.Settings) },
                         testTag = "mls-settings-entry"
                     )
+                    KitRow(
+                        stringResource(R.string.group_bans_title),
+                        { onAction(MlsInfoAction.Bans) },
+                        testTag = "mls-bans-entry"
+                    )
+                }
+                if (state.owner && !state.readOnly && state.ownerTransfer) {
+                    KitRow(
+                        stringResource(R.string.group_transfer_title),
+                        { onAction(MlsInfoAction.Transfer) },
+                        testTag = "mls-transfer-entry"
+                    )
+                    KitRow(
+                        stringResource(R.string.group_owner_leave_dissolve),
+                        { onAction(MlsInfoAction.AskDissolve) },
+                        testTag = "mls-dissolve-entry"
+                    )
                 }
                 // A member who was removed or banned has no member list to open: the group no longer shows it to them.
                 if (state.removal == null) {
@@ -145,8 +162,8 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                         testTag = "mls-info-members-entry"
                     )
                 }
-                // Any member may create invites; the list and revoke cover this account's own invites.
-                if (!state.readOnly) {
+                // Admin/owner only (`1d5820e25`): ordinary members receive `not_admin` on `group.invite.create`.
+                if (!state.readOnly && state.canInvite) {
                     KitRow(
                         stringResource(R.string.group_info_invites_entry),
                         { onAction(MlsInfoAction.Invites) },
@@ -214,6 +231,21 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                 { onAction(MlsInfoAction.ConfirmLeave) },
                 { onAction(MlsInfoAction.CancelLeave) },
                 "mls-info-leave-confirm"
+            )
+        }
+        if (state.ownerLeaveSheet) {
+            MlsOwnerLeaveDialog(
+                onTransfer = { onAction(MlsInfoAction.Transfer) },
+                onDissolve = { onAction(MlsInfoAction.AskDissolve) },
+                onDismiss = { onAction(MlsInfoAction.DismissOwnerLeave) }
+            )
+        }
+        if (state.dissolveDialog) {
+            MlsDissolveDialog(
+                groupName = state.name.orEmpty(),
+                dissolving = state.dissolving,
+                onConfirm = { onAction(MlsInfoAction.ConfirmDissolve) },
+                onDismiss = { onAction(MlsInfoAction.CancelDissolve) }
             )
         }
     }

@@ -95,6 +95,8 @@ fun MlsGroupInfoNavigation(
     onMembers: () -> Unit,
     onRequests: () -> Unit,
     onSettings: () -> Unit,
+    onBans: () -> Unit = {},
+    onTransfer: () -> Unit = {},
     modifier: Modifier = Modifier,
     vm: MlsInfoViewModel = hiltViewModel()
 ) {
@@ -104,6 +106,8 @@ fun MlsGroupInfoNavigation(
     val members by rememberUpdatedState(onMembers)
     val requests by rememberUpdatedState(onRequests)
     val settings by rememberUpdatedState(onSettings)
+    val bans by rememberUpdatedState(onBans)
+    val transfer by rememberUpdatedState(onTransfer)
     LaunchedEffect(vm, accountId, groupId) { vm.onAction(MlsInfoAction.Open(accountId, groupId)) }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
@@ -112,6 +116,8 @@ fun MlsGroupInfoNavigation(
                 is MlsInfoEvent.Members -> members()
                 is MlsInfoEvent.Requests -> requests()
                 is MlsInfoEvent.Settings -> settings()
+                is MlsInfoEvent.Bans -> bans()
+                is MlsInfoEvent.Transfer -> transfer()
                 MlsInfoEvent.Back -> back()
             }
         }
@@ -177,4 +183,46 @@ fun MlsGroupSettingsNavigation(
         }
     }
     MlsSettingsScreen(state, vm::onAction, modifier)
+}
+
+/** The banned members destination (`group.bans.list` + `group.member.unban`). */
+@Composable
+fun MlsGroupBansNavigation(
+    accountId: String,
+    groupId: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    vm: MlsBansViewModel = hiltViewModel()
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val back by rememberUpdatedState(onBack)
+    LaunchedEffect(vm, accountId, groupId) { vm.onAction(MlsBansAction.Open(accountId, groupId)) }
+    LaunchedEffect(vm) {
+        vm.events.collect { event ->
+            if (event == MlsBansEvent.Back) back()
+        }
+    }
+    MlsBansScreen(state, vm::onAction, modifier)
+}
+
+/** The 2-step ownership transfer destination (`group.owner.transfer`). */
+@Composable
+fun MlsGroupTransferNavigation(
+    accountId: String,
+    groupId: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    vm: MlsTransferViewModel = hiltViewModel()
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val back by rememberUpdatedState(onBack)
+    LaunchedEffect(vm, accountId, groupId) { vm.onAction(MlsTransferAction.Open(accountId, groupId)) }
+    LaunchedEffect(vm) {
+        vm.events.collect { event ->
+            when (event) {
+                MlsTransferEvent.Transferred, MlsTransferEvent.Back -> back()
+            }
+        }
+    }
+    MlsTransferScreen(state, vm::onAction, modifier)
 }

@@ -249,7 +249,7 @@ enum class GroupReason {
 }
 
 /** Why an MLS group is read-only: no composer is shown and nothing is sent. [NOT_MEMBER]: a call was refused as a non-member. */
-enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER }
+enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER, DISSOLVED }
 
 /** The catch-up banner of an MLS group (D-M3-2). */
 @Immutable sealed interface MlsCatchUpUi {
@@ -277,6 +277,8 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER }
 /** The extras of an MLS group chat; null for a direct chat and for the old group chat. */
 @Immutable data class MlsChatUi(
     val readOnly: GroupReadOnly? = null,
+    /** Verified owner display name when dissolved; null when `closer_unverified` or `owner == null` (never guess). */
+    val dissolvedBy: String? = null,
     /**
      * This account is out of the group and no row is in memory: the body shows this one centred line instead of a blank area
      * (rows that are in memory stay visible with the footer notice).
@@ -304,6 +306,8 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER }
     val voiding: Boolean = false,
     val confirmSkip: Boolean = false,
     val confirmVoid: Boolean = false,
+    /** PRX-58: when non-null, names the hosted agent whose shared group history reset (`/new`) is awaiting confirmation. */
+    val confirmResetAgent: String? = null,
     val scrollTo: MlsScrollTarget? = null
 ) {
     override fun toString() = "MlsChatUi(<redacted>)"

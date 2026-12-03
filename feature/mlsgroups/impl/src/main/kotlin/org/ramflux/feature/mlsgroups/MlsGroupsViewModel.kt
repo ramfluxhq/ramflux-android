@@ -27,6 +27,7 @@ import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsJoinOutcome
 import org.ramflux.data.MlsJoinState
 import org.ramflux.data.MlsScreenEvents
+import org.ramflux.data.cancelPendingJoin
 
 /**
  * The groups list and its join sheet. It owns no call: every call runs in the process-wide [MlsGroupSession], so a result is
@@ -46,7 +47,7 @@ class MlsGroupsViewModel(
         clientSession: ClientSessionRepository
     ) : this(session, System::currentTimeMillis, accounts, clientSession)
 
-    private class Sheet(val open: Boolean = false, val link: String = "")
+    private class Sheet(val open: Boolean = false, val link: String = "", val cancelRequestId: String? = null)
 
     private val account = MutableStateFlow<String?>(null)
     val currentAccount: StateFlow<String?> = account
@@ -107,7 +108,8 @@ class MlsGroupsViewModel(
                 MlsJoinSheetUi(sheet.link, join.inFlight, join.outcome?.let(::result))
             } else {
                 null
-            }
+            },
+            confirmCancelRequestId = sheet.cancelRequestId
         )
     }
 
@@ -166,6 +168,15 @@ class MlsGroupsViewModel(
                 sheet.value = Sheet()
                 id?.let(session::joinSheetChanged)
                 if (id != null && action.groupId != null) channel.send(MlsGroupsEvent.OpenGroup(id, action.groupId))
+            }
+            is MlsGroupsAction.AskCancelPending -> sheet.value = Sheet(sheet.value.open, sheet.value.link, action.requestId)
+            MlsGroupsAction.DismissCancelPending -> sheet.value = Sheet(sheet.value.open, sheet.value.link, null)
+            MlsGroupsAction.ConfirmCancelPending -> {
+                val reqId = sheet.value.cancelRequestId
+                sheet.value = Sheet(sheet.value.open, sheet.value.link, null)
+                if (id != null && reqId != null) {
+                    viewModelScope.launch { session.cancelPendingJoin(id, reqId) }
+                }
             }
             MlsGroupsAction.Back -> channel.send(MlsGroupsEvent.Back)
         }

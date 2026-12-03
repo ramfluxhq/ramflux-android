@@ -35,6 +35,7 @@ import org.ramflux.data.MlsTimelineState
 import org.ramflux.data.admin
 import org.ramflux.data.epoch
 import org.ramflux.data.hideWarning
+import org.ramflux.data.resetGroupAgent
 import org.ramflux.data.skipCatchUp
 import org.ramflux.data.voidCommit
 import org.ramflux.designsystem.UiText
@@ -74,7 +75,9 @@ class MlsGroupChatViewModel(
         /** "Show" was tapped and the placeholder row is not loaded yet: older pages load (M2 path) until it is, at most [SHOW_PAGES]. */
         val showPending: Boolean = false,
         val showPages: Int = 0,
-        val scrollTo: MlsScrollTarget? = null
+        val scrollTo: MlsScrollTarget? = null,
+        /** PRX-58: pending confirmation to reset a hosted agent's shared group history (`anchor to displayName`). */
+        val resetAgentTarget: Pair<String, String>? = null
     ) {
         override fun toString() = "Local(<redacted>)"
     }
@@ -118,13 +121,21 @@ class MlsGroupChatViewModel(
         val rows = surfaces.rows.toImmutableList()
         val now = clock()
         val limited = t.limitedUntil?.takeIf { it > now }
-        val readOnly = when (t.readOnly) {
+        val effectiveReadOnly = when {
+            remote.info.group?.dissolved == true -> MlsReadOnly.DISSOLVED
+            else -> t.readOnly
+        }
+        val readOnly = when (effectiveReadOnly) {
             MlsReadOnly.LEFT -> GroupReadOnly.LEFT
             MlsReadOnly.REMOVED -> GroupReadOnly.REMOVED
             MlsReadOnly.BANNED -> GroupReadOnly.BANNED
             MlsReadOnly.NOT_MEMBER -> GroupReadOnly.NOT_MEMBER
+            MlsReadOnly.DISSOLVED -> GroupReadOnly.DISSOLVED
             null -> null
         }
+        val dissolvedBy = remote.info.group?.takeIf {
+            it.dissolved && it.closerReason != "closer_unverified"
+        }?.owner?.display?.takeIf { it.isNotBlank() }
         val failure = t.failure
         return ChatState(
             conversationId = ids.group,
@@ -157,6 +168,7 @@ class MlsGroupChatViewModel(
             loadingOlder = t.loadingOlder,
             mls = MlsChatUi(
                 readOnly = readOnly,
+                dissolvedBy = dissolvedBy,
                 historyUnavailable = when {
                     readOnly == null || rows.isNotEmpty() -> null
                     readOnly == GroupReadOnly.NOT_MEMBER -> UiText.Resource(R.string.group_chat_history_unavailable_not_member)
@@ -191,6 +203,7 @@ class MlsGroupChatViewModel(
                 voiding = (remote.admin.slot ?: remote.admin.pending?.action)?.kind == MlsAdminKind.VOID,
                 confirmSkip = local.skipOpen && surfaces.catchUp is MlsCatchUpUi.Running,
                 confirmVoid = local.voidTarget != null,
+                confirmResetAgent = local.resetAgentTarget?.second,
                 scrollTo = local.scrollTo
             )
         )
@@ -215,7 +228,12 @@ class MlsGroupChatViewModel(
         // A group that is read-only shows no banner, no catch-up, no hint action and no void entry (A16).
         val warnings = if (readOnly != null) emptyList() else MlsAdminRules.visibleWarnings(admin.warnings, group?.myRole)
         val undecryptable = warnings.filterIsInstance<MlsGroupWarning.Undecryptable>().firstOrNull()
-        val rows = MlsGroupChatMapping.rows(t, admin.voided, undecryptable)
+        val rows = MlsGroupChatMapping.rows(
+            t,
+            admin.voided,
+            undecryptable,
+            isAdmin = group?.let { MlsAdminRules.isAdmin(it.myRole) } == true
+        )
         val rejoin = warnings.filterIsInstance<MlsGroupWarning.RejoinNeeded>().firstOrNull()
         val record = admin.catchUp
         val catchUp = when {
@@ -265,7 +283,17 @@ class MlsGroupChatViewModel(
             ChatAction.Reply -> local.value = local.value.let {
                 it.copy(composer = ComposerMode.REPLY, actionTarget = it.selectedId, selectedId = null)
             }
-            ChatAction.CancelComposer -> local.value = local.value.copy(composer = ComposerMode.SEND, actionTarget = null)
+            ChatAction.Edit -> local.value = local.value.let { cur ->
+                val item = rowOf(cur.selectedId)
+                val existing = (item?.content as? UiText.Data)?.value
+                if (item != null && item.own && !item.deleted && existing != null) {
+                    cur.copy(composer = ComposerMode.EDIT, actionTarget = cur.selectedId, draft = existing, selectedId = null)
+                } else {
+                    cur.copy(selectedId = null)
+                }
+            }
+            is ChatAction.React -> react(target, action.token)
+            ChatAction.CancelComposer -> local.value = local.value.copy(composer = ComposerMode.SEND, actionTarget = null, draft = "")
             ChatAction.Copy -> {
                 val text = (rowOf(local.value.selectedId)?.content as? UiText.Data)?.value
                 local.value = local.value.copy(selectedId = null)
@@ -315,6 +343,17 @@ class MlsGroupChatViewModel(
             }
             ChatAction.MlsOpenInvite -> channel.send(ChatEvent.MlsInvite)
             ChatAction.MlsOpenAlerts -> channel.send(ChatEvent.MlsAlerts)
+            is ChatAction.MlsResetAgent -> if (latestInfoAdmin && state.value.mls?.readOnly == null) {
+                local.value = local.value.copy(resetAgentTarget = action.anchor to action.name)
+            }
+            ChatAction.MlsCancelResetAgent -> local.value = local.value.copy(resetAgentTarget = null)
+            ChatAction.MlsConfirmResetAgent -> {
+                val chosen = local.value.resetAgentTarget
+                local.value = local.value.copy(resetAgentTarget = null)
+                if (target != null && chosen != null && latestInfoAdmin && state.value.mls?.readOnly == null) {
+                    viewModelScope.launch { session.resetGroupAgent(target.account, target.group, chosen.first) }
+                }
+            }
             ChatAction.MentionOpen -> if (target != null) {
                 if (!state.value.loaded || state.value.mls?.mention == null) session.loadMembers(target.account, target.group)
                 local.value = local.value.copy(mentionOpen = true)
@@ -397,10 +436,33 @@ class MlsGroupChatViewModel(
         val text = current.draft.trim()
         val chat = state.value
         if (target == null || text.isEmpty() || !chat.canSend) return
+        if (current.composer == ComposerMode.EDIT) {
+            val post = postOf(current.actionTarget)
+            if (post != null && post.postId.isNotEmpty()) {
+                viewModelScope.launch {
+                    session.editPost(target.account, target.group, post.postId, text, post.revision)
+                }
+            }
+            local.value = Local(noticePending = current.noticePending)
+            return
+        }
         val replyTo = if (current.composer == ComposerMode.REPLY) postIdOf(current.actionTarget) else null
         val mentions = current.picked.filter { (_, name) -> text.contains(AT + name) }.keys.toList()
         session.send(target.account, target.group, text, replyTo, mentions)
         local.value = Local(noticePending = current.noticePending)
+    }
+
+    private fun react(target: Ids?, token: String) {
+        val id = local.value.selectedId
+        local.value = local.value.copy(selectedId = null)
+        val post = postOf(id) ?: return
+        if (target == null || post.postId.isEmpty() || state.value.mls?.readOnly != null) return
+        val remove = post.reactions.any { it.token == token && it.mine }
+        viewModelScope.launch { session.reactPost(target.account, target.group, post.postId, token, remove) }
+    }
+
+    private fun postOf(rowId: String?) = rowId?.removePrefix(MlsGroupChatMapping.POSTED)?.toLongOrNull()?.let { slot ->
+        latest.window.posts.firstOrNull { it.logSeq == slot }
     }
 
     private fun postIdOf(rowId: String?): String? = rowId?.removePrefix(MlsGroupChatMapping.POSTED)?.toLongOrNull()?.let { slot ->

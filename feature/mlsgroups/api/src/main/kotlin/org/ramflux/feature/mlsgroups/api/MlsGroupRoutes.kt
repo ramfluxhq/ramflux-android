@@ -27,3 +27,9 @@ import org.ramflux.navigation.AccountScoped
 
 /** The settings (name and approval) of one MLS group (owner or admin). */
 @Serializable data class MlsGroupSettingsRoute(val accountId: String, val groupId: String) : NavKey, AccountScoped
+
+/** The banned members list of one MLS group (owner or admin, backed by `group.bans.list`). */
+@Serializable data class MlsGroupBansRoute(val accountId: String, val groupId: String) : NavKey, AccountScoped
+
+/** The ownership transfer picker of one MLS group (owner only). */
+@Serializable data class MlsGroupTransferRoute(val accountId: String, val groupId: String) : NavKey, AccountScoped

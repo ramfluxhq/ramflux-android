@@ -155,4 +155,42 @@ class DefaultMlsGroupRepositoryTest {
             client.close()
         }
     }
+
+    @Test
+    fun groupDeepLinkExtractsVerbatimWithoutParsingPayload() {
+        val valid = "ramflux://group/join?l=opaque_token_123"
+        assertTrue(MlsGroupDeepLink.isGroupJoinLink(valid))
+        assertEquals(valid, MlsGroupDeepLink.extract("  $valid  "))
+        assertFalse(MlsGroupDeepLink.isGroupJoinLink("ramflux://group/join?l="))
+        assertFalse(MlsGroupDeepLink.isGroupJoinLink("https://example.com/join?l=abc"))
+        assertFalse(MlsGroupDeepLink.isGroupJoinLink("ramflux://group/join?l=bad space"))
+        assertEquals(valid, MlsGroupDeepLink.asDeepLink(valid))
+        assertTrue(MlsGroupDeepLink.asDeepLink("raw_token").startsWith(MlsGroupDeepLink.PREFIX))
+    }
+
+    @Test
+    fun groupAgentResetSendsCleanSlashNewWithStructuredMentions() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            bodyFor = { method ->
+                when (method) {
+                    "group.send" -> json("""{"post_id":"p-new","state":"sent","params":{"log_seq":42}}""")
+                    else -> null
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-g3-reset", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client })
+            val session = MlsGroupSession(repo, backgroundScope)
+            val sent = (session.resetGroupAgent("acc", "g1", "agent-anchor-1") as ClientResult.Ready).value
+            assertEquals("p-new", sent.postId)
+            val frame = abi.submitted.single { it["method"]?.jsonPrimitive?.content == "group.send" }
+            val body = frame["body"]!!.jsonObject
+            assertEquals("/new", body["text"]?.jsonPrimitive?.content)
+            assertEquals("g1", body["group_id"]?.jsonPrimitive?.content)
+            assertEquals("[\"agent-anchor-1\"]", body["mentions"].toString())
+        } finally {
+            client.close()
+        }
+    }
 }

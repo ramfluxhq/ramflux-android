@@ -4,6 +4,12 @@
     <application android:name=".RamfluxApplication" android:label="@string/app_name" android:icon="@drawable/ic_ramflux" android:theme="@style/Theme.Ramflux" android:supportsRtl="true" android:enableOnBackInvokedCallback="true" tools:targetApi="33">
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ramflux" android:host="group" android:pathPrefix="/join" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

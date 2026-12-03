@@ -27,6 +27,7 @@ import org.ramflux.data.MlsRequestsState
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.MlsTimelineState
 import org.ramflux.data.admin
+import org.ramflux.data.dissolveGroup
 import org.ramflux.data.loadRequests
 import org.ramflux.data.setPush
 
@@ -39,7 +40,14 @@ import org.ramflux.data.setPush
 class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession) : ViewModel() {
     private class Ids(val account: String, val group: String)
 
-    private val confirm = MutableStateFlow(false)
+    private data class Dialogs(
+        val confirmLeave: Boolean = false,
+        val ownerLeaveSheet: Boolean = false,
+        val dissolveDialog: Boolean = false,
+        val dissolving: Boolean = false
+    )
+
+    private val dialogs = MutableStateFlow(Dialogs())
     private val channel = MlsScreenEvents<MlsInfoEvent>()
     val events = channel.flow
     private var current: Ids? = null
@@ -48,20 +56,47 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
     private var lockWatch: Job? = null
 
     private val remote = MutableStateFlow(MlsInfoUi())
-    val state: StateFlow<MlsInfoUi> = combine(remote, confirm) { info, ask -> info.copy(confirmLeave = ask) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsInfoUi())
+    val state: StateFlow<MlsInfoUi> = combine(remote, dialogs) { info, dlg ->
+        info.copy(
+            confirmLeave = dlg.confirmLeave,
+            ownerLeaveSheet = dlg.ownerLeaveSheet || info.leaveFailure?.code == "owner_must_transfer",
+            dissolveDialog = dlg.dissolveDialog,
+            dissolving = dlg.dissolving
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsInfoUi())
 
     fun onAction(action: MlsInfoAction) {
         val target = current
         when (action) {
             is MlsInfoAction.Open -> open(action.account, action.groupId)
             MlsInfoAction.Refresh -> if (remote.value.removal == null) target?.let { session.loadInfo(it.account, it.group) }
-            MlsInfoAction.AskLeave -> if (target != null) confirm.value = true
-            MlsInfoAction.CancelLeave -> confirm.value = false
+            MlsInfoAction.AskLeave -> if (target != null) {
+                if (remote.value.owner && remote.value.ownerTransfer) {
+                    dialogs.value = dialogs.value.copy(ownerLeaveSheet = true)
+                } else {
+                    dialogs.value = dialogs.value.copy(confirmLeave = true)
+                }
+            }
+            MlsInfoAction.CancelLeave -> dialogs.value = dialogs.value.copy(confirmLeave = false)
             MlsInfoAction.ConfirmLeave -> {
-                confirm.value = false
+                dialogs.value = dialogs.value.copy(confirmLeave = false)
                 if (remote.value.removal == null) target?.let { session.leaveGroup(it.account, it.group) }
             }
+            MlsInfoAction.DismissOwnerLeave -> dialogs.value = dialogs.value.copy(ownerLeaveSheet = false)
+            MlsInfoAction.Transfer -> {
+                dialogs.value = dialogs.value.copy(ownerLeaveSheet = false)
+                target?.let { channel.send(MlsInfoEvent.Transfer(it.account, it.group)) }
+            }
+            MlsInfoAction.AskDissolve -> dialogs.value = dialogs.value.copy(ownerLeaveSheet = false, dissolveDialog = true)
+            MlsInfoAction.CancelDissolve -> dialogs.value = dialogs.value.copy(dissolveDialog = false)
+            MlsInfoAction.ConfirmDissolve -> if (target != null && remote.value.owner) {
+                dialogs.value = dialogs.value.copy(dissolving = true)
+                viewModelScope.launch {
+                    session.dissolveGroup(target.account, target.group)
+                    dialogs.value = dialogs.value.copy(dissolveDialog = false, dissolving = false)
+                }
+            }
+            MlsInfoAction.Bans -> target?.let { channel.send(MlsInfoEvent.Bans(it.account, it.group)) }
             MlsInfoAction.Invites -> target?.let { channel.send(MlsInfoEvent.Invites(it.account, it.group)) }
             MlsInfoAction.Members -> if (remote.value.removal == null) {
                 target?.let { channel.send(MlsInfoEvent.Members(it.account, it.group)) }
@@ -83,7 +118,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         lockWatch?.cancel()
         lockWatch = dropOnLock(session, account) {
             // The app lock engaged or the account went away: the leave confirmation closes, nothing is kept and the page closes.
-            confirm.value = false
+            dialogs.value = Dialogs()
             remote.value = MlsInfoUi()
             collector?.cancel()
             current = null
@@ -135,6 +170,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             push = group?.push ?: MlsGroupPush.UNKNOWN,
             hostNode = group?.hostNode,
             hostIpVisible = group?.hostIpVisible ?: false,
+            canInvite = isAdmin,
             loading = info.loading,
             failure = info.failure,
             leaving = info.leaving,

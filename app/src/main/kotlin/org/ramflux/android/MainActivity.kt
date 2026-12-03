@@ -27,6 +27,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import org.ramflux.android.notify.AndroidMessageNotifier
 import org.ramflux.android.notify.InAppBanners
@@ -46,6 +47,8 @@ import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ClientSnapshot
 import org.ramflux.data.LanguageRepository
+import org.ramflux.data.MlsGroupDeepLink
+import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.appLockCovers
 import org.ramflux.data.appLockGuarded
 import org.ramflux.designsystem.AppLanguageProvider
@@ -91,12 +94,20 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var session: ClientSessionRepository
 
+    @Inject lateinit var mlsGroups: MlsGroupSession
+
+    /** Incoming `ramflux://group/join?l=...` deep link held in memory only until the active account unlocks; never logged. */
+    private val pendingGroupLink = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         applySecureCapturePolicy(window, BuildConfig.DEBUG)
         applyRecentsAndCapturePolicy(this)
-        if (savedInstanceState == null) openNotification(intent)
+        if (savedInstanceState == null) {
+            openNotification(intent)
+            captureGroupDeepLink(intent)
+        }
         setContent {
             val locale by language.language.collectAsStateWithLifecycle()
             AppLanguageProvider(locale.value.tag) {
@@ -116,6 +127,17 @@ class MainActivity : ComponentActivity() {
                     LaunchedEffect(tabs) {
                         snapshotFlow { tabs.current.lastOrNull() as? ChatRoute }.collect {
                             banners.chatOpened(it?.accountId, it?.conversationId)
+                        }
+                    }
+                    // Consume any incoming `ramflux://group/join?l=...` deep link once an account is active and unlocked.
+                    val incomingLink by pendingGroupLink.collectAsStateWithLifecycle()
+                    LaunchedEffect(incomingLink, startupUi.activeAccount, covered) {
+                        val link = incomingLink
+                        val account = startupUi.activeAccount
+                        if (link != null && account != null && !covered) {
+                            pendingGroupLink.value = null
+                            mlsGroups.submitJoin(account, link)
+                            tabs.select(1)
                         }
                     }
                     DisposableEffect(Unit) { onDispose { banners.chatOpened(null, null) } }
@@ -234,6 +256,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openNotification(intent)
+        captureGroupDeepLink(intent)
+    }
+
+    /** Captures a `ramflux://group/join?l=...` deep link verbatim without parsing `l` or logging it. */
+    private fun captureGroupDeepLink(intent: Intent?) {
+        val link = MlsGroupDeepLink.extract(intent?.dataString) ?: return
+        pendingGroupLink.value = link
+        intent?.data = null
     }
 
     /** A tapped message notification: only its token is read; [NotificationRoutes] maps it back in memory. */

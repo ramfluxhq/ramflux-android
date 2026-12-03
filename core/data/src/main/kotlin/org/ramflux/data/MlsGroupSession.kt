@@ -1154,6 +1154,19 @@ class MlsGroupSession(
                     }
                     next = next.withGroup(id) { g -> adminService(g, signal.post) }
                     if (signal.post.kind == MlsGroupPostKind.VOID) voidFor = id
+                    if (signal.post.kind == MlsGroupPostKind.DISSOLVED) {
+                        next = next.withGroup(id) { g ->
+                            val updatedInfo = g.info.group?.copy(
+                                dissolved = true,
+                                dissolvedAtLogSeq = signal.post.logSeq ?: g.info.group.dissolvedAtLogSeq,
+                                closerReason = signal.post.closerReason ?: g.info.group.closerReason,
+                            )
+                            g.copy(
+                                info = g.info.copy(group = updatedInfo),
+                                timeline = g.timeline.copy(readOnly = MlsReadOnly.DISSOLVED),
+                            )
+                        }
+                    }
                     next = next.bumpList(id, signal.post)
                     if (next.groups[id]?.membership?.let(MlsMembershipRules::isExit) == true) infoFor = null
                     next

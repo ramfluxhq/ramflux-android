@@ -313,6 +313,13 @@
     <string name="group_timeline_updated">群组已更新</string>
     <string name="group_timeline_unsupported">暂时无法显示此消息</string>
     <string name="group_timeline_deleted">消息已删除</string>
+    <string name="group_state_dissolved">群组已关闭。</string>
+    <string name="group_state_dissolved_by">群组已被 %1$s 关闭。</string>
+    <string name="group_agent_reset_title">重置 %1$s 的记忆？</string>
+    <string name="group_agent_reset_body">这将为所有成员清空 %1$s 在此群组中的共享对话历史。</string>
+    <string name="group_agent_reset_confirm">重置</string>
+    <string name="group_dm_invite_title">群组邀请</string>
+    <string name="group_dm_invite_join">加入群组</string>
     <string name="group_timeline_floor">更早的消息在此设备上不可用</string>
     <string name="group_chat_mention">提及成员</string>
     <string name="group_chat_refresh">刷新</string>

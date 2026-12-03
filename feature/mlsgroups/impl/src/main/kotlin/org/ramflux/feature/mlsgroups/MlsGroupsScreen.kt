@@ -90,6 +90,17 @@ fun MlsGroupsScreen(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit, 
             }
         }
         state.join?.let { MlsJoinSheet(it, onAction, links) }
+        if (state.confirmCancelRequestId != null) {
+            ConfirmPanel(
+                stringResource(R.string.group_join_cancel_title),
+                stringResource(R.string.group_join_cancel_body),
+                stringResource(R.string.group_join_cancel),
+                stringResource(R.string.group_invite_cancel),
+                { onAction(MlsGroupsAction.ConfirmCancelPending) },
+                { onAction(MlsGroupsAction.DismissCancelPending) },
+                "mls-join-cancel-confirm"
+            )
+        }
     }
 }
 
@@ -155,6 +166,13 @@ private fun GroupList(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit
                         tag = "mls-join-pending-online-note"
                     )
                 }
+                KitButton(
+                    stringResource(R.string.group_join_cancel),
+                    { onAction(MlsGroupsAction.AskCancelPending(it.requestId)) },
+                    Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * .25f).dp),
+                    kind = KitButtonKind.Secondary,
+                    tag = "mls-join-cancel-${it.requestId}"
+                )
             }
         }
         items(state.rows, key = { it.id }, contentType = { "group" }) { row ->

@@ -484,9 +484,10 @@ class ChatViewModel @Inject constructor(
             ChatAction.JumpToNewest, ChatAction.CancelDelete, ChatAction.MentionOpen, ChatAction.MentionMore,
             ChatAction.MentionClose, ChatAction.MlsSkip, ChatAction.MlsConfirmSkip, ChatAction.MlsCancelSkip,
             ChatAction.MlsShowUndecryptable, ChatAction.MlsConfirmUndo, ChatAction.MlsCancelUndo, ChatAction.MlsOpenInvite,
-            ChatAction.MlsOpenAlerts,
-            is ChatAction.MlsHideBanner, is ChatAction.MlsUndo,
+            ChatAction.MlsOpenAlerts, ChatAction.MlsConfirmResetAgent, ChatAction.MlsCancelResetAgent,
+            is ChatAction.MlsHideBanner, is ChatAction.MlsUndo, is ChatAction.MlsResetAgent,
             is ChatAction.MentionPick -> Unit
+            is ChatAction.JoinGroupFromLink -> viewModelScope.launch { channel.send(ChatEvent.JoinGroupLink(action.link)) }
         }
     }
     private fun selected(): MessageItem? {

@@ -25,19 +25,23 @@ import org.ramflux.feature.contacts.ContactsNavigation
 import org.ramflux.feature.contacts.api.ContactsRoute
 import org.ramflux.feature.conversations.ConversationsNavigation
 import org.ramflux.feature.conversations.api.ConversationsRoute
+import org.ramflux.feature.mlsgroups.MlsGroupBansNavigation
 import org.ramflux.feature.mlsgroups.MlsGroupCreateNavigation
 import org.ramflux.feature.mlsgroups.MlsGroupInfoNavigation
 import org.ramflux.feature.mlsgroups.MlsGroupInviteNavigation
 import org.ramflux.feature.mlsgroups.MlsGroupMembersNavigation
 import org.ramflux.feature.mlsgroups.MlsGroupRequestsNavigation
 import org.ramflux.feature.mlsgroups.MlsGroupSettingsNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupTransferNavigation
 import org.ramflux.feature.mlsgroups.MlsGroupsNavigation
+import org.ramflux.feature.mlsgroups.api.MlsGroupBansRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupCreateRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupInfoRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupInvitesRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupMembersRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupRequestsRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupSettingsRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupTransferRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupsRoute
 import org.ramflux.feature.onboarding.api.BackupRoute
 import org.ramflux.feature.onboarding.api.OnboardingRoute
@@ -164,8 +168,16 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             onInvites = { shell.navigate(MlsGroupInvitesRoute(route.accountId, route.groupId)) },
             onMembers = { shell.navigate(MlsGroupMembersRoute(route.accountId, route.groupId)) },
             onRequests = { shell.navigate(MlsGroupRequestsRoute(route.accountId, route.groupId)) },
-            onSettings = { shell.navigate(MlsGroupSettingsRoute(route.accountId, route.groupId)) }
+            onSettings = { shell.navigate(MlsGroupSettingsRoute(route.accountId, route.groupId)) },
+            onBans = { shell.navigate(MlsGroupBansRoute(route.accountId, route.groupId)) },
+            onTransfer = { shell.navigate(MlsGroupTransferRoute(route.accountId, route.groupId)) }
         )
+    }
+    entry<MlsGroupBansRoute> { route ->
+        MlsGroupBansNavigation(route.accountId, route.groupId, onBack = shell::back)
+    }
+    entry<MlsGroupTransferRoute> { route ->
+        MlsGroupTransferNavigation(route.accountId, route.groupId, onBack = shell::back)
     }
     entry<MlsGroupMembersRoute> { route ->
         MlsGroupMembersNavigation(route.accountId, route.groupId, onBack = shell::back)

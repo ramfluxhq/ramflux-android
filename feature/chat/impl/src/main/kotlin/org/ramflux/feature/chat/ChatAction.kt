@@ -180,6 +180,14 @@ sealed interface ChatAction {
     data object MlsOpenInvite : ChatAction
     data object MlsOpenAlerts : ChatAction
 
+    /** PRX-58: reset a hosted agent's shared group history (`/new`) — owner/admin/agent-owner only, confirmed first. */
+    data class MlsResetAgent(val anchor: String, val name: String) : ChatAction
+    data object MlsConfirmResetAgent : ChatAction
+    data object MlsCancelResetAgent : ChatAction
+
+    /** DM Join card: taps "Join group" on a `ramflux://group/join?l=...` message (verbatim link, never logged). */
+    data class JoinGroupFromLink(val link: String) : ChatAction
+
     /** MLS group chat: the mention picker over the loaded members. */
     data object MentionOpen : ChatAction
     data object MentionMore : ChatAction

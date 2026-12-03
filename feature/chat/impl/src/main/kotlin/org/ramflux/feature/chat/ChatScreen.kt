@@ -187,14 +187,15 @@ fun ChatScreen(
                 if (state.sendBlocked && state.identityState == IdentityState.CHANGED) IdentityComposerPrompt(state, onAction)
                 when {
                     mls?.readOnly != null -> KitTipBar(
-                        stringResource(
-                            when (mls.readOnly) {
-                                GroupReadOnly.LEFT -> R.string.group_state_left
-                                GroupReadOnly.REMOVED -> R.string.group_state_removed
-                                GroupReadOnly.BANNED -> R.string.group_state_banned
-                                GroupReadOnly.NOT_MEMBER -> R.string.group_chat_error_not_member
-                            }
-                        ),
+                        when (mls.readOnly) {
+                            GroupReadOnly.LEFT -> stringResource(R.string.group_state_left)
+                            GroupReadOnly.REMOVED -> stringResource(R.string.group_state_removed)
+                            GroupReadOnly.BANNED -> stringResource(R.string.group_state_banned)
+                            GroupReadOnly.NOT_MEMBER -> stringResource(R.string.group_chat_error_not_member)
+                            GroupReadOnly.DISSOLVED -> mls.dissolvedBy?.let {
+                                stringResource(R.string.group_state_dissolved_by, it)
+                            } ?: stringResource(R.string.group_state_dissolved)
+                        },
                         "info",
                         Modifier.padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
                         tag = "mls-readonly"
@@ -265,6 +266,18 @@ fun ChatScreen(
             if (state.mls?.confirmDelete == true) GroupDeleteConfirm(onAction)
             if (state.mls?.confirmSkip == true) MlsSkipDialog(onAction)
             if (state.mls?.confirmVoid == true) MlsVoidDialog(onAction)
+            state.mls?.confirmResetAgent?.let { agentName ->
+                org.ramflux.designsystem.kit.KitConfirmDialog(
+                    stringResource(R.string.group_agent_reset_title, agentName),
+                    stringResource(R.string.group_agent_reset_body, agentName),
+                    stringResource(R.string.group_agent_reset_confirm),
+                    stringResource(R.string.ui_cancel),
+                    { onAction(ChatAction.MlsConfirmResetAgent) },
+                    { onAction(ChatAction.MlsCancelResetAgent) },
+                    tag = "mls-reset-agent",
+                    destructive = true
+                )
+            }
             state.mls?.mention?.let { MentionPicker(it, onAction) }
             state.gallery?.let { Gallery(it, onAction) }
             state.preview?.let { SendPreviewSheet(it, onAction) }

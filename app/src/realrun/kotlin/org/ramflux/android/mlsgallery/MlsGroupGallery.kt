@@ -156,6 +156,7 @@ private fun MlsGroupFixtureScreen(host: MlsGroupFixtureHost, onExit: () -> Unit)
                             is MlsInfoEvent.Members -> view = V_MEMBERS
                             is MlsInfoEvent.Requests -> view = V_REQUESTS
                             is MlsInfoEvent.Settings -> view = V_SETTINGS
+                            is MlsInfoEvent.Bans, is MlsInfoEvent.Transfer -> Unit
                             MlsInfoEvent.Back -> view = null
                         }
                     }

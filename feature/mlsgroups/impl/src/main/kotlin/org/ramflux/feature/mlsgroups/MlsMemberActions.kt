@@ -110,6 +110,7 @@ internal fun MlsRemovalNotice(removal: MlsReadOnly, modifier: Modifier = Modifie
                 MlsReadOnly.REMOVED -> R.string.group_info_removed
                 MlsReadOnly.BANNED -> R.string.group_info_banned
                 MlsReadOnly.NOT_MEMBER -> R.string.group_error_not_member
+                MlsReadOnly.DISSOLVED -> R.string.group_state_dissolved
             }
         ),
         "circle-alert",

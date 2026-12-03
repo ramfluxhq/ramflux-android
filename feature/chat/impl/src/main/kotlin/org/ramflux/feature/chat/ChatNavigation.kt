@@ -60,6 +60,7 @@ fun ChatNavigation(
     onCall: (() -> Unit)? = null,
     onCameraPermission: (() -> Unit)? = null,
     onStorage: (() -> Unit)? = null,
+    onJoinGroupLink: ((String) -> Unit)? = null,
     bottomInset: WindowInsets = WindowInsets(0)
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -67,6 +68,7 @@ fun ChatNavigation(
     val details by rememberUpdatedState(onDetails)
     val call by rememberUpdatedState(onCall)
     val openStorage by rememberUpdatedState(onStorage)
+    val joinGroupLink by rememberUpdatedState(onJoinGroupLink)
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -166,6 +168,7 @@ fun ChatNavigation(
                 ChatEvent.Storage -> openStorage?.invoke()
                 // W: the MLS group chat opens the invite panel and group info through the groups routes; the direct chat never sends these.
                 ChatEvent.MlsInvite, ChatEvent.MlsAlerts -> Unit
+                is ChatEvent.JoinGroupLink -> joinGroupLink?.invoke(event.link)
                 ChatEvent.HistoryErased -> HistoryEraseNotification.post(context)
                 is ChatEvent.Copy -> clipboard.setText(AnnotatedString(event.text))
                 is ChatEvent.OpenUrl -> runCatching {

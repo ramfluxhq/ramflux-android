@@ -71,7 +71,9 @@ data class MlsGroupsState(
     val loaded: Boolean = false,
     val failure: MlsFailure? = null,
     /** The join sheet, while it is open. */
-    val join: MlsJoinSheetUi? = null
+    val join: MlsJoinSheetUi? = null,
+    /** Pending join request awaiting cancel confirmation (`group.join.cancel`). */
+    val confirmCancelRequestId: String? = null
 ) {
     override fun toString() = "MlsGroupsState(<redacted>)"
 }
@@ -97,6 +99,9 @@ sealed interface MlsGroupsAction {
 
     /** "Open group" of a join outcome. */
     data class OpenJoined(val groupId: String?) : MlsGroupsAction
+    data class AskCancelPending(val requestId: String) : MlsGroupsAction
+    data object DismissCancelPending : MlsGroupsAction
+    data object ConfirmCancelPending : MlsGroupsAction
     data object Back : MlsGroupsAction
 }
 
@@ -216,6 +221,9 @@ data class MlsInfoUi(
     val loading: Boolean = false,
     val failure: MlsFailure? = null,
     val confirmLeave: Boolean = false,
+    val ownerLeaveSheet: Boolean = false,
+    val dissolveDialog: Boolean = false,
+    val dissolving: Boolean = false,
     val leaving: Boolean = false,
     val leaveFailure: MlsFailure? = null,
     val left: Boolean = false,
@@ -240,6 +248,12 @@ sealed interface MlsInfoAction {
     data object AskLeave : MlsInfoAction
     data object CancelLeave : MlsInfoAction
     data object ConfirmLeave : MlsInfoAction
+    data object DismissOwnerLeave : MlsInfoAction
+    data object Transfer : MlsInfoAction
+    data object AskDissolve : MlsInfoAction
+    data object CancelDissolve : MlsInfoAction
+    data object ConfirmDissolve : MlsInfoAction
+    data object Bans : MlsInfoAction
     data object Invites : MlsInfoAction
     data object Requests : MlsInfoAction
     data object Settings : MlsInfoAction
@@ -253,6 +267,8 @@ sealed interface MlsInfoEvent {
     data class Members(val account: String, val groupId: String) : MlsInfoEvent
     data class Requests(val account: String, val groupId: String) : MlsInfoEvent
     data class Settings(val account: String, val groupId: String) : MlsInfoEvent
+    data class Bans(val account: String, val groupId: String) : MlsInfoEvent
+    data class Transfer(val account: String, val groupId: String) : MlsInfoEvent
     data object Back : MlsInfoEvent
 }
 
