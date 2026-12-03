@@ -5,6 +5,7 @@ package org.ramflux.feature.mlsgroups
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
 import kotlin.math.min
 
@@ -30,7 +31,7 @@ object MlsGroupAvatarCodec {
             try {
                 var target = min(side, MAX_PX)
                 while (target >= MIN_PX) {
-                    val scaled = if (target == cropped.width) cropped else Bitmap.createScaledBitmap(cropped, target, target, true)
+                    val scaled = if (target == cropped.width) cropped else cropped.scale(target, target)
                     try {
                         val out = ByteArrayOutputStream()
                         scaled.compress(Bitmap.CompressFormat.PNG, 100, out)

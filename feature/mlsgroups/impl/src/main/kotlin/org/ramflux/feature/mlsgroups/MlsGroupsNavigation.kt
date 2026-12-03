@@ -104,9 +104,9 @@ fun MlsGroupInfoNavigation(
     onMembers: () -> Unit,
     onRequests: () -> Unit,
     onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
     onBans: () -> Unit = {},
     onTransfer: () -> Unit = {},
-    modifier: Modifier = Modifier,
     vm: MlsInfoViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
