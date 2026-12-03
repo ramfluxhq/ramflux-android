@@ -191,7 +191,7 @@ class InProcessCallMediaEngine(
         updatesJob = scope.launch {
             calls.mediaUpdates(account).collect { row ->
                 if (row.mediaToken.toLong() == mediaToken.get()) {
-                    ioGeneration.set(row.ioGeneration.toLong())
+                    ioGeneration.updateAndGet { current -> maxOf(current.toULong(), row.ioGeneration).toLong() }
                 }
             }
         }
@@ -304,7 +304,9 @@ class InProcessCallMediaEngine(
                 runCatching { audioTrack.play() }.onFailure { return@Thread }
                 while (running.get()) {
                     val gen = ioGeneration.get().toULong()
-                    calls.mediaRender(token, gen, pcm, FRAME_SAMPLES)
+                    if (calls.mediaRender(token, gen, pcm, FRAME_SAMPLES) != 0) {
+                        pcm.fill(0)
+                    }
                     val written = audioTrack.write(pcm, 0, FRAME_SAMPLES, AudioTrack.WRITE_BLOCKING)
                     if (written < 0) break
                 }

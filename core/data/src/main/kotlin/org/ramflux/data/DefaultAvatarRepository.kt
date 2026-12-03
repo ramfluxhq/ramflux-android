@@ -246,7 +246,7 @@ internal class DefaultAvatarRepository(
     private fun accountDir(account: String): File = File(cacheRoot, sha256Hex(account))
 
     private fun cacheFile(account: String, subject: String, rev: AvatarRevision): File =
-        File(accountDir(account), "${sha256Hex(subject)}_${rev.writerEpoch}_${rev.seq}.png")
+        File(accountDir(account), "${sha256Hex(subject)}_${sha256Hex(rev.writerEpoch)}_${rev.seq}.png")
 
     private fun AvatarViewMetadata.toAvailability(): AvatarAvailability = when (availability) {
         "ready" -> AvatarAvailability.READY

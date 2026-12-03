@@ -596,15 +596,15 @@ class ContactsViewModel @Inject constructor(
             }
             if (!done) return@launch
             val operation = prepared.first().operation
-            if (operation == ContactOperation.REMOVE) {
+            if (operation == ContactOperation.REMOVE || operation == ContactOperation.BLOCK_CONTACT) {
                 activeAccount?.let { acct ->
                     prepared.forEach { command ->
-                        avatars.evictContact(acct, command.target)
+                        avatars.evictContact(acct, command.principal)
                     }
                 }
                 local.update { state ->
-                    val removedTargets = prepared.map { it.target }.toSet()
-                    state.copy(avatarPaths = state.avatarPaths.filterKeys { it !in removedTargets }.toPersistentMap())
+                    val removedPrincipals = prepared.map { it.principal }.toSet()
+                    state.copy(avatarPaths = state.avatarPaths.filterKeys { it !in removedPrincipals }.toPersistentMap())
                 }
             }
             if (operation != ContactOperation.ADD) {
