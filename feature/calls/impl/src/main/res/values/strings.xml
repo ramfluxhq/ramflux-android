@@ -104,4 +104,10 @@
     <!-- Ongoing notification while a call carries audio; names no person. -->
     <string name="call_ongoing">Call in progress</string>
     <string name="calls_unknown_outcome">The result is not known yet. Check before trying again.</string>
+    <string name="call_answer_video">Accept with video</string>
+    <string name="call_answer_audio_only">Accept audio only</string>
+    <string name="call_camera_on">Turn camera on</string>
+    <string name="call_camera_off">Turn camera off</string>
+    <string name="call_allow_camera">Allow camera</string>
+    <string name="call_camera_permission_denied">Camera permission is off. Staying on audio only.</string>
 </resources>

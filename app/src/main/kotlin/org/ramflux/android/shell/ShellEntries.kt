@@ -141,6 +141,7 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
                 rooted = LocalPaneRole.current == PaneRole.DETAIL,
                 onDetails = null,
                 onCall = { shell.navigate(CallRoute(route.accountId, route.conversationId)) },
+                onVideoCall = { shell.navigate(CallRoute(route.accountId, route.conversationId, video = true)) },
                 onCameraPermission = { shell.navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) },
                 onStorage = { shell.navigate(MediaStorageRoute(route.accountId)) },
                 onJoinGroupLink = { link -> shell.joinGroupLink(route.accountId, link) },
@@ -196,7 +197,9 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             route.conversationId,
             route.callId,
             shell::back,
-            onMicrophonePermission = { shell.navigate(PermissionsRoute(PermissionEntry.MICROPHONE)) }
+            onMicrophonePermission = { shell.navigate(PermissionsRoute(PermissionEntry.MICROPHONE)) },
+            video = route.video,
+            onCameraPermission = { shell.navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) }
         )
     }
     entry<ContactsRoute> {

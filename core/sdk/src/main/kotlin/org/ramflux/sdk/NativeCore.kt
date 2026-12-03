@@ -41,6 +41,44 @@ interface NativeCore {
     /** Real-time SPSC PCM render (960 samples, 48 kHz mono s16 native-endian). Underrun zero-fills and returns 0. */
     fun mediaRender(core: Long, mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int = UNSUPPORTED
 
+    /** Submit one H.264 AVCC access unit (<= 48,000 B) into the live in-process video engine. */
+    fun videoSubmit(
+        core: Long,
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int = UNSUPPORTED
+
+    /**
+     * Take one complete H.264 AVCC access unit out of the live engine.
+     * [metaOut] receives `[frameId, ptsUs, trackRevision, configRevision, rotation, flags, written]`.
+     */
+    fun videoTake(
+        core: Long,
+        account: ByteArray,
+        callId: ByteArray,
+        metaOut: LongArray,
+        auOut: ByteArray,
+    ): Int = UNSUPPORTED
+
+    /**
+     * Read video bitrate target and keyframe request/ack revisions.
+     * [statusOut] receives `[videoTargetBps, keyframeRequestRevision, keyframeAckRevision]`.
+     */
+    fun videoStatus(
+        core: Long,
+        account: ByteArray,
+        callId: ByteArray,
+        statusOut: IntArray,
+    ): Int = UNSUPPORTED
+
     companion object {
         /** Status of a core without suspend support (InvalidArgument); only test doubles lack it. */
         const val UNSUPPORTED = 1
@@ -72,6 +110,32 @@ class JniCore : NativeCore {
     override external fun credentialReply(core: Long, passphrase: ByteArray?)
     override external fun mediaCapture(core: Long, mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int
     override external fun mediaRender(core: Long, mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int
+    override external fun videoSubmit(
+        core: Long,
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int
+    override external fun videoTake(
+        core: Long,
+        account: ByteArray,
+        callId: ByteArray,
+        metaOut: LongArray,
+        auOut: ByteArray,
+    ): Int
+    override external fun videoStatus(
+        core: Long,
+        account: ByteArray,
+        callId: ByteArray,
+        statusOut: IntArray,
+    ): Int
 
     companion object {
         fun load(): JniCore {

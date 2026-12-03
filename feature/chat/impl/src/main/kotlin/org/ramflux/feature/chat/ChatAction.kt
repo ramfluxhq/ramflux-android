@@ -89,6 +89,7 @@ sealed interface ChatAction {
     data object DismissRemove : ChatAction
     data object Details : ChatAction
     data object Call : ChatAction
+    data object VideoCall : ChatAction
 
     /** Downloads, opens or views the attachment with [key] depending on its state. */
     data class OpenAttachment(val key: String) : ChatAction

@@ -37,4 +37,38 @@ class CallSessionScreenTest {
         compose.onNodeWithTag("call-hang-up").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(listOf(CallSessionAction.HangUp), actions) }
     }
+
+    @Test fun incomingVideoCallOffersAcceptWithVideoAudioOnlyAndDecline() {
+        val actions = mutableListOf<CallSessionAction>()
+        compose.setContent {
+            RamfluxTheme {
+                CallSessionScreen(
+                    CallSessionState(CallStage.INCOMING, "Dana", incoming = true, videoNegotiated = true),
+                    { actions.add(it) }
+                )
+            }
+        }
+        compose.onNodeWithTag("call-answer-video").assertIsEnabled().performClick()
+        compose.onNodeWithTag("call-answer").assertIsEnabled().performClick()
+        compose.onNodeWithTag("call-decline").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(CallSessionAction.AnswerWithVideo, CallSessionAction.Answer, CallSessionAction.Decline),
+                actions
+            )
+        }
+    }
+
+    @Test fun switchCameraAppearsOnlyWhenLocalCameraIsEnabled() {
+        compose.setContent {
+            RamfluxTheme {
+                CallSessionScreen(
+                    CallSessionState(CallStage.IN_CALL, "Dana", localVideoEnabled = false),
+                    {}
+                )
+            }
+        }
+        compose.onNodeWithTag("call-camera").assertExists()
+        compose.onNodeWithTag("call-switch-camera").assertDoesNotExist()
+    }
 }

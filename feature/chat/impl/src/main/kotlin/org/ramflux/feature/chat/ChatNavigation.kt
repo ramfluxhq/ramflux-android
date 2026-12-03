@@ -58,6 +58,7 @@ fun ChatNavigation(
     rooted: Boolean = false,
     onDetails: (() -> Unit)? = null,
     onCall: (() -> Unit)? = null,
+    onVideoCall: (() -> Unit)? = null,
     onCameraPermission: (() -> Unit)? = null,
     onStorage: (() -> Unit)? = null,
     onJoinGroupLink: ((String) -> Unit)? = null,
@@ -67,6 +68,7 @@ fun ChatNavigation(
     val back by rememberUpdatedState(onBack)
     val details by rememberUpdatedState(onDetails)
     val call by rememberUpdatedState(onCall)
+    val videoCall by rememberUpdatedState(onVideoCall)
     val openStorage by rememberUpdatedState(onStorage)
     val joinGroupLink by rememberUpdatedState(onJoinGroupLink)
     val clipboard = LocalClipboardManager.current
@@ -165,6 +167,7 @@ fun ChatNavigation(
                 ChatEvent.Sent -> vm.onAction(ChatAction.Refresh)
                 ChatEvent.Details -> details?.invoke() ?: run { if (groupId == null) directDetails = true }
                 ChatEvent.Call -> call?.invoke()
+                ChatEvent.VideoCall -> videoCall?.invoke()
                 ChatEvent.Storage -> openStorage?.invoke()
                 // W: the MLS group chat opens the invite panel and group info through the groups routes; the direct chat never sends these.
                 ChatEvent.MlsInvite, ChatEvent.MlsAlerts -> Unit
@@ -195,6 +198,7 @@ fun ChatNavigation(
             rooted,
             showDetails = onDetails != null || groupId == null,
             showCall = onCall != null,
+            showVideoCall = onVideoCall != null,
             showCamera = hasCamera && (onCameraPermission != null || cameraGranted()),
             bottomInset = bottomInset,
             showStorage = onStorage != null

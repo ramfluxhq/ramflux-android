@@ -176,9 +176,11 @@ fun KitChatHeader(
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onCall: (() -> Unit)? = null,
+    onVideoCall: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
     backLabel: String = stringResource(R.string.kit_navigate_up),
     callLabel: String = "phone",
+    videoCallLabel: String = "video",
     moreLabel: String = "ellipsis",
     tag: String? = null,
     ai: Boolean = false
@@ -240,6 +242,16 @@ fun KitChatHeader(
             }
         }
         if (onCall != null) IconHit("phone", RfMetrics.iconBack, theme.text, onCall, label = callLabel)
+        if (onVideoCall != null) {
+            IconHit(
+                "video",
+                RfMetrics.iconBack,
+                theme.text,
+                onVideoCall,
+                label = videoCallLabel,
+                tag = "chat-video-call"
+            )
+        }
         if (onMore != null) IconHit("ellipsis", RfMetrics.iconBack, theme.text, onMore, label = moreLabel)
     }
 }

@@ -57,6 +57,7 @@
     <string name="chat_offline_notice">離線中 · 連線恢復後會傳送訊息</string>
     <string name="chat_conversation_details">聊天詳細資料</string>
     <string name="chat_call">通話</string>
+    <string name="chat_video_call">視訊通話</string>
     <string name="chat_loading_older">正在載入較早的訊息</string>
     <string name="chat_react_with">以 %1$s 回應</string>
     <string name="chat_reaction_count">%1$s %2$d</string>

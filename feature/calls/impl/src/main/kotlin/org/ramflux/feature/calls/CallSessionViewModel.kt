@@ -3,6 +3,7 @@
 
 package org.ramflux.feature.calls
 
+import android.view.Surface
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -45,6 +46,11 @@ enum class CallStage { PERMISSION, STARTING, OUTGOING, INCOMING, CONNECTING, IN_
     val mediaUnavailable: Boolean = false,
     val muted: Boolean = false,
     val speaker: Boolean = false,
+    val videoNegotiated: Boolean = false,
+    val localVideoEnabled: Boolean = false,
+    val peerVideoEnabled: Boolean = false,
+    val remoteRotation: Int = 0,
+    val cameraPermissionDenied: Boolean = false,
     val avatarPath: String? = null,
     val endNotice: UiText? = null,
     val busy: Boolean = false,
@@ -58,13 +64,20 @@ sealed interface CallSessionAction {
         val accountId: String,
         val conversationId: String?,
         val callId: String?,
-        val microphoneGranted: Boolean
+        val microphoneGranted: Boolean,
+        val cameraGranted: Boolean = false,
+        val videoRequested: Boolean = false
     ) : CallSessionAction
     data object Answer : CallSessionAction
+    data object AnswerWithVideo : CallSessionAction
     data object Decline : CallSessionAction
     data object HangUp : CallSessionAction
     data object ToggleMute : CallSessionAction
     data object ToggleSpeaker : CallSessionAction
+    data object ToggleCamera : CallSessionAction
+    data object SwitchCamera : CallSessionAction
+    data object AppLocked : CallSessionAction
+    data object OpenCameraPermission : CallSessionAction
     data object Retry : CallSessionAction
     data object AskPermission : CallSessionAction
     data object Close : CallSessionAction
@@ -72,14 +85,18 @@ sealed interface CallSessionAction {
 
 sealed interface CallSessionEvent {
     data object Permission : CallSessionEvent
+    data object CameraPermission : CallSessionEvent
     data object Close : CallSessionEvent
 }
 
 /**
- * One call through the real signalling methods (`call.invite`, `call.answer`, `call.reject`,
- * `call.hangup`, read back with `call.list`). State comes only from the SDK record; there is no
- * connected state without media: an active call with the refusing engine says audio and video are
- * unavailable.
+ * One 1:1 voice/video call through the real signalling methods (`call.invite`, `call.answer`,
+ * `call.reject`, `call.hangup`, `call.media.set_video`, read back with `call.list`).
+ *
+ * Security invariant: local camera is activated ONLY by explicit local user action (caller after
+ * active on a video invite, callee via [CallSessionAction.AnswerWithVideo], or in-call
+ * [CallSessionAction.ToggleCamera]). Peer signaling (`peerVideoEnabled`) NEVER activates the local
+ * camera.
  */
 @HiltViewModel
 class CallSessionViewModel @Inject constructor(
@@ -92,30 +109,60 @@ class CallSessionViewModel @Inject constructor(
     private var callId: String? = null
     private var record: CallRecord? = null
     private var microphone = false
+    private var cameraGranted = false
+    private var videoRequested = false
+    private var localVideoWanted = false
     private var watch: Job? = null
     private val local = MutableStateFlow(CallSessionState())
     private val channel = Channel<CallSessionEvent>(Channel.BUFFERED)
     val events = channel.receiveAsFlow()
-    val state = combine(local, session.status) { screen, status ->
+    val state = combine(
+        local,
+        session.status,
+        engine.remoteRotation,
+        engine.remoteVideoActive
+    ) { screen, status, rotation, remoteActive ->
+        val withVideo = if (screen.stage == CallStage.IN_CALL && !screen.mediaUnavailable) {
+            screen.copy(
+                peerVideoEnabled = screen.peerVideoEnabled || remoteActive,
+                remoteRotation = rotation and 3
+            )
+        } else {
+            screen
+        }
         // A closed session ends the signalling path; the call is not shown as connected.
         if (
-            status.phase == ClientPhase.OPEN || screen.stage == CallStage.ENDED
+            status.phase == ClientPhase.OPEN || withVideo.stage == CallStage.ENDED
         ) {
-            screen
+            withVideo
         } else {
-            screen.copy(stage = CallStage.CONNECTION_LOST, busy = false)
+            withVideo.copy(stage = CallStage.CONNECTION_LOST, localVideoEnabled = false, busy = false)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), CallSessionState())
+
+    fun bindLocalPreviewSurface(surface: Surface?) {
+        engine.setLocalPreviewSurface(surface)
+    }
+
+    fun bindRemoteVideoSurface(surface: Surface?) {
+        engine.setRemoteVideoSurface(surface)
+    }
 
     fun onAction(action: CallSessionAction) {
         when (action) {
             is CallSessionAction.Load -> {
                 val changed = account != action.accountId || conversation != action.conversationId || callId != action.callId
                 microphone = action.microphoneGranted
+                cameraGranted = action.cameraGranted
+                if (cameraGranted && local.value.cameraPermissionDenied) {
+                    local.update { it.copy(cameraPermissionDenied = false) }
+                }
                 if (changed) {
                     account = action.accountId
                     conversation = action.conversationId
                     callId = action.callId
+                    videoRequested = action.videoRequested
+                    localVideoWanted = action.videoRequested && action.callId == null
                     start()
                 } else if (local.value.stage == CallStage.PERMISSION && microphone) {
                     start()
@@ -127,7 +174,9 @@ class CallSessionViewModel @Inject constructor(
                 start()
             }
             CallSessionAction.AskPermission -> viewModelScope.launch { channel.send(CallSessionEvent.Permission) }
-            CallSessionAction.Answer -> answer()
+            CallSessionAction.OpenCameraPermission -> viewModelScope.launch { channel.send(CallSessionEvent.CameraPermission) }
+            CallSessionAction.Answer -> answer(withVideo = false)
+            CallSessionAction.AnswerWithVideo -> answer(withVideo = true)
             CallSessionAction.Decline -> end(decline = true)
             CallSessionAction.HangUp -> end(decline = false)
             CallSessionAction.ToggleMute -> {
@@ -144,9 +193,56 @@ class CallSessionViewModel @Inject constructor(
                     local.update { it.copy(speaker = next) }
                 }
             }
+            CallSessionAction.ToggleCamera -> toggleCamera()
+            CallSessionAction.SwitchCamera -> {
+                if (local.value.stage == CallStage.IN_CALL && local.value.localVideoEnabled && !local.value.mediaUnavailable) {
+                    engine.switchCamera()
+                }
+            }
+            CallSessionAction.AppLocked -> disableLocalCameraImmediately()
             CallSessionAction.Close -> {
+                localVideoWanted = false
                 engine.stop()
                 viewModelScope.launch { channel.send(CallSessionEvent.Close) }
+            }
+        }
+    }
+
+    private fun toggleCamera() {
+        val current = local.value
+        if (current.stage != CallStage.IN_CALL || current.mediaUnavailable) return
+        val id = account ?: return
+        val activeCallId = callId ?: record?.id ?: return
+        if (current.localVideoEnabled) {
+            localVideoWanted = false
+            engine.setLocalVideo(false)
+            local.update { it.copy(localVideoEnabled = false) }
+            viewModelScope.launch { calls.setVideo(id, activeCallId, enabled = false) }
+            return
+        }
+        if (!cameraGranted) {
+            local.update { it.copy(cameraPermissionDenied = true) }
+            viewModelScope.launch { channel.send(CallSessionEvent.CameraPermission) }
+            return
+        }
+        localVideoWanted = true
+        val started = engine.setLocalVideo(true)
+        local.update { it.copy(localVideoEnabled = started, cameraPermissionDenied = false) }
+        if (started) {
+            viewModelScope.launch { calls.setVideo(id, activeCallId, enabled = true) }
+        }
+    }
+
+    private fun disableLocalCameraImmediately() {
+        localVideoWanted = false
+        val wasEnabled = local.value.localVideoEnabled
+        engine.setLocalVideo(false)
+        if (wasEnabled) {
+            local.update { it.copy(localVideoEnabled = false) }
+            val id = account
+            val activeCallId = callId ?: record?.id
+            if (id != null && activeCallId != null) {
+                viewModelScope.launch { calls.setVideo(id, activeCallId, enabled = false) }
             }
         }
     }
@@ -166,7 +262,7 @@ class CallSessionViewModel @Inject constructor(
                 refresh(id)
             } else {
                 val target = conversation ?: return@launch
-                when (val result = calls.invite(id, target, UUID.randomUUID().toString())) {
+                when (val result = calls.invite(id, target, UUID.randomUUID().toString(), video = videoRequested)) {
                     is ClientResult.Ready -> apply(id, result.value)
                     is ClientResult.Failed -> local.value = CallSessionState(
                         stage = if (result.problem.kind == ClientFailureKind.UNAVAILABLE) CallStage.OFFLINE else CallStage.FAILED,
@@ -222,9 +318,27 @@ class CallSessionViewModel @Inject constructor(
         var unavailable = local.value.mediaUnavailable
         val joining = stage == CallStage.CONNECTING || stage == CallStage.IN_CALL
         if (joining && previous != CallPhase.CONNECTING && previous != CallPhase.ACTIVE) {
+            // Audio + remote decode start; local camera stays OFF until active + explicit local opt-in.
             unavailable = engine.start(id, next, video = false) is CallMediaResult.Refused
         }
+        var localVideoOn = local.value.localVideoEnabled
+        var camDenied = local.value.cameraPermissionDenied
+        // Activate local camera ONLY after call is ACTIVE AND only when explicitly requested by local user.
+        if (stage == CallStage.IN_CALL && !unavailable && localVideoWanted && !localVideoOn) {
+            if (cameraGranted) {
+                localVideoOn = engine.setLocalVideo(true)
+                if (localVideoOn) {
+                    calls.setVideo(id, next.id, enabled = true)
+                }
+            } else {
+                // Stay on audio-only with an inline notice when camera permission is missing.
+                localVideoWanted = false
+                camDenied = true
+            }
+        }
         if (stage == CallStage.ENDED) {
+            localVideoWanted = false
+            localVideoOn = false
             engine.stop()
             if (next.endReason == "answered_elsewhere") {
                 local.value = CallSessionState(
@@ -250,19 +364,31 @@ class CallSessionViewModel @Inject constructor(
             mediaUnavailable = unavailable,
             muted = if (stage == CallStage.ENDED) false else local.value.muted,
             speaker = if (stage == CallStage.ENDED) false else local.value.speaker,
+            videoNegotiated = next.videoNegotiated || videoRequested,
+            localVideoEnabled = if (stage == CallStage.ENDED) false else localVideoOn,
+            // Peer video state only affects remote rendering; never triggers local camera.
+            peerVideoEnabled = if (stage == CallStage.ENDED) false else next.peerVideoEnabled,
+            remoteRotation = local.value.remoteRotation,
+            cameraPermissionDenied = if (stage == CallStage.ENDED) false else camDenied,
             avatarPath = local.value.avatarPath,
             endNotice = endNotice,
             problem = next.failure?.let(::localizedCallReason)
         )
     }
 
-    private fun answer() {
+    private fun answer(withVideo: Boolean) {
         val id = account ?: return
         val current = record ?: return
         if (local.value.busy || current.phase != CallPhase.INCOMING_RINGING) return
-        local.update { it.copy(busy = true) }
+        if (withVideo && !cameraGranted) {
+            local.update { it.copy(cameraPermissionDenied = true) }
+            viewModelScope.launch { channel.send(CallSessionEvent.CameraPermission) }
+            return
+        }
+        localVideoWanted = withVideo
+        local.update { it.copy(busy = true, cameraPermissionDenied = false) }
         viewModelScope.launch {
-            when (val result = calls.answer(id, current, UUID.randomUUID().toString())) {
+            when (val result = calls.answer(id, current, UUID.randomUUID().toString(), video = withVideo)) {
                 is ClientResult.Ready -> apply(id, result.value)
                 is ClientResult.Failed -> local.update {
                     it.copy(
@@ -279,7 +405,9 @@ class CallSessionViewModel @Inject constructor(
         val id = account ?: return
         val current = record ?: return
         if (local.value.busy || !current.canHangup || (decline && !current.canDecline)) return
-        local.update { it.copy(busy = true) }
+        localVideoWanted = false
+        engine.setLocalVideo(false)
+        local.update { it.copy(busy = true, localVideoEnabled = false) }
         viewModelScope.launch {
             when (val result = calls.signal(id, CallSignal(UUID.randomUUID().toString(), current, decline))) {
                 is ClientResult.Ready -> apply(id, result.value)
@@ -295,6 +423,7 @@ class CallSessionViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        localVideoWanted = false
         engine.stop()
     }
 }

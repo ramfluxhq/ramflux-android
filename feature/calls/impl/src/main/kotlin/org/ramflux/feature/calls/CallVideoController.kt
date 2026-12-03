@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Span Brain
+
+package org.ramflux.feature.calls
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
+import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.ramflux.data.CallDirectoryRepository
+
+/**
+ * Hardware Camera2 + MediaCodec H.264 AVCC controller for 1:1 video calls.
+ *
+ * Security invariants:
+ * - Local camera capture starts ONLY on explicit [setLocalVideo] (`true`) with `CAMERA` permission.
+ * - Remote frame decoding runs independently and NEVER opens the local camera.
+ * - Raw H.264 access units and camera frames are never logged.
+ * - Camera and hardware codecs are released immediately on camera off, call end, or app lock.
+ */
+internal class CallVideoController(
+    private val context: Context,
+    private val calls: CallDirectoryRepository
+) {
+    private val cameraLock = Any()
+    private val decoderLock = Any()
+    private val running = AtomicBoolean(false)
+    private val localVideoEnabled = AtomicBoolean(false)
+    private val facingFront = AtomicBoolean(true)
+    private val frameId = AtomicLong(0L)
+    private val trackRevision = AtomicInteger(0)
+    private val configRevision = AtomicInteger(0)
+    private val captureRotation = AtomicInteger(0)
+    private val statusTracker = VideoStatusTracker()
+
+    private val _remoteRotation = MutableStateFlow(0)
+    val remoteRotation: StateFlow<Int> = _remoteRotation.asStateFlow()
+
+    private val _remoteVideoActive = MutableStateFlow(false)
+    val remoteVideoActive: StateFlow<Boolean> = _remoteVideoActive.asStateFlow()
+
+    @Volatile private var activeAccount: String? = null
+
+    @Volatile private var activeCallId: String? = null
+
+    @Volatile private var localPreviewSurface: Surface? = null
+
+    @Volatile private var remoteVideoSurface: Surface? = null
+
+    @Volatile private var cachedConfigNalus: List<ByteArray> = emptyList()
+
+    private var cameraThread: HandlerThread? = null
+    private var cameraHandler: Handler? = null
+    private var cameraDevice: CameraDevice? = null
+    private var captureSession: CameraCaptureSession? = null
+    private var encoder: MediaCodec? = null
+    private var encoderInputSurface: Surface? = null
+    private var encodeThread: Thread? = null
+    private var statusThread: Thread? = null
+
+    private var decoder: MediaCodec? = null
+    private var decoderConfiguredSurface: Surface? = null
+    private var decoderConfigRevision: Int = -1
+    private var decodeThread: Thread? = null
+
+    /** Starts the remote receive/decode loop for an active call. Never opens the local camera. */
+    fun startSession(account: String, callId: String) {
+        activeAccount = account
+        activeCallId = callId
+        if (running.getAndSet(true)) return
+        decodeThread = Thread(::runDecodeLoop, "rf-video-decode").apply { start() }
+    }
+
+    /** Explicit local user action to enable or disable local camera capture and encoding. */
+    fun setLocalVideo(enabled: Boolean): Boolean {
+        if (!enabled) {
+            stopLocalCamera()
+            return false
+        }
+        if (!running.get() || activeAccount == null || activeCallId == null) return false
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) return false
+        if (localVideoEnabled.get()) return true
+        return startLocalCamera()
+    }
+
+    /** Switches between front and back cameras when local camera capture is active. */
+    fun switchCamera() {
+        if (!localVideoEnabled.get()) return
+        facingFront.set(!facingFront.get())
+        configRevision.incrementAndGet()
+        stopLocalCamera()
+        startLocalCamera()
+    }
+
+    fun setLocalPreviewSurface(surface: Surface?) {
+        val changed = localPreviewSurface !== surface
+        localPreviewSurface = surface
+        if (changed && localVideoEnabled.get()) {
+            // Rebind the capture session so the preview surface is attached or detached cleanly.
+            val device = synchronized(cameraLock) { cameraDevice }
+            val input = synchronized(cameraLock) { encoderInputSurface }
+            if (device != null && input != null) {
+                createCaptureSession(device, input)
+            }
+        }
+    }
+
+    fun setRemoteVideoSurface(surface: Surface?) {
+        synchronized(decoderLock) {
+            if (remoteVideoSurface !== surface) {
+                remoteVideoSurface = surface
+                releaseDecoderLocked()
+            }
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        stopLocalCamera()
+        decodeThread?.let { runCatching { it.join(THREAD_JOIN_MS) } }
+        decodeThread = null
+        synchronized(decoderLock) {
+            releaseDecoderLocked()
+        }
+        _remoteVideoActive.value = false
+        _remoteRotation.value = 0
+        activeAccount = null
+        activeCallId = null
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startLocalCamera(): Boolean {
+        synchronized(cameraLock) {
+            val manager = context.getSystemService(CameraManager::class.java) ?: return false
+            val selectedId = selectCameraId(manager, facingFront.get()) ?: return false
+            val characteristics = runCatching { manager.getCameraCharacteristics(selectedId) }.getOrNull() ?: return false
+            val sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            captureRotation.set((((sensorOrientation % 360) + 360) % 360) / 90)
+            trackRevision.incrementAndGet()
+            configRevision.incrementAndGet()
+            cachedConfigNalus = emptyList()
+            statusTracker.reset()
+
+            val codec = createAvcEncoder() ?: return false
+            val inputSurface = runCatching { codec.createInputSurface() }.getOrNull()
+            if (inputSurface == null) {
+                runCatching { codec.release() }
+                return false
+            }
+            runCatching { codec.start() }.onFailure {
+                runCatching { inputSurface.release() }
+                runCatching { codec.release() }
+                return false
+            }
+
+            val thread = HandlerThread("rf-video-camera").apply { start() }
+            val handler = Handler(thread.looper)
+
+            encoder = codec
+            encoderInputSurface = inputSurface
+            cameraThread = thread
+            cameraHandler = handler
+            localVideoEnabled.set(true)
+
+            encodeThread = Thread({ runEncodeLoop(codec) }, "rf-video-encode").apply { start() }
+            statusThread = Thread({ runStatusLoop(codec) }, "rf-video-status").apply { start() }
+
+            val opened = runCatching {
+                manager.openCamera(
+                    selectedId,
+                    object : CameraDevice.StateCallback() {
+                        override fun onOpened(camera: CameraDevice) {
+                            synchronized(cameraLock) {
+                                if (!localVideoEnabled.get()) {
+                                    runCatching { camera.close() }
+                                    return
+                                }
+                                cameraDevice = camera
+                            }
+                            createCaptureSession(camera, inputSurface)
+                        }
+
+                        override fun onDisconnected(camera: CameraDevice) {
+                            runCatching { camera.close() }
+                            stopLocalCamera()
+                        }
+
+                        override fun onError(camera: CameraDevice, error: Int) {
+                            runCatching { camera.close() }
+                            stopLocalCamera()
+                        }
+                    },
+                    handler
+                )
+            }.isSuccess
+
+            if (!opened) {
+                stopLocalCameraLocked()
+                return false
+            }
+            return true
+        }
+    }
+
+    private fun createCaptureSession(camera: CameraDevice, inputSurface: Surface) {
+        val surfaces = buildList {
+            if (inputSurface.isValid) add(inputSurface)
+            val preview = localPreviewSurface
+            if (preview != null && preview.isValid) add(preview)
+        }
+        if (surfaces.isEmpty()) return
+        val handler = synchronized(cameraLock) { cameraHandler } ?: return
+        val callback = object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(session: CameraCaptureSession) {
+                synchronized(cameraLock) {
+                    if (!localVideoEnabled.get()) {
+                        runCatching { session.close() }
+                        return
+                    }
+                    captureSession?.let { runCatching { it.close() } }
+                    captureSession = session
+                }
+                runCatching {
+                    val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+                    for (surface in surfaces) {
+                        if (surface.isValid) builder.addTarget(surface)
+                    }
+                    session.setRepeatingRequest(builder.build(), null, handler)
+                    requestEncoderSyncFrame()
+                }
+            }
+
+            override fun onConfigureFailed(session: CameraCaptureSession) {
+                runCatching { session.close() }
+            }
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            camera.createCaptureSession(surfaces, callback, handler)
+        }
+    }
+
+    private fun stopLocalCamera() {
+        val encThread: Thread?
+        val statThread: Thread?
+        synchronized(cameraLock) {
+            encThread = encodeThread
+            statThread = statusThread
+            stopLocalCameraLocked()
+        }
+        encThread?.let { runCatching { it.join(THREAD_JOIN_MS) } }
+        statThread?.let { runCatching { it.join(THREAD_JOIN_MS) } }
+    }
+
+    private fun stopLocalCameraLocked() {
+        localVideoEnabled.set(false)
+        captureSession?.let { runCatching { it.close() } }
+        captureSession = null
+        cameraDevice?.let { runCatching { it.close() } }
+        cameraDevice = null
+        encoder?.let { codec ->
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+        }
+        encoder = null
+        encoderInputSurface?.let { runCatching { it.release() } }
+        encoderInputSurface = null
+        cameraThread?.let { runCatching { it.quitSafely() } }
+        cameraThread = null
+        cameraHandler = null
+        encodeThread = null
+        statusThread = null
+        cachedConfigNalus = emptyList()
+    }
+
+    private fun runEncodeLoop(codec: MediaCodec) {
+        val info = MediaCodec.BufferInfo()
+        while (running.get() && localVideoEnabled.get()) {
+            val outIndex = runCatching { codec.dequeueOutputBuffer(info, CODEC_TIMEOUT_US) }.getOrElse { break }
+            if (outIndex < 0) continue
+            try {
+                val outBuf = codec.getOutputBuffer(outIndex) ?: continue
+                if (info.size <= 0) continue
+                val raw = ByteArray(info.size)
+                outBuf.position(info.offset)
+                outBuf.limit(info.offset + info.size)
+                outBuf.get(raw)
+                try {
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                        val configNalus = H264AvccCodec.splitAnnexBNalus(raw)
+                        if (configNalus.isNotEmpty()) {
+                            cachedConfigNalus = configNalus
+                            configRevision.incrementAndGet()
+                        }
+                        continue
+                    }
+                    val avcc = H264AvccCodec.annexBToAvcc(
+                        data = raw,
+                        cachedConfigNalus = cachedConfigNalus,
+                        prependConfigOnIdr = true
+                    ) ?: continue
+                    if (avcc.configNalus.isNotEmpty()) {
+                        cachedConfigNalus = avcc.configNalus
+                    }
+                    val account = activeAccount ?: continue
+                    val callId = activeCallId ?: continue
+                    val nextId = frameId.incrementAndGet()
+                    calls.videoSubmit(
+                        account = account,
+                        callId = callId,
+                        frameId = nextId,
+                        ptsUs = info.presentationTimeUs.coerceAtLeast(0L),
+                        trackRevision = trackRevision.get(),
+                        configRevision = configRevision.get(),
+                        rotation = captureRotation.get() and 3,
+                        flags = avcc.flags,
+                        au = avcc.bytes,
+                        auLen = avcc.bytes.size
+                    )
+                    avcc.bytes.fill(0)
+                } finally {
+                    raw.fill(0)
+                }
+            } finally {
+                runCatching { codec.releaseOutputBuffer(outIndex, false) }
+            }
+        }
+    }
+
+    private fun runStatusLoop(codec: MediaCodec) {
+        val statusOut = IntArray(3)
+        while (running.get() && localVideoEnabled.get()) {
+            val account = activeAccount
+            val callId = activeCallId
+            if (account != null && callId != null) {
+                val code = calls.videoStatus(account, callId, statusOut)
+                if (code == 0) {
+                    val action = statusTracker.onStatus(
+                        videoTargetBps = statusOut[0],
+                        keyframeRequestRevision = statusOut[1]
+                    )
+                    if (action.newBitrateBps != null) {
+                        val params = Bundle().apply {
+                            putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, action.newBitrateBps)
+                        }
+                        runCatching { codec.setParameters(params) }
+                    }
+                    if (action.requestSyncFrame) {
+                        val params = Bundle().apply {
+                            putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+                        }
+                        runCatching { codec.setParameters(params) }
+                    }
+                }
+            }
+            try {
+                Thread.sleep(STATUS_POLL_MS)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+    }
+
+    private fun requestEncoderSyncFrame() {
+        val codec = synchronized(cameraLock) { encoder } ?: return
+        val params = Bundle().apply {
+            putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+        }
+        runCatching { codec.setParameters(params) }
+    }
+
+    private fun runDecodeLoop() {
+        val metaOut = LongArray(7)
+        val auBuf = ByteArray(H264AvccCodec.MAX_AU_BYTES)
+        val info = MediaCodec.BufferInfo()
+        try {
+            while (running.get()) {
+                val account = activeAccount
+                val callId = activeCallId
+                if (account == null || callId == null) {
+                    sleepQuietly(IDLE_POLL_MS)
+                    continue
+                }
+                val code = calls.videoTake(account, callId, metaOut, auBuf)
+                val written = if (code == 0) metaOut[6].toInt() else 0
+                if (code != 0 || written <= 0 || written > auBuf.size) {
+                    sleepQuietly(IDLE_POLL_MS)
+                    continue
+                }
+                val ptsUs = metaOut[1].coerceAtLeast(0L)
+                val remoteConfigRev = metaOut[3].toInt()
+                val rotation = metaOut[4].toInt() and 3
+                val flags = metaOut[5].toInt()
+                _remoteRotation.value = rotation
+                _remoteVideoActive.value = true
+
+                val annexB = H264AvccCodec.avccToAnnexB(auBuf, written) ?: continue
+                try {
+                    decodeAndRender(annexB, ptsUs, remoteConfigRev, flags, info)
+                } finally {
+                    annexB.fill(0)
+                }
+            }
+        } finally {
+            auBuf.fill(0)
+        }
+    }
+
+    private fun decodeAndRender(annexB: ByteArray, ptsUs: Long, remoteConfigRev: Int, flags: Int, info: MediaCodec.BufferInfo) {
+        synchronized(decoderLock) {
+            val surface = remoteVideoSurface
+            if (surface == null || !surface.isValid) return
+            val needsInit = decoder == null || decoderConfiguredSurface !== surface || decoderConfigRevision != remoteConfigRev
+            if (needsInit) {
+                val isConfigOrKey = (flags and (H264AvccCodec.FLAG_IDR or H264AvccCodec.FLAG_CONFIG)) != 0
+                if (!isConfigOrKey) return
+                releaseDecoderLocked()
+                val created = createAvcDecoder(surface) ?: return
+                decoder = created
+                decoderConfiguredSurface = surface
+                decoderConfigRevision = remoteConfigRev
+            }
+            val codec = decoder ?: return
+            val inIdx = runCatching { codec.dequeueInputBuffer(CODEC_TIMEOUT_US) }.getOrElse { -1 }
+            if (inIdx >= 0) {
+                val inBuf = codec.getInputBuffer(inIdx)
+                if (inBuf != null && inBuf.capacity() >= annexB.size) {
+                    inBuf.clear()
+                    inBuf.put(annexB)
+                    runCatching { codec.queueInputBuffer(inIdx, 0, annexB.size, ptsUs, 0) }
+                }
+            }
+            while (true) {
+                val outIdx = runCatching { codec.dequeueOutputBuffer(info, 0L) }.getOrElse { break }
+                if (outIdx >= 0) {
+                    runCatching { codec.releaseOutputBuffer(outIdx, true) }
+                } else {
+                    break
+                }
+            }
+        }
+    }
+
+    private fun releaseDecoderLocked() {
+        decoder?.let { codec ->
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+        }
+        decoder = null
+        decoderConfiguredSurface = null
+        decoderConfigRevision = -1
+    }
+
+    private fun selectCameraId(manager: CameraManager, preferFront: Boolean): String? {
+        val wanted = if (preferFront) CameraCharacteristics.LENS_FACING_FRONT else CameraCharacteristics.LENS_FACING_BACK
+        val ids = runCatching { manager.cameraIdList }.getOrNull() ?: return null
+        val matched = ids.firstOrNull { id ->
+            runCatching { manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == wanted }
+                .getOrDefault(false)
+        }
+        return matched ?: ids.firstOrNull()
+    }
+
+    private fun createAvcEncoder(): MediaCodec? = runCatching {
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, VIDEO_WIDTH, VIDEO_HEIGHT).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, INITIAL_BITRATE_BPS)
+            setInteger(MediaFormat.KEY_FRAME_RATE, VIDEO_FPS)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
+        }
+        MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+            configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
+    }.getOrNull()
+
+    private fun createAvcDecoder(surface: Surface): MediaCodec? = runCatching {
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, VIDEO_WIDTH, VIDEO_HEIGHT).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
+        }
+        MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+            configure(format, surface, null, 0)
+            start()
+        }
+    }.getOrNull()
+
+    private fun sleepQuietly(ms: Long) {
+        try {
+            Thread.sleep(ms)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    private companion object {
+        const val VIDEO_WIDTH = 640
+        const val VIDEO_HEIGHT = 480
+        const val VIDEO_FPS = 30
+        const val INITIAL_BITRATE_BPS = 500_000
+        const val I_FRAME_INTERVAL_SEC = 2
+        const val CODEC_TIMEOUT_US = 20_000L
+        const val STATUS_POLL_MS = 150L
+        const val IDLE_POLL_MS = 15L
+        const val THREAD_JOIN_MS = 500L
+    }
+}

@@ -70,6 +70,26 @@ interface RepositoryTransport {
 
     /** Real-time SPSC PCM render (960 samples, 48 kHz mono s16 native-endian). Lock-free. */
     fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int = 1
+
+    /** Submit one H.264 AVCC access unit (<= 48,000 B) into the live in-process video engine. */
+    fun videoSubmit(
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int = 1
+
+    /** Take one complete H.264 AVCC access unit out of the live engine. */
+    fun videoTake(account: ByteArray, callId: ByteArray, metaOut: LongArray, auOut: ByteArray): Int = 1
+
+    /** Read video bitrate target and keyframe request/ack revisions. */
+    fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int = 1
 }
 
 /** Resolve the current host generation for every call and every new collection. */
@@ -132,6 +152,27 @@ class SdkRepositoryTransport internal constructor(private val currentClient: () 
 
     override fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
         currentClient()?.mediaRender(mediaToken, ioGeneration, pcm, samples) ?: 26
+
+    override fun videoSubmit(
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int = currentClient()?.videoSubmit(
+        account, callId, frameId, ptsUs, trackRevision, configRevision, rotation, flags, au, auLen
+    ) ?: 26
+
+    override fun videoTake(account: ByteArray, callId: ByteArray, metaOut: LongArray, auOut: ByteArray): Int =
+        currentClient()?.videoTake(account, callId, metaOut, auOut) ?: 26
+
+    override fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int =
+        currentClient()?.videoStatus(account, callId, statusOut) ?: 26
 
     /** The shared event hub resets the native queue itself before it reports a resync. */
     override suspend fun resetEvents(generation: ULong): CoreResult<JsonObject> =

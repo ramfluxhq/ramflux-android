@@ -71,6 +71,7 @@
     <string name="chat_conversation_details">聊天详情</string>
     <!-- Header action that starts a one-to-one call. -->
     <string name="chat_call">通话</string>
+    <string name="chat_video_call">视频通话</string>
     <!-- Row at the top of the timeline while an older page loads. -->
     <string name="chat_loading_older">正在加载更早的消息</string>
     <!-- Accessibility label of one quick reaction; %1$s is the emoji, shown as is. -->

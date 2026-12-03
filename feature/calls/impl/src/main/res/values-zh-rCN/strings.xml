@@ -103,4 +103,10 @@
     <!-- Ongoing notification while a call carries audio; names no person. -->
     <string name="call_ongoing">通话进行中</string>
     <string name="calls_unknown_outcome">结果暂不确定。请先确认再重试。</string>
+    <string name="call_answer_video">视频接听</string>
+    <string name="call_answer_audio_only">仅语音接听</string>
+    <string name="call_camera_on">开启摄像头</string>
+    <string name="call_camera_off">关闭摄像头</string>
+    <string name="call_allow_camera">允许相机权限</string>
+    <string name="call_camera_permission_denied">未开启相机权限，当前保持语音通话。</string>
 </resources>

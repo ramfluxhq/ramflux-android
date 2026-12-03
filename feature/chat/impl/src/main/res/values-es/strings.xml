@@ -57,6 +57,7 @@
     <string name="chat_offline_notice">Sin conexión · los mensajes se enviarán cuando vuelva la conexión</string>
     <string name="chat_conversation_details">Detalles de la conversación</string>
     <string name="chat_call">Llamada</string>
+    <string name="chat_video_call">Videollamada</string>
     <string name="chat_loading_older">Cargando mensajes anteriores</string>
     <string name="chat_react_with">Reaccionar con %1$s</string>
     <string name="chat_reaction_count">%1$s %2$d</string>

@@ -18,6 +18,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.os.Build
 import android.os.Process
+import android.view.Surface
 import androidx.core.content.ContextCompat
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -25,6 +26,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.ramflux.data.CallAecState
 import org.ramflux.data.CallAudioRoute
@@ -54,7 +57,12 @@ interface CallMediaEngine {
     suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult
     fun setMuted(muted: Boolean)
     fun setSpeaker(on: Boolean)
+    fun setLocalVideo(enabled: Boolean): Boolean = false
     fun switchCamera()
+    fun setLocalPreviewSurface(surface: Surface?) = Unit
+    fun setRemoteVideoSurface(surface: Surface?) = Unit
+    val remoteRotation: StateFlow<Int> get() = MutableStateFlow(0)
+    val remoteVideoActive: StateFlow<Boolean> get() = MutableStateFlow(false)
     fun stop()
 }
 
@@ -78,6 +86,7 @@ class InProcessCallMediaEngine(
 ) : CallMediaEngine {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val callAudio = CallAudio(context)
+    private val videoController = CallVideoController(context, calls)
     private val running = AtomicBoolean(false)
     private val mediaToken = AtomicLong(0L)
     private val ioGeneration = AtomicLong(0L)
@@ -98,7 +107,6 @@ class InProcessCallMediaEngine(
 
     @SuppressLint("MissingPermission")
     override suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult {
-        if (video) return CallMediaResult.Refused(CallMediaRefusal.NO_ENGINE)
         if (running.get()) return CallMediaResult.Started
         val micGranted = ContextCompat.checkSelfPermission(
             context,
@@ -195,6 +203,8 @@ class InProcessCallMediaEngine(
                 }
             }
         }
+        // Start remote video receive/decode loop; local camera stays OFF until explicit local user opt-in.
+        videoController.startSession(account, call.id)
         return CallMediaResult.Started
     }
 
@@ -240,10 +250,33 @@ class InProcessCallMediaEngine(
         }
     }
 
-    override fun switchCamera() = Unit
+    override fun setLocalVideo(enabled: Boolean): Boolean {
+        if (!running.get()) return false
+        return videoController.setLocalVideo(enabled)
+    }
+
+    override fun switchCamera() {
+        if (!running.get()) return
+        videoController.switchCamera()
+    }
+
+    override fun setLocalPreviewSurface(surface: Surface?) {
+        videoController.setLocalPreviewSurface(surface)
+    }
+
+    override fun setRemoteVideoSurface(surface: Surface?) {
+        videoController.setRemoteVideoSurface(surface)
+    }
+
+    override val remoteRotation: StateFlow<Int>
+        get() = videoController.remoteRotation
+
+    override val remoteVideoActive: StateFlow<Boolean>
+        get() = videoController.remoteVideoActive
 
     override fun stop() {
         val wasRunning = running.getAndSet(false)
+        videoController.stop()
         updatesJob?.cancel()
         updatesJob = null
 

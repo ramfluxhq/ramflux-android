@@ -79,4 +79,10 @@
     <string name="call_system_label">Ramflux</string>
     <string name="call_ongoing">通話中</string>
     <string name="calls_unknown_outcome">結果はまだ確定していません。もう一度試す前に確認してください。</string>
+    <string name="call_answer_video">ビデオで応答</string>
+    <string name="call_answer_audio_only">音声のみで応答</string>
+    <string name="call_camera_on">カメラをオンにする</string>
+    <string name="call_camera_off">カメラをオフにする</string>
+    <string name="call_allow_camera">カメラを許可</string>
+    <string name="call_camera_permission_denied">カメラの権限がオフのため、音声通話のまま継続します。</string>
 </resources>

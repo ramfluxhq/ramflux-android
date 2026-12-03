@@ -119,6 +119,7 @@ fun ChatScreen(
     clock: Clock = Clock.systemDefaultZone(),
     showDetails: Boolean = false,
     showCall: Boolean = false,
+    showVideoCall: Boolean = false,
     showCamera: Boolean = false,
     bottomInset: WindowInsets = WindowInsets(0),
     showStorage: Boolean = false
@@ -139,7 +140,7 @@ fun ChatScreen(
     CompositionLocalProvider(LocalAnimationSlots provides slots) {
         Box(modifier.fillMaxSize().background(theme.bg).onGloballyPositioned { anchors.root = it }) {
             Column(Modifier.fillMaxSize()) {
-                ChatHeader(state, rooted, onAction, showCall) { chatMenu = true }
+                ChatHeader(state, rooted, onAction, showCall, showVideoCall) { chatMenu = true }
                 state.headerProblem?.let { problem ->
                     KitTipBar(problem.render(), "circle-alert", Modifier.padding(horizontal = gap.dp, vertical = (gap * .5f).dp))
                 }
@@ -381,7 +382,14 @@ private class BubbleAnchors {
 }
 
 @Composable
-private fun ChatHeader(state: ChatState, rooted: Boolean, onAction: (ChatAction) -> Unit, showCall: Boolean, onMenu: () -> Unit) {
+private fun ChatHeader(
+    state: ChatState,
+    rooted: Boolean,
+    onAction: (ChatAction) -> Unit,
+    showCall: Boolean,
+    showVideoCall: Boolean,
+    onMenu: () -> Unit
+) {
     val peerTitle = state.title?.render()?.let { Bidi.sanitize(it, UntrustedKind.Name) }?.takeIf { it.isNotBlank() }
     val title = peerTitle ?: stringResource(R.string.ui_conversation)
     val locale = LocalConfiguration.current.locales[0]
@@ -403,8 +411,10 @@ private fun ChatHeader(state: ChatState, rooted: Boolean, onAction: (ChatAction)
             { onAction(ChatAction.Back) }
         },
         onCall = if (showCall && !group) ({ onAction(ChatAction.Call) }) else null,
+        onVideoCall = if (showVideoCall && !group) ({ onAction(ChatAction.VideoCall) }) else null,
         onMore = if (state.loaded) onMenu else null,
         callLabel = stringResource(R.string.chat_call),
+        videoCallLabel = stringResource(R.string.chat_video_call),
         moreLabel = stringResource(R.string.chat_conversation_menu),
         tag = "chat-header",
         ai = state.titleAi && !group

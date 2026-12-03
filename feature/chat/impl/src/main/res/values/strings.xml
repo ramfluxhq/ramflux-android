@@ -73,6 +73,7 @@
     <string name="chat_conversation_details">Conversation details</string>
     <!-- Header action that starts a one-to-one call. -->
     <string name="chat_call">Call</string>
+    <string name="chat_video_call">Video call</string>
     <!-- Row at the top of the timeline while an older page loads. -->
     <string name="chat_loading_older">Loading earlier messages</string>
     <!-- Accessibility label of one quick reaction; %1$s is the emoji, shown as is. -->

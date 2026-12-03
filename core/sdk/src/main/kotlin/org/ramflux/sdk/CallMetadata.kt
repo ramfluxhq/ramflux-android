@@ -3,9 +3,24 @@
 
 package org.ramflux.sdk
 
-data class CallDisplay(val id: String, val conversation: String, val peer: String, val direction: String, val state: String,
-    val sequence: ULong, val generation: ULong, val created: Long, val answered: Long?, val ended: Long?,
-    val endReason: String?, val failure: String?, val peerReason: String?) {
+data class CallDisplay(
+    val id: String,
+    val conversation: String,
+    val peer: String,
+    val direction: String,
+    val state: String,
+    val sequence: ULong,
+    val generation: ULong,
+    val created: Long,
+    val answered: Long?,
+    val ended: Long?,
+    val endReason: String?,
+    val failure: String?,
+    val peerReason: String?,
+    val videoNegotiated: Boolean = false,
+    val localVideoEnabled: Boolean = false,
+    val peerVideoEnabled: Boolean = false,
+) {
     override fun toString() = "CallDisplay(<redacted>)"
 }
 
@@ -70,9 +85,24 @@ object CallMetadataReader {
     private fun record(f: DisplayFields, row: ByteJson.Node): CallDisplay {
         fun text(key: String) = requireNotNull(f.text(row, key, true))
         fun time(key: String): Long? = f.optionalSigned(row, key)?.also { require(it in 0L..253402300799L) }
-        return CallDisplay(text("call_id"), text("conversation_id"), text("peer_id"), text("direction"), text("state"),
-            f.unsigned(row, "seq"), f.unsigned(row, "media_generation"), requireNotNull(time("created_at")), time("answered_at"), time("ended_at"),
-            f.text(row, "end_reason"), f.text(row, "failure_reason"), f.text(row, "peer_reason"))
+        return CallDisplay(
+            id = text("call_id"),
+            conversation = text("conversation_id"),
+            peer = text("peer_id"),
+            direction = text("direction"),
+            state = text("state"),
+            sequence = f.unsigned(row, "seq"),
+            generation = f.unsigned(row, "media_generation"),
+            created = requireNotNull(time("created_at")),
+            answered = time("answered_at"),
+            ended = time("ended_at"),
+            endReason = f.text(row, "end_reason"),
+            failure = f.text(row, "failure_reason"),
+            peerReason = f.text(row, "peer_reason"),
+            videoNegotiated = f.optionalBoolean(row, "video_negotiated") ?: false,
+            localVideoEnabled = f.optionalBoolean(row, "local_video_enabled") ?: false,
+            peerVideoEnabled = f.optionalBoolean(row, "peer_video_enabled") ?: false,
+        )
     }
     private fun mediaRow(f: DisplayFields, row: ByteJson.Node): CallMediaDisplay {
         fun text(key: String) = requireNotNull(f.text(row, key, true))

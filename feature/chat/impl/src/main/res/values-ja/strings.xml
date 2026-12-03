@@ -57,6 +57,7 @@
     <string name="chat_offline_notice">オフライン · 接続が戻ると送信されます</string>
     <string name="chat_conversation_details">チャットの詳細</string>
     <string name="chat_call">通話</string>
+    <string name="chat_video_call">ビデオ通話</string>
     <string name="chat_loading_older">過去のメッセージを読み込んでいます</string>
     <string name="chat_react_with">%1$s で反応</string>
     <string name="chat_reaction_count">%1$s %2$d</string>

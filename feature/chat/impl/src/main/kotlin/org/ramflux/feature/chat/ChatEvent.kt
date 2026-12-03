@@ -7,6 +7,7 @@ sealed interface ChatEvent {
     data object Sent : ChatEvent
     data object Details : ChatEvent
     data object Call : ChatEvent
+    data object VideoCall : ChatEvent
     data object Storage : ChatEvent
 
     /** Every PRX target erased the agent's history of this conversation: post the local notification. */

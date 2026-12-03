@@ -481,6 +481,32 @@ class CoreClient internal constructor(
     fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int =
         if (closing) CLOSED_STATUS else native.mediaRender(core, mediaToken, ioGeneration, pcm, samples)
 
+    /** Submit one H.264 AVCC access unit (<= 48,000 B) into the live in-process video engine. */
+    fun videoSubmit(
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int = if (closing) {
+        CLOSED_STATUS
+    } else {
+        native.videoSubmit(core, account, callId, frameId, ptsUs, trackRevision, configRevision, rotation, flags, au, auLen)
+    }
+
+    /** Take one complete H.264 AVCC access unit out of the live engine. */
+    fun videoTake(account: ByteArray, callId: ByteArray, metaOut: LongArray, auOut: ByteArray): Int =
+        if (closing) CLOSED_STATUS else native.videoTake(core, account, callId, metaOut, auOut)
+
+    /** Read video bitrate target and keyframe request/ack revisions. */
+    fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int =
+        if (closing) CLOSED_STATUS else native.videoStatus(core, account, callId, statusOut)
+
     companion object {
         const val PENDING = 24
         const val CLOSED_STATUS = 26
