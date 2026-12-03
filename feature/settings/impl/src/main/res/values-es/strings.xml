@@ -132,7 +132,6 @@
     <string name="settings_account_exit">Salir de este teléfono</string>
     <string name="settings_sign_out">Cerrar sesión</string>
     <string name="settings_sign_out_help">Cierra la cuenta y borra los borradores y el contenido multimedia en caché. Tu código de cuenta de seis dígitos vuelve a abrirla.</string>
-    <string name="settings_sign_out_confirm_title">¿Cerrar sesión de %1$s en este dispositivo?</string>
     <string name="settings_sign_out_confirm_body">Los borradores no enviados, los mensajes en cola y el contenido multimedia en caché de esta cuenta se borran de este teléfono. La cuenta sigue en este teléfono y se abre de nuevo con su código de cuenta.</string>
     <string name="settings_remove_account">Quitar de este dispositivo</string>
     <string name="settings_remove_account_help">Borra las claves y los datos de la cuenta en este teléfono. Tus otros dispositivos y el nodo la conservan.</string>
@@ -194,7 +193,6 @@
     <string name="settings_code_repeat">Repite el nuevo código de cuenta</string>
     <string name="settings_code_mismatch">Los códigos no coinciden.</string>
     <string name="settings_lock_now">Bloquear ahora</string>
-    <string name="settings_account_unknown">Desconocida</string>
     <string name="settings_requests_auto_switch">Aceptar solicitudes de contacto automáticamente</string>
     <string name="settings_remove_understand">Lo entiendo</string>
     <string name="settings_remove_dialog_body">El historial local que no esté en una copia de seguridad se perderá. No se puede deshacer. Más adelante puedes restaurar la cuenta desde una copia de seguridad y su frase de recuperación.</string>
@@ -215,4 +213,13 @@
     <string name="settings_avatar_too_large">La foto no cabe en 40 KB. Elige una imagen más sencilla.</string>
     <string name="settings_avatar_invalid">No se puede usar esta foto. Elige una imagen PNG o JPEG.</string>
     <string name="settings_avatar_writer_unavailable">Los cambios de foto de perfil deben hacerse desde tu dispositivo principal.</string>
+    <string name="settings_sign_out_title">¿Cerrar sesión?</string>
+    <string name="settings_pairing_busy">Ramflux está ocupado. Inténtalo de nuevo en un momento.</string>
+    <string name="settings_pairing_primary_required">Los dispositivos nuevos se vinculan desde tu dispositivo principal.</string>
+    <string name="settings_pairing_sas_mismatch">Estos dispositivos no coincidieron, así que no se vinculó nada.</string>
+    <string name="settings_pairing_head_changed">Tus dispositivos cambiaron durante la vinculación. Empieza de nuevo.</string>
+    <string name="settings_pairing_wrong_context">Algo cambió durante la vinculación. Empieza de nuevo.</string>
+    <string name="settings_pairing_update_required">Uno de los dispositivos necesita una actualización antes de vincularse.</string>
+    <string name="settings_pairing_vault_unavailable">El almacenamiento seguro de este dispositivo no está disponible. Desbloquéalo e inténtalo de nuevo.</string>
+    <string name="settings_pairing_not_offered">Tu servidor aún no ofrece vinculación de dispositivos.</string>
 </resources>

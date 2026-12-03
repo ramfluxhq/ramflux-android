@@ -358,4 +358,8 @@
     <string name="group_timeline_banned_you">Te vetaron del grupo</string>
     <string name="chat_group_invite_title">Invitación al grupo</string>
     <string name="chat_group_invite_join">Unirse al grupo</string>
+    <string name="chat_agent_replying">El agente está respondiendo…</string>
+    <string name="chat_stopping_agent">Deteniendo…</string>
+    <string name="chat_stop_agent">Detener</string>
+    <string name="chat_stop_agent_refused">No se pudo detener esta respuesta.</string>
 </resources>

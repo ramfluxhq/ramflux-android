@@ -188,6 +188,9 @@ sealed interface ChatAction {
     /** DM Join card: taps "Join group" on a `ramflux://group/join?l=...` message (verbatim link, never logged). */
     data class JoinGroupFromLink(val link: String) : ChatAction
 
+    /** Asks the agent host to stop a running reply turn (`agent.turn.stop`) in this DM or group. */
+    data class StopAgentTurn(val agentAnchor: String? = null, val turnId: String? = null) : ChatAction
+
     /** MLS group chat: the mention picker over the loaded members. */
     data object MentionOpen : ChatAction
     data object MentionMore : ChatAction

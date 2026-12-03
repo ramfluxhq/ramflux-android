@@ -97,7 +97,6 @@
     <string name="ui_recover_no_local_account">復原需要此手機上有該帳號的資料。若是新安裝，請先從其他裝置將此手機連結到你的帳號，或還原備份。</string>
     <string name="ui_recover">復原</string>
     <string name="ui_account_fingerprint">帳號指紋</string>
-    <string name="ui_recover_instruction">請輸入此帳號的復原短語，並設定新的六位數帳號碼。復原會為此手機產生新的帳號金鑰，並讓先前的裝置登出。</string>
     <string name="ui_recovery_phrase">復原短語</string>
     <string name="ui_recover_account_action">復原</string>
     <string name="ui_enter_the_phrase_and_code">請輸入 24 個字的復原短語與帳號碼。</string>
@@ -262,4 +261,8 @@
     <string name="backup_unlock_restored">用新帳號碼解鎖</string>
     <string name="backup_verifying_help">正在檢查備份檔。確認之前，不會還原任何內容。</string>
     <string name="ui_builtin_nodes">內建節點</string>
+    <string name="ui_recover_requirements">復原此帳戶需要其復原短語和目前的帳戶碼。復原會移除此帳戶的其他裝置。</string>
+    <string name="ui_recover_caution">只有在您自行發起時才進行復原。切勿因為訊息、網站或其他應用程式的要求而輸入復原短語。</string>
+    <string name="ui_technical_details">技術詳情</string>
+    <string name="ui_recover_phrase_mismatch_named">復原短語與 %1$s（%2$s）不符。</string>
 </resources>

@@ -312,4 +312,12 @@
     <string name="settings_avatar_too_large">Photo could not fit within 40 KB. Choose a simpler image.</string>
     <string name="settings_avatar_invalid">This photo could not be used. Choose a PNG or JPEG image.</string>
     <string name="settings_avatar_writer_unavailable">Profile photo changes must be made from your primary device.</string>
+    <string name="settings_pairing_busy">Ramflux is busy. Try again in a moment.</string>
+    <string name="settings_pairing_primary_required">New devices are linked from your primary device.</string>
+    <string name="settings_pairing_sas_mismatch">These devices didn\'t match, so nothing was linked.</string>
+    <string name="settings_pairing_head_changed">Your devices changed while linking. Start again.</string>
+    <string name="settings_pairing_wrong_context">Something changed while linking. Start again.</string>
+    <string name="settings_pairing_update_required">One of the devices needs an update before it can link.</string>
+    <string name="settings_pairing_vault_unavailable">This device\'s secure storage isn\'t available. Unlock the device and try again.</string>
+    <string name="settings_pairing_not_offered">Your server doesn\'t offer device linking yet.</string>
 </resources>

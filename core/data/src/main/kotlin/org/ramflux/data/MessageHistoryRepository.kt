@@ -197,6 +197,40 @@ interface MessageHistoryRepository {
     /** Titles of [conversations] from the directory, in one pass over its pages; unknown ids are absent. */
     suspend fun conversationTitles(account: String, conversations: Set<String>): ClientResult<Map<String, String>> =
         ClientResult.Ready(emptyMap())
+
+    /** Lists unfinished prepare-backed sends (`conversation.send.pending`). */
+    suspend fun pendingSends(account: String, cursor: String? = null, limit: Int = 64): ClientResult<PendingSendPage> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Reads the status of one send operation without replaying it (`conversation.send.status`). */
+    suspend fun sendStatus(account: String, operationId: String): ClientResult<SendStatusSummary> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
 }
+
+/** One unfinished send from `conversation.send.pending` (without plaintext body). */
+data class PendingSendSummary(
+    val operationId: String,
+    val clientMessageId: String,
+    val phase: String,
+    val drainPaused: Boolean,
+    val live: Boolean,
+    val expiresAt: Long,
+    val conversationId: String,
+    val prepareIds: List<String>,
+) {
+    override fun toString() = "PendingSendSummary(<redacted>)"
+}
+
+/** One page of unfinished sends from `conversation.send.pending`. */
+data class PendingSendPage(val sends: List<PendingSendSummary>, val nextCursor: String?)
+
+/** Outcome of one send operation from `conversation.send.status`. */
+data class SendStatusSummary(
+    val phase: String,
+    val delivered: Boolean?,
+    val effects: String?,
+    val cancelled: Boolean,
+    val messageId: String?,
+)
 
 private fun unavailable(): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)

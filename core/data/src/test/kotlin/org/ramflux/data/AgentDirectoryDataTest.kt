@@ -64,6 +64,11 @@ class AgentDirectoryDataTest {
                 "agent.watch" -> buildJsonObject {
                     put("page", buildJsonObject { put("records", buildJsonArray { add(record("anchor-1", "Renamed")) }); put("journalCursor", "8") })
                 }
+                "agent.turn.stop" -> buildJsonObject {
+                    put("stopped", true)
+                    put("conversation_id", body.getValue("conversation_id").jsonPrimitive.content)
+                    body["turn_id"]?.let { put("turn_id", it) }
+                }
                 "agent.get" -> buildJsonObject { put("record", record(body.getValue("agent_anchor").jsonPrimitive.content)) }
                 "agent.persona.edit" -> buildJsonObject {
                     put("record", record(body.getValue("agent_anchor").jsonPrimitive.content, body.getValue("persona").jsonObject.getValue("name").jsonPrimitive.content))
@@ -162,6 +167,25 @@ class AgentDirectoryDataTest {
             // A malformed anchor or the account's own root addresses no conversation.
             assertNull((repo.conversation("account", "anchor-3") as ClientResult.Ready).value)
             assertNull((repo.conversation("account", DirectConversationsTest.A) as ClientResult.Ready).value)
+        } finally { client.close() }
+    }
+
+    @Test fun stopTurnCallsAgentTurnStopAndHonoursRefusals() = runTest(timeout = 5.seconds) {
+        val oracle = Oracle()
+        val client = (CoreClient.open(oracle, "/test/agent-stop", "a".repeat(64), StandardTestDispatcher(testScheduler)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAgentDirectoryRepository(SdkRepositoryTransport { client })
+            val stopped = repo.stopTurn("account", "anchor-1", "dm:conversation", "turn-42")
+            assertEquals(true, (stopped as ClientResult.Ready).value)
+            val sent = oracle.abi.submitted.last()
+            assertEquals("agent.turn.stop", sent["method"]?.jsonPrimitive?.content)
+            assertEquals("anchor-1", sent["body"]?.jsonObject?.get("agent_account_id")?.jsonPrimitive?.content)
+            assertEquals("dm:conversation", sent["body"]?.jsonObject?.get("conversation_id")?.jsonPrimitive?.content)
+            assertEquals("turn-42", sent["body"]?.jsonObject?.get("turn_id")?.jsonPrimitive?.content)
+            oracle.refuse = "agent_turn_stop_refused"
+            val refused = repo.stopTurn("account", "anchor-1", "dm:conversation")
+            assertTrue(refused is ClientResult.Failed)
+            assertEquals("agent_turn_stop_refused", (refused as ClientResult.Failed).problem.statusName)
         } finally { client.close() }
     }
 }

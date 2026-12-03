@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.ramflux.data.AgentDirectoryRepository
 import org.ramflux.data.ClientResult
 import org.ramflux.data.MlsAdminKind
 import org.ramflux.data.MlsAdminRules
@@ -33,6 +34,7 @@ import org.ramflux.data.MlsMembersState
 import org.ramflux.data.MlsReadOnly
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.MlsTimelineState
+import org.ramflux.data.UnavailableAgentDirectory
 import org.ramflux.data.admin
 import org.ramflux.data.downloadAttachment
 import org.ramflux.data.epoch
@@ -56,9 +58,14 @@ import org.ramflux.feature.chat.impl.R
 class MlsGroupChatViewModel(
     private val session: MlsGroupSession,
     private val notices: MlsGroupNotices,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val agents: AgentDirectoryRepository = UnavailableAgentDirectory
 ) : ViewModel() {
-    @Inject constructor(session: MlsGroupSession, notices: MlsGroupNotices) : this(session, notices, System::currentTimeMillis)
+    @Inject constructor(
+        session: MlsGroupSession,
+        notices: MlsGroupNotices,
+        agents: AgentDirectoryRepository
+    ) : this(session, notices, System::currentTimeMillis, agents)
     private data class Ids(val account: String, val group: String, val title: String?)
 
     private data class Local(
@@ -359,6 +366,12 @@ class MlsGroupChatViewModel(
                 local.value = local.value.copy(resetAgentTarget = null)
                 if (target != null && chosen != null && latestInfoAdmin && state.value.mls?.readOnly == null) {
                     viewModelScope.launch { session.resetGroupAgent(target.account, target.group, chosen.first) }
+                }
+            }
+            is ChatAction.StopAgentTurn -> {
+                val anchor = action.agentAnchor
+                if (target != null && !anchor.isNullOrBlank()) {
+                    viewModelScope.launch { agents.stopTurn(target.account, anchor, target.group, action.turnId) }
                 }
             }
             ChatAction.MentionOpen -> if (target != null) {

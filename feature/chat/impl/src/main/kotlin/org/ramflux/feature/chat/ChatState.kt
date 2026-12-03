@@ -231,7 +231,9 @@ enum class GroupReason {
     /** The message whose delete waits for its confirmation, with the scope asked about; null when none is asked. */
     val confirmDelete: DeleteConfirm? = null,
     /** The agent history erase that a delete for everyone started (`prx.history.erase.changed`); null when none runs. */
-    val erase: EraseNotice? = null
+    val erase: EraseNotice? = null,
+    /** True while a stop request (`agent.turn.stop`) is in flight for an active agent reply. */
+    val stoppingAgentTurn: Boolean = false
 ) {
     override fun toString() = "ChatState(<redacted>)"
 }

@@ -480,11 +480,6 @@ class AppLockViewModel @Inject constructor(
     }
 }
 
-/** The wrong-code line; with [attemptsLeft] (core's count before exhaustion, above zero) it says how many tries remain. */
-internal fun wrongCodeText(attemptsLeft: Long?): UiText =
-    attemptsLeft?.takeIf { it > 0L }?.let { UiText.Quantity(R.plurals.app_lock_code_wrong_attempts, it.toULong()) }
-        ?: uiText(R.string.app_lock_code_wrong)
-
 private fun ClientSnapshot.coverPhase(): AppLockPhase = when {
     phase == ClientPhase.OPEN -> appLock
     appLockCovers() -> AppLockPhase.UNKNOWN

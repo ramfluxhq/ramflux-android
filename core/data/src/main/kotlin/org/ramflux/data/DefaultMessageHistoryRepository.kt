@@ -25,6 +25,7 @@ import org.ramflux.sdk.MessageDelivery
 import org.ramflux.sdk.MessageHistoryEntry
 import org.ramflux.sdk.MessageHistoryMetadataReader
 import org.ramflux.sdk.SecretBody
+import org.ramflux.sdk.SendStatusMetadataReader
 import org.ramflux.sdk.SubscriptionFilter
 import org.ramflux.sdk.TimelineAttachment
 
@@ -417,6 +418,51 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
             is CoreResult.Success -> {
                 result.value.close()
                 ClientResult.Ready(Unit)
+            }
+        }
+    }
+
+    override suspend fun pendingSends(account: String, cursor: String?, limit: Int): ClientResult<PendingSendPage> {
+        if (!identity(account) || limit !in 1..64 || (cursor != null && cursor.length > 512)) return invalid()
+        val body = buildJsonObject {
+            put("limit", limit)
+            cursor?.let { put("cursor", it) }
+        }
+        return when (val reply = source.conversationSendPending(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
+            is CoreResult.Success -> when (val decoded = SendStatusMetadataReader.pending(reply.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
+                is CoreResult.Success -> ClientResult.Ready(
+                    PendingSendPage(
+                        decoded.value.sends.map { row ->
+                            PendingSendSummary(
+                                row.operationId, row.clientMessageId, row.phase, row.drainPaused,
+                                row.live, row.expiresAt, row.conversationId, row.prepareIds
+                            )
+                        },
+                        decoded.value.nextCursor
+                    )
+                )
+            }
+        }
+    }
+
+    override suspend fun sendStatus(account: String, operationId: String): ClientResult<SendStatusSummary> {
+        if (!identity(account) || !identity(operationId)) return invalid()
+        val body = buildJsonObject { put("operation_id", operationId) }
+        return when (val reply = source.conversationSendStatus(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
+            is CoreResult.Success -> when (val decoded = SendStatusMetadataReader.status(reply.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
+                is CoreResult.Success -> ClientResult.Ready(
+                    SendStatusSummary(
+                        decoded.value.phase,
+                        decoded.value.delivered,
+                        decoded.value.effects,
+                        decoded.value.cancelled,
+                        decoded.value.messageId
+                    )
+                )
             }
         }
     }

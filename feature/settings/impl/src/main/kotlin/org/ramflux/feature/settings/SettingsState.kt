@@ -49,6 +49,8 @@ enum class PairingEnd { COMPLETED, CANCELLED, EXPIRED, REJECTED, FAILED }
     val leaseExpiresAt: Long? = null,
     /** The approval waits for the host confirmation. */
     val confirmApprove: Boolean = false,
+    /** False once the ceremony enters its finishing phases where cancelling is hidden. */
+    val canCancel: Boolean = true,
     val ended: PairingEnd? = null,
     val result: String? = null,
     val problem: UiText? = null

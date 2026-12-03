@@ -350,4 +350,8 @@
     <string name="group_timeline_banned_you">グループから追放されました</string>
     <string name="chat_group_invite_title">グループ招待</string>
     <string name="chat_group_invite_join">グループに参加</string>
+    <string name="chat_agent_replying">エージェントが返信しています…</string>
+    <string name="chat_stopping_agent">停止しています…</string>
+    <string name="chat_stop_agent">停止</string>
+    <string name="chat_stop_agent_refused">この返信を停止できませんでした。</string>
 </resources>

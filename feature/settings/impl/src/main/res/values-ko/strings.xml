@@ -132,7 +132,6 @@
     <string name="settings_account_exit">이 휴대폰에서 나가기</string>
     <string name="settings_sign_out">로그아웃</string>
     <string name="settings_sign_out_help">계정을 닫고 임시 저장본과 캐시된 미디어를 지워요. 6자리 계정 코드로 다시 열 수 있어요.</string>
-    <string name="settings_sign_out_confirm_title">이 기기에서 %1$s 계정을 로그아웃할까요?</string>
     <string name="settings_sign_out_confirm_body">이 계정의 보내지 않은 임시 저장본, 대기 중인 메시지, 캐시된 미디어가 이 휴대폰에서 지워져요. 계정은 이 휴대폰에 남아 있고 계정 코드로 다시 열 수 있어요.</string>
     <string name="settings_remove_account">이 기기에서 제거</string>
     <string name="settings_remove_account_help">이 휴대폰에 있는 계정의 키와 데이터를 삭제해요. 다른 기기와 노드에는 계정이 그대로 남아요.</string>
@@ -194,7 +193,6 @@
     <string name="settings_code_repeat">새 계정 코드 다시 입력</string>
     <string name="settings_code_mismatch">코드가 일치하지 않아요.</string>
     <string name="settings_lock_now">지금 잠그기</string>
-    <string name="settings_account_unknown">알 수 없음</string>
     <string name="settings_requests_auto_switch">연락처 요청 자동 수락</string>
     <string name="settings_remove_understand">이해했어요</string>
     <string name="settings_remove_dialog_body">백업에 없는 로컬 기록은 사라져요. 이 작업은 되돌릴 수 없어요. 나중에 백업과 복구 문구로 계정을 복원할 수 있어요.</string>
@@ -215,4 +213,13 @@
     <string name="settings_avatar_too_large">사진을 40 KB 이내로 줄일 수 없습니다. 더 단순한 이미지를 선택해 주세요.</string>
     <string name="settings_avatar_invalid">이 사진은 사용할 수 없습니다. PNG 또는 JPEG 이미지를 선택해 주세요.</string>
     <string name="settings_avatar_writer_unavailable">프로필 사진 변경은 기본 기기에서만 할 수 있습니다.</string>
+    <string name="settings_sign_out_title">로그아웃할까요?</string>
+    <string name="settings_pairing_busy">Ramflux가 사용 중입니다. 잠시 후 다시 시도하세요.</string>
+    <string name="settings_pairing_primary_required">새 기기는 기본 기기에서 연결합니다.</string>
+    <string name="settings_pairing_sas_mismatch">기기가 일치하지 않아 연결되지 않았습니다.</string>
+    <string name="settings_pairing_head_changed">연결하는 동안 기기 목록이 변경되었습니다. 다시 시작하세요.</string>
+    <string name="settings_pairing_wrong_context">연결하는 동안 상태가 변경되었습니다. 다시 시작하세요.</string>
+    <string name="settings_pairing_update_required">연결하려면 기기 중 하나를 먼저 업데이트해야 합니다.</string>
+    <string name="settings_pairing_vault_unavailable">이 기기의 보안 저장소를 사용할 수 없습니다. 기기 잠금을 해제하고 다시 시도하세요.</string>
+    <string name="settings_pairing_not_offered">서버에서 아직 기기 연결을 지원하지 않습니다.</string>
 </resources>

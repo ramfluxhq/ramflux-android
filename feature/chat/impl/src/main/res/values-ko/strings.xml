@@ -350,4 +350,8 @@
     <string name="group_timeline_banned_you">그룹에서 차단되었어요</string>
     <string name="chat_group_invite_title">그룹 초대</string>
     <string name="chat_group_invite_join">그룹 가입</string>
+    <string name="chat_agent_replying">에이전트가 응답하는 중…</string>
+    <string name="chat_stopping_agent">중지하는 중…</string>
+    <string name="chat_stop_agent">중지</string>
+    <string name="chat_stop_agent_refused">이 응답을 중지할 수 없습니다.</string>
 </resources>

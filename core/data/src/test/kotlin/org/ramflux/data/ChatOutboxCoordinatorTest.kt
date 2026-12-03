@@ -198,4 +198,38 @@ class ChatOutboxCoordinatorTest {
         assertEquals(SendBlock.IDENTITY_CHANGE_PENDING, (result as ClientResult.Failed).problem.statusName)
         assertTrue(store.stored["a/c"].orEmpty().single().blocked)
     }
+
+    @Test fun reconcilePrunesDeliveredAndCancelledSendsWhileKeepingPending() = runTest(timeout = 5.seconds) {
+        val store = Store().apply {
+            stored["a/c"] = listOf(
+                row(id = "l-1", operation = "op-delivered"),
+                row(id = "l-2", operation = "op-cancelled"),
+                row(id = "l-3", operation = "op-pending"),
+                row(id = "l-4", operation = "op-failed")
+            )
+        }
+        val coordinator = coordinator(store)
+        val history = object : MessageHistoryRepository {
+            override suspend fun read(account: String, conversation: String) = ClientResult.Ready(emptyList<TimelineSummary>())
+            override suspend fun header(account: String, conversation: String) =
+                ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+            override suspend fun sendAvailability() = ClientResult.Ready(Unit)
+            override suspend fun send(account: String, conversation: String, text: String, operationId: String) = accepted()
+            override suspend fun pendingSends(account: String, cursor: String?, limit: Int) = ClientResult.Ready(
+                PendingSendPage(
+                    listOf(PendingSendSummary("op-pending", "m-3", "uploading", false, true, 9_999_999L, "c", listOf("p-1"))),
+                    null
+                )
+            )
+            override suspend fun sendStatus(account: String, operationId: String): ClientResult<SendStatusSummary> = when (operationId) {
+                "op-delivered" -> ClientResult.Ready(SendStatusSummary("completed", true, "delivered", false, "m-1"))
+                "op-cancelled" -> ClientResult.Ready(SendStatusSummary("cleaning", false, "none", true, null))
+                "op-failed" -> ClientResult.Ready(SendStatusSummary("failed", false, "none", false, null))
+                else -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "not_found"))
+            }
+        }
+        val remaining = coordinator.reconcile("a", "c", history)
+        assertEquals(listOf("l-3", "l-4"), remaining.map { it.id })
+        assertEquals(listOf("l-3", "l-4"), store.stored["a/c"].orEmpty().map { it.id })
+    }
 }

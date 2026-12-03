@@ -132,7 +132,6 @@
     <string name="settings_account_exit">この端末から離れる</string>
     <string name="settings_sign_out">サインアウト</string>
     <string name="settings_sign_out_help">アカウントを閉じ、下書きとキャッシュ済みのメディアを消去します。6桁のアカウントコードで再び開けます。</string>
-    <string name="settings_sign_out_confirm_title">この端末で %1$s からサインアウトしますか？</string>
     <string name="settings_sign_out_confirm_body">未送信の下書き、送信待ちのメッセージ、このアカウントのキャッシュ済みメディアはこの端末から消去されます。アカウントはこの端末に残り、アカウントコードで再び開けます。</string>
     <string name="settings_remove_account">この端末から削除</string>
     <string name="settings_remove_account_help">この端末にあるアカウントの鍵とデータを削除します。他の端末とノードは引き続きアカウントを保持します。</string>
@@ -194,7 +193,6 @@
     <string name="settings_code_repeat">新しいアカウントコードをもう一度入力</string>
     <string name="settings_code_mismatch">コードが一致しません。</string>
     <string name="settings_lock_now">今すぐロック</string>
-    <string name="settings_account_unknown">不明</string>
     <string name="settings_requests_auto_switch">連絡先リクエストを自動で承認</string>
     <string name="settings_remove_understand">理解しました</string>
     <string name="settings_remove_dialog_body">バックアップに含まれていないローカルの履歴は失われます。この操作は元に戻せません。後でバックアップとリカバリーフレーズを使ってアカウントを復元できます。</string>
@@ -215,4 +213,13 @@
     <string name="settings_avatar_too_large">写真を40 KB以内に収められませんでした。別の画像を選択してください。</string>
     <string name="settings_avatar_invalid">この写真は使用できません。PNGまたはJPEG画像を選択してください。</string>
     <string name="settings_avatar_writer_unavailable">プロフィール写真の変更はプライマリデバイスから行う必要があります。</string>
+    <string name="settings_sign_out_title">サインアウトしますか？</string>
+    <string name="settings_pairing_busy">Ramflux はビジー状態です。しばらくしてからもう一度お試しください。</string>
+    <string name="settings_pairing_primary_required">新しいデバイスはメインデバイスからリンクします。</string>
+    <string name="settings_pairing_sas_mismatch">デバイスが一致しなかったため、リンクされませんでした。</string>
+    <string name="settings_pairing_head_changed">リンク中にデバイス一覧が変更されました。最初からやり直してください。</string>
+    <string name="settings_pairing_wrong_context">リンク中に状態が変更されました。最初からやり直してください。</string>
+    <string name="settings_pairing_update_required">リンクする前に、いずれかのデバイスのアップデートが必要です。</string>
+    <string name="settings_pairing_vault_unavailable">このデバイスの安全なストレージを利用できません。デバイスのロックを解除してもう一度お試しください。</string>
+    <string name="settings_pairing_not_offered">お使いのサーバーはデバイスリンクにまだ対応していません。</string>
 </resources>

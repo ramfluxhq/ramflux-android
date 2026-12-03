@@ -157,4 +157,29 @@ class SettingsSecurityTest {
         assertNotNull(vm.state.value.codeChange.problem)
         assertEquals(0, vm.state.value.codeChange.currentDigits)
     }
+
+    @Test fun pairingBusyContinuesPollingAndFinishingHidesCancel() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity().apply {
+            begin = ClientResult.Ready(PairingInvitation("op", 2u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+            statuses += ClientResult.Failed(
+                ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "Busy", retryAfterSecs = 1)
+            )
+            statuses += ClientResult.Ready(state(PairingPhase.PREPARED))
+            statuses += ClientResult.Ready(state(PairingPhase.COMPLETED, result = "Completed"))
+        }
+        val vm = open(security)
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm.onAction(SettingsAction.StartPairing)
+        runCurrent()
+        assertEquals(PairingStep.INVITED, vm.state.value.pairing.step)
+        assertTrue(vm.state.value.pairing.canCancel)
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(PairingStep.WORKING, vm.state.value.pairing.step)
+        assertFalse("finishing phase hides cancel", vm.state.value.pairing.canCancel)
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(PairingStep.ENDED, vm.state.value.pairing.step)
+        assertEquals(PairingEnd.COMPLETED, vm.state.value.pairing.ended)
+    }
 }

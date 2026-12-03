@@ -41,7 +41,8 @@ class ChatViewModel @Inject constructor(
     private val cards: CardSessionRepository,
     store: ChatOutboxRepository = MemoryChatOutbox(),
     private val identity: ContactIdentityRepository = UnavailableContactIdentity,
-    private val avatars: AvatarRepository = NoOpAvatarRepository
+    private val avatars: AvatarRepository = NoOpAvatarRepository,
+    private val agents: AgentDirectoryRepository = UnavailableAgentDirectory
 ) : ViewModel() {
     /**
      * The outbox and the one gate of its sends. The application hands its process-wide gate; a host that hands a bare store
@@ -489,6 +490,35 @@ class ChatViewModel @Inject constructor(
             is ChatAction.MlsHideBanner, is ChatAction.MlsUndo, is ChatAction.MlsResetAgent,
             is ChatAction.MentionPick -> Unit
             is ChatAction.JoinGroupFromLink -> viewModelScope.launch { channel.send(ChatEvent.JoinGroupLink(action.link)) }
+            is ChatAction.StopAgentTurn -> stopAgentTurn(action.agentAnchor, action.turnId)
+        }
+    }
+
+    private fun stopAgentTurn(agentAnchor: String?, turnId: String?) {
+        val current = target ?: return
+        val agentId = agentAnchor ?: peerRoot?.takeIf { local.value.titleAi } ?: return
+        if (local.value.stoppingAgentTurn) return
+        local.update { it.copy(stoppingAgentTurn = true) }
+        viewModelScope.launch {
+            val result = agents.stopTurn(current.account, agentId, current.conversation, turnId)
+            if (target != current) return@launch
+            when (result) {
+                is ClientResult.Ready -> {
+                    clearPeerTypingClock()
+                    local.update { it.copy(peerTyping = false, stoppingAgentTurn = false) }
+                }
+                is ClientResult.Failed -> {
+                    val notice = if (result.problem.statusName == "agent_turn_stop_refused") {
+                        uiText(R.string.chat_stop_agent_refused)
+                    } else {
+                        failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
+                    }
+                    local.update { it.copy(stoppingAgentTurn = false, problem = notice) }
+                }
+                is ClientResult.Unavailable -> {
+                    local.update { it.copy(stoppingAgentTurn = false, problem = result.reason.description()) }
+                }
+            }
         }
     }
     private fun selected(): MessageItem? {
@@ -1495,7 +1525,7 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch {
             // A closed account's stored sends are not read: the chat restores them once the account opens.
             if (next.account !in queue.open.value || !outboxStore.readable(next.account)) return@launch
-            val stored = outboxStore.load(next.account, next.conversation)
+            val stored = outboxStore.reconcile(next.account, next.conversation, history)
             // A send whose delete for everyone is in the journal is owned by the queue: never restored, never sent.
             val deleting = queue.deleteOperations(next.account)
             if (target != next || session.status.value.phase != ClientPhase.OPEN) return@launch

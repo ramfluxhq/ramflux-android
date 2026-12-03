@@ -82,7 +82,7 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            state.accountLabel.ifEmpty { stringResource(R.string.settings_account_unknown) },
+                            state.accountLabel.ifEmpty { stringResource(R.string.settings_account_name_fallback) },
                             color = theme.text,
                             style = MaterialTheme.typography.titleMedium
                         )
@@ -820,7 +820,7 @@ internal fun LazyListScope.pairingPage(
             Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
                 Text(stringResource(R.string.settings_pairing_compare))
                 LtrCode(pairing.emoji.joinToString(SPACE) { sasGlyph(it) }, size = 28f, centered = true, tag = "pairing-emoji")
-                LtrCode(pairing.emoji.joinToString(SPACE) { it.toString() }, centered = true, tag = "pairing-emoji-index")
+                LtrCode(pairing.emoji.joinToString(SPACE) { (it + 1).toString() }, centered = true, tag = "pairing-emoji-index")
                 KitButton(
                     stringResource(R.string.settings_pairing_match),
                     { onAction(SettingsAction.ComparePairing(true)) },
@@ -867,7 +867,7 @@ internal fun LazyListScope.pairingPage(
             }
         }
     }
-    if (pairing.step !in setOf(PairingStep.IDLE, PairingStep.ENDED, PairingStep.STARTING)) {
+    if (pairing.canCancel && pairing.step !in setOf(PairingStep.IDLE, PairingStep.ENDED, PairingStep.STARTING)) {
         item("pairing-cancel") {
             KitButton(stringResource(R.string.settings_pairing_cancel), {
                 onAction(SettingsAction.CancelPairing)
@@ -921,8 +921,19 @@ private fun Invitation(
 
 @Composable
 private fun PairingEnded(end: PairingEnd, result: String?) {
+    val mapped = when (result) {
+        "SasMismatch" -> R.string.settings_pairing_sas_mismatch
+        "PrimaryRequired" -> R.string.settings_pairing_primary_required
+        "Busy" -> R.string.settings_pairing_busy
+        "HeadChanged" -> R.string.settings_pairing_head_changed
+        "WrongContext" -> R.string.settings_pairing_wrong_context
+        "UpdateRequired" -> R.string.settings_pairing_update_required
+        "VaultUnavailable" -> R.string.settings_pairing_vault_unavailable
+        "NotFound" -> R.string.settings_pairing_not_offered
+        else -> null
+    }
     val text = stringResource(
-        when (end) {
+        mapped ?: when (end) {
             PairingEnd.COMPLETED -> R.string.settings_pairing_completed
             PairingEnd.CANCELLED -> R.string.settings_pairing_cancelled
             PairingEnd.EXPIRED -> R.string.settings_pairing_expired
@@ -932,7 +943,6 @@ private fun PairingEnded(end: PairingEnd, result: String?) {
     )
     Column(Modifier.testTag("pairing-ended")) {
         Text(text)
-        if (end != PairingEnd.COMPLETED) result?.let { LtrCode(it, tag = "pairing-result") }
     }
 }
 

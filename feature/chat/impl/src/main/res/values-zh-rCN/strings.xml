@@ -485,4 +485,8 @@
     <string name="chat_group_not_in_build">此版本的群组中暂不可用。</string>
     <string name="chat_group_invite_title">群组邀请</string>
     <string name="chat_group_invite_join">加入群组</string>
+    <string name="chat_agent_replying">智能体正在回复…</string>
+    <string name="chat_stopping_agent">正在停止…</string>
+    <string name="chat_stop_agent">停止</string>
+    <string name="chat_stop_agent_refused">无法停止此回复。</string>
 </resources>

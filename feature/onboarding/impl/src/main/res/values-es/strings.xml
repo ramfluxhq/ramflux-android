@@ -97,7 +97,6 @@
     <string name="ui_recover_no_local_account">La recuperación necesita los datos de la cuenta en este teléfono. En una instalación nueva, primero vincula este teléfono a tu cuenta desde otro dispositivo o restaura una copia de seguridad.</string>
     <string name="ui_recover">Recuperar</string>
     <string name="ui_account_fingerprint">Huella de la cuenta</string>
-    <string name="ui_recover_instruction">Introduce la frase de recuperación de esta cuenta y elige un nuevo código de cuenta de seis dígitos. La recuperación da a este teléfono nuevas claves de la cuenta y cierra la sesión de sus dispositivos anteriores.</string>
     <string name="ui_recovery_phrase">Frase de recuperación</string>
     <string name="ui_recover_account_action">Recuperar</string>
     <string name="ui_enter_the_phrase_and_code">Introduce la frase de recuperación de 24 palabras y el código de cuenta.</string>
@@ -264,4 +263,8 @@
     <string name="backup_unlock_restored">Desbloquear con nuevo código</string>
     <string name="backup_verifying_help">Comprobando la copia. No se restaura nada hasta que confirmes.</string>
     <string name="ui_builtin_nodes">Nodos integrados</string>
+    <string name="ui_recover_requirements">Para recuperar esta cuenta necesitas su frase de recuperación y su código de cuenta actual. La recuperación elimina los demás dispositivos de la cuenta.</string>
+    <string name="ui_recover_caution">Recupera solo si lo iniciaste tú. Nunca introduzcas tu frase de recuperación porque te lo pida un mensaje, un sitio web u otra aplicación.</string>
+    <string name="ui_technical_details">Detalles técnicos</string>
+    <string name="ui_recover_phrase_mismatch_named">La frase de recuperación no coincide con %1$s (%2$s).</string>
 </resources>

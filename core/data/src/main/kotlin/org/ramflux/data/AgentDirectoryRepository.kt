@@ -70,4 +70,27 @@ interface AgentDirectoryRepository {
 
     /** The existing direct conversation with the agent, or null when none exists on this device yet. */
     suspend fun conversation(account: String, anchor: String): ClientResult<String?>
+
+    /**
+     * Asks the agent host to stop a running turn in [conversationId] (`agent.turn.stop`).
+     * Returns true when the stop request was accepted, false when no turn was running.
+     */
+    suspend fun stopTurn(
+        account: String,
+        agentAccountId: String,
+        conversationId: String,
+        turnId: String? = null
+    ): ClientResult<Boolean> = ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+}
+
+/** Fallback repository for tests and previews that do not wire an agent directory. */
+object UnavailableAgentDirectory : AgentDirectoryRepository {
+    private fun unavailable() = ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun agentPage(account: String, cursor: String?) = unavailable()
+    override suspend fun agent(account: String, anchor: String) = unavailable()
+    override suspend fun changes(account: String, journal: String) = unavailable()
+    override suspend fun pendingCreation(account: String) = unavailable()
+    override suspend fun editPersona(account: String, anchor: String, persona: AgentPersona, confirmed: Boolean) = unavailable()
+    override suspend fun delete(account: String, anchor: String, confirmed: Boolean) = unavailable()
+    override suspend fun conversation(account: String, anchor: String) = unavailable()
 }

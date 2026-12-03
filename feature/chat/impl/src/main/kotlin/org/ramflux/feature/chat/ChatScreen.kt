@@ -861,13 +861,23 @@ private fun Notices(state: ChatState, onAction: (ChatAction) -> Unit) {
         )
     val notes = listOfNotNull(state.deliveryNotice)
     val erase = state.erase
-    if (failures.isEmpty() && notes.isEmpty() && erase == null) return
+    val showStopAgent = state.titleAi && state.peerTyping
+    if (failures.isEmpty() && notes.isEmpty() && erase == null && !showStopAgent) return
     Column(
         Modifier.fillMaxWidth().padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
         verticalArrangement = Arrangement.spacedBy((gap * .5f).dp)
     ) {
         failures.forEach { KitTipBar(it.render(), "circle-alert") }
         notes.forEach { KitTipBar(it.render(), "info") }
+        if (showStopAgent) {
+            KitTipBar(
+                stringResource(if (state.stoppingAgentTurn) R.string.chat_stopping_agent else R.string.chat_agent_replying),
+                "loader",
+                action = if (state.stoppingAgentTurn) null else stringResource(R.string.chat_stop_agent),
+                onAction = if (state.stoppingAgentTurn) null else ({ onAction(ChatAction.StopAgentTurn()) }),
+                tag = "chat-stop-agent"
+            )
+        }
         erase?.let {
             KitTipBar(
                 it.text.render(),

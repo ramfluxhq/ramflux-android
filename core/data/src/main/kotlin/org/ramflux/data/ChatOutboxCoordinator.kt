@@ -103,6 +103,49 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         Key(account, conversation, operation) in refused || store.load(account, conversation).any { it.operation == operation && it.blocked }
     }
 
+    /**
+     * Reconciles stored outbox entries for [conversation] against the SDK's `conversation.send.pending` and
+     * `conversation.send.status` after reconnect or unlock. Entries that the SDK already delivered, completed, or
+     * cancelled are pruned from the local outbox so they are never re-sent.
+     */
+    suspend fun reconcile(
+        account: String,
+        conversation: String,
+        history: MessageHistoryRepository
+    ): List<QueuedSend> {
+        val current = load(account, conversation)
+        if (current.isEmpty()) return current
+        val activeKeys = guard.withLock { inflight.keys.toSet() }
+        // Warm pending list for observability / prepare-backed sends; ignore unavailable/failed gracefully.
+        val pendingOps = when (val page = history.pendingSends(account)) {
+            is ClientResult.Ready -> page.value.sends
+                .filter { it.conversationId == conversation }
+                .mapTo(HashSet()) { it.operationId }
+            else -> emptySet()
+        }
+        val pruneOps = HashSet<String>()
+        for (row in current) {
+            val key = Key(account, conversation, row.operation)
+            if (key in activeKeys) continue
+            // A send still live in conversation.send.pending stays queued for resume/replay.
+            if (row.operation in pendingOps) continue
+            when (val status = history.sendStatus(account, row.operation)) {
+                is ClientResult.Ready -> {
+                    val info = status.value
+                    if (info.delivered == true || info.phase == "completed" || info.cancelled) {
+                        pruneOps += row.operation
+                    }
+                }
+                else -> Unit
+            }
+        }
+        if (pruneOps.isEmpty()) return current
+        guard.withLock {
+            store.update(account, conversation) { rows -> rows.filterNot { it.operation in pruneOps } }
+        }
+        return load(account, conversation)
+    }
+
     private suspend fun run(key: Key, id: String, call: suspend () -> ClientResult<SendReceipt>): ClientResult<SendReceipt> {
         try {
             val result = call()

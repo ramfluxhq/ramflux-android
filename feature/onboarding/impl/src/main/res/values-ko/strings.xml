@@ -97,7 +97,6 @@
     <string name="ui_recover_no_local_account">복구하려면 이 휴대폰에 계정 데이터가 있어야 해요. 새로 설치한 경우 먼저 다른 기기에서 이 휴대폰을 계정에 연결하거나 백업을 복원하세요.</string>
     <string name="ui_recover">복구</string>
     <string name="ui_account_fingerprint">계정 지문</string>
-    <string name="ui_recover_instruction">이 계정의 복구 문구를 입력하고 새 6자리 계정 코드를 고르세요. 복구하면 이 휴대폰에 새 계정 키가 생기고 이전 기기는 로그아웃돼요.</string>
     <string name="ui_recovery_phrase">복구 문구</string>
     <string name="ui_recover_account_action">복구</string>
     <string name="ui_enter_the_phrase_and_code">24단어 복구 문구와 계정 코드를 입력하세요.</string>
@@ -262,4 +261,8 @@
     <string name="backup_unlock_restored">새 코드로 잠금 해제</string>
     <string name="backup_verifying_help">백업을 확인하는 중이에요. 확인하기 전에는 아무것도 복원되지 않아요.</string>
     <string name="ui_builtin_nodes">기본 제공 노드</string>
+    <string name="ui_recover_requirements">이 계정을 복구하려면 복구 문구와 현재 계정 코드가 필요합니다. 복구하면 이 계정의 다른 기기가 제거됩니다.</string>
+    <string name="ui_recover_caution">본인이 직접 시작한 경우에만 복구하세요. 메시지, 웹사이트 또는 다른 앱의 요청으로 복구 문구를 입력하지 마세요.</string>
+    <string name="ui_technical_details">기술 세부 정보</string>
+    <string name="ui_recover_phrase_mismatch_named">복구 문구가 %1$s(%2$s)과(와) 일치하지 않습니다.</string>
 </resources>

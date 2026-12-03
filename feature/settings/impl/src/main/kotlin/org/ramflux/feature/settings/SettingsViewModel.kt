@@ -94,6 +94,7 @@ class SettingsViewModel @Inject constructor(
             capability?.cancel()
             avatarJob?.cancel()
             avatarRevision = null
+            endPairing()
             ticket++
             local.update {
                 it.copy(
@@ -363,8 +364,12 @@ class SettingsViewModel @Inject constructor(
 
     private fun pairing(update: (SettingsPairing) -> SettingsPairing) = local.update { it.copy(pairing = update(it.pairing)) }
 
-    private fun failedPairing(problem: ClientProblem) =
-        SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.FAILED, result = problem.statusName, problem = problem.message())
+    private fun failedPairing(problem: ClientProblem) = SettingsPairing(
+        step = PairingStep.ENDED,
+        ended = PairingEnd.FAILED,
+        result = problem.statusName,
+        problem = problem.pairingMessage()
+    )
 
     private fun eraseInvitation() {
         invitation?.fill('\u0000')
@@ -372,6 +377,16 @@ class SettingsViewModel @Inject constructor(
         invitationQr?.close()
         invitationQr = null
         pairing { it.copy(invitationChunks = 0, invitationModules = 0, invitationAsText = false) }
+    }
+
+    private suspend fun <T> withBusyRetry(call: suspend () -> ClientResult<T>): ClientResult<T> {
+        val first = call()
+        if (first is ClientResult.Failed && first.problem.statusName == PAIRING_BUSY) {
+            val waitMs = (first.problem.retryAfterSecs ?: 1L).coerceIn(1L, MAX_BUSY_WAIT_SECS) * 1_000L
+            delay(waitMs)
+            return call()
+        }
+        return first
     }
 
     private fun startPairing() {
@@ -383,7 +398,7 @@ class SettingsViewModel @Inject constructor(
         pairingAccount = account
         local.update { it.copy(pairing = SettingsPairing(step = PairingStep.STARTING)) }
         pairingJob = viewModelScope.launch {
-            when (val begun = security.beginPairing(account, DEVICE_NAME)) {
+            when (val begun = withBusyRetry { security.beginPairing(account, DEVICE_NAME) }) {
                 is ClientResult.Ready -> begun.value.use { started ->
                     val chars = started.token.useOnce { bytes -> Charsets.UTF_8.decode(java.nio.ByteBuffer.wrap(bytes)) }
                     val token = CharArray(chars.remaining()).also { chars.get(it) }
@@ -396,16 +411,21 @@ class SettingsViewModel @Inject constructor(
                             step = PairingStep.INVITED,
                             expiresAt = started.expiresAt,
                             invitationChunks = (token.size + INVITATION_CHUNK - 1) / INVITATION_CHUNK,
-                            invitationModules = invitationQr?.modules ?: 0
+                            invitationModules = invitationQr?.modules ?: 0,
+                            canCancel = true
                         )
                     }
                     follow(account, started.operationId, started.generation)
                 }
-                is ClientResult.Failed -> pairing {
-                    failedPairing(begun.problem)
+                is ClientResult.Failed -> {
+                    clearPairingSession()
+                    pairing { failedPairing(begun.problem) }
                 }
-                is ClientResult.Unavailable -> pairing {
-                    SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.FAILED, problem = begun.reason.message())
+                is ClientResult.Unavailable -> {
+                    clearPairingSession()
+                    pairing {
+                        SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.FAILED, problem = begun.reason.message())
+                    }
                 }
             }
         }
@@ -414,23 +434,50 @@ class SettingsViewModel @Inject constructor(
     /** Follows the SDK's pairing state until the ceremony needs this phone or ends. */
     private suspend fun follow(account: String, operationId: String, generation: ULong) {
         while (true) {
+            var pollDelay = PAIRING_POLL_MILLIS
             when (val read = security.pairingStatus(account, operationId, generation)) {
-                is ClientResult.Ready -> if (apply(read.value)) return
-                is ClientResult.Failed -> {
-                    pairing { it.copy(problem = read.problem.message()) }
-                    if (read.problem.outcome == ClientOutcome.REFUSED) {
+                is ClientResult.Ready -> {
+                    val state = read.value
+                    val expired = state.phase == PairingPhase.INVITED &&
+                        state.expiresAt > 0L &&
+                        System.currentTimeMillis() / 1_000L >= state.expiresAt
+                    if (expired) {
                         eraseInvitation()
-                        pairing { it.copy(step = PairingStep.ENDED, ended = PairingEnd.FAILED, result = read.problem.statusName) }
+                        withBusyRetry { security.cancelPairing(account, operationId, generation) }
+                        clearPairingSession()
+                        pairing { SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.EXPIRED, result = "Expired") }
                         return
+                    }
+                    if (apply(state)) return
+                }
+                is ClientResult.Failed -> {
+                    if (read.problem.statusName == PAIRING_BUSY) {
+                        val waitMs = (read.problem.retryAfterSecs ?: 2L).coerceIn(1L, MAX_BUSY_WAIT_SECS) * 1_000L
+                        pollDelay = maxOf(PAIRING_POLL_MILLIS, waitMs)
+                    } else if (read.problem.outcome == ClientOutcome.REFUSED) {
+                        eraseInvitation()
+                        clearPairingSession()
+                        pairing {
+                            it.copy(
+                                step = PairingStep.ENDED,
+                                ended = PairingEnd.FAILED,
+                                result = read.problem.statusName,
+                                problem = read.problem.pairingMessage()
+                            )
+                        }
+                        return
+                    } else {
+                        pairing { it.copy(problem = read.problem.pairingMessage()) }
                     }
                 }
                 is ClientResult.Unavailable -> {
                     eraseInvitation()
+                    clearPairingSession()
                     pairing { it.copy(step = PairingStep.ENDED, ended = PairingEnd.FAILED, problem = read.reason.message()) }
                     return
                 }
             }
-            delay(PAIRING_POLL_MILLIS)
+            delay(pollDelay)
         }
     }
 
@@ -452,11 +499,14 @@ class SettingsViewModel @Inject constructor(
             PairingPhase.REJECTED -> PairingEnd.REJECTED
             else -> null
         }
+        val finishing = state.phase in FINISHING_PHASES || state.result == "PublicationPending"
+        if (step == PairingStep.ENDED) clearPairingSession()
         pairing {
             it.copy(
                 step = step, expiresAt = state.expiresAt, emoji = (state.emojiIndices ?: emptyList()).toPersistentList(),
                 peerName = state.peerName, peerDevice = state.peerDevice, capabilities = state.capabilities.toPersistentList(),
-                leaseExpiresAt = state.leaseExpiresAt, ended = ended, result = state.result, problem = null, confirmApprove = false
+                leaseExpiresAt = state.leaseExpiresAt, ended = ended, result = state.result, problem = null,
+                confirmApprove = false, canCancel = !finishing
             )
         }
         if (ended == PairingEnd.COMPLETED) read()
@@ -469,11 +519,13 @@ class SettingsViewModel @Inject constructor(
         if (local.value.pairing.step != expected || pairingJob?.isActive == true) return
         pairing { it.copy(step = PairingStep.WORKING, confirmApprove = false, problem = null) }
         pairingJob = viewModelScope.launch {
-            when (val result = call(account, state)) {
+            when (val result = withBusyRetry { call(account, state) }) {
                 is ClientResult.Ready -> if (!apply(result.value)) follow(account, state.operationId, state.generation)
                 is ClientResult.Failed -> {
-                    pairing { it.copy(step = expected, problem = result.problem.message()) }
-                    if (result.problem.outcome == ClientOutcome.REFUSED) follow(account, state.operationId, state.generation)
+                    pairing { it.copy(step = expected, problem = result.problem.pairingMessage()) }
+                    if (result.problem.outcome == ClientOutcome.REFUSED && result.problem.statusName != PAIRING_BUSY) {
+                        follow(account, state.operationId, state.generation)
+                    }
                 }
                 is ClientResult.Unavailable -> pairing { it.copy(step = expected, problem = result.reason.message()) }
             }
@@ -487,21 +539,32 @@ class SettingsViewModel @Inject constructor(
         pairingJob?.cancel()
         eraseInvitation()
         val (operation, generation) = pairingOperation ?: run {
+            clearPairingSession()
             pairing { SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.CANCELLED) }
             return
         }
-        pairing { it.copy(step = PairingStep.WORKING) }
+        pairing { it.copy(step = PairingStep.WORKING, canCancel = false) }
         pairingJob = viewModelScope.launch {
-            when (val result = security.cancelPairing(account, operation, generation)) {
+            when (val result = withBusyRetry { security.cancelPairing(account, operation, generation) }) {
                 is ClientResult.Ready -> apply(result.value)
-                is ClientResult.Failed -> pairing {
-                    failedPairing(result.problem)
+                is ClientResult.Failed -> {
+                    clearPairingSession()
+                    pairing { failedPairing(result.problem) }
                 }
-                is ClientResult.Unavailable -> pairing {
-                    it.copy(step = PairingStep.ENDED, ended = PairingEnd.FAILED, problem = result.reason.message())
+                is ClientResult.Unavailable -> {
+                    clearPairingSession()
+                    pairing {
+                        it.copy(step = PairingStep.ENDED, ended = PairingEnd.FAILED, problem = result.reason.message())
+                    }
                 }
             }
         }
+    }
+
+    private fun clearPairingSession() {
+        pairingState = null
+        pairingOperation = null
+        pairingAccount = null
     }
 
     /** Leaving the pairing page: an unfinished ceremony is cancelled at the SDK, the invitation erased. */
@@ -1178,16 +1241,46 @@ private fun ClientProblem.codeMessage(): UiText = when (statusName) {
     else -> if (outcome == ClientOutcome.REFUSED) uiText(R.string.settings_code_refused) else message()
 }
 
+private fun ClientProblem.pairingMessage(): UiText = when (statusName) {
+    PAIRING_BUSY -> uiText(R.string.settings_pairing_busy)
+    "PrimaryRequired" -> uiText(R.string.settings_pairing_primary_required)
+    "SasMismatch" -> uiText(R.string.settings_pairing_sas_mismatch)
+    "HeadChanged" -> uiText(R.string.settings_pairing_head_changed)
+    "WrongContext" -> uiText(R.string.settings_pairing_wrong_context)
+    "UpdateRequired" -> uiText(R.string.settings_pairing_update_required)
+    "VaultUnavailable" -> uiText(R.string.settings_pairing_vault_unavailable)
+    "NotFound" -> uiText(R.string.settings_pairing_not_offered)
+    else -> message()
+}
+
 /** Invitation characters drawn per chunk; chunks are numbered so they can be checked in order. */
 private const val INVITATION_CHUNK = 32
 private const val PAIRING_POLL_MILLIS = 2_000L
+private const val PAIRING_BUSY = "Busy"
+private const val MAX_BUSY_WAIT_SECS = 5L
+private val FINISHING_PHASES = setOf(
+    PairingPhase.PREPARED,
+    PairingPhase.SUBMITTED,
+    PairingPhase.ACKNOWLEDGED,
+    PairingPhase.LOCALLY_INSTALLED
+)
 
 /** The longest username the claim form takes, without the at sign. */
 private const val MAX_USERNAME_NAME = 64
 private const val USERNAME_SIGIL = '@'
 
-/** The name this phone gives itself in the invitation (`display_name`); the SDK bounds it to 128 bytes. */
-private val DEVICE_NAME = android.os.Build.MODEL?.takeIf { it.isNotBlank() }?.take(64) ?: "android"
+/** The model label this phone gives itself in the invitation (`display_name` and `device_label`); bounded to 64 chars. */
+private val DEVICE_NAME: String = run {
+    val manufacturer = android.os.Build.MANUFACTURER?.trim().orEmpty()
+    val model = android.os.Build.MODEL?.trim().orEmpty()
+    val combined = when {
+        manufacturer.isEmpty() -> model
+        model.isEmpty() -> manufacturer
+        model.startsWith(manufacturer, ignoreCase = true) -> model
+        else -> "$manufacturer $model"
+    }
+    combined.ifBlank { "Android" }.take(64)
+}
 private fun ClientProblem.message(): UiText = if (outcome == ClientOutcome.UNKNOWN) {
     uiText(R.string.settings_unknown_outcome)
 } else {

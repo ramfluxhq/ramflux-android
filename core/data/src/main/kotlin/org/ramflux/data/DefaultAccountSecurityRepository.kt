@@ -55,6 +55,8 @@ internal class DefaultAccountSecurityRepository(
             publicUnsigned("lease_not_before", now.toULong())
             publicUnsigned("lease_expires_at", (now + leaseSeconds).toULong())
             publicText("display_name", displayName)
+            publicText("device_label", displayName)
+            publicText("platform", "android")
         }
         return when (val reply = devices.pairBegin(context(account), body)) {
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())

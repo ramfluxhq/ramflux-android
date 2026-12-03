@@ -109,8 +109,8 @@ interface AccountSecurityRepository {
     suspend fun changeAccountCode(account: String, current: CharArray, next: CharArray): ClientResult<Unit>
 
     companion object {
-        /** Seven days; the SDK admits at most thirty (`MAX_BRANCH_LEASE_SECONDS`). */
-        const val DEFAULT_LEASE_SECONDS = 7L * 24 * 3600
+        /** Thirty days (`MAX_BRANCH_LEASE_SECONDS`), the pairing lease duration across all clients. */
+        const val DEFAULT_LEASE_SECONDS = 30L * 24 * 3600
 
         /** The longest app lock timeout the SDK accepts: one day. */
         const val MAX_APP_LOCK_TIMEOUT_MS = 86_400_000L

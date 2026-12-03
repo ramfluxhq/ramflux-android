@@ -127,6 +127,30 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
         return direct.resolve(account, anchor)
     }
 
+    override suspend fun stopTurn(
+        account: String,
+        agentAccountId: String,
+        conversationId: String,
+        turnId: String?
+    ): ClientResult<Boolean> {
+        if (!valid(account) || !valid(agentAccountId) || conversationId.isBlank() || conversationId.length > MAX_CONVERSATION_ID) {
+            return invalid()
+        }
+        if (turnId != null && (turnId.isBlank() || turnId.length > MAX_TURN_ID)) return invalid()
+        val body = buildJsonObject {
+            put("agent_account_id", agentAccountId)
+            put("conversation_id", conversationId)
+            turnId?.let { put("turn_id", it) }
+        }
+        return when (val reply = source.agentTurnStop(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> {
+                val stopped = ((reply.value["body"] as? JsonObject)?.get("stopped") as? JsonPrimitive)?.contentOrNull == "true"
+                ClientResult.Ready(stopped)
+            }
+        }
+    }
+
     private fun recordOf(reply: CoreResult<JsonObject>, anchor: String): ClientResult<AgentSummary> = when (val value = result(reply, "record")) {
         is ClientResult.Ready -> try {
             record(value.value).takeIf { it.anchor == anchor }?.let { ClientResult.Ready(it) } ?: malformed()
@@ -196,6 +220,8 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
         const val PAGE = 8
         const val MAX_CURSOR = 512
         const val MAX_ID = 4096
+        const val MAX_CONVERSATION_ID = 512
+        const val MAX_TURN_ID = 128
         const val MAX_PLAN_BYTES = 16 * 1024
     }
 }

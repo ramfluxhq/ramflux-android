@@ -97,7 +97,6 @@
     <string name="ui_recover_no_local_account">復元には、このアカウントのデータがこの端末にある必要があります。新規インストールの場合は、先に別の端末からこの端末をアカウントにリンクするか、バックアップを復元してください。</string>
     <string name="ui_recover">復元</string>
     <string name="ui_account_fingerprint">アカウントのフィンガープリント</string>
-    <string name="ui_recover_instruction">このアカウントのリカバリーフレーズを入力し、新しい6桁のアカウントコードを設定してください。復元すると、この端末に新しいアカウント鍵が作られ、以前の端末はサインアウトされます。</string>
     <string name="ui_recovery_phrase">リカバリーフレーズ</string>
     <string name="ui_recover_account_action">復元</string>
     <string name="ui_enter_the_phrase_and_code">24 語のリカバリーフレーズとアカウントコードを入力してください。</string>
@@ -262,4 +261,8 @@
     <string name="backup_unlock_restored">新しいコードでロック解除</string>
     <string name="backup_verifying_help">バックアップを確認しています。確認するまで何も復元されません。</string>
     <string name="ui_builtin_nodes">組み込みノード</string>
+    <string name="ui_recover_requirements">このアカウントを復元するには、復元フレーズと現在のアカウントコードが必要です。復元すると、このアカウントの他のデバイスは削除されます。</string>
+    <string name="ui_recover_caution">ご自身で開始した場合のみ復元してください。メッセージ、ウェブサイト、他のアプリからの要求で復元フレーズを入力しないでください。</string>
+    <string name="ui_technical_details">技術的な詳細</string>
+    <string name="ui_recover_phrase_mismatch_named">復元フレーズが %1$s（%2$s）と一致しません。</string>
 </resources>
