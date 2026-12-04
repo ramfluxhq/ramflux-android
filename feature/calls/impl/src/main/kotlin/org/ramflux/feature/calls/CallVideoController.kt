@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.ramflux.data.CallDirectoryRepository
+import org.ramflux.data.CallVideoResult
 
 /**
  * Hardware Camera2 + MediaCodec H.264 AVCC controller for 1:1 video calls.
@@ -43,6 +44,7 @@ internal class CallVideoController(
 ) {
     private val cameraLock = Any()
     private val decoderLock = Any()
+    private val statusLock = Any()
     private val running = AtomicBoolean(false)
     private val localVideoEnabled = AtomicBoolean(false)
     private val facingFront = AtomicBoolean(true)
@@ -162,7 +164,7 @@ internal class CallVideoController(
             trackRevision.incrementAndGet()
             configRevision.incrementAndGet()
             cachedConfigNalus = emptyList()
-            statusTracker.reset()
+            synchronized(statusLock) { statusTracker.reset() }
 
             val codec = createAvcEncoder() ?: return false
             val inputSurface = runCatching { codec.createInputSurface() }.getOrNull()
@@ -298,9 +300,11 @@ internal class CallVideoController(
 
     private fun runEncodeLoop(codec: MediaCodec) {
         val info = MediaCodec.BufferInfo()
+        var submitPausedUntilMs = 0L
         while (running.get() && localVideoEnabled.get()) {
             val outIndex = runCatching { codec.dequeueOutputBuffer(info, CODEC_TIMEOUT_US) }.getOrElse { break }
             if (outIndex < 0) continue
+            var stopPump = false
             try {
                 val outBuf = codec.getOutputBuffer(outIndex) ?: continue
                 if (info.size <= 0) continue
@@ -325,10 +329,21 @@ internal class CallVideoController(
                     if (avcc.configNalus.isNotEmpty()) {
                         cachedConfigNalus = avcc.configNalus
                     }
-                    val account = activeAccount ?: continue
-                    val callId = activeCallId ?: continue
+                    if (submitPausedUntilMs > 0L) {
+                        if (monotonicMs() < submitPausedUntilMs) {
+                            avcc.bytes.fill(0)
+                            continue
+                        }
+                        submitPausedUntilMs = 0L
+                    }
+                    val account = activeAccount
+                    val callId = activeCallId
+                    if (account == null || callId == null) {
+                        avcc.bytes.fill(0)
+                        continue
+                    }
                     val nextId = frameId.incrementAndGet()
-                    calls.videoSubmit(
+                    val submitCode = calls.videoSubmit(
                         account = account,
                         callId = callId,
                         frameId = nextId,
@@ -341,12 +356,28 @@ internal class CallVideoController(
                         auLen = avcc.bytes.size
                     )
                     avcc.bytes.fill(0)
+                    val reaction = synchronized(statusLock) { statusTracker.onSubmitResult(submitCode) }
+                    if (reaction.stopPump) {
+                        localVideoEnabled.set(false)
+                        stopPump = true
+                    } else {
+                        if (reaction.pauseSubmit) {
+                            submitPausedUntilMs = monotonicMs() + SUBMIT_PAUSE_MS
+                        }
+                        if (reaction.newBitrateBps != null) {
+                            applyEncoderBitrate(codec, reaction.newBitrateBps)
+                        }
+                        if (reaction.requestSyncFrame) {
+                            applyEncoderSyncFrame(codec)
+                        }
+                    }
                 } finally {
                     raw.fill(0)
                 }
             } finally {
                 runCatching { codec.releaseOutputBuffer(outIndex, false) }
             }
+            if (stopPump) break
         }
     }
 
@@ -357,22 +388,22 @@ internal class CallVideoController(
             val callId = activeCallId
             if (account != null && callId != null) {
                 val code = calls.videoStatus(account, callId, statusOut)
-                if (code == 0) {
-                    val action = statusTracker.onStatus(
-                        videoTargetBps = statusOut[0],
-                        keyframeRequestRevision = statusOut[1]
-                    )
+                if (statusTracker.shouldStopPumpOnRead(code)) {
+                    localVideoEnabled.set(false)
+                    break
+                }
+                if (code == CallVideoResult.ADMITTED.code) {
+                    val action = synchronized(statusLock) {
+                        statusTracker.onStatus(
+                            videoTargetBps = statusOut[0],
+                            keyframeRequestRevision = statusOut[1]
+                        )
+                    }
                     if (action.newBitrateBps != null) {
-                        val params = Bundle().apply {
-                            putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, action.newBitrateBps)
-                        }
-                        runCatching { codec.setParameters(params) }
+                        applyEncoderBitrate(codec, action.newBitrateBps)
                     }
                     if (action.requestSyncFrame) {
-                        val params = Bundle().apply {
-                            putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
-                        }
-                        runCatching { codec.setParameters(params) }
+                        applyEncoderSyncFrame(codec)
                     }
                 }
             }
@@ -384,12 +415,23 @@ internal class CallVideoController(
         }
     }
 
-    private fun requestEncoderSyncFrame() {
-        val codec = synchronized(cameraLock) { encoder } ?: return
+    private fun applyEncoderBitrate(codec: MediaCodec, bitrateBps: Int) {
+        val params = Bundle().apply {
+            putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrateBps)
+        }
+        runCatching { codec.setParameters(params) }
+    }
+
+    private fun applyEncoderSyncFrame(codec: MediaCodec) {
         val params = Bundle().apply {
             putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
         }
         runCatching { codec.setParameters(params) }
+    }
+
+    private fun requestEncoderSyncFrame() {
+        val codec = synchronized(cameraLock) { encoder } ?: return
+        applyEncoderSyncFrame(codec)
     }
 
     private fun runDecodeLoop() {
@@ -405,8 +447,11 @@ internal class CallVideoController(
                     continue
                 }
                 val code = calls.videoTake(account, callId, metaOut, auBuf)
-                val written = if (code == 0) metaOut[6].toInt() else 0
-                if (code != 0 || written <= 0 || written > auBuf.size) {
+                if (statusTracker.shouldStopPumpOnRead(code)) {
+                    break
+                }
+                val written = if (code == CallVideoResult.ADMITTED.code) metaOut[6].toInt() else 0
+                if (code != CallVideoResult.ADMITTED.code || written <= 0 || written > auBuf.size) {
                     sleepQuietly(IDLE_POLL_MS)
                     continue
                 }
@@ -511,6 +556,8 @@ internal class CallVideoController(
         }
     }.getOrNull()
 
+    private fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
+
     private fun sleepQuietly(ms: Long) {
         try {
             Thread.sleep(ms)
@@ -527,6 +574,7 @@ internal class CallVideoController(
         const val I_FRAME_INTERVAL_SEC = 2
         const val CODEC_TIMEOUT_US = 20_000L
         const val STATUS_POLL_MS = 150L
+        const val SUBMIT_PAUSE_MS = 100L
         const val IDLE_POLL_MS = 15L
         const val THREAD_JOIN_MS = 500L
     }

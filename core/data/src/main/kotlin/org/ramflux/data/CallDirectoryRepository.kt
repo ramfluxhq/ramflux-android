@@ -196,3 +196,20 @@ interface CallDirectoryRepository {
     /** Emits `call.media.changed` `M` rows for [account] so the engine can track `io_generation` changes. */
     fun mediaUpdates(account: String): Flow<CallMediaState> = emptyFlow()
 }
+
+/** Finalized numeric results returned by the native 1:1 video frame bridge (`RamfluxV2VideoResult`). */
+enum class CallVideoResult(val code: Int) {
+    ADMITTED(0),
+    DROPPED(32),
+    KEYFRAME_NEEDED(33),
+    TOO_FAST(34),
+    INVALID_FRAME(35),
+    NOT_ENABLED(36),
+    HANDLE_CLOSED(37),
+    BUSY(38),
+    BANDWIDTH_LIMITED(39);
+
+    companion object {
+        fun of(code: Int): CallVideoResult? = entries.firstOrNull { it.code == code }
+    }
+}

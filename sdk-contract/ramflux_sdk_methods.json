@@ -950,6 +950,15 @@
       "bridge_allowed": true,
       "capability": "call",
       "key_export": false,
+      "name": "call.media.set_video",
+      "secret_input": true,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
       "name": "call.media.status",
       "secret_input": true,
       "secret_output": true,
@@ -1007,6 +1016,33 @@
       "name": "call.transport.take_pcm",
       "secret_input": false,
       "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.transport.video_submit",
+      "secret_input": true,
+      "secret_output": false,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.transport.video_take",
+      "secret_input": false,
+      "secret_output": true,
+      "show_once": false
+    },
+    {
+      "bridge_allowed": true,
+      "capability": "call",
+      "key_export": false,
+      "name": "call.transport.video_status",
+      "secret_input": false,
+      "secret_output": false,
       "show_once": false
     },
     {
@@ -1268,7 +1304,7 @@
       "key_export": false,
       "message_descriptor_blake3": "e5dde8245513c44f75a1e14e01d32cefaf8002738aea8e2543cb371fc2a3ed5c",
       "name": "contact.verify",
-      "product_pin": "b758e8437a916f654e941d996e01817cce959699",
+      "product_pin": "80ed05c5c353e2dbfd766dbb695ff1880ec7d8c1",
       "request_type": "ramflux.message.v1.ContactSafetyVerifyRequest",
       "response_type": "ramflux.message.v1.ContactSafetyVerifyResult",
       "secret_input": true,

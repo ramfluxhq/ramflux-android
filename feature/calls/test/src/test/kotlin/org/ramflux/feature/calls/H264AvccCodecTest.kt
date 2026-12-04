@@ -10,6 +10,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.ramflux.data.CallVideoResult
 
 class H264AvccCodecTest {
     @Test fun annexBToAvccConvertsAndSetsIdrAndConfigFlags() {
@@ -90,5 +91,73 @@ class H264AvccCodecTest {
     fun avccToAnnexBRejectsMaxIntLengthWithoutOverflow() {
         val malformed = byteArrayOf(0x7F, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x65)
         assertNull(H264AvccCodec.avccToAnnexB(malformed, malformed.size))
+    }
+
+    @Test fun callVideoResultMapsAllFinalizedCodes() {
+        assertEquals(CallVideoResult.ADMITTED, CallVideoResult.of(0))
+        assertEquals(CallVideoResult.DROPPED, CallVideoResult.of(32))
+        assertEquals(CallVideoResult.KEYFRAME_NEEDED, CallVideoResult.of(33))
+        assertEquals(CallVideoResult.TOO_FAST, CallVideoResult.of(34))
+        assertEquals(CallVideoResult.INVALID_FRAME, CallVideoResult.of(35))
+        assertEquals(CallVideoResult.NOT_ENABLED, CallVideoResult.of(36))
+        assertEquals(CallVideoResult.HANDLE_CLOSED, CallVideoResult.of(37))
+        assertEquals(CallVideoResult.BUSY, CallVideoResult.of(38))
+        assertEquals(CallVideoResult.BANDWIDTH_LIMITED, CallVideoResult.of(39))
+        assertNull(CallVideoResult.of(1))
+        assertNull(CallVideoResult.of(26))
+        assertNull(CallVideoResult.of(40))
+    }
+
+    @Test fun submitResultReactionsCoverAllFinalizedVideoResultCodes() {
+        val tracker = VideoStatusTracker(minBitrateBps = 150_000, maxBitrateBps = 2_500_000, initialBitrateBps = 500_000)
+
+        // 0: admitted
+        assertEquals(VideoSubmitAction(), tracker.onSubmitResult(0))
+
+        // 32: dropped -> request next IDR cleanly, do not tear down
+        assertEquals(VideoSubmitAction(requestSyncFrame = true), tracker.onSubmitResult(32))
+
+        // 33: keyframeNeeded -> force next IDR cleanly, do not tear down
+        assertEquals(VideoSubmitAction(requestSyncFrame = true), tracker.onSubmitResult(33))
+
+        // 34: tooFast -> skip cleanly
+        assertEquals(VideoSubmitAction(), tracker.onSubmitResult(34))
+
+        // 35: invalidFrame -> skip cleanly
+        assertEquals(VideoSubmitAction(), tracker.onSubmitResult(35))
+
+        // 36: notEnabled -> pause submit, do not tear down
+        assertEquals(VideoSubmitAction(pauseSubmit = true), tracker.onSubmitResult(36))
+
+        // 37: handleClosed -> stop video pump cleanly
+        assertEquals(VideoSubmitAction(stopPump = true), tracker.onSubmitResult(37))
+
+        // 38: busy -> skip cleanly, retry next frame
+        assertEquals(VideoSubmitAction(), tracker.onSubmitResult(38))
+
+        // 39: bandwidthLimited -> step down bitrate + force next IDR cleanly
+        val bw1 = tracker.onSubmitResult(39)
+        assertEquals(VideoSubmitAction(requestSyncFrame = true, newBitrateBps = 375_000), bw1)
+
+        // Repeated bandwidthLimited steps down further until clamping at minBitrateBps
+        val bw2 = tracker.onSubmitResult(39)
+        assertEquals(VideoSubmitAction(requestSyncFrame = true, newBitrateBps = 281_250), bw2)
+
+        tracker.onStatus(videoTargetBps = 150_000, keyframeRequestRevision = 0)
+        val bwAtFloor = tracker.onSubmitResult(39)
+        assertEquals(VideoSubmitAction(requestSyncFrame = true, newBitrateBps = null), bwAtFloor)
+
+        // Generic ABI closed (26) stops pump; bad buffer (1) skips cleanly
+        assertEquals(VideoSubmitAction(stopPump = true), tracker.onSubmitResult(26))
+        assertEquals(VideoSubmitAction(), tracker.onSubmitResult(1))
+    }
+
+    @Test fun readLoopStopsOnlyOnHandleClosedOrAbiClosed() {
+        val tracker = VideoStatusTracker()
+        assertTrue(tracker.shouldStopPumpOnRead(37))
+        assertTrue(tracker.shouldStopPumpOnRead(26))
+        for (code in listOf(0, 1, 32, 33, 34, 35, 36, 38, 39)) {
+            assertFalse("Code $code should not tear down read loop", tracker.shouldStopPumpOnRead(code))
+        }
     }
 }

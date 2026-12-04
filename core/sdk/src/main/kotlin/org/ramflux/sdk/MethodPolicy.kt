@@ -113,6 +113,7 @@ object SdkMethodPolicy {
         "call.media.close" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.open" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.set_muted" to MethodPolicy(true, true, false, false, true, "call"),
+        "call.media.set_video" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.status" to MethodPolicy(true, true, false, false, true, "call"),
         "call.reject" to MethodPolicy(true, true, false, false, true, "call"),
         "call.transport.close" to MethodPolicy(true, false, false, false, true, "call"),
@@ -120,6 +121,9 @@ object SdkMethodPolicy {
         "call.transport.push_pcm" to MethodPolicy(true, true, false, false, true, "call"),
         "call.transport.status" to MethodPolicy(false, true, false, false, true, "call"),
         "call.transport.take_pcm" to MethodPolicy(false, true, false, false, true, "call"),
+        "call.transport.video_submit" to MethodPolicy(true, false, false, false, true, "call"),
+        "call.transport.video_take" to MethodPolicy(false, true, false, false, true, "call"),
+        "call.transport.video_status" to MethodPolicy(false, false, false, false, true, "call"),
         "card.session.dispose" to MethodPolicy(false, true, false, false, true, "card"),
         "card.session.event" to MethodPolicy(true, true, false, false, true, "card"),
         "card.session.open" to MethodPolicy(false, true, false, false, true, "card"),
@@ -325,5 +329,5 @@ object ContactVerifyCas {
     const val REQUEST_TYPE = "ramflux.message.v1.ContactSafetyVerifyRequest"
     const val RESPONSE_TYPE = "ramflux.message.v1.ContactSafetyVerifyResult"
     const val MESSAGE_DESCRIPTOR = "e5dde8245513c44f75a1e14e01d32cefaf8002738aea8e2543cb371fc2a3ed5c"
-    const val PRODUCT_PIN = "b758e8437a916f654e941d996e01817cce959699"
+    const val PRODUCT_PIN = "80ed05c5c353e2dbfd766dbb695ff1880ec7d8c1"
 }

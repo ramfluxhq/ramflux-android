@@ -4,6 +4,7 @@
 package org.ramflux.feature.calls
 
 import java.io.ByteArrayOutputStream
+import org.ramflux.data.CallVideoResult
 
 /**
  * H.264 Annex-B <-> AVCC (4-byte big-endian length-prefixed NALU) conversion and status tracking
@@ -171,13 +172,22 @@ data class VideoStatusAction(
     val requestSyncFrame: Boolean = false
 )
 
+/** Reaction to a native `videoSubmit` return code (`RamfluxV2VideoResult` `0`, `32..39`). */
+data class VideoSubmitAction(
+    val requestSyncFrame: Boolean = false,
+    val newBitrateBps: Int? = null,
+    val pauseSubmit: Boolean = false,
+    val stopPump: Boolean = false
+)
+
 /**
- * Tracks encoder bitrate adaptation and peer keyframe request revisions from
- * `ramflux_v2_video_status`.
+ * Tracks encoder bitrate adaptation, peer keyframe request revisions from
+ * `ramflux_v2_video_status`, and submit/read reactions for `RamfluxV2VideoResult` (`0`, `32..39`).
  */
 class VideoStatusTracker(
     private val minBitrateBps: Int = 150_000,
-    private val maxBitrateBps: Int = 2_500_000
+    private val maxBitrateBps: Int = 2_500_000,
+    private val initialBitrateBps: Int = 500_000
 ) {
     private var lastAppliedBitrate: Int = 0
     private var lastHandledKeyframeRevision: Long = 0L
@@ -208,5 +218,39 @@ class VideoStatusTracker(
             newBitrateBps = targetBitrate,
             requestSyncFrame = needsSync
         )
+    }
+
+    /**
+     * Maps a native `videoSubmit` return code (`0`, `32..39`, or generic ABI status) into an
+     * encoder/pump reaction without tearing down on transient refusals.
+     */
+    fun onSubmitResult(code: Int): VideoSubmitAction = when (CallVideoResult.of(code)) {
+        CallVideoResult.ADMITTED -> VideoSubmitAction()
+        CallVideoResult.DROPPED -> VideoSubmitAction(requestSyncFrame = true)
+        CallVideoResult.KEYFRAME_NEEDED -> VideoSubmitAction(requestSyncFrame = true)
+        CallVideoResult.TOO_FAST -> VideoSubmitAction()
+        CallVideoResult.INVALID_FRAME -> VideoSubmitAction()
+        CallVideoResult.NOT_ENABLED -> VideoSubmitAction(pauseSubmit = true)
+        CallVideoResult.HANDLE_CLOSED -> VideoSubmitAction(stopPump = true)
+        CallVideoResult.BUSY -> VideoSubmitAction()
+        CallVideoResult.BANDWIDTH_LIMITED -> {
+            val current = if (lastAppliedBitrate > 0) lastAppliedBitrate else initialBitrateBps
+            val stepped = ((current * 3) / 4).coerceIn(minBitrateBps, maxBitrateBps)
+            val applied = if (stepped != lastAppliedBitrate) {
+                lastAppliedBitrate = stepped
+                stepped
+            } else {
+                null
+            }
+            VideoSubmitAction(requestSyncFrame = true, newBitrateBps = applied)
+        }
+        null -> if (code == CLOSED_ABI_STATUS) VideoSubmitAction(stopPump = true) else VideoSubmitAction()
+    }
+
+    /** Returns `true` when `videoTake` or `videoStatus` reports a retired/closed media handle. */
+    fun shouldStopPumpOnRead(code: Int): Boolean = CallVideoResult.of(code) == CallVideoResult.HANDLE_CLOSED || code == CLOSED_ABI_STATUS
+
+    companion object {
+        const val CLOSED_ABI_STATUS: Int = 26
     }
 }
