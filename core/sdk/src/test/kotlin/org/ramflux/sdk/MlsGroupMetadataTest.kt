@@ -390,4 +390,63 @@ class MlsGroupMetadataTest {
         val reactEv = event("""{"body":{"group_id":"g1","kind":"reaction","seq":10,"body":{"post_id":"p1","token":"👍","remove":false,"reactions":[{"token":"👍","count":1,"mine":true,"by":["a1"]}],"log_seq":24}}}""") as MlsEventMetadata.Reaction
         assertEquals("👍", reactEv.token)
     }
+
+    @Test fun readinessAndRosterReadyAndNullableOwnerParseOnInfoAndList() {
+        val pendingRow = """{"group_id":"g-sync","name":"Syncing","state":"active","owner":null,"roster_ready":false,
+            "readiness":{"ready":false,"reasons":["snapshot_pending","catching_up","rejoin_pending","outbox_pending","owner_unknown"]}}"""
+        val info = ok(MlsGroupMetadataReader.info(reply(pendingRow)))
+        assertNull(info.owner)
+        assertFalse(info.rosterReady)
+        assertEquals(false, info.readiness?.ready)
+        assertEquals(
+            listOf("snapshot_pending", "catching_up", "rejoin_pending", "outbox_pending", "owner_unknown"),
+            info.readiness?.reasons,
+        )
+        val page = ok(MlsGroupMetadataReader.list(reply("""{"groups":[$pendingRow]}""")))
+        assertEquals(1, page.groups.size)
+        assertFalse(page.groups.single().rosterReady)
+        assertEquals(false, page.groups.single().readiness?.ready)
+
+        val readyInfo = ok(MlsGroupMetadataReader.info(reply("""{"group_id":"g-ok","name":"Ready","roster_ready":true,"readiness":{"ready":true,"reasons":[]}}""")))
+        assertTrue(readyInfo.rosterReady)
+        assertEquals(true, readyInfo.readiness?.ready)
+        assertTrue(readyInfo.readiness?.reasons?.isEmpty() == true)
+    }
+
+    @Test fun retryableRefusalsParseRetryAfterSecsAndIgnoreRetryAfterMs() {
+        for (code in listOf("not_ready", "policy_not_ready", "catch_up_running")) {
+            val details = kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"reason_code":"$code","details":{"detail":"warming","retryable":true,"retry_after_s":2,"retry_after_ms":9999}}""",
+            ) as kotlinx.serialization.json.JsonObject
+            val refusal = MlsGroupMetadataReader.refusal(code, details)
+            assertEquals(code, refusal.code)
+            assertTrue(refusal.retryable)
+            assertEquals(2L, refusal.retryAfterSecs)
+            assertEquals(2L, refusal.detail)
+        }
+        val msOnly = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"reason_code":"not_ready","details":{"retryable":true,"retry_after_ms":5000}}""",
+        ) as kotlinx.serialization.json.JsonObject
+        val parsed = MlsGroupMetadataReader.refusal("not_ready", msOnly)
+        assertTrue(parsed.retryable)
+        assertNull(parsed.retryAfterSecs)
+    }
+
+    @Test fun mutationRefusedEventAndQueuedMutationsParseCleanly() {
+        val queuedEdit = ok(MlsGroupMetadataReader.edited(reply("""{"post_id":"p1","state":"queued","params":{"reason":"catching_up"}}""")))
+        assertEquals("p1", queuedEdit.postId)
+        assertEquals("queued", queuedEdit.state)
+        assertNull(queuedEdit.revision)
+
+        val queuedReact = ok(MlsGroupMetadataReader.reacted(reply("""{"post_id":"p1","state":"queued","params":{"reason":"catching_up"}}""")))
+        assertEquals("p1", queuedReact.postId)
+        assertEquals("queued", queuedReact.state)
+
+        val refused = event("""{"body":{"group_id":"g1","kind":"mutation_refused","seq":11,"body":{"post_id":"p1","operation_id":"op-7","reason":"reaction_capacity"}}}""") as MlsEventMetadata.MutationRefused
+        assertEquals("g1", refused.groupId)
+        assertEquals(11L, refused.seq)
+        assertEquals("p1", refused.postId)
+        assertEquals("op-7", refused.operationId)
+        assertEquals("reaction_capacity", refused.reason)
+    }
 }

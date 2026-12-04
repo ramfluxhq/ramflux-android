@@ -29,9 +29,11 @@ data class ClientProblem(
      * field label (for example an agent profile field PRX refused) and is never shown.
      */
     val cause: String? = null,
+    /** Whether the SDK marked this refusal as retryable (`details.retryable`). */
+    val retryable: Boolean = false,
 ) {
     override fun toString() = "ClientProblem(kind=$kind, code=$code, outcome=$outcome, reason=$reason, statusName=$statusName, " +
-        "check=$check, retryAfterSecs=$retryAfterSecs, codeAttemptsLeft=$codeAttemptsLeft, cause=${if (cause == null) "null" else "<redacted>"})"
+        "check=$check, retryAfterSecs=$retryAfterSecs, retryable=$retryable, codeAttemptsLeft=$codeAttemptsLeft, cause=${if (cause == null) "null" else "<redacted>"})"
 }
 /**
  * [suspended] is true while the app is in the background: the open client has released its files and network but

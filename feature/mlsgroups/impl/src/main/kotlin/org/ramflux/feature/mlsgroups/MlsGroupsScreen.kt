@@ -108,6 +108,8 @@ private fun Body(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit) {
     when {
         state.rows.isEmpty() && state.pending.isEmpty() && !state.loaded && failure == null ->
             KitEmpty("loader-circle", stringResource(R.string.group_list_loading), "", Modifier.testTag("mls-group-loading"))
+        state.rows.isEmpty() && failure != null && failure.isSyncingRefusal ->
+            KitEmpty("loader-circle", stringResource(R.string.group_state_syncing), "", Modifier.testTag("mls-group-syncing"))
         state.rows.isEmpty() && failure != null -> {
             val offline = failure.code == "host_unreachable"
             val text = when {
@@ -181,13 +183,19 @@ private fun GroupList(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit
                 null
             }
             val counts = dotted(listOfNotNull(members, agents))
+            val sender = if (row.syncing && row.members == 0L) "" else counts
+            val preview = if (row.syncing && row.snippet.isNullOrBlank()) {
+                stringResource(R.string.group_state_syncing)
+            } else {
+                row.snippet.orEmpty()
+            }
             KitConversationRow(
                 title = row.name,
-                preview = row.snippet.orEmpty(),
+                preview = preview,
                 time = activityText(row.lastActivityAt),
                 avatar = { MlsGroupAvatarImage(row.avatarPath, row.name, AVATAR) },
                 onClick = { onAction(MlsGroupsAction.OpenGroup(row.id)) },
-                sender = counts,
+                sender = sender,
                 badge = row.unread.takeIf { it > 0 }?.let { it.toString() },
                 tag = "mls-group-row-" + row.id
             )

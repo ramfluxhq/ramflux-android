@@ -46,6 +46,7 @@ internal fun failureText(failure: MlsFailure, adminAction: Boolean = false): Str
     failure.code == "request_not_found" -> stringResource(R.string.group_error_request_not_found)
     failure.code == "rate_limited" -> stringResource(R.string.group_error_rate_limited)
     failure.code == "paced" -> pacedText(failure.detail)
+    failure.isSyncingRefusal -> stringResource(R.string.group_state_syncing)
     else -> stringResource(R.string.group_error_generic)
 }
 

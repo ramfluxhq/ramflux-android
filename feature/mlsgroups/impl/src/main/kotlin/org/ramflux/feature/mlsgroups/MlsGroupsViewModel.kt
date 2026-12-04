@@ -118,7 +118,8 @@ class MlsGroupsViewModel(
                 MlsGroupRowUi(
                     it.groupId, it.name, it.members, it.agents, it.lastActivityAt, it.unread, it.unreadMentions,
                     it.lastPost?.snippet, it.catchUp != org.ramflux.data.MlsGroupCatchUp.IDLE,
-                    avatarPath = avatars[it.groupId]
+                    avatarPath = avatars[it.groupId],
+                    syncing = it.isSyncing
                 )
             }.toImmutableList(),
             pending = join.pending.filter { (it.expiresAt ?: Long.MAX_VALUE) > now }

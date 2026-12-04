@@ -355,4 +355,6 @@
     <string name="chat_stopping_agent">중지하는 중…</string>
     <string name="chat_stop_agent">중지</string>
     <string name="chat_stop_agent_refused">이 응답을 중지할 수 없습니다.</string>
+    <string name="group_chat_state_syncing">참여 / 동기화 중…</string>
+    <string name="group_chat_mutation_refused">해당 메시지를 업데이트하지 못했습니다.</string>
 </resources>

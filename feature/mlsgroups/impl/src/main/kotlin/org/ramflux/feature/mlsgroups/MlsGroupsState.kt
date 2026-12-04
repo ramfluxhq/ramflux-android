@@ -22,7 +22,8 @@ data class MlsGroupRowUi(
     val unreadMentions: Long,
     val snippet: String?,
     val catchUp: Boolean,
-    val avatarPath: String? = null
+    val avatarPath: String? = null,
+    val syncing: Boolean = false
 ) {
     override fun toString() = "MlsGroupRowUi(<redacted>)"
 }
@@ -258,7 +259,8 @@ data class MlsInfoUi(
     val ownerTransfer: Boolean = false,
     val avatarPath: String? = null,
     val avatarSaving: Boolean = false,
-    val avatarInvalid: Boolean = false
+    val avatarInvalid: Boolean = false,
+    val syncing: Boolean = false
 ) {
     override fun toString() = "MlsInfoUi(<redacted>)"
 }

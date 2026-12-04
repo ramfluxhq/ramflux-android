@@ -302,4 +302,5 @@
         <item quantity="one">Invite sent to %d contact</item>
         <item quantity="other">Invite sent to %d contacts</item>
     </plurals>
+    <string name="group_state_syncing">Joining / Syncing…</string>
 </resources>

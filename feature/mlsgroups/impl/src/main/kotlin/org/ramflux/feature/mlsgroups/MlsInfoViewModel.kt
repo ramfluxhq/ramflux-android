@@ -223,6 +223,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         }
         val group = info.group
         val isAdmin = group != null && !readOnly && MlsAdminRules.isAdmin(group.myRole)
+        val syncing = !readOnly && (group?.isSyncing == true || info.failure?.isSyncingRefusal == true)
         val requests: MlsRequestsState = admin.requests
         val warnings = if (readOnly) emptyList<MlsGroupWarning>() else MlsAdminRules.visibleWarnings(admin.warnings, group?.myRole)
         return MlsInfoUi(
@@ -236,7 +237,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             hostIpVisible = group?.hostIpVisible ?: false,
             canInvite = isAdmin,
             loading = info.loading,
-            failure = info.failure,
+            failure = info.failure?.takeUnless { it.isSyncingRefusal },
             leaving = info.leaving,
             leaveFailure = info.leaveFailure,
             left = timeline.readOnly == MlsReadOnly.LEFT,
@@ -244,6 +245,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             owner = group?.myRole == MlsGroupRole.OWNER,
             removal = null,
             ownerTransfer = session.ownerTransfer,
+            syncing = syncing,
             admin = MlsInfoAdminUi(
                 // No requests, no entry: the count is never "0 join requests".
                 requestCount = if (MlsAdminRules.requestsEligible(group, timeline.readOnly)) requests.rows.size.takeIf { it > 0 } else null,

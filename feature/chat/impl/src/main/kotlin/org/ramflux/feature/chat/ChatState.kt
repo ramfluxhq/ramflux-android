@@ -100,6 +100,8 @@ enum class GroupReason {
     NOT_AUTHOR,
     NOT_ADMIN,
     VOID_NOT_HEAD,
+    SYNCING,
+    MUTATION_REFUSED,
     GENERIC
 }
 
@@ -311,7 +313,8 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER, DISSOLVED }
     val confirmVoid: Boolean = false,
     /** When non-null, names the hosted agent whose shared group history reset (`/new`) is awaiting confirmation. */
     val confirmResetAgent: String? = null,
-    val scrollTo: MlsScrollTarget? = null
+    val scrollTo: MlsScrollTarget? = null,
+    val syncing: Boolean = false
 ) {
     override fun toString() = "MlsChatUi(<redacted>)"
 }

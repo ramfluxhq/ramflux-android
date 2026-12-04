@@ -296,4 +296,5 @@
         <item quantity="one">Invitación enviada a %d contacto</item>
         <item quantity="other">Invitación enviada a %d contactos</item>
     </plurals>
+    <string name="group_state_syncing">Uniéndose / Sincronizando…</string>
 </resources>

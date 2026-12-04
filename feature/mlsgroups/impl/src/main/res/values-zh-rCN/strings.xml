@@ -289,4 +289,5 @@
     <plurals name="group_invite_contacts_sent">
         <item quantity="other">已向 %d 位联系人发送邀请</item>
     </plurals>
+    <string name="group_state_syncing">正在加入 / 同步中…</string>
 </resources>

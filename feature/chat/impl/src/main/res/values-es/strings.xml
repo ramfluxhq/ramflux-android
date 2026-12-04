@@ -363,4 +363,6 @@
     <string name="chat_stopping_agent">Deteniendo…</string>
     <string name="chat_stop_agent">Detener</string>
     <string name="chat_stop_agent_refused">No se pudo detener esta respuesta.</string>
+    <string name="group_chat_state_syncing">Uniéndose / Sincronizando…</string>
+    <string name="group_chat_mutation_refused">No se pudo actualizar ese mensaje.</string>
 </resources>

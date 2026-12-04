@@ -123,8 +123,16 @@ data class MlsCatchUpMetadata(val state: MlsCatchUpState, val done: Long, val to
 /** `group.push.set` result: this device's mode. */
 data class MlsPushResultMetadata(val push: MlsPush)
 
-/** A typed refusal of an M3 call: the lower-case [code] and the one number it carries (`retry_at`, `head_log_seq`). */
-data class MlsRefusalMetadata(val code: String, val detail: Long?)
+/** Readiness of a group row (`readiness: {ready, reasons[]}`). */
+data class MlsReadinessMetadata(val ready: Boolean, val reasons: List<String>)
+
+/** A typed refusal of an M3 call: the lower-case [code], optional detail number, [retryable], and [retryAfterSecs]. */
+data class MlsRefusalMetadata(
+    val code: String,
+    val detail: Long?,
+    val retryable: Boolean = false,
+    val retryAfterSecs: Long? = null,
+)
 
 /** Group avatar metadata (`avatar: {avatar_id, updated_at}`). */
 data class MlsGroupAvatarMetadata(val avatarId: String, val updatedAt: Long?) {
@@ -273,6 +281,8 @@ data class MlsGroupInfoMetadata(
     val pendingRequests: Long? = null,
     val headCommitLogSeq: Long? = null,
     val avatar: MlsGroupAvatarMetadata? = null,
+    val rosterReady: Boolean = true,
+    val readiness: MlsReadinessMetadata? = null,
 ) {
     override fun toString() = "MlsGroupInfoMetadata(<redacted>)"
 }
@@ -515,6 +525,16 @@ sealed interface MlsEventMetadata {
         val logSeq: Long?,
     ) : MlsEventMetadata {
         override fun toString() = "Reaction(<redacted>)"
+    }
+
+    data class MutationRefused(
+        override val groupId: String?,
+        override val seq: Long?,
+        val postId: String,
+        val operationId: String?,
+        val reason: String?,
+    ) : MlsEventMetadata {
+        override fun toString() = "MutationRefused(reason=$reason)"
     }
 
     /** Any unknown kind: skipped without reading the payload. */
@@ -784,19 +804,24 @@ object MlsGroupMetadataReader {
         val rawCode = (details?.get("reason_code") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: statusName
         val name = token(rawCode) ?: return MlsRefusalMetadata("unknown", null)
         fun number(key: String) = (inner?.get(key) as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull?.takeIf { it >= 0 }
+        val retryable = (inner?.get("retryable") as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toBooleanStrictOrNull() ?: false
+        val retryAfterSecs = number("retry_after_s")
         return when (name) {
             "not_admin" ->
                 if ((inner?.get("required") as? JsonPrimitive)?.takeIf { it.isString }?.content == "owner") {
-                    MlsRefusalMetadata("not_owner", null)
+                    MlsRefusalMetadata("not_owner", null, retryable, retryAfterSecs)
                 } else {
-                    MlsRefusalMetadata("not_admin", null)
+                    MlsRefusalMetadata("not_admin", null, retryable, retryAfterSecs)
                 }
-            "paced" -> MlsRefusalMetadata(name, number("retry_at"))
-            "void_not_head" -> MlsRefusalMetadata(name, number("head_log_seq"))
-            "host_unreachable", "rate_limited" -> MlsRefusalMetadata(name, number("retry_after_s") ?: number("resets_at"))
-            "delayed_privacy" -> MlsRefusalMetadata(name, number("send_after"))
-            "group_dissolved" -> MlsRefusalMetadata(name, number("log_seq"))
-            else -> MlsRefusalMetadata(name, null)
+            "paced" -> MlsRefusalMetadata(name, number("retry_at"), retryable, retryAfterSecs)
+            "void_not_head" -> MlsRefusalMetadata(name, number("head_log_seq"), retryable, retryAfterSecs)
+            "not_ready", "policy_not_ready", "catch_up_running" ->
+                MlsRefusalMetadata(name, retryAfterSecs, retryable, retryAfterSecs)
+            "host_unreachable", "rate_limited" ->
+                MlsRefusalMetadata(name, retryAfterSecs ?: number("resets_at"), retryable, retryAfterSecs)
+            "delayed_privacy" -> MlsRefusalMetadata(name, number("send_after"), retryable, retryAfterSecs)
+            "group_dissolved" -> MlsRefusalMetadata(name, number("log_seq"), retryable, retryAfterSecs)
+            else -> MlsRefusalMetadata(name, null, retryable, retryAfterSecs)
         }
     }
 
@@ -939,6 +964,15 @@ object MlsGroupMetadataReader {
                     f.optionalUnsigned(row, "log_seq") ?: f.optionalUnsigned(body, "log_seq"),
                 )
             }
+            "mutation_refused" -> {
+                val row = obj(f, body, "body") ?: body
+                MlsEventMetadata.MutationRefused(
+                    group, seq,
+                    requireNotNull(text(f, row, "post_id", BOUND)),
+                    text(f, row, "operation_id", BOUND),
+                    token(text(f, row, "reason", 64)),
+                )
+            }
             "pending_join" -> MlsEventMetadata.PendingJoin(group, seq, request(f, obj(f, body, "body") ?: body))
             "catch_up" -> MlsEventMetadata.CatchUp(group, seq, catchUp(f, obj(f, body, "body") ?: body))
             "warning" -> MlsEventMetadata.Warning(group, seq, requireNotNull(warning(f, obj(f, body, "body") ?: body)))
@@ -989,7 +1023,16 @@ object MlsGroupMetadataReader {
             pendingRequests = f.optionalUnsigned(row, "pending_requests"),
             headCommitLogSeq = f.optionalUnsigned(row, "head_commit_log_seq"),
             avatar = avatar(f, row),
+            rosterReady = f.optionalBoolean(row, "roster_ready") ?: true,
+            readiness = readiness(f, row),
         )
+    }
+
+    private fun readiness(f: DisplayFields, row: ByteJson.Node): MlsReadinessMetadata? {
+        val node = obj(f, row, "readiness") ?: return null
+        val ready = f.optionalBoolean(node, "ready") ?: return null
+        val reasons = strings(f, node, "reasons", WARNINGS).mapNotNull(::token)
+        return MlsReadinessMetadata(ready, reasons)
     }
 
     private fun avatar(f: DisplayFields, row: ByteJson.Node): MlsGroupAvatarMetadata? {

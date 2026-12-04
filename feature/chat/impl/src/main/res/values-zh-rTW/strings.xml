@@ -355,4 +355,6 @@
     <string name="chat_stopping_agent">正在停止…</string>
     <string name="chat_stop_agent">停止</string>
     <string name="chat_stop_agent_refused">無法停止此回覆。</string>
+    <string name="group_chat_state_syncing">正在加入 / 同步中…</string>
+    <string name="group_chat_mutation_refused">無法更新該訊息。</string>
 </resources>

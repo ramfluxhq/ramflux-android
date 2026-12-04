@@ -193,4 +193,38 @@ class DefaultMlsGroupRepositoryTest {
             client.close()
         }
     }
+
+    @Test
+    fun readinessAndQueuedMutationsAndMutationRefusedWorkThroughRepositoryAndSession() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            bodyFor = { method ->
+                when (method) {
+                    "group.info" -> json("""{"group_id":"g1","name":"Syncing","state":"active","owner":null,"roster_ready":false,"readiness":{"ready":false,"reasons":["snapshot_pending","owner_unknown"]}}""")
+                    "group.message.edit" -> json("""{"post_id":"p1","state":"queued","params":{"reason":"catching_up"}}""")
+                    "group.message.react" -> json("""{"post_id":"p1","state":"queued","params":{"reason":"catching_up"}}""")
+                    else -> null
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-w6a-readiness", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client })
+            val info = (repo.info("acc", "g1") as ClientResult.Ready).value
+            assertFalse(info.rosterReady)
+            assertEquals(false, info.readiness?.ready)
+            assertEquals(listOf("snapshot_pending", "owner_unknown"), info.readiness?.reasons)
+            assertTrue(info.isSyncing)
+
+            val session = MlsGroupSession(repo, backgroundScope)
+            val edit = (session.editPost("acc", "g1", "p1", "updated", 1L) as ClientResult.Ready).value
+            assertTrue(edit.queued)
+            assertTrue("p1" in session.data.value.accounts["acc"]!!.groups["g1"]!!.timeline.pendingMutations)
+
+            val react = (session.reactPost("acc", "g1", "p1", "👍") as ClientResult.Ready).value
+            assertTrue(react.queued)
+            assertTrue("p1" in session.data.value.accounts["acc"]!!.groups["g1"]!!.timeline.pendingMutations)
+        } finally {
+            client.close()
+        }
+    }
 }

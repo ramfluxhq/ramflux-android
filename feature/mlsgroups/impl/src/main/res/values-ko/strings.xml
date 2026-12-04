@@ -283,4 +283,5 @@
     <plurals name="group_invite_contacts_sent">
         <item quantity="other">연락처 %d명에게 초대를 보냈어요</item>
     </plurals>
+    <string name="group_state_syncing">참여 / 동기화 중…</string>
 </resources>

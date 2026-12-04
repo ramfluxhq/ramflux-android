@@ -156,6 +156,14 @@ fun ChatScreen(
                 }
                 val mls = state.mls
                 if (mls != null) {
+                    if (mls.syncing && mls.catchUp == null && mls.readOnly == null) {
+                        KitTipBar(
+                            stringResource(R.string.group_chat_state_syncing),
+                            "refresh-cw",
+                            Modifier.padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
+                            tag = "mls-syncing"
+                        )
+                    }
                     mls.catchUp?.let { MlsCatchUpBanner(it, onAction) }
                     MlsWarningBanners(mls, onAction)
                 }

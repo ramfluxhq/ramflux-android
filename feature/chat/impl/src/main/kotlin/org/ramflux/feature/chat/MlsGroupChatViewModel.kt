@@ -149,6 +149,11 @@ class MlsGroupChatViewModel(
             it.dissolved && it.closerReason != "closer_unverified"
         }?.owner?.display?.takeIf { it.isNotBlank() }
         val failure = t.failure
+        val syncing = readOnly == null && (
+            remote.info.group?.isSyncing == true ||
+                failure?.isSyncingRefusal == true ||
+                remote.info.failure?.isSyncingRefusal == true
+            )
         return ChatState(
             conversationId = ids.group,
             groupId = ids.group,
@@ -158,7 +163,7 @@ class MlsGroupChatViewModel(
             loaded = t.loaded,
             draft = local.draft,
             canSend = readOnly == null && limited == null,
-            problem = if (failure != null && !failure.unavailable) {
+            problem = if (failure != null && !failure.unavailable && !failure.isSyncingRefusal) {
                 UiText.Resource(R.string.group_chat_error_generic)
             } else {
                 null
@@ -201,6 +206,7 @@ class MlsGroupChatViewModel(
                 },
                 notice = listOfNotNull(
                     t.deleteFailure,
+                    t.mutationNotice,
                     remote.admin.lastFailure?.takeIf { it.kind == MlsAdminKind.VOID }?.failure,
                     remote.admin.catchUp.skipFailure
                 ).firstOrNull()?.let { noticeOf(it) },
@@ -216,7 +222,8 @@ class MlsGroupChatViewModel(
                 confirmSkip = local.skipOpen && surfaces.catchUp is MlsCatchUpUi.Running,
                 confirmVoid = local.voidTarget != null,
                 confirmResetAgent = local.resetAgentTarget?.second,
-                scrollTo = local.scrollTo
+                scrollTo = local.scrollTo,
+                syncing = syncing
             )
         )
     }

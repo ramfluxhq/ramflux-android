@@ -1132,6 +1132,7 @@ class MlsGroupSession(
         var joined: String? = null
         var resync = false
         var voidFor: String? = null
+        var mutationRefusedFor: String? = null
         var rejoined = false
         val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
@@ -1227,14 +1228,36 @@ class MlsGroupSession(
                     val id = group ?: return@update a
                     a.withGroup(id) {
                         val window = if (live) it.timeline.window.applyEdit(signal.postId, signal.text, signal.revision, signal.editedAt) else it.timeline.window
-                        it.copy(timeline = it.timeline.copy(window = window))
+                        it.copy(
+                            timeline = it.timeline.copy(
+                                window = window,
+                                pendingMutations = it.timeline.pendingMutations - signal.postId,
+                            ),
+                        )
                     }
                 }
                 is MlsGroupSignal.Reaction -> {
                     val id = group ?: return@update a
                     a.withGroup(id) {
                         val window = if (live) it.timeline.window.applyReactions(signal.postId, signal.reactions) else it.timeline.window
-                        it.copy(timeline = it.timeline.copy(window = window))
+                        it.copy(
+                            timeline = it.timeline.copy(
+                                window = window,
+                                pendingMutations = it.timeline.pendingMutations - signal.postId,
+                            ),
+                        )
+                    }
+                }
+                is MlsGroupSignal.MutationRefused -> {
+                    val id = group ?: return@update a
+                    if (live) mutationRefusedFor = id
+                    a.withGroup(id) {
+                        it.copy(
+                            timeline = it.timeline.copy(
+                                pendingMutations = it.timeline.pendingMutations - signal.postId,
+                                mutationNotice = MlsFailure(signal.reason ?: "mutation_refused"),
+                            ),
+                        )
                     }
                 }
                 MlsGroupSignal.Resync -> {
@@ -1263,6 +1286,7 @@ class MlsGroupSession(
             if (data.value.accounts[account]?.groups?.get(group)?.members?.loaded == true) loadMembers(account, group)
             scheduleInfo(account, epoch, group)
         }
+        mutationRefusedFor?.let { fillGap(account, it, force = true) }
         group?.let { armAdminTimer(account, epoch, it) }
     }
 
@@ -1560,13 +1584,68 @@ class MlsGroupSession(
         }
     }
 
-    /** `group.message.edit` for an author's sent text post. */
-    suspend fun editPost(account: String, groupId: String, postId: String, text: String, expectedRevision: Long): ClientResult<MlsGroupEdit> =
-        repository.editPost(account, groupId, postId, text, expectedRevision)
+    /** `group.message.edit` for an author's sent text post. Accepts `state == "queued"` without error. */
+    suspend fun editPost(account: String, groupId: String, postId: String, text: String, expectedRevision: Long): ClientResult<MlsGroupEdit> {
+        val epoch = epochOf(account)
+        update(account, epoch) { a ->
+            a.withGroup(groupId) {
+                it.copy(timeline = it.timeline.copy(pendingMutations = it.timeline.pendingMutations + postId, mutationNotice = null))
+            }
+        }
+        val result = repository.editPost(account, groupId, postId, text, expectedRevision)
+        update(account, epoch) { a ->
+            a.withGroup(groupId) { g ->
+                when (result) {
+                    is ClientResult.Ready -> if (result.value.queued) {
+                        g
+                    } else {
+                        g.copy(timeline = g.timeline.copy(pendingMutations = g.timeline.pendingMutations - postId))
+                    }
+                    else -> g.copy(
+                        timeline = g.timeline.copy(
+                            pendingMutations = g.timeline.pendingMutations - postId,
+                            mutationNotice = failure(result),
+                        ),
+                    )
+                }
+            }
+        }
+        return result
+    }
 
-    /** `group.message.react` on a group post. */
-    suspend fun reactPost(account: String, groupId: String, postId: String, token: String, remove: Boolean = false): ClientResult<MlsGroupReact> =
-        repository.reactPost(account, groupId, postId, token, remove)
+    /** `group.message.react` on a group post. Accepts `state == "queued"` without error. */
+    suspend fun reactPost(account: String, groupId: String, postId: String, token: String, remove: Boolean = false): ClientResult<MlsGroupReact> {
+        val epoch = epochOf(account)
+        update(account, epoch) { a ->
+            a.withGroup(groupId) {
+                it.copy(timeline = it.timeline.copy(pendingMutations = it.timeline.pendingMutations + postId, mutationNotice = null))
+            }
+        }
+        val result = repository.reactPost(account, groupId, postId, token, remove)
+        update(account, epoch) { a ->
+            a.withGroup(groupId) { g ->
+                when (result) {
+                    is ClientResult.Ready -> if (result.value.queued) {
+                        g
+                    } else {
+                        g.copy(timeline = g.timeline.copy(pendingMutations = g.timeline.pendingMutations - postId))
+                    }
+                    else -> g.copy(
+                        timeline = g.timeline.copy(
+                            pendingMutations = g.timeline.pendingMutations - postId,
+                            mutationNotice = failure(result),
+                        ),
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    /** Clears the subtle mutation refusal notice once shown or superseded. */
+    fun mutationNoticeShown(account: String, group: String) = launchFor(account) { epoch ->
+        update(account, epoch) { a -> a.withGroup(group) { it.copy(timeline = it.timeline.copy(mutationNotice = null)) } }
+    }
 
     companion object {
         private val ADMIN_ROW_KINDS = setOf(

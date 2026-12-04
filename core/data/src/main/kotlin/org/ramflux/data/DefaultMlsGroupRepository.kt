@@ -22,7 +22,7 @@ import org.ramflux.sdk.SecretReply
 import org.ramflux.sdk.SubscriptionFilter
 
 /**
- * The native MLS groups repository wired to Core `bd16a383d` through [DefaultGroupsRepository] and [DefaultAgentsRepository].
+ * The native MLS groups repository wired to Core `a690777a446d` through [DefaultGroupsRepository] and [DefaultAgentsRepository].
  * Local reads (`group.list/info/members/history/invite.list/join.pending`) work offline; mutating calls carry a frame
  * `operation_id`, and the seven op/deadline methods (`group.join`, `group.join.cancel`, `group.requests.decline`,
  * `group.role.set`, `group.owner.transfer`, `group.dissolve`, `agent.group.join`) carry `deadline_ms = now + 30 s`.
@@ -635,9 +635,17 @@ internal class DefaultMlsGroupRepository(
         val base = failure.appProblem()
         val parsed = MlsGroupMetadataReader.refusal(failure.error.reasonCode ?: failure.error.statusName, failure.details)
         val code = parsed.code.takeUnless { it == "unknown" } ?: base.statusName ?: base.check
-        val retryAfter = base.retryAfterSecs ?: parsed.detail.takeIf { code == "host_unreachable" || code == "rate_limited" }
+        val retryAfter = parsed.retryAfterSecs
+            ?: base.retryAfterSecs
+            ?: parsed.detail.takeIf { code == "host_unreachable" || code == "rate_limited" }
         return ClientResult.Failed(
-            base.copy(statusName = code, check = code, detail = parsed.detail ?: base.detail, retryAfterSecs = retryAfter),
+            base.copy(
+                statusName = code,
+                check = code,
+                detail = parsed.detail ?: base.detail,
+                retryAfterSecs = retryAfter,
+                retryable = parsed.retryable || base.retryable,
+            ),
         )
     }
 

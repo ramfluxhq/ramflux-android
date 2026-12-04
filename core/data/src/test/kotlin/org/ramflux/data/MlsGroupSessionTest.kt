@@ -1920,6 +1920,24 @@ class MlsGroupSessionTest {
         assertEquals(MlsAdminOutcome("x1", MlsAdminKind.REMOVE, "a-dana", MlsAdminResult.EXITED), s.groupNow().admin.outcome)
         assertFalse(s.groupNow().admin.busy)
     }
+
+    @Test fun mutationRefusedClearsPendingMutationAndSetsNotice() = runTest {
+        val fake = Member()
+        val s = memberSession(fake)
+        s.openGroup(account, group)
+        runCurrent()
+        s.update(account, s.epochOf(account)) { a ->
+            with(s) { a.withGroup(group) { it.copy(timeline = it.timeline.copy(pendingMutations = setOf("p-1"))) } }
+        }
+        assertTrue("p-1" in s.groupNow().timeline.pendingMutations)
+        fake.events.tryEmit(MlsGroupSignal.MutationRefused(group, "p-1", "op-1", "reaction_capacity"))
+        runCurrent()
+        assertFalse("p-1" in s.groupNow().timeline.pendingMutations)
+        assertEquals("reaction_capacity", s.groupNow().timeline.mutationNotice?.code)
+        s.mutationNoticeShown(account, group)
+        runCurrent()
+        assertNull(s.groupNow().timeline.mutationNotice)
+    }
 }
 
 /** A group row of [id]: an owner of an approval group unless told otherwise. */

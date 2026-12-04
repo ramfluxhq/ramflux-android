@@ -109,6 +109,8 @@ internal fun groupDeliveryText(delivery: GroupDelivery): String = when (delivery
     GroupReason.NOT_AUTHOR -> stringResource(R.string.group_chat_error_not_author)
     GroupReason.NOT_ADMIN -> stringResource(R.string.group_chat_error_not_admin)
     GroupReason.VOID_NOT_HEAD -> stringResource(R.string.group_chat_error_void_not_head)
+    GroupReason.SYNCING -> stringResource(R.string.group_chat_state_syncing)
+    GroupReason.MUTATION_REFUSED -> stringResource(R.string.group_chat_mutation_refused)
     GroupReason.GENERIC -> stringResource(R.string.group_chat_error_generic)
 }
 

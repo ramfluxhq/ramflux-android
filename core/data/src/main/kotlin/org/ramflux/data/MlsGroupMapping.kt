@@ -81,10 +81,12 @@ internal object MlsGroupMapping {
     fun attachment(value: MlsAttachmentMetadata) =
         MlsGroupAttachment(value.attachmentId, value.name, value.mime, value.size, value.expired)
 
-    fun edit(value: MlsEditResultMetadata) = MlsGroupEdit(value.postId, value.revision, value.editedAt, value.logSeq)
+    fun edit(value: MlsEditResultMetadata) =
+        MlsGroupEdit(value.postId, value.revision, value.editedAt, value.logSeq, queued = value.state == "queued")
 
     fun react(value: MlsReactResultMetadata) = MlsGroupReact(
         value.postId, value.token, value.remove, value.changed, value.reactions.map(::reaction), value.logSeq,
+        queued = value.state == "queued",
     )
 
     fun joinCancel(value: MlsJoinCancelMetadata): MlsJoinCancel = when (value) {
@@ -143,6 +145,8 @@ internal object MlsGroupMapping {
         pendingRequests = value.pendingRequests,
         headCommitLogSeq = value.headCommitLogSeq,
         avatar = value.avatar?.let(::avatar),
+        rosterReady = value.rosterReady,
+        readiness = value.readiness?.let { MlsGroupReadiness(it.ready, it.reasons) },
     )
 
     fun warning(code: MlsWarningCode): MlsGroupWarning = when (code) {
@@ -295,6 +299,9 @@ internal object MlsGroupMapping {
         )
         is MlsEventMetadata.Reaction -> MlsGroupSignal.Reaction(
             value.groupId, value.postId, value.token, value.remove, value.reactions.map(::reaction), value.logSeq,
+        )
+        is MlsEventMetadata.MutationRefused -> MlsGroupSignal.MutationRefused(
+            value.groupId, value.postId, value.operationId, value.reason,
         )
         is MlsEventMetadata.Skipped -> null
     }

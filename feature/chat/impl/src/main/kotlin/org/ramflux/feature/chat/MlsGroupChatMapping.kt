@@ -298,6 +298,8 @@ internal object MlsGroupChatMapping {
         "not_author" -> GroupReason.NOT_AUTHOR
         "not_admin", "not_owner" -> GroupReason.NOT_ADMIN
         "void_not_head" -> GroupReason.VOID_NOT_HEAD
+        "not_ready", "policy_not_ready", "catch_up_running" -> GroupReason.SYNCING
+        "mutation_refused", "reaction_capacity", "edit_conflict" -> GroupReason.MUTATION_REFUSED
         else -> GroupReason.GENERIC
     }
 }

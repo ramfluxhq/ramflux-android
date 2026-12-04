@@ -9,11 +9,26 @@ package org.ramflux.data
  */
 
 /** A failed or unavailable call as the screens need it: a typed code, an optional number, or the unavailable result. */
-data class MlsFailure(val code: String?, val detail: Long? = null, val retryAfterSecs: Long? = null, val unavailable: Boolean = false) {
-    override fun toString() = "MlsFailure(code=$code, unavailable=$unavailable)"
+data class MlsFailure(
+    val code: String?,
+    val detail: Long? = null,
+    val retryAfterSecs: Long? = null,
+    val unavailable: Boolean = false,
+    val retryable: Boolean = false,
+) {
+    /** True when the refusal means the group is still joining/syncing/catching up rather than a hard error. */
+    val isSyncingRefusal: Boolean
+        get() = code == "not_ready" || code == "policy_not_ready" || code == "catch_up_running"
+
+    override fun toString() = "MlsFailure(code=$code, unavailable=$unavailable, retryable=$retryable)"
 
     companion object {
-        fun of(problem: ClientProblem) = MlsFailure(problem.statusName ?: problem.check, problem.detail, problem.retryAfterSecs)
+        fun of(problem: ClientProblem) = MlsFailure(
+            problem.statusName ?: problem.check,
+            problem.detail,
+            problem.retryAfterSecs,
+            retryable = problem.retryable,
+        )
         val UNAVAILABLE = MlsFailure(null, unavailable = true)
     }
 }
@@ -130,6 +145,10 @@ data class MlsTimelineState(
     /** Post ids whose delete call is running or queued: they show "Deleting…". */
     val deleting: Set<String> = emptySet(),
     val deleteFailure: MlsFailure? = null,
+    /** Post ids with an in-flight or queued edit/reaction mutation. */
+    val pendingMutations: Set<String> = emptySet(),
+    /** Subtle notice when a queued or in-flight edit/reaction mutation is refused. */
+    val mutationNotice: MlsFailure? = null,
     /** The composer is off until this unix-ms time (rate limit with `remaining == 0`). */
     val limitedUntil: Long? = null,
 ) {

@@ -61,6 +61,16 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                     }
                 } else if (state.loading) {
                     KitMeta(stringResource(R.string.group_info_loading), title)
+                } else if (state.syncing) {
+                    KitMeta(stringResource(R.string.group_state_syncing), title)
+                }
+                if (state.syncing && state.removal == null) {
+                    KitTipBar(
+                        stringResource(R.string.group_state_syncing),
+                        "refresh-cw",
+                        Modifier.padding(horizontal = theme.gap.dp),
+                        tag = "mls-info-syncing"
+                    )
                 }
                 if (state.admin.settingsEntry && !state.readOnly) {
                     Row(

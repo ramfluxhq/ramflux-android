@@ -120,7 +120,13 @@ data class MlsGroupReaction(val token: String, val count: Long, val mine: Boolea
     override fun toString() = "MlsGroupReaction(count=$count, mine=$mine)"
 }
 
-data class MlsGroupEdit(val postId: String, val revision: Long?, val editedAt: Long?, val logSeq: Long?) {
+data class MlsGroupEdit(
+    val postId: String,
+    val revision: Long?,
+    val editedAt: Long?,
+    val logSeq: Long?,
+    val queued: Boolean = false,
+) {
     override fun toString() = "MlsGroupEdit(<redacted>)"
 }
 
@@ -131,9 +137,13 @@ data class MlsGroupReact(
     val changed: Boolean,
     val reactions: List<MlsGroupReaction>,
     val logSeq: Long?,
+    val queued: Boolean = false,
 ) {
     override fun toString() = "MlsGroupReact(<redacted>)"
 }
+
+/** Readiness of a group (`readiness: {ready, reasons[]}` on `group.info` / `group.list`). */
+data class MlsGroupReadiness(val ready: Boolean, val reasons: List<String> = emptyList())
 
 sealed interface MlsJoinCancel {
     data class Pending(val requestId: String) : MlsJoinCancel {
@@ -217,7 +227,11 @@ data class MlsGroup(
     val pendingRequests: Long? = null,
     val headCommitLogSeq: Long? = null,
     val avatar: MlsGroupAvatar? = null,
+    val rosterReady: Boolean = true,
+    val readiness: MlsGroupReadiness? = null,
 ) {
+    /** True while the SDK is still joining, catching up, or resolving initial group state. */
+    val isSyncing: Boolean get() = !rosterReady || readiness?.ready == false
     override fun toString() = "MlsGroup(<redacted>)"
 }
 
@@ -419,6 +433,15 @@ sealed interface MlsGroupSignal {
         val logSeq: Long?,
     ) : MlsGroupSignal {
         override fun toString() = "Reaction(<redacted>)"
+    }
+
+    data class MutationRefused(
+        override val groupId: String?,
+        val postId: String,
+        val operationId: String?,
+        val reason: String?,
+    ) : MlsGroupSignal {
+        override fun toString() = "MutationRefused(reason=$reason)"
     }
 
     /** The subscription lost events: re-read what is on screen. */
