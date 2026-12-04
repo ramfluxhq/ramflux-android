@@ -12,7 +12,7 @@ class BuiltinNodesTest {
     @Test fun theCheckedInFileHoldsTheTestNode() {
         val text = File("src/main/assets/${BuiltinNodes.ASSET}").readText()
         assertEquals(
-            listOf(BuiltinNode("https://vd1-rf.sylvode.org:8443", "n0QpZFmaNczXoxvQMui02h-em8L4ofmTW2As0mH3epw", "Ramflux test node")),
+            listOf(BuiltinNode("https://vd2-rf.sylvode.org:8443", "MyS7G13m4mteXpSg4ch0F4Cf7vxTv2UgXOSL8NBdMHY", "Ramflux test node")),
             BuiltinNodes.parse(text)
         )
     }
