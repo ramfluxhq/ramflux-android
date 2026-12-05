@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Core pin (`808d8eb1880b`): bumped the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`) to Core `808d8eb1880b` (`cas-pin/808d8eb1880b`, no C ABI header, method manifest, or descriptor schema changes).
 - Core pin (`2751c90b8e4c`): bumped the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`) to Core `2751c90b8e4c` (`cas-pin/2751c90b8e4c`, no C ABI header, method manifest, or descriptor schema changes).
 - Core pin (`291f94afc5d1`): bumped the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`) to Core `291f94afc5d1` (`cas-pin/291f94afc5d1`, no C ABI header, method manifest, or descriptor schema changes).
 - Core pin & built-in preset node (`6fdc02f42684`): bumped the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`) to Core `6fdc02f42684` (no C ABI header, method manifest, or descriptor schema changes) and updated the checked-in built-in onboarding preset node (`core/data/src/main/assets/builtin-nodes.json`, `BuiltinNodesTest`) to `https://vd2-rf.sylvode.org:8443` with its operator pin.
