@@ -75,6 +75,19 @@ fun defaultPairingDeviceName(manufacturer: String?, model: String?): String {
  * request policy and the account-code change. The joining side (`device.pair.join`) is not here: it needs
  * the SDK credential channel the in-process C ABI lacks (request R32, docs/bridge.md).
  */
+/** Who may start a direct message to this account (`account.reach.get` / `set`). */
+enum class AccountReachMode(val wire: String) {
+    CONTACTS_ONLY("contacts_only"),
+    OPEN("open");
+
+    companion object {
+        fun fromWire(value: String?): AccountReachMode? = entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** This account's open-account messaging reach state (`account.reach.get` / `set`). */
+data class AccountReachState(val mode: AccountReachMode, val revision: Long)
+
 /** This account's username as the directory reports it (`username.status`); [name] is null when none is claimed. */
 data class UsernameState(val name: String?)
 
@@ -105,6 +118,18 @@ interface AccountSecurityRepository {
 
     suspend fun requestPolicy(account: String): ClientResult<ContactRequestPolicy>
     suspend fun setRequestPolicy(account: String, policy: ContactRequestPolicy): ClientResult<ContactRequestPolicy>
+
+    /** `account.reach.get`: open-account messaging reach mode and revision. */
+    suspend fun accountReach(account: String): ClientResult<AccountReachState> =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `account.reach.set`: update open-account messaging reach mode (`contacts_only` or `open`). */
+    suspend fun setAccountReach(
+        account: String,
+        mode: AccountReachMode,
+        expectedRevision: Long,
+    ): ClientResult<AccountReachState> =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** `account.app_lock.state` for [account]; an unknown state or a missing field is a failure, never a guess. */
     suspend fun appLockState(account: String): ClientResult<AppLockStatus> =

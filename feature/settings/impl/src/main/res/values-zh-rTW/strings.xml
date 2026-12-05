@@ -222,4 +222,9 @@
     <string name="settings_pairing_update_required">其中一台裝置需要先更新才能連結。</string>
     <string name="settings_pairing_vault_unavailable">此裝置的安全儲存空間無法使用。請解鎖裝置後再試。</string>
     <string name="settings_pairing_not_offered">您的伺服器尚未提供裝置連結功能。</string>
+    <string name="settings_open_reach_switch">允許知道我使用者名稱的人傳訊</string>
+    <string name="settings_open_reach_off_help">僅已接受的聯絡人可以向你發起對話。</string>
+    <string name="settings_open_reach_on_help">任何知道你使用者名稱的人都可以向你傳送訊息請求。</string>
+    <string name="settings_open_reach_conflict">設定已在其他裝置上更新，請檢視後再試。</string>
+    <string name="settings_open_reach_primary_only">僅主裝置可變更訊息接收權限。</string>
 </resources>

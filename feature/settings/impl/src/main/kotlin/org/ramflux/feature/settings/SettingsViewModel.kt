@@ -283,6 +283,7 @@ class SettingsViewModel @Inject constructor(
             ) { account, state -> security.approvePairing(account, state, false) }
             SettingsAction.CancelPairing -> cancelPairing()
             is SettingsAction.RequestPolicy -> writePolicy(action.policy)
+            is SettingsAction.AccountReach -> writeReach(action.open)
             is SettingsAction.SetAppLock -> writeAppLock(action.enabled, local.value.appLock.timeoutMs)
             is SettingsAction.AppLockTimeout -> writeAppLock(local.value.appLock.enabled, action.timeoutMs)
             SettingsAction.OpenCodeChange -> if (activeAccount != null) {
@@ -597,11 +598,13 @@ class SettingsViewModel @Inject constructor(
     }
 
     private var policyJob: Job? = null
+    private var reachJob: Job? = null
     private fun readPolicy() {
         val account = activeAccount ?: return
         policyJob?.cancel()
         local.update { it.copy(privacy = it.privacy.copy(loading = true, problem = null)) }
         policyJob = viewModelScope.launch { showPolicy(security.requestPolicy(account)) }
+        readReach()
     }
     private fun writePolicy(policy: ContactRequestPolicy) {
         val account = activeAccount ?: return
@@ -612,11 +615,57 @@ class SettingsViewModel @Inject constructor(
     private fun showPolicy(result: ClientResult<ContactRequestPolicy>) = local.update {
         it.copy(
             privacy = when (result) {
-                is ClientResult.Ready -> SettingsPrivacy(result.value)
+                is ClientResult.Ready -> it.privacy.copy(policy = result.value, loading = false, problem = null)
                 is ClientResult.Failed -> it.privacy.copy(loading = false, problem = result.problem.message())
                 is ClientResult.Unavailable -> it.privacy.copy(loading = false, problem = result.reason.message())
             }
         )
+    }
+    private fun readReach() {
+        val account = activeAccount ?: return
+        reachJob?.cancel()
+        local.update { it.copy(privacy = it.privacy.copy(reachLoading = true, reachProblem = null)) }
+        reachJob = viewModelScope.launch {
+            val result = security.accountReach(account)
+            local.update {
+                it.copy(
+                    privacy = when (result) {
+                        is ClientResult.Ready -> it.privacy.copy(reach = result.value, reachLoading = false, reachProblem = null)
+                        is ClientResult.Failed, is ClientResult.Unavailable ->
+                            it.privacy.copy(reach = null, reachLoading = false, reachProblem = null)
+                    }
+                )
+            }
+        }
+    }
+    private fun writeReach(open: Boolean) {
+        val account = activeAccount ?: return
+        val current = local.value.privacy.reach ?: return
+        val target = if (open) AccountReachMode.OPEN else AccountReachMode.CONTACTS_ONLY
+        if (reachJob?.isActive == true || current.mode == target) return
+        local.update { it.copy(privacy = it.privacy.copy(reachLoading = true, reachProblem = null)) }
+        reachJob = viewModelScope.launch {
+            val result = security.setAccountReach(account, target, current.revision)
+            when (result) {
+                is ClientResult.Ready -> local.update {
+                    it.copy(privacy = it.privacy.copy(reach = result.value, reachLoading = false, reachProblem = null))
+                }
+                is ClientResult.Failed -> {
+                    val msg = when (result.problem.check) {
+                        "reach_revision_conflict" -> {
+                            readReach()
+                            uiText(R.string.settings_open_reach_conflict)
+                        }
+                        "not_authorized", "primary_required" -> uiText(R.string.settings_open_reach_primary_only)
+                        else -> result.problem.message()
+                    }
+                    local.update { it.copy(privacy = it.privacy.copy(reachLoading = false, reachProblem = msg)) }
+                }
+                is ClientResult.Unavailable -> local.update {
+                    it.copy(privacy = it.privacy.copy(reachLoading = false, reachProblem = result.reason.message()))
+                }
+            }
+        }
     }
 
     private var appLockJob: Job? = null

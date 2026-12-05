@@ -42,6 +42,9 @@ sealed interface SettingsAction {
 
     data class RequestPolicy(val policy: org.ramflux.data.ContactRequestPolicy) : SettingsAction
 
+    /** Toggles open-account messaging reach (`account.reach.set`). */
+    data class AccountReach(val open: Boolean) : SettingsAction
+
     /** Opens the claim form (claim or change of the account's @username). */
     data object OpenUsernameClaim : SettingsAction
 

@@ -222,4 +222,9 @@
     <string name="settings_pairing_update_required">リンクする前に、いずれかのデバイスのアップデートが必要です。</string>
     <string name="settings_pairing_vault_unavailable">このデバイスの安全なストレージを利用できません。デバイスのロックを解除してもう一度お試しください。</string>
     <string name="settings_pairing_not_offered">お使いのサーバーはデバイスリンクにまだ対応していません。</string>
+    <string name="settings_open_reach_switch">ユーザー名を知る人からのメッセージを許可</string>
+    <string name="settings_open_reach_off_help">承認済みの連絡先のみが会話を開始できます。</string>
+    <string name="settings_open_reach_on_help">ユーザー名を知る人なら誰でもメッセージリクエストを送れます。</string>
+    <string name="settings_open_reach_conflict">別のデバイスで設定が更新されました。確認してもう一度お試しください。</string>
+    <string name="settings_open_reach_primary_only">メッセージ受信設定はメインデバイスでのみ変更できます。</string>
 </resources>

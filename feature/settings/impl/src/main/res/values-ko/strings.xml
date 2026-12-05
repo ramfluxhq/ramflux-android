@@ -222,4 +222,9 @@
     <string name="settings_pairing_update_required">연결하려면 기기 중 하나를 먼저 업데이트해야 합니다.</string>
     <string name="settings_pairing_vault_unavailable">이 기기의 보안 저장소를 사용할 수 없습니다. 기기 잠금을 해제하고 다시 시도하세요.</string>
     <string name="settings_pairing_not_offered">서버에서 아직 기기 연결을 지원하지 않습니다.</string>
+    <string name="settings_open_reach_switch">내 사용자 이름을 아는 사람의 메시지 허용</string>
+    <string name="settings_open_reach_off_help">수락된 연락처만 대화를 시작할 수 있습니다.</string>
+    <string name="settings_open_reach_on_help">내 사용자 이름을 아는 누구나 메시지 요청을 보낼 수 있습니다.</string>
+    <string name="settings_open_reach_conflict">다른 기기에서 설정이 변경되었습니다. 확인 후 다시 시도하세요.</string>
+    <string name="settings_open_reach_primary_only">메시지 수신 설정은 기본 기기에서만 변경할 수 있습니다.</string>
 </resources>

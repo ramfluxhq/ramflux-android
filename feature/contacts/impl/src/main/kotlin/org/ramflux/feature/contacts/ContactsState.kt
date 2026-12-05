@@ -48,7 +48,13 @@ enum class ContactsPage { LIST, DETAIL, ADD, DECLINE, BATCH }
 /** The answer for an `@name` on the add page: what the directory published, or why it published nothing. */
 @Immutable sealed interface UsernameLookup {
     /** [query] is the trimmed text that was looked up (for example `@bob`); it is what the found name answers for. */
-    data class Found(val query: String, val name: String, val displayName: String?, val bio: String?) : UsernameLookup
+    data class Found(
+        val query: String,
+        val name: String,
+        val displayName: String?,
+        val bio: String?,
+        val reachOpen: Boolean = false
+    ) : UsernameLookup
     data class Failed(val message: UiText) : UsernameLookup
 }
 
@@ -94,6 +100,8 @@ internal const val USERNAME_PREFIX = '@'
     val uncertain: ImmutableList<UiText> = persistentListOf(),
     /** The last `@name` lookup on the add page; a request to a name is sent only after it was found. */
     val username: UsernameLookup? = null,
+    /** Draft unsolicited message text when the looked-up `@name` accepts open messages. */
+    val openMessage: String = "",
     /** Cached local PNG paths for accepted contact avatars, keyed by contact principal. */
     val avatarPaths: ImmutableMap<String, String> = persistentMapOf()
 ) {

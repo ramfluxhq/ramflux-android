@@ -4,6 +4,7 @@
 package org.ramflux.feature.settings
 import androidx.compose.runtime.Immutable
 import kotlinx.collections.immutable.*
+import org.ramflux.data.AccountReachState
 import org.ramflux.data.AppLanguage
 import org.ramflux.data.ContactRequestPolicy
 import org.ramflux.designsystem.*
@@ -56,11 +57,14 @@ enum class PairingEnd { COMPLETED, CANCELLED, EXPIRED, REJECTED, FAILED }
     val problem: UiText? = null
 )
 
-/** The contact request policy; [open] and [username] are the beta's open-account rows, blocked by the SDK. */
+/** Contact request policy and open-account messaging reach (`account.reach.get` / `set`). */
 @Immutable data class SettingsPrivacy(
     val policy: ContactRequestPolicy? = null,
     val loading: Boolean = false,
-    val problem: UiText? = null
+    val problem: UiText? = null,
+    val reach: AccountReachState? = null,
+    val reachLoading: Boolean = false,
+    val reachProblem: UiText? = null
 )
 
 /**

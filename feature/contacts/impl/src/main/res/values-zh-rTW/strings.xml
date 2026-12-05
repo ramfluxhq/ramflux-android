@@ -79,4 +79,10 @@
     <string name="identity_state_changed">身分已變更</string>
     <string name="identity_changed_banner">%1$s 的身分已變更。請先檢視再繼續。</string>
     <string name="identity_changed_review">檢視</string>
+    <string name="contacts_open_message_placeholder">輸入訊息…</string>
+    <string name="contacts_send_message">傳送訊息</string>
+    <string name="contacts_open_reach_closed">對方僅接收聯絡人的訊息。</string>
+    <string name="contacts_open_recipient_blocked">無法送達此訊息。</string>
+    <string name="contacts_open_policy_unavailable">訊息設定暫時無法使用，請稍後再試。</string>
+    <string name="contacts_open_send_cost">未能完成傳送驗證，請重試。</string>
 </resources>

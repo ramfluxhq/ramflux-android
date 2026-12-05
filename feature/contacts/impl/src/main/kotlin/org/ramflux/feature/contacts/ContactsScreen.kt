@@ -104,7 +104,14 @@ fun ContactsScreen(state: ContactsState, onAction: (ContactsAction) -> Unit, mod
                                     )
                                     Text(stringResource(R.string.contacts_add_explanation), color = theme.secondary)
                                     // An @name is looked up first; its card then sends the request (the approval sheet still confirms it).
-                                    state.visibleUsername()?.let { UsernameLookupCard(it, enabled = !state.loading, onAction = onAction) }
+                                    state.visibleUsername()?.let {
+                                        UsernameLookupCard(
+                                            it,
+                                            openMessage = state.openMessage,
+                                            enabled = !state.loading,
+                                            onAction = onAction
+                                        )
+                                    }
                                     KitButton(
                                         stringResource(
                                             if (state.usernameNeedsLookup()) {
@@ -487,7 +494,7 @@ private const val PROFILE_AVATAR = 56f
 
 /** The directory's answer for an `@name`: the name it found with its published details, or the typed refusal. */
 @Composable
-private fun UsernameLookupCard(lookup: UsernameLookup, enabled: Boolean, onAction: (ContactsAction) -> Unit) {
+private fun UsernameLookupCard(lookup: UsernameLookup, openMessage: String, enabled: Boolean, onAction: (ContactsAction) -> Unit) {
     val theme = LocalRFTheme.current
     when (lookup) {
         is UsernameLookup.Found -> Column(
@@ -497,6 +504,23 @@ private fun UsernameLookupCard(lookup: UsernameLookup, enabled: Boolean, onActio
             Text(stringResource(R.string.contacts_username_found, lookup.name))
             lookup.displayName?.let { Text(it) }
             lookup.bio?.let { Text(it, color = theme.secondary) }
+            if (lookup.reachOpen) {
+                OutlinedTextField(
+                    value = openMessage,
+                    onValueChange = { onAction(ContactsAction.OpenMessage(it)) },
+                    label = { Text(stringResource(R.string.contacts_open_message_placeholder)) },
+                    modifier = Modifier.fillMaxWidth().testTag("contacts-open-message-input"),
+                    enabled = enabled,
+                    maxLines = 3
+                )
+                KitButton(
+                    stringResource(R.string.contacts_send_message),
+                    { onAction(ContactsAction.SendOpenMessage) },
+                    Modifier.fillMaxWidth(),
+                    enabled = enabled && openMessage.isNotBlank(),
+                    tag = "contacts-username-message"
+                )
+            }
             KitButton(stringResource(R.string.contacts_send_request), {
                 onAction(ContactsAction.Operate(ContactOperation.ADD))
             }, Modifier.fillMaxWidth(), enabled = enabled, tag = "contacts-username-send")

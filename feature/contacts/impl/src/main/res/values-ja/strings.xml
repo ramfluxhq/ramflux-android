@@ -79,4 +79,10 @@
     <string name="identity_state_changed">ID が変更されました</string>
     <string name="identity_changed_banner">%1$s さんの ID が変更されました。続行する前に確認してください。</string>
     <string name="identity_changed_review">確認</string>
+    <string name="contacts_open_message_placeholder">メッセージを入力…</string>
+    <string name="contacts_send_message">送信</string>
+    <string name="contacts_open_reach_closed">相手は連絡先からのメッセージのみ受け付けています。</string>
+    <string name="contacts_open_recipient_blocked">このメッセージを配信できませんでした。</string>
+    <string name="contacts_open_policy_unavailable">メッセージ設定を一時的に取得できません。後でもう一度お試しください。</string>
+    <string name="contacts_open_send_cost">送信チェックを完了できませんでした。もう一度お試しください。</string>
 </resources>

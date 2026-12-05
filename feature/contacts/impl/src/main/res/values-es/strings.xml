@@ -80,4 +80,10 @@
     <string name="identity_state_changed">Identidad cambiada</string>
     <string name="identity_changed_banner">La identidad de %1$s ha cambiado. Revísala antes de continuar.</string>
     <string name="identity_changed_review">Revisar</string>
+    <string name="contacts_open_message_placeholder">Escribe un mensaje…</string>
+    <string name="contacts_send_message">Enviar mensaje</string>
+    <string name="contacts_open_reach_closed">Esta persona solo acepta mensajes de contactos.</string>
+    <string name="contacts_open_recipient_blocked">No se pudo entregar este mensaje.</string>
+    <string name="contacts_open_policy_unavailable">La configuración de mensajes no está disponible temporalmente. Inténtalo más tarde.</string>
+    <string name="contacts_open_send_cost">No se pudo completar la comprobación de entrega. Inténtalo de nuevo.</string>
 </resources>

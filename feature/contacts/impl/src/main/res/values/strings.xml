@@ -91,4 +91,10 @@
     <string name="identity_state_changed">Identity changed</string>
     <string name="identity_changed_banner">%1$s\'s identity changed. Review it before you continue.</string>
     <string name="identity_changed_review">Review</string>
+    <string name="contacts_open_message_placeholder">Write a message…</string>
+    <string name="contacts_send_message">Send message</string>
+    <string name="contacts_open_reach_closed">This person only accepts messages from contacts.</string>
+    <string name="contacts_open_recipient_blocked">Could not deliver this message.</string>
+    <string name="contacts_open_policy_unavailable">Messaging settings are temporarily unavailable. Try again later.</string>
+    <string name="contacts_open_send_cost">Could not complete delivery check. Try again.</string>
 </resources>

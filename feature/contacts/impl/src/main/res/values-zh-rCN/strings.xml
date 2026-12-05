@@ -80,4 +80,10 @@
     <string name="identity_state_changed">身份已更改</string>
     <string name="identity_changed_banner">%1$s 的身份已更改。请先查看再继续。</string>
     <string name="identity_changed_review">查看</string>
+    <string name="contacts_open_message_placeholder">输入消息…</string>
+    <string name="contacts_send_message">发送消息</string>
+    <string name="contacts_open_reach_closed">对方仅接收联系人的消息。</string>
+    <string name="contacts_open_recipient_blocked">无法送达此消息。</string>
+    <string name="contacts_open_policy_unavailable">消息设置暂时不可用，请稍后重试。</string>
+    <string name="contacts_open_send_cost">未能完成发送校验，请重试。</string>
 </resources>

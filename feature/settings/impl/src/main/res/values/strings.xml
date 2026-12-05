@@ -320,4 +320,9 @@
     <string name="settings_pairing_update_required">One of the devices needs an update before it can link.</string>
     <string name="settings_pairing_vault_unavailable">This device\'s secure storage isn\'t available. Unlock the device and try again.</string>
     <string name="settings_pairing_not_offered">Your server doesn\'t offer device linking yet.</string>
+    <string name="settings_open_reach_switch">Allow messages from anyone with my username</string>
+    <string name="settings_open_reach_off_help">Only accepted contacts can start a conversation with you.</string>
+    <string name="settings_open_reach_on_help">Anyone who knows your username can send you a message request.</string>
+    <string name="settings_open_reach_conflict">Settings were updated on another device. Please review and try again.</string>
+    <string name="settings_open_reach_primary_only">Messaging reach can only be changed on your primary device.</string>
 </resources>

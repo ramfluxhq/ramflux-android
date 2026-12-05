@@ -180,6 +180,35 @@ internal class DefaultAccountSecurityRepository(
         return policy(contacts.requestsPolicySet(context(account), body))
     }
 
+    override suspend fun accountReach(account: String): ClientResult<AccountReachState> {
+        if (!valid(account)) return invalid()
+        return reach(accounts.accountReachGet(RepositoryContext(account), buildJsonObject {}))
+    }
+
+    override suspend fun setAccountReach(
+        account: String,
+        mode: AccountReachMode,
+        expectedRevision: Long,
+    ): ClientResult<AccountReachState> {
+        if (!valid(account) || expectedRevision < 0L) return invalid()
+        val op = java.util.UUID.randomUUID().toString()
+        val payload = buildJsonObject {
+            put("mode", mode.wire)
+            put("expected_revision", expectedRevision)
+            put("operation_id", op)
+        }
+        val body = SecretBody.takeJson(payload.toString().toByteArray(Charsets.UTF_8))
+        return reach(accounts.accountReachSet(RepositoryContext(account, op), body))
+    }
+
+    private fun reach(reply: CoreResult<SecretReply>): ClientResult<AccountReachState> = when (reply) {
+        is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+        is CoreResult.Success -> org.ramflux.sdk.AccountReachReader.read(reply.value)?.let { parsed ->
+            val mode = AccountReachMode.fromWire(parsed.mode.wire)
+            if (mode != null) ClientResult.Ready(AccountReachState(mode, parsed.revision)) else null
+        } ?: ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+    }
+
     override suspend fun changeAccountCode(account: String, current: CharArray, next: CharArray): ClientResult<Unit> {
         try {
             if (!valid(account) || !AccountCode.complete(current)) return codeRefused(AccountCodeRefusal.NOT_SIX_DIGITS)

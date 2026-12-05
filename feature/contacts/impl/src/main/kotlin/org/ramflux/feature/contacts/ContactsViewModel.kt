@@ -140,10 +140,15 @@ class ContactsViewModel @Inject constructor(
                         address = action.text.take(4096),
                         loading = if (lookup != null) false else it.loading,
                         unavailable = null,
-                        username = null
+                        username = null,
+                        openMessage = ""
                     )
                 }
             }
+            is ContactsAction.OpenMessage -> local.update {
+                it.copy(openMessage = action.text.take(4096), problem = null)
+            }
+            ContactsAction.SendOpenMessage -> sendOpenMessage()
             is ContactsAction.Select -> local.value.rows.find { it.id == action.id }?.let { row ->
                 request?.cancel()
                 ticket++
@@ -520,7 +525,13 @@ class ContactsViewModel @Inject constructor(
                 local.update {
                     it.copy(
                         username = when (result) {
-                            is ClientResult.Ready -> UsernameLookup.Found(query, name, result.value.displayName, result.value.bio)
+                            is ClientResult.Ready -> UsernameLookup.Found(
+                                query,
+                                name,
+                                result.value.displayName,
+                                result.value.bio,
+                                result.value.reachOpen
+                            )
                             is ClientResult.Failed -> UsernameLookup.Failed(usernameLookupMessage(result.problem))
                             is ClientResult.Unavailable -> UsernameLookup.Failed(result.reason.message())
                         }
@@ -540,6 +551,53 @@ class ContactsViewModel @Inject constructor(
             ?: uiText(R.string.contacts_username_unreachable)
         "directory_unavailable" -> uiText(R.string.contacts_username_unreachable)
         else -> problem.message()
+    }
+
+    private fun openSendMessage(problem: ClientProblem): UiText = when (problem.check) {
+        "reach_closed" -> uiText(R.string.contacts_open_reach_closed)
+        "recipient_blocked" -> uiText(R.string.contacts_open_recipient_blocked)
+        "recipient_policy_unavailable" -> uiText(R.string.contacts_open_policy_unavailable)
+        "send_cost_required", "send_cost_rejected" -> uiText(R.string.contacts_open_send_cost)
+        else -> problem.message()
+    }
+
+    private fun sendOpenMessage() {
+        val found = local.value.visibleUsername() as? UsernameLookup.Found ?: return
+        if (!found.reachOpen) return
+        val text = local.value.openMessage.trim()
+        if (text.isEmpty() || request?.isActive == true) return
+        val expected = ++ticket
+        val generation = session.status.value.generation
+        local.update { it.copy(loading = true, submitting = true, problem = null, unavailable = null) }
+        request = viewModelScope.launch {
+            try {
+                val active = account(expected, generation, activeAccount) ?: return@launch
+                val result = directory.startOpenConversation(active.id, found.name, text)
+                current(expected, generation)
+                if (account(expected, generation, active.id) == null) return@launch
+                when (result) {
+                    is ClientResult.Ready -> {
+                        local.update {
+                            it.copy(
+                                page = ContactsPage.LIST,
+                                address = "",
+                                openMessage = "",
+                                username = null,
+                                problem = null,
+                                unavailable = null
+                            )
+                        }
+                        result.value?.let { conversationId ->
+                            event(ContactsEvent.OpenChat(active.id, conversationId))
+                        } ?: read()
+                    }
+                    is ClientResult.Failed -> local.update { it.copy(problem = openSendMessage(result.problem)) }
+                    is ClientResult.Unavailable -> local.update { it.copy(unavailable = result.reason.message()) }
+                }
+            } finally {
+                if (expected == ticket) local.update { it.copy(loading = false, submitting = false) }
+            }
+        }
     }
 
     private fun executeApproved() {

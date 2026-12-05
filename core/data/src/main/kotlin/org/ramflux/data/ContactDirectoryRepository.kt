@@ -60,6 +60,14 @@ interface ContactDirectoryRepository {
     suspend fun resolveUsername(account: String, name: String): ClientResult<org.ramflux.sdk.UsernameMatch> =
         ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
+    /** `conversation.start` for an open `@name`: sends an unsolicited message and returns the conversation id if reported. */
+    suspend fun startOpenConversation(account: String, name: String, text: String): ClientResult<String?> =
+        ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `contact.requests.reply`: replies to an inbound contact request or open-message thread without accepting. */
+    suspend fun replyContactRequest(account: String, requestId: String, text: String): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
     /** Live changes for [account]; collect while a contacts screen is visible. */
     fun changes(account: String): Flow<ClientResult<ContactChange>> = emptyFlow()
     suspend fun submit(command: ContactCommand, confirmed: Boolean): ClientResult<Unit>

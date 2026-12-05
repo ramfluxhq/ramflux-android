@@ -20,6 +20,7 @@ internal class DefaultContactDirectoryRepository(
 ) : ContactDirectoryRepository {
     private val source = DefaultContactsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
+    private val conversations = DefaultConversationsRepository(transport)
 
     private val actions = ContactCommandAdapter(transport)
     private val direct = DirectConversations(transport)
@@ -148,6 +149,41 @@ internal class DefaultContactDirectoryRepository(
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
             is CoreResult.Success -> org.ramflux.sdk.UsernameMatchReader.read(reply.value)?.let { ClientResult.Ready(it) }
                 ?: ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+        }
+    }
+
+    override suspend fun startOpenConversation(account: String, name: String, text: String): ClientResult<String?> {
+        val cleanName = name.trim().removePrefix("@").trim()
+        val cleanText = text.trim()
+        if (account.isBlank() || account.length > 4096 || cleanName.isEmpty() || cleanText.isEmpty()) return invalid()
+        val op = java.util.UUID.randomUUID().toString()
+        val body = SecretBody.fields {
+            publicText("name", "@$cleanName")
+            publicText("text", cleanText)
+            publicText("operation_id", op)
+        }
+        return when (val reply = conversations.conversationStart(RepositoryContext(account, op), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> ClientResult.Ready(org.ramflux.sdk.AccountReachReader.conversationId(reply.value))
+        }
+    }
+
+    override suspend fun replyContactRequest(account: String, requestId: String, text: String): ClientResult<Unit> {
+        val cleanId = requestId.trim()
+        val cleanText = text.trim()
+        if (account.isBlank() || account.length > 4096 || cleanId.isEmpty() || cleanText.isEmpty()) return invalid()
+        val op = java.util.UUID.randomUUID().toString()
+        val body = SecretBody.fields {
+            publicText("request_id", cleanId)
+            publicText("text", cleanText)
+            publicText("operation_id", op)
+        }
+        return when (val reply = source.requestsReply(RepositoryContext(account, op), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> {
+                reply.value.close()
+                ClientResult.Ready(Unit)
+            }
         }
     }
 

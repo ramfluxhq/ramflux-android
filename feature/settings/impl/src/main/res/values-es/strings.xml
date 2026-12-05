@@ -222,4 +222,9 @@
     <string name="settings_pairing_update_required">Uno de los dispositivos necesita una actualización antes de vincularse.</string>
     <string name="settings_pairing_vault_unavailable">El almacenamiento seguro de este dispositivo no está disponible. Desbloquéalo e inténtalo de nuevo.</string>
     <string name="settings_pairing_not_offered">Tu servidor aún no ofrece vinculación de dispositivos.</string>
+    <string name="settings_open_reach_switch">Permitir mensajes de cualquiera con mi nombre de usuario</string>
+    <string name="settings_open_reach_off_help">Solo los contactos aceptados pueden iniciar una conversación contigo.</string>
+    <string name="settings_open_reach_on_help">Cualquiera que conozca tu nombre de usuario puede enviarte una solicitud de mensaje.</string>
+    <string name="settings_open_reach_conflict">La configuración se actualizó en otro dispositivo. Revísala e inténtalo de nuevo.</string>
+    <string name="settings_open_reach_primary_only">La recepción de mensajes solo se puede cambiar en tu dispositivo principal.</string>
 </resources>

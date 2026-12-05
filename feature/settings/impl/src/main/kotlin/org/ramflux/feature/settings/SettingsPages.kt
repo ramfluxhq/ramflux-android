@@ -440,18 +440,44 @@ internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (Settings
         }
     }
     item("open-account") {
+        val theme = LocalRFTheme.current
+        val reachOpen = privacy.reach?.mode == org.ramflux.data.AccountReachMode.OPEN
         SettingsGroup(stringResource(R.string.settings_open_account_mode)) {
-            KitRow(
-                stringResource(R.string.settings_open_account_mode),
-                {
-                },
-                value = stringResource(
-                    R.string.settings_blocked_by_sdk
-                ),
-                locked = true,
-                trailing = KitRowTrailing.None,
-                testTag = "open-account"
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_open_reach_switch))
+                    Text(
+                        stringResource(
+                            if (reachOpen) {
+                                R.string.settings_open_reach_on_help
+                            } else {
+                                R.string.settings_open_reach_off_help
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.secondary
+                    )
+                }
+                KitSwitch(
+                    checked = reachOpen,
+                    onChecked = { onAction(SettingsAction.AccountReach(it)) },
+                    enabled = !privacy.reachLoading && privacy.reach != null,
+                    label = stringResource(R.string.settings_open_reach_switch),
+                    tag = "open-account",
+                    stateKnown = privacy.reach != null
+                )
+            }
+            privacy.reachProblem?.let { problem ->
+                Text(
+                    problem.render(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.danger,
+                    modifier = Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                )
+            }
             // The directory's answer for this account (`username.status`), or its typed refusal; the page claims or changes it.
             KitRow(
                 stringResource(R.string.settings_username),

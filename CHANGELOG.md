@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Open-account messaging UI (`account.reach.get`, `account.reach.set`, `conversation.start`, `contact.requests.reply`): added `AccountReachReader` and `UsernameMatch.reachOpen` in `:core:sdk`, exposed `AccountReachMode` / `AccountReachState`, `accountReach` / `setAccountReach`, `startOpenConversation`, and `replyContactRequest` in `:core:data`, replaced the Settings > Privacy open-account placeholder row with a live toggle handling `reach_revision_conflict` and primary-device restrictions, surfaced inline unsolicited "Send message" composer on open `@username` lookup results in Contacts, and synced localized strings across all 6 beta locales (`en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`).
 - Core pin (`808d8eb1880b`): bumped the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`) to Core `808d8eb1880b` (`cas-pin/808d8eb1880b`, no C ABI header, method manifest, or descriptor schema changes).
 - Core pin (`2751c90b8e4c`): bumped the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`) to Core `2751c90b8e4c` (`cas-pin/2751c90b8e4c`, no C ABI header, method manifest, or descriptor schema changes).
 - Core pin (`291f94afc5d1`): bumped the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`) to Core `291f94afc5d1` (`cas-pin/291f94afc5d1`, no C ABI header, method manifest, or descriptor schema changes).
