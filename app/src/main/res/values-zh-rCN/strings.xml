@@ -96,4 +96,5 @@
     <!-- Detail of the row about a forgotten account code. -->
     <string name="startup_forgot_code_detail">用恢复短语在这部手机上恢复账户</string>
     <string name="startup_restore_backup">从备份恢复</string>
+    <string name="shell_tab_badge_overflow">99+</string>
 </resources>

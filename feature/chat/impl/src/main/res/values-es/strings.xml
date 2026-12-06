@@ -365,4 +365,5 @@
     <string name="chat_stop_agent_refused">No se pudo detener esta respuesta.</string>
     <string name="group_chat_state_syncing">Uniéndose / Sincronizando…</string>
     <string name="group_chat_mutation_refused">No se pudo actualizar ese mensaje.</string>
+    <string name="chat_scroll_to_bottom">Ir al final</string>
 </resources>

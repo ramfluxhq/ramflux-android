@@ -37,6 +37,7 @@ import org.ramflux.android.notify.installInAppBannerHost
 import org.ramflux.android.shell.RamfluxShell
 import org.ramflux.android.shell.SHELL_ROUTE_POLICY
 import org.ramflux.android.shell.SHELL_TAB_ROOTS
+import org.ramflux.android.shell.ShellBadgeModel
 import org.ramflux.android.shell.StartupHost
 import org.ramflux.android.shell.StartupModel
 import org.ramflux.android.shell.StartupView
@@ -173,10 +174,13 @@ class MainActivity : ComponentActivity() {
                                         StartupHost(navigate, shell = {
                                             // Shown only for an unlocked session: a tapped notification waits here behind the unlock.
                                             NotificationOpener(notificationRoutes, tabs)
+                                            val shellBadges: ShellBadgeModel = hiltViewModel()
+                                            val badges by shellBadges.badges.collectAsStateWithLifecycle()
                                             RamfluxShell(
                                                 tabs,
                                                 SHELL_ROUTE_POLICY,
                                                 navigate,
+                                                badges = badges,
                                                 onJoinGroupLink = { account, link ->
                                                     mlsGroups.submitJoin(account, link)
                                                     tabs.select(1)

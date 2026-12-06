@@ -26,6 +26,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -425,5 +426,32 @@ class ChatScreenTest {
         compose.waitForIdle()
         compose.onNodeWithText("Delete from your own devices?").assertExists()
         compose.onNodeWithText("This does not erase copies on other people's devices.").assertExists()
+    }
+
+    @Test fun floatingScrollToBottomAppearsWhenScrolledUpAndReturnsToNewest() {
+        val rows = (1..30).map { index ->
+            MessageItem(
+                id = "m-$index",
+                sender = if (index % 2 == 0) "You" else "Ana",
+                own = index % 2 == 0,
+                deleted = false,
+                content = UiText.Data("Message number $index with enough text to fill a row."),
+                sentAt = stamp + index * 60L
+            )
+        }.toPersistentList()
+        compose.setContent {
+            RamfluxTheme {
+                ChatScreen(ChatState(loaded = true, rows = rows), {}, clock = clock)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
+        compose.onNodeWithTag("chat-timeline").performScrollToIndex(15)
+        compose.waitForIdle()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertExists()
+        compose.onNodeWithContentDescription("Scroll to bottom").assertExists()
+        compose.onNodeWithTag("chat-scroll-to-bottom").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
     }
 }

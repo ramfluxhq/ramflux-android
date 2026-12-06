@@ -84,6 +84,7 @@ fun RamfluxShell(
     navigateGlobal: (NavKey) -> Unit,
     modifier: Modifier = Modifier,
     insets: WindowInsets = WindowInsets.safeDrawing,
+    badges: ShellBadges = ShellBadges(),
     onJoinGroupLink: (String, String) -> Unit = { _, _ -> },
     entries: EntryProviderScope<NavKey>.(ShellNavigation) -> Unit = { shellEntries(it) }
 ) {
@@ -100,19 +101,20 @@ fun RamfluxShell(
         onJoinGroupLink = onJoinGroupLink
     )
     val provider = entryProvider { entries(navigation) }
+    val tabs = shellTabs(badges)
     AdaptiveShell(
         navigator = navigator,
         entryProvider = provider,
         metrics = PaneMetrics(dimensionResource(R.dimen.shell_list_pane_width), theme.column_max.dp),
         insets = insets,
         bottomBar = { inset ->
-            KitTabBar(shellTabs(), navigator.selected, { tab ->
+            KitTabBar(tabs, navigator.selected, { tab ->
                 clientDebugEvent("shell.tab:$tab")
                 navigator.select(tab)
             }, bottomInset = inset, tag = "shell-tabs")
         },
         rail = { inset ->
-            KitNavigationRail(shellTabs(), navigator.selected, navigator::select, bottomInset = inset, tag = "shell-rail-tabs")
+            KitNavigationRail(tabs, navigator.selected, navigator::select, bottomInset = inset, tag = "shell-rail-tabs")
         },
         modifier = modifier.background(theme.bg),
         tabAtRoot = { rootPages[it] },
@@ -135,9 +137,12 @@ private fun PaneSeparator() {
 }
 
 @Composable
-private fun shellTabs(): List<KitTab> = listOf(
-    KitTab("messages-square", stringResource(R.string.shell_tab_messages)),
-    KitTab("users-round", stringResource(R.string.shell_tab_groups)),
-    KitTab("bot", stringResource(R.string.shell_tab_agents)),
-    KitTab("ellipsis", stringResource(R.string.shell_tab_more))
-)
+private fun shellTabs(badges: ShellBadges = ShellBadges()): List<KitTab> {
+    val overflow = stringResource(R.string.shell_tab_badge_overflow)
+    return listOf(
+        KitTab("messages-square", stringResource(R.string.shell_tab_messages), badge = formatTabBadge(badges.messages, overflow)),
+        KitTab("users-round", stringResource(R.string.shell_tab_groups), badge = formatTabBadge(badges.groups, overflow)),
+        KitTab("bot", stringResource(R.string.shell_tab_agents)),
+        KitTab("ellipsis", stringResource(R.string.shell_tab_more))
+    )
+}

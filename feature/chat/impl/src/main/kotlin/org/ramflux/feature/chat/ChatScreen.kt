@@ -3,7 +3,13 @@
 
 package org.ramflux.feature.chat
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -26,6 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -35,12 +43,14 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -50,7 +60,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,6 +96,7 @@ import org.ramflux.designsystem.kit.KitContextMenu
 import org.ramflux.designsystem.kit.KitDateChip
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitFailedMark
+import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitIdentityChangeSheet
 import org.ramflux.designsystem.kit.KitIdentityNotice
 import org.ramflux.designsystem.kit.KitMenuEntry
@@ -527,8 +541,15 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, o
     }
     val actionsLabel = stringResource(R.string.chat_message_actions)
     val listState = rememberLazyListState()
+    var scrollToBottomToken by remember { mutableIntStateOf(0) }
     // Reversed layout: index 0 is the newest entry at the bottom; the oldest loaded row has the last index.
     val newestShown by remember { derivedStateOf { listState.firstVisibleItemIndex } }
+    val showScrollToBottom by remember {
+        derivedStateOf { listState.firstVisibleItemIndex >= SCROLL_TO_BOTTOM_THRESHOLD }
+    }
+    LaunchedEffect(scrollToBottomToken) {
+        if (scrollToBottomToken > 0) listState.animateScrollToItem(0)
+    }
     val nearOldest by remember {
         derivedStateOf {
             val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -561,8 +582,57 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, o
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cap = kitBubbleCap(maxWidth)
         TimelineList(list, listState, state, stamps, cap, actionsLabel, anchors, onAction)
+        ScrollToBottomButton(
+            visible = showScrollToBottom && state.mls?.trimmed != true,
+            onClick = { scrollToBottomToken++ },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = LocalRFTheme.current.gap.dp, bottom = LocalRFTheme.current.gap.dp)
+        )
     }
 }
+
+@Composable
+private fun ScrollToBottomButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val theme = LocalRFTheme.current
+    val label = stringResource(R.string.chat_scroll_to_bottom)
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn() + scaleIn(initialScale = 0.85f),
+        exit = fadeOut() + scaleOut(targetScale = 0.85f)
+    ) {
+        Box(
+            Modifier
+                .size((theme.gap * SCROLL_TO_BOTTOM_HIT_SCALE).dp)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = label
+                }
+                .clickable(onClick = onClick)
+                .testTag("chat-scroll-to-bottom"),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .size((theme.gap * SCROLL_TO_BOTTOM_SIZE_SCALE).dp)
+                    .shadow((theme.gap * SCROLL_TO_BOTTOM_ELEVATION_SCALE).dp, CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(theme.surface)
+                    .border(Dp.Hairline, theme.line, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                KitIcon("chevron-down", SCROLL_TO_BOTTOM_ICON, theme.text)
+            }
+        }
+    }
+}
+
+private const val SCROLL_TO_BOTTOM_THRESHOLD = 2
+private const val SCROLL_TO_BOTTOM_HIT_SCALE = 3f
+private const val SCROLL_TO_BOTTOM_SIZE_SCALE = 2.5f
+private const val SCROLL_TO_BOTTOM_ELEVATION_SCALE = 0.125f
+private const val SCROLL_TO_BOTTOM_ICON = 20f
 
 @Composable
 private fun TimelineList(

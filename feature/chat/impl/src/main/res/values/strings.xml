@@ -517,4 +517,5 @@
     <string name="chat_stop_agent_refused">Could not stop this reply.</string>
     <string name="group_chat_state_syncing">Joining / Syncing…</string>
     <string name="group_chat_mutation_refused">Couldn\'t update that message.</string>
+    <string name="chat_scroll_to_bottom">Scroll to bottom</string>
 </resources>
