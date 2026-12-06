@@ -178,6 +178,7 @@ fun KitChatHeader(
     onCall: (() -> Unit)? = null,
     onVideoCall: (() -> Unit)? = null,
     onMore: (() -> Unit)? = null,
+    onTitleClick: (() -> Unit)? = null,
     backLabel: String = stringResource(R.string.kit_navigate_up),
     callLabel: String = "phone",
     videoCallLabel: String = "video",
@@ -208,37 +209,45 @@ fun KitChatHeader(
                 vector = Icons.AutoMirrored.Filled.ArrowBack
             )
         }
-        avatar()
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))) {
-                KitText(
-                    untrustedDisplay(title, UntrustedKind.Excerpt),
-                    modifier = Modifier.weight(1f, fill = false),
-                    designLine = true,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = kitStyle(
-                        theme.size_mobile_body,
-                        FontWeight.SemiBold,
-                        theme.text,
-                        RfMetrics.lineTitle
-                    ).copy(textDirection = TextDirection.Content)
-                )
-                if (ai) KitAiMarker()
-            }
-            if (!subtitle.isNullOrEmpty()) {
-                KitText(
-                    untrustedDisplay(subtitle, UntrustedKind.Excerpt),
-                    designLine = true,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = kitStyle(
-                        theme.size_meta,
-                        FontWeight.Normal,
-                        theme.secondary,
-                        RfMetrics.lineMeta()
-                    ).copy(textDirection = TextDirection.Content)
-                )
+        Row(
+            Modifier
+                .weight(1f)
+                .then(if (onTitleClick != null) Modifier.clickableNoRipple(true, onTitleClick) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
+        ) {
+            avatar()
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))) {
+                    KitText(
+                        untrustedDisplay(title, UntrustedKind.Excerpt),
+                        modifier = Modifier.weight(1f, fill = false),
+                        designLine = true,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = kitStyle(
+                            theme.size_mobile_body,
+                            FontWeight.SemiBold,
+                            theme.text,
+                            RfMetrics.lineTitle
+                        ).copy(textDirection = TextDirection.Content)
+                    )
+                    if (ai) KitAiMarker()
+                }
+                if (!subtitle.isNullOrEmpty()) {
+                    KitText(
+                        untrustedDisplay(subtitle, UntrustedKind.Excerpt),
+                        designLine = true,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = kitStyle(
+                            theme.size_meta,
+                            FontWeight.Normal,
+                            theme.secondary,
+                            RfMetrics.lineMeta()
+                        ).copy(textDirection = TextDirection.Content)
+                    )
+                }
             }
         }
         if (onCall != null) IconHit("phone", RfMetrics.iconBack, theme.text, onCall, label = callLabel)
@@ -389,18 +398,24 @@ fun KitIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    tag: String? = null
+    tag: String? = null,
+    tint: androidx.compose.ui.graphics.Color? = null
 ) {
     val theme = LocalRFTheme.current
-    val tint = if (enabled) theme.text else theme.control
+    val iconTint = when {
+        tint != null && enabled -> tint
+        tint != null -> tint.copy(alpha = RfMetrics.disabledAlpha)
+        enabled -> theme.text
+        else -> theme.control
+    }
     if (enabled) {
-        IconHit(icon, RfMetrics.iconAction, tint, onClick, modifier, label, tag)
+        IconHit(icon, RfMetrics.iconAction, iconTint, onClick, modifier, label, tag)
     } else {
         Box(
             modifier.size(dp(RfMetrics.iconButton)).semantics { contentDescription = label }.kitTag(tag),
             contentAlignment = Alignment.Center
         ) {
-            KitIcon(icon, RfMetrics.iconAction, tint)
+            KitIcon(icon, RfMetrics.iconAction, iconTint)
         }
     }
 }

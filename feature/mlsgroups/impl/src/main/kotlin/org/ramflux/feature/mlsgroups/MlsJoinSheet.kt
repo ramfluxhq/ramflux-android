@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.AppLockGatedWindow
 import org.ramflux.designsystem.LocalRFTheme
@@ -65,7 +66,9 @@ internal fun MlsJoinSheet(sheet: MlsJoinSheetUi, onAction: (MlsGroupsAction) -> 
                     label = stringResource(R.string.group_join_field),
                     enabled = !sheet.joining,
                     tag = "mls-join-field",
-                    code = true
+                    code = true,
+                    imeAction = ImeAction.Done,
+                    onImeAction = { if (!sheet.joining && sheet.link.isNotBlank()) onAction(MlsGroupsAction.Submit) }
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
                     Box(Modifier.weight(1f)) {

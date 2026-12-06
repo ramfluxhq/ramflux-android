@@ -294,7 +294,18 @@ class MlsGroupChatViewModel(
         val target = ids.value
         when (action) {
             is ChatAction.Load -> load(action)
-            is ChatAction.Draft -> local.value = local.value.copy(draft = action.text.take(MAX_DRAFT))
+            is ChatAction.Draft -> {
+                val next = action.text.take(MAX_DRAFT)
+                val prev = local.value.draft
+                val typedAt = next.length > prev.length && next.endsWith(AT) &&
+                    (next.length == 1 || next[next.length - 2].isWhitespace())
+                if (typedAt && target != null && state.value.canSend) {
+                    if (!state.value.loaded || state.value.mls?.mention == null) session.loadMembers(target.account, target.group)
+                    local.value = local.value.copy(draft = next, mentionOpen = true)
+                } else {
+                    local.value = local.value.copy(draft = next)
+                }
+            }
             ChatAction.Send -> send(target)
             // A service row cannot be selected, except the head commit's row (its one action is "Undo this change").
             is ChatAction.Select -> if (rowOf(action.id)?.line == null || action.id == state.value.mls?.voidableRowId) {
@@ -561,9 +572,12 @@ class MlsGroupChatViewModel(
         val name = member?.display
         val current = local.value
         val tag = name ?: return run { local.value = current.copy(mentionOpen = false) }
+        val trailingAt = current.draft.endsWith(AT) &&
+            (current.draft.length == 1 || current.draft[current.draft.length - 2].isWhitespace())
+        val base = if (trailingAt) current.draft.dropLast(1) else current.draft
         val draft = buildString {
-            append(current.draft)
-            if (isNotEmpty() && !endsWith(SPACE)) append(SPACE)
+            append(base)
+            if (isNotEmpty() && !last().isWhitespace()) append(SPACE)
             append(AT).append(tag).append(SPACE)
         }
         local.value = current.copy(draft = draft.take(MAX_DRAFT), picked = current.picked + (anchor to tag), mentionOpen = false)

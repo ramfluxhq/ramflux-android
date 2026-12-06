@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,6 +32,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -38,10 +41,12 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
+import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.LocalRFTheme
 
 @Composable
@@ -62,7 +67,9 @@ fun KitTextField(
      */
     secure: Boolean = false,
     /** An opaque code entry (an invite link): no autocorrect, no capitalisation, and the password keyboard variant so the IME makes no suggestions and learns nothing. Off for every other field. */
-    code: Boolean = false
+    code: Boolean = false,
+    imeAction: ImeAction = ImeAction.Default,
+    onImeAction: (() -> Unit)? = null
 ) {
     val theme = LocalRFTheme.current
     val interaction = remember { MutableInteractionSource() }
@@ -87,17 +94,30 @@ fun KitTextField(
             keyboardOptions = if (secure) {
                 KeyboardOptions(
                     autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Password
+                    keyboardType = KeyboardType.Password,
+                    imeAction = imeAction
                 )
             } else if (code) {
                 KeyboardOptions(
                     capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
                     // The password variant is the one the IME treats as no suggestions and no learning; the text itself stays visible.
-                    keyboardType = KeyboardType.Password
+                    keyboardType = KeyboardType.Password,
+                    imeAction = imeAction
                 )
             } else {
-                KeyboardOptions.Default
+                KeyboardOptions(imeAction = imeAction)
+            },
+            keyboardActions = if (onImeAction != null) {
+                KeyboardActions(
+                    onDone = { onImeAction() },
+                    onGo = { onImeAction() },
+                    onNext = { onImeAction() },
+                    onSearch = { onImeAction() },
+                    onSend = { onImeAction() }
+                )
+            } else {
+                KeyboardActions.Default
             },
             visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
             textStyle = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.text, RfMetrics.lineTitle),
@@ -144,13 +164,17 @@ fun KitSearchField(
 ) {
     val theme = LocalRFTheme.current
     val shape = shapeOf(theme.radius_input)
+    val interaction = remember { MutableInteractionSource() }
+    val editing by interaction.collectIsFocusedAsState()
+    val activeFocus = focused || editing
+    val keyboardController = LocalSoftwareKeyboardController.current
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = dp(RfMetrics.search))
             .alpha(if (enabled) 1f else RfMetrics.disabledAlpha)
             .background(theme.surface, shape)
-            .then(if (focused) Modifier.border(dp(RfMetrics.focusRing), theme.focus, shape) else Modifier)
+            .then(if (activeFocus) Modifier.border(dp(RfMetrics.focusRing), theme.focus, shape) else Modifier)
             .kitTag(tag)
             .padding(horizontal = dp(RfMetrics.searchPad)),
         verticalAlignment = Alignment.CenterVertically,
@@ -162,8 +186,11 @@ fun KitSearchField(
             onValueChange = onValue,
             enabled = enabled,
             singleLine = true,
-            textStyle = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.secondary, RfMetrics.lineTitle),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+            textStyle = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.text, RfMetrics.lineTitle),
             cursorBrush = SolidColor(theme.focus),
+            interactionSource = interaction,
             modifier = Modifier.weight(1f),
             decorationBox = { inner ->
                 Box(contentAlignment = Alignment.CenterStart) {
@@ -183,7 +210,7 @@ fun KitSearchField(
                 slotWidth = RfMetrics.searchIcon,
                 slotHeight = RfMetrics.searchIcon,
                 enabled = enabled,
-                label = "clear",
+                label = stringResource(R.string.kit_clear),
                 tag = if (tag == null) null else tag + "-clear"
             ) {
                 Box(

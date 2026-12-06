@@ -87,14 +87,14 @@ fun OnboardingScreen(
                         if (!narrow) Text(subtitle, color = theme.secondary, modifier = Modifier.testTag("onboarding-tagline"))
                         if (state.busy) {
                             KitEmpty(
-                                "loader",
+                                "loader-circle",
                                 stringResource(R.string.ui_please_wait),
                                 stringResource(R.string.ui_checking_the_current_state)
                             )
                         }
                         state.notice?.takeIf { state.page != OnboardingPage.RECOVER }?.let { notice ->
                             KitEmpty(
-                                if (notice.kind == OnboardingNoticeKind.UNAVAILABLE) "inbox" else "circle-alert",
+                                if (notice.kind == OnboardingNoticeKind.UNAVAILABLE) "info" else "circle-alert",
                                 if (notice.kind == OnboardingNoticeKind.UNAVAILABLE) {
                                     stringResource(R.string.ui_not_available_yet)
                                 } else {

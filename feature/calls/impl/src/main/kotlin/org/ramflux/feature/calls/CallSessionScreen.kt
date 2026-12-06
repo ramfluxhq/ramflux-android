@@ -211,7 +211,7 @@ fun CallSessionScreen(
             }
             state.problem?.let { KitTipBar(it.render(), "circle-alert") }
             Spacer(Modifier.weight(1f))
-            Controls(state, onAction)
+            Controls(state, onAction, overVideo = showRemoteVideo)
         }
         if (showLocalPip) {
             Box(
@@ -276,7 +276,7 @@ private fun CallVideoSurface(rotationQuarterTurns: Int, onSurfaceChanged: (Surfa
 }
 
 @Composable
-private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> Unit) {
+private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> Unit, overVideo: Boolean = false) {
     val theme = LocalRFTheme.current
     val wide = Modifier.fillMaxWidth()
     when (state.stage) {
@@ -335,13 +335,26 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
         }
         CallStage.OUTGOING, CallStage.CONNECTING, CallStage.IN_CALL -> {
             val media = !state.mediaUnavailable && state.stage == CallStage.IN_CALL
-            Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            val iconTint = if (overVideo) Color.White else null
+            Row(
+                modifier = if (overVideo) {
+                    Modifier
+                        .clip(RoundedCornerShape(theme.radius_xl.dp))
+                        .background(Color.Black.copy(alpha = VIDEO_CONTROLS_SCRIM_ALPHA))
+                        .padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                        .testTag("call-video-controls-scrim")
+                } else {
+                    Modifier
+                },
+                horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+            ) {
                 CallToggleButton(
                     icon = if (state.muted) "mic-off" else "mic",
                     label = stringResource(if (state.muted) R.string.call_unmute else R.string.call_mute),
                     active = state.muted,
                     enabled = media,
                     tag = "call-mute",
+                    overVideo = overVideo,
                     onClick = { onAction(CallSessionAction.ToggleMute) }
                 )
                 CallToggleButton(
@@ -350,6 +363,7 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
                     active = state.speaker,
                     enabled = media,
                     tag = "call-speaker",
+                    overVideo = overVideo,
                     onClick = { onAction(CallSessionAction.ToggleSpeaker) }
                 )
                 CallToggleButton(
@@ -358,6 +372,7 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
                     active = state.localVideoEnabled,
                     enabled = media,
                     tag = "call-camera",
+                    overVideo = overVideo,
                     onClick = { onAction(CallSessionAction.ToggleCamera) }
                 )
                 if (state.localVideoEnabled && media) {
@@ -366,7 +381,8 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
                         stringResource(R.string.call_camera),
                         { onAction(CallSessionAction.SwitchCamera) },
                         enabled = true,
-                        tag = "call-switch-camera"
+                        tag = "call-switch-camera",
+                        tint = iconTint
                     )
                 }
             }
@@ -413,17 +429,26 @@ private fun stageText(stage: CallStage) = when (stage) {
 }
 
 @Composable
-private fun CallToggleButton(icon: String, label: String, active: Boolean, enabled: Boolean, tag: String, onClick: () -> Unit) {
+private fun CallToggleButton(
+    icon: String,
+    label: String,
+    active: Boolean,
+    enabled: Boolean,
+    tag: String,
+    overVideo: Boolean = false,
+    onClick: () -> Unit
+) {
     val theme = LocalRFTheme.current
     val highlight = active && enabled
+    val accent = if (overVideo) Color.White else theme.primary
     Box(
         Modifier
             .clip(CircleShape)
-            .background(if (highlight) theme.primary.copy(alpha = TOGGLE_BG_ALPHA) else Color.Transparent)
-            .then(if (highlight) Modifier.border(TOGGLE_BORDER_DP.dp, theme.primary, CircleShape) else Modifier)
+            .background(if (highlight) accent.copy(alpha = TOGGLE_BG_ALPHA) else Color.Transparent)
+            .then(if (highlight) Modifier.border(TOGGLE_BORDER_DP.dp, accent, CircleShape) else Modifier)
             .semantics { selected = active }
     ) {
-        KitIconButton(icon, label, onClick, enabled = enabled, tag = tag)
+        KitIconButton(icon, label, onClick, enabled = enabled, tag = tag, tint = if (overVideo) Color.White else null)
     }
 }
 
@@ -434,3 +459,4 @@ private const val PIP_RADIUS_DP = 12
 private const val PIP_BORDER_DP = 1
 private const val TOGGLE_BG_ALPHA = 0.16f
 private const val TOGGLE_BORDER_DP = 1.5f
+private const val VIDEO_CONTROLS_SCRIM_ALPHA = 0.55f

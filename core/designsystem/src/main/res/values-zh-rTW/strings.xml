@@ -15,6 +15,7 @@
     <string name="failure_detail_name_reason">代碼 %1$s，%2$s：%3$s</string>
     <string name="failure_directory_unavailable">此節點目前無法使用使用者名稱。</string>
     <string name="kit_navigate_up">向上前往</string>
+    <string name="kit_clear">清除</string>
     <string name="time_yesterday">昨天</string>
     <string name="failure_generic">發生問題，請再試一次。</string>
     <string name="failure_network">無法連線到你的節點。請檢查連線後再試一次。</string>

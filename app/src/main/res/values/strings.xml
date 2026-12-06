@@ -99,7 +99,7 @@
     <!-- Row title about a forgotten account code. -->
     <string name="startup_forgot_code">Forgot your account code</string>
     <!-- Detail of the row about a forgotten account code. -->
-    <string name="startup_forgot_code_detail">Restore the account on this phone with your recovery phrase</string>
+    <string name="startup_forgot_code_detail">Remove this local account and restore from a backup</string>
     <string name="startup_restore_backup">Restore from a backup</string>
     <string name="shell_tab_badge_overflow">99+</string>
 </resources>

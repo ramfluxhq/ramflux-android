@@ -231,4 +231,6 @@
     <string name="settings_call_always_relay_switch">一律中繼通話</string>
     <string name="settings_call_always_relay_help">透過你的節點中繼伺服器轉送語音與視訊通話，以隱藏你的 IP 位址並在 VPN 或受限網路下協助建立連線。將於下次通話生效。</string>
     <string name="settings_username_auth_required">使用者名稱目錄無法驗證此要求，請重試。</string>
+    <string name="settings_copy">複製</string>
+    <string name="settings_copied">已複製</string>
 </resources>

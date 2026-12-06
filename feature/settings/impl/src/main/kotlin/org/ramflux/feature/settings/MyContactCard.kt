@@ -3,10 +3,16 @@
 
 package org.ramflux.feature.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,6 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -148,17 +158,38 @@ internal fun MyContactCard(
                             Modifier.fillMaxWidth().padding(vertical = theme.gap.dp)
                         )
                     }
+                    var copied by remember(state.text) { mutableStateOf(false) }
                     LtrCode(state.text, Modifier.fillMaxWidth(), groupSize = CARD_GROUP, tag = "my-card-text")
-                    KitButton(
-                        stringResource(R.string.settings_my_card_share),
-                        {
-                            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, state.text)
-                            // In its own task, so the share sheet never sits above the app-lock cover in this one.
-                            context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        },
+                    Row(
                         Modifier.fillMaxWidth().padding(top = theme.gap.dp),
-                        tag = "my-card-share"
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            KitButton(
+                                stringResource(if (copied) R.string.settings_copied else R.string.settings_copy),
+                                {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("", state.text))
+                                    copied = true
+                                },
+                                Modifier.fillMaxWidth(),
+                                kind = KitButtonKind.Secondary,
+                                tag = "my-card-copy"
+                            )
+                        }
+                        Box(Modifier.weight(1f)) {
+                            KitButton(
+                                stringResource(R.string.settings_my_card_share),
+                                {
+                                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, state.text)
+                                    // In its own task, so the share sheet never sits above the app-lock cover in this one.
+                                    context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                },
+                                Modifier.fillMaxWidth(),
+                                tag = "my-card-share"
+                            )
+                        }
+                    }
                 }
             }
         }

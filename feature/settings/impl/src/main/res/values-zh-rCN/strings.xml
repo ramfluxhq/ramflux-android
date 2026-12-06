@@ -52,7 +52,7 @@
     <!-- Explains what locking does; the account code is six digits. -->
     <string name="settings_lock_account_help">在本机关闭你的账户数据。用六位账户码可再次打开。</string>
     <!-- Title of the confirmation before another device is revoked. -->
-    <string name="settings_revoke_confirm_title">撤销本设备？</string>
+    <string name="settings_revoke_confirm_title">撤销此设备？</string>
     <!-- Explains the consequence of revoking a device. -->
     <string name="settings_revoke_confirm_body">该设备会立即失去此账户的访问权限，它已保存的消息仍留在设备上。此操作无法撤回；如需再次使用，请重新关联。</string>
     <!-- Destructive button that revokes the device. -->
@@ -122,7 +122,7 @@
     <!-- Refusal: the new code is too easy. -->
     <string name="settings_code_trivial">请选择不全相同、也不连续的数字。</string>
     <!-- Refusal: the new code equals the current one. -->
-    <string name="settings_code_same">新密码必须与当前账户码不同。</string>
+    <string name="settings_code_same">新账户码必须与当前账户码不同。</string>
     <!-- The current code was wrong or the change was refused. -->
     <string name="settings_code_refused">账户码未修改，请检查当前账户码。</string>
     <!-- Section title: who can send contact requests. -->
@@ -325,4 +325,6 @@
     <string name="settings_call_always_relay_switch">始终中继通话</string>
     <string name="settings_call_always_relay_help">通过你的节点中继服务器转发语音和视频通话，以隐藏你的 IP 地址并在 VPN 或受限网络下帮助建立连接。将在下次通话生效。</string>
     <string name="settings_username_auth_required">用户名目录无法验证此请求，请重试。</string>
+    <string name="settings_copy">复制</string>
+    <string name="settings_copied">已复制</string>
 </resources>

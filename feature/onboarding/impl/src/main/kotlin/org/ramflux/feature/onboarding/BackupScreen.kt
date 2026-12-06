@@ -169,7 +169,7 @@ fun BackupScreen(state: BackupState, onAction: (BackupAction) -> Unit, modifier:
                             )
                         }
                     }
-                    BackupStep.IMPORTING -> item("working") { KitEmpty("loader", stringResource(R.string.backup_working), "") }
+                    BackupStep.IMPORTING -> item("working") { KitEmpty("loader-circle", stringResource(R.string.backup_working), "") }
                     BackupStep.VERIFYING, BackupStep.INSTALLING -> item("following") { Following(state, onAction) }
                     BackupStep.RESTORED -> state.restored?.let { job -> item("restored") { Restored(job, state, onAction) } }
                     BackupStep.RESTORE_PASSPHRASE -> item("verify") {
@@ -347,7 +347,7 @@ private fun Following(state: BackupState, onAction: (BackupAction) -> Unit) {
     val job = state.jobs.firstOrNull { it.id == state.following }
     val installing = state.step == BackupStep.INSTALLING
     Column(Modifier.testTag("backup-following"), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-        KitEmpty("loader", stringResource(if (installing) R.string.backup_installing_help else R.string.backup_verifying_help), "")
+        KitEmpty("loader-circle", stringResource(if (installing) R.string.backup_installing_help else R.string.backup_verifying_help), "")
         job?.let { Text(progress(it), color = theme.secondary, modifier = Modifier.testTag("backup-following-progress")) }
         if (!installing && job != null && !job.state.terminal) {
             KitButton(

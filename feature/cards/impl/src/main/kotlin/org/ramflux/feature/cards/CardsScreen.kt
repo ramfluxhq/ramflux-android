@@ -31,13 +31,13 @@ fun CardsScreen(state: CardsState, onAction: (CardsAction) -> Unit, modifier: Mo
                     if (state.checking) {
                         item(
                             "checking"
-                        ) { KitEmpty("loader", stringResource(R.string.cards_checking), "") }
+                        ) { KitEmpty("loader-circle", stringResource(R.string.cards_checking), "") }
                     }
                     if (state.closed) item("closed") { Text(stringResource(R.string.cards_closed)) }
                     state.unavailable?.let {
                         item(
                             "unavailable"
-                        ) { KitEmpty("inbox", stringResource(R.string.cards_unavailable), it.render()) }
+                        ) { KitEmpty("info", stringResource(R.string.cards_unavailable), it.render()) }
                     }
                     if (state.inConversations) {
                         item("conversations") {

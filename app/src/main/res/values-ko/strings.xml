@@ -78,7 +78,7 @@
     <string name="startup_no_app_pin">별도의 앱 PIN 없음</string>
     <string name="startup_no_app_pin_detail">앱이 요구하는 코드는 6자리 계정 코드뿐이에요</string>
     <string name="startup_forgot_code">계정 코드를 잊었어요</string>
-    <string name="startup_forgot_code_detail">복구 문구로 이 휴대폰에서 계정을 복구하세요</string>
+    <string name="startup_forgot_code_detail">이 기기의 계정을 제거하고 백업에서 복원하세요</string>
     <string name="startup_restore_backup">백업에서 복원</string>
     <string name="shell_tab_badge_overflow">99+</string>
 </resources>

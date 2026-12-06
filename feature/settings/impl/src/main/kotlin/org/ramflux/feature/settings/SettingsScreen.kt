@@ -74,7 +74,7 @@ fun SettingsScreen(
                     ) {
                         if (state.loading) {
                             item("loading") {
-                                KitEmpty("loader", stringResource(R.string.settings_loading), "")
+                                KitEmpty("loader-circle", stringResource(R.string.settings_loading), "")
                             }
                         }
                         state.problem?.let { message ->
@@ -84,14 +84,14 @@ fun SettingsScreen(
                         }
                         state.unavailable?.let { message ->
                             item("unavailable") {
-                                KitEmpty("inbox", stringResource(R.string.settings_unavailable), message.render())
+                                KitEmpty("settings", stringResource(R.string.settings_unavailable), message.render())
                             }
                         }
                         val accountPages = setOf(SettingsPage.GENERAL, SettingsPage.ACCOUNT, SettingsPage.DEVICES)
                         if (state.accountRequired && state.page in accountPages) {
                             item("account-required") {
                                 KitEmpty(
-                                    "inbox",
+                                    "user-round",
                                     stringResource(R.string.settings_account),
                                     stringResource(R.string.settings_account_needed),
                                     action = stringResource(R.string.settings_open_account),

@@ -120,11 +120,12 @@ fun KitTipBar(
             style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.text, RfMetrics.lineSecondary)
         )
         if (!action.isNullOrEmpty() && onAction != null) {
-            KitText(
-                action,
-                modifier = Modifier.clickableNoRipple(true, onAction),
-                style = kitStyle(theme.size_secondary, FontWeight.SemiBold, theme.text, RfMetrics.lineSecondary)
-            )
+            HitOverlap(onAction, label = action) {
+                KitText(
+                    action,
+                    style = kitStyle(theme.size_secondary, FontWeight.SemiBold, theme.text, RfMetrics.lineSecondary)
+                )
+            }
         }
     }
 }

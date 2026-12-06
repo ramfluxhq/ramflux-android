@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ramflux.data.AccountCode
@@ -76,7 +77,13 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
                 stringResource(R.string.ui_display_name),
                 helper = stringResource(R.string.ui_n01_name_helper),
                 enabled = !state.busy,
-                tag = "display-name"
+                tag = "display-name",
+                imeAction = ImeAction.Done,
+                onImeAction = {
+                    if (state.sessionReady && !state.busy && state.displayName.isNotBlank()) {
+                        onAction(OnboardingAction.BeginCreate)
+                    }
+                }
             )
             Text(
                 stringResource(R.string.ui_n01_nodes),

@@ -3,15 +3,20 @@
 
 package org.ramflux.feature.mlsgroups
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +36,8 @@ import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitQrCode
 import org.ramflux.designsystem.kit.KitSegmented
+import org.ramflux.designsystem.kit.KitSheetHandle
+import org.ramflux.designsystem.kit.KitSheetTitle
 import org.ramflux.designsystem.kit.KitSwitch
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.LtrCode
@@ -164,15 +171,31 @@ fun MlsInviteScreen(
             )
         }
         if (state.pickerOpen) {
+            val sheetShape = RoundedCornerShape(topStart = theme.radius_sheet.dp, topEnd = theme.radius_sheet.dp)
+            BackHandler(enabled = !state.sendingContacts) { onAction(MlsInviteAction.CloseContacts) }
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(theme.scrim)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = !state.sendingContacts,
+                        onClick = { onAction(MlsInviteAction.CloseContacts) }
+                    )
+                    .testTag("mls-invite-contacts-scrim")
+            )
             Column(
                 Modifier.align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(theme.overlay)
+                    .background(theme.overlay, sheetShape)
+                    .navigationBarsPadding()
                     .padding(theme.gap.dp)
                     .testTag("mls-invite-contacts-sheet"),
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
-                KitMeta(stringResource(R.string.group_invite_contacts))
+                KitSheetHandle()
+                KitSheetTitle(stringResource(R.string.group_invite_contacts))
                 if (state.contacts.isEmpty()) {
                     KitMeta(stringResource(R.string.group_invite_contacts_empty))
                 } else {
@@ -224,13 +247,30 @@ fun MlsInviteScreen(
         }
         state.hostNotice?.let { host ->
             val shown = host.ifEmpty { stringResource(R.string.group_info_host_unknown) }
+            val sheetShape = RoundedCornerShape(topStart = theme.radius_sheet.dp, topEnd = theme.radius_sheet.dp)
+            BackHandler { onAction(MlsInviteAction.NoticeSeen) }
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(theme.scrim)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onAction(MlsInviteAction.NoticeSeen) }
+                    )
+                    .testTag("mls-host-notice-scrim")
+            )
             Column(
-                Modifier.align(
-                    Alignment.BottomCenter
-                ).fillMaxWidth().background(theme.overlay).padding(theme.gap.dp).testTag("mls-host-notice"),
+                Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(theme.overlay, sheetShape)
+                    .navigationBarsPadding()
+                    .padding(theme.gap.dp)
+                    .testTag("mls-host-notice"),
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
-                KitMeta(stringResource(R.string.group_notice_host_ip_title))
+                KitSheetHandle()
+                KitSheetTitle(stringResource(R.string.group_notice_host_ip_title))
                 KitMeta(stringResource(R.string.group_notice_host_ip_body, shown))
                 KitButton(
                     stringResource(R.string.group_notice_host_ip_ok),

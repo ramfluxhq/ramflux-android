@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="calls_history">Historial de llamadas</string>
-    <string name="calls_call">Señalización de llamada de voz</string>
+    <string name="calls_call">Llamada</string>
     <string name="calls_back">Atrás</string>
-    <string name="calls_loading">Leyendo la señalización de llamadas…</string>
+    <string name="calls_loading">Cargando llamadas…</string>
     <string name="calls_error">No se pueden leer las llamadas</string>
     <string name="calls_unavailable_title">No disponible en este dispositivo</string>
     <string name="calls_closed">Los datos de la cuenta privada están cerrados.</string>
@@ -11,13 +11,13 @@
     <string name="calls_account_help">Los registros de llamadas pertenecen a la cuenta activa.</string>
     <string name="calls_account_action">Configurar o seleccionar cuenta</string>
     <string name="calls_empty">No hay registros de llamadas</string>
-    <string name="calls_empty_help">Actualiza para leer el historial de señalización más reciente.</string>
+    <string name="calls_empty_help">Actualiza para ver el historial de llamadas más reciente.</string>
     <string name="calls_no_audio">El audio no está conectado en este dispositivo.</string>
-    <string name="calls_stale">Último estado confirmado; actualiza antes de enviar señalización.</string>
+    <string name="calls_stale">Último estado confirmado; actualiza para refrescar.</string>
     <string name="calls_mute">Silenciar</string>
     <string name="calls_speaker">Altavoz</string>
     <string name="calls_share">Compartir</string>
-    <string name="calls_details">Detalles de señalización</string>
+    <string name="calls_details">Detalles de la llamada</string>
     <string name="calls_answered_at">Contestada: %1$s</string>
     <string name="calls_ended_at">Finalizada: %1$s</string>
     <string name="calls_sequence">Secuencia: %1$s</string>
@@ -27,7 +27,7 @@
     <string name="calls_hangup">Finalizar llamada</string>
     <string name="calls_start">Iniciar llamada</string>
     <string name="calls_audio_unavailable">Iniciar, responder y los controles de audio aún no están disponibles en este dispositivo. Puedes ver el historial de llamadas o finalizar una llamada existente.</string>
-    <string name="calls_unavailable">La señalización de llamadas no está disponible en este contexto de cuenta.</string>
+    <string name="calls_unavailable">Las llamadas no están disponibles en esta cuenta.</string>
     <string name="calls_account_changed">La cuenta activa ha cambiado. Vuelve a abrir Llamadas.</string>
     <string name="calls_pending">Resultado sin resolver para la operación %1$s. Actualiza para leer el estado autorizado de la llamada.</string>
     <string name="calls_invalid">Se han devuelto registros de llamada no válidos.</string>
@@ -36,15 +36,15 @@
     <string name="calls_unknown">Estado no disponible</string>
     <string name="calls_incoming_ringing">Llamada entrante</string>
     <string name="calls_outgoing_ringing">Llamada saliente</string>
-    <string name="calls_connecting">Conectando la señalización</string>
-    <string name="calls_active">Señalización activa</string>
+    <string name="calls_connecting">Conectando</string>
+    <string name="calls_active">En llamada</string>
     <string name="calls_ended">Finalizada</string>
     <string name="calls_authority_unavailable">La autoridad de identidad no está disponible.</string>
     <string name="calls_authority_refused">La autoridad de identidad ha rechazado esta llamada.</string>
     <string name="calls_relay_unavailable">El servidor de retransmisión de llamadas no está disponible. Inténtalo más tarde o desactiva Retransmitir siempre las llamadas en los ajustes de privacidad.</string>
     <string name="calls_lease_expired">El arrendamiento de medios ha caducado.</string>
     <string name="calls_restarted">La llamada ha finalizado tras reiniciarse el servicio de cuenta.</string>
-    <string name="calls_signaling_unavailable">Transporte de señalización no disponible.</string>
+    <string name="calls_signaling_unavailable">Conexión de llamada no disponible.</string>
     <string name="calls_missed">Llamada perdida</string>
     <string name="calls_declined">Rechazada</string>
     <string name="calls_unknown_reason">Motivo no disponible</string>

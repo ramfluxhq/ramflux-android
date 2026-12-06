@@ -3,6 +3,9 @@
 
 package org.ramflux.feature.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -22,12 +25,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -533,13 +538,33 @@ internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (Settings
 internal fun LazyListScope.usernamePage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
     val form = state.usernameClaim
     item("username-state") {
+        val claimed = (state.username as? UiText.Resource)?.id == R.string.settings_username_value
+        val rendered = state.username?.render()
+        var copied by remember(rendered) { mutableStateOf(false) }
+        val context = LocalContext.current
         SettingsGroup(stringResource(R.string.settings_username_title)) {
             KitRow(
                 stringResource(R.string.settings_username),
                 {},
-                value = state.username?.render(),
+                value = if (copied) stringResource(R.string.settings_copied) else rendered,
                 locked = true,
                 trailing = KitRowTrailing.None,
+                trailingContent = if (claimed && rendered != null) {
+                    {
+                        KitIconButton(
+                            icon = if (copied) "check" else "copy",
+                            label = stringResource(if (copied) R.string.settings_copied else R.string.settings_copy),
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("", rendered))
+                                copied = true
+                            },
+                            tag = "username-copy"
+                        )
+                    }
+                } else {
+                    null
+                },
                 divider = false,
                 testTag = "username-state"
             )
@@ -572,7 +597,9 @@ internal fun LazyListScope.usernamePage(state: SettingsState, onAction: (Setting
                     error = form.problem?.render(),
                     helper = stringResource(R.string.settings_username_name_help),
                     enabled = !form.working,
-                    tag = "username-name"
+                    tag = "username-name",
+                    imeAction = ImeAction.Done,
+                    onImeAction = { if (!form.working) onAction(SettingsAction.UsernameNext) }
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
                     Box(Modifier.weight(1f)) {
@@ -870,7 +897,7 @@ internal fun LazyListScope.pairingPage(
             }
         }
         PairingStep.STARTING, PairingStep.WORKING -> item("pairing-working") {
-            KitEmpty("loader", stringResource(R.string.settings_pairing_working), "")
+            KitEmpty("loader-circle", stringResource(R.string.settings_pairing_working), "")
         }
         PairingStep.INVITED -> item("pairing-invitation") { Invitation(pairing, onAction, drawInvitation, drawInvitationQr) }
         PairingStep.COMPARE -> item("pairing-compare") {

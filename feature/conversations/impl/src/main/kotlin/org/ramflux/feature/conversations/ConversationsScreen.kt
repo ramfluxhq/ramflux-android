@@ -283,7 +283,7 @@ private fun ConversationsAccount(onAction: (ConversationsAction) -> Unit, rooted
         )
     } else {
         KitEmpty(
-            "inbox",
+            "user-round",
             stringResource(R.string.ui_open_an_account),
             stringResource(R.string.ui_an_unlocked_active_account_is_required),
             action = stringResource(R.string.ui_set_up_your_account),
@@ -295,7 +295,7 @@ private fun ConversationsAccount(onAction: (ConversationsAction) -> Unit, rooted
 @Composable
 private fun ConversationsEmpty(onAction: (ConversationsAction) -> Unit, rooted: Boolean) {
     KitEmpty(
-        if (rooted) "messages-square" else "inbox",
+        "messages-square",
         stringResource(R.string.ui_no_conversations_yet),
         stringResource(R.string.ui_add_a_contact_to_start_a_conversation),
         action = stringResource(R.string.ui_add_contact),

@@ -15,6 +15,7 @@
     <string name="failure_detail_name_reason">코드 %1$s, %2$s: %3$s</string>
     <string name="failure_directory_unavailable">이 노드에서는 지금 사용자 이름을 사용할 수 없어요.</string>
     <string name="kit_navigate_up">위로 이동</string>
+    <string name="kit_clear">지우기</string>
     <string name="time_yesterday">어제</string>
     <string name="failure_generic">문제가 발생했어요. 다시 시도해 주세요.</string>
     <string name="failure_network">노드에 연결할 수 없어요. 연결을 확인한 뒤 다시 시도해 주세요.</string>

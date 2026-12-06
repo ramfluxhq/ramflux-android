@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import org.ramflux.data.ContactOperation
 import org.ramflux.data.IdentityReviewError
@@ -103,7 +106,15 @@ fun ContactsScreen(state: ContactsState, onAction: (ContactsAction) -> Unit, mod
                                         label = { Text(stringResource(R.string.contacts_address)) },
                                         modifier = Modifier.fillMaxWidth(),
                                         enabled = !state.submitting,
-                                        maxLines = 3
+                                        maxLines = 3,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = {
+                                                if (!state.loading && state.address.isNotBlank()) {
+                                                    onAction(ContactsAction.Operate(ContactOperation.ADD))
+                                                }
+                                            }
+                                        )
                                     )
                                     Text(stringResource(R.string.contacts_add_explanation), color = theme.secondary)
                                     // An @name is looked up first; its card then sends the request (the approval sheet still confirms it).
@@ -220,13 +231,13 @@ private fun LazyListScope.notices(state: ContactsState, onAction: (ContactsActio
     items(state.uncertain.size, key = { "uncertain:$it" }, contentType = { "notice" }) { index -> Notice(state.uncertain[index].render()) }
     state.unavailable?.let { message ->
         item("unavailable", contentType = "notice") {
-            KitEmpty("inbox", stringResource(R.string.contacts_unavailable), message.render(), tag = "contacts-unavailable")
+            KitEmpty("users", stringResource(R.string.contacts_unavailable), message.render(), tag = "contacts-unavailable")
         }
     }
     if (state.accountRequired) {
         item("account", contentType = "notice") {
             KitEmpty(
-                "inbox",
+                "users",
                 stringResource(R.string.contacts_account_required),
                 stringResource(R.string.contacts_account_explanation),
                 action = stringResource(R.string.contacts_account_action),
@@ -281,7 +292,7 @@ private fun LazyListScope.list(state: ContactsState, onAction: (ContactsAction) 
     if (state.loaded && state.rows.isEmpty() && state.problem == null) {
         item("empty", contentType = "notice") {
             KitEmpty(
-                "inbox",
+                "users",
                 stringResource(
                     when {
                         state.query.isNotBlank() -> R.string.contacts_no_matches

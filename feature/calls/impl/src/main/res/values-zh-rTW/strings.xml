@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="calls_history">通話紀錄</string>
-    <string name="calls_call">語音通話訊號</string>
+    <string name="calls_call">通話</string>
     <string name="calls_back">返回</string>
-    <string name="calls_loading">正在讀取通話訊號…</string>
+    <string name="calls_loading">正在載入通話…</string>
     <string name="calls_error">無法讀取通話</string>
     <string name="calls_unavailable_title">此裝置無法使用</string>
     <string name="calls_closed">私人帳號資料已關閉。</string>
@@ -11,13 +11,13 @@
     <string name="calls_account_help">通話紀錄屬於使用中的帳號。</string>
     <string name="calls_account_action">設定或選取帳號</string>
     <string name="calls_empty">沒有通話紀錄</string>
-    <string name="calls_empty_help">重新整理即可讀取最新的訊號歷史。</string>
+    <string name="calls_empty_help">重新整理即可查看最新的通話紀錄。</string>
     <string name="calls_no_audio">此裝置尚未連接音訊。</string>
-    <string name="calls_stale">最後確認的狀態；發送訊號前請先重新整理。</string>
+    <string name="calls_stale">最後確認的狀態；請重新整理以更新。</string>
     <string name="calls_mute">靜音</string>
     <string name="calls_speaker">擴音</string>
     <string name="calls_share">分享</string>
-    <string name="calls_details">訊號詳細資料</string>
+    <string name="calls_details">通話詳情</string>
     <string name="calls_answered_at">接聽時間：%1$s</string>
     <string name="calls_ended_at">結束時間：%1$s</string>
     <string name="calls_sequence">序號：%1$s</string>
@@ -27,7 +27,7 @@
     <string name="calls_hangup">結束通話</string>
     <string name="calls_start">開始通話</string>
     <string name="calls_audio_unavailable">此裝置尚無法使用開始、接聽與音訊控制。你可以檢視通話紀錄或結束現有通話。</string>
-    <string name="calls_unavailable">在此帳號情境下無法使用通話訊號。</string>
+    <string name="calls_unavailable">目前帳號無法使用通話功能。</string>
     <string name="calls_account_changed">使用中的帳號已變更。請重新開啟通話。</string>
     <string name="calls_pending">操作 %1$s 的結果尚未確定。請重新整理以讀取權威通話狀態。</string>
     <string name="calls_invalid">回傳的通話紀錄無效。</string>
@@ -36,15 +36,15 @@
     <string name="calls_unknown">狀態無法取得</string>
     <string name="calls_incoming_ringing">來電</string>
     <string name="calls_outgoing_ringing">撥出通話</string>
-    <string name="calls_connecting">正在連線訊號</string>
-    <string name="calls_active">訊號作用中</string>
+    <string name="calls_connecting">正在連線</string>
+    <string name="calls_active">通話中</string>
     <string name="calls_ended">已結束</string>
     <string name="calls_authority_unavailable">身分授權服務無法使用。</string>
     <string name="calls_authority_refused">身分授權服務拒絕此通話。</string>
     <string name="calls_relay_unavailable">通話中繼服務無法使用。請稍後再試，或在隱私設定中關閉「一律中繼通話」。</string>
     <string name="calls_lease_expired">媒體租約已到期。</string>
     <string name="calls_restarted">帳號服務重新啟動後，通話已結束。</string>
-    <string name="calls_signaling_unavailable">訊號傳輸無法使用。</string>
+    <string name="calls_signaling_unavailable">通話連線無法使用。</string>
     <string name="calls_missed">未接來電</string>
     <string name="calls_declined">已拒接</string>
     <string name="calls_unknown_reason">原因無法取得</string>

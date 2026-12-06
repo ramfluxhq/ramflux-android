@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="calls_history">通話履歴</string>
-    <string name="calls_call">音声通話のシグナリング</string>
+    <string name="calls_call">通話</string>
     <string name="calls_back">戻る</string>
-    <string name="calls_loading">通話のシグナリングを読み込んでいます…</string>
+    <string name="calls_loading">通話を読み込んでいます…</string>
     <string name="calls_error">通話を読み込めません</string>
     <string name="calls_unavailable_title">この端末では利用できません</string>
     <string name="calls_closed">プライベートなアカウントデータは閉じられています。</string>
@@ -11,13 +11,13 @@
     <string name="calls_account_help">通話の記録は有効なアカウントに属します。</string>
     <string name="calls_account_action">アカウントを設定または選択</string>
     <string name="calls_empty">通話の記録はありません</string>
-    <string name="calls_empty_help">最新のシグナリング履歴を読み込むには、更新してください。</string>
+    <string name="calls_empty_help">最新の通話履歴を読み込むには、更新してください。</string>
     <string name="calls_no_audio">この端末では音声が接続されていません。</string>
-    <string name="calls_stale">最後に確認された状態です。シグナリングの前に更新してください。</string>
+    <string name="calls_stale">最後に確認された状態です。更新して最新状態を確認してください。</string>
     <string name="calls_mute">ミュート</string>
     <string name="calls_speaker">スピーカー</string>
     <string name="calls_share">共有</string>
-    <string name="calls_details">シグナリングの詳細</string>
+    <string name="calls_details">通話の詳細</string>
     <string name="calls_answered_at">応答: %1$s</string>
     <string name="calls_ended_at">終了: %1$s</string>
     <string name="calls_sequence">シーケンス: %1$s</string>
@@ -27,7 +27,7 @@
     <string name="calls_hangup">通話を終了</string>
     <string name="calls_start">通話を開始</string>
     <string name="calls_audio_unavailable">開始、応答、音声の操作はこの端末ではまだ利用できません。通話履歴の確認や、進行中の通話の終了はできます。</string>
-    <string name="calls_unavailable">このアカウントの状況では通話のシグナリングを利用できません。</string>
+    <string name="calls_unavailable">このアカウントでは通話を利用できません。</string>
     <string name="calls_account_changed">有効なアカウントが変わりました。通話をもう一度開いてください。</string>
     <string name="calls_pending">操作 %1$s の結果は未確定です。更新して、正式な通話の状態を読み込んでください。</string>
     <string name="calls_invalid">無効な通話の記録が返されました。</string>
@@ -36,15 +36,15 @@
     <string name="calls_unknown">状態を取得できません</string>
     <string name="calls_incoming_ringing">着信</string>
     <string name="calls_outgoing_ringing">発信中</string>
-    <string name="calls_connecting">シグナリングに接続中</string>
-    <string name="calls_active">シグナリング有効</string>
+    <string name="calls_connecting">接続中</string>
+    <string name="calls_active">通話中</string>
     <string name="calls_ended">終了</string>
     <string name="calls_authority_unavailable">ID 認証局を利用できません。</string>
     <string name="calls_authority_refused">ID 認証局がこの通話を拒否しました。</string>
     <string name="calls_relay_unavailable">通話リレーを利用できません。しばらくしてからやり直すか、プライバシー設定で「通話を常にリレー経由にする」をオフにしてください。</string>
     <string name="calls_lease_expired">メディアのリース期限が切れました。</string>
     <string name="calls_restarted">アカウントサービスの再起動後に通話が終了しました。</string>
-    <string name="calls_signaling_unavailable">シグナリングの転送を利用できません。</string>
+    <string name="calls_signaling_unavailable">通話接続を利用できません。</string>
     <string name="calls_missed">不在着信</string>
     <string name="calls_declined">拒否</string>
     <string name="calls_unknown_reason">理由を取得できません</string>

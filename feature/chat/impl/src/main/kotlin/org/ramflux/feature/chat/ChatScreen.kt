@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -155,7 +157,7 @@ fun ChatScreen(
     CompositionLocalProvider(LocalAnimationSlots provides slots) {
         Box(modifier.fillMaxSize().background(theme.bg).onGloballyPositioned { anchors.root = it }) {
             Column(Modifier.fillMaxSize()) {
-                ChatHeader(state, rooted, onAction, showCall, showVideoCall) { chatMenu = true }
+                ChatHeader(state, rooted, onAction, showCall, showVideoCall, showDetails) { chatMenu = true }
                 state.headerProblem?.let { problem ->
                     KitTipBar(problem.render(), "circle-alert", Modifier.padding(horizontal = gap.dp, vertical = (gap * .5f).dp))
                 }
@@ -246,7 +248,7 @@ fun ChatScreen(
                 MessageActions(selected, state, stamps, anchors.pressed, onAction)
             }
             if (attachMenu) {
-                AttachMenu(showCamera, onAction) { attachMenu = false }
+                AttachMenu(showCamera, bottomInset, onAction) { attachMenu = false }
             }
             state.viewer?.let { Viewer(it, state.viewerPosition, onAction, state.viewerStream) }
             if (state.cancelSend != null) {
@@ -290,7 +292,7 @@ fun ChatScreen(
                 )
             }
             if (chatMenu) ChatMenu(showDetails, showStorage, state.mls != null, onAction) { chatMenu = false }
-            if (state.mls?.confirmDelete == true) GroupDeleteConfirm(onAction)
+            if (state.mls?.confirmDelete == true) GroupDeleteConfirm(bottomInset, onAction)
             if (state.mls?.confirmSkip == true) MlsSkipDialog(onAction)
             if (state.mls?.confirmVoid == true) MlsVoidDialog(onAction)
             state.mls?.confirmResetAgent?.let { agentName ->
@@ -411,6 +413,7 @@ private fun ChatHeader(
     onAction: (ChatAction) -> Unit,
     showCall: Boolean,
     showVideoCall: Boolean,
+    showDetails: Boolean,
     onMenu: () -> Unit
 ) {
     val peerTitle = state.title?.render()?.let { Bidi.sanitize(it, UntrustedKind.Name) }?.takeIf { it.isNotBlank() }
@@ -436,6 +439,7 @@ private fun ChatHeader(
         onCall = if (showCall && !group) ({ onAction(ChatAction.Call) }) else null,
         onVideoCall = if (showVideoCall && !group) ({ onAction(ChatAction.VideoCall) }) else null,
         onMore = if (state.loaded) onMenu else null,
+        onTitleClick = if (showDetails && state.loaded) ({ onAction(ChatAction.Details) }) else null,
         callLabel = stringResource(R.string.chat_call),
         videoCallLabel = stringResource(R.string.chat_video_call),
         moreLabel = stringResource(R.string.chat_conversation_menu),
@@ -766,12 +770,20 @@ private fun GroupStateLine(row: MessageItem, locked: Boolean, onAction: (ChatAct
     ) {
         KitMeta(groupDeliveryText(delivery), tone = if (failed) theme.danger else null, tag = "mls-send-state")
         if (failed) {
-            KitMeta(
-                stringResource(R.string.group_send_retry),
-                // Retry is off while the composer is locked by the daily limit.
-                (if (locked) Modifier else Modifier.clickable { onAction(ChatAction.Retry(row.id)) }).testTag("mls-retry"),
-                tone = if (locked) null else theme.danger
-            )
+            if (locked) {
+                KitMeta(
+                    stringResource(R.string.group_send_retry),
+                    Modifier.testTag("mls-retry"),
+                    tone = null
+                )
+            } else {
+                KitTextAction(
+                    stringResource(R.string.group_send_retry),
+                    { onAction(ChatAction.Retry(row.id)) },
+                    tone = KitActionTone.Danger,
+                    tag = "mls-retry"
+                )
+            }
         }
     }
 }
@@ -961,9 +973,10 @@ private fun Notices(state: ChatState, onAction: (ChatAction) -> Unit) {
         if (showStopAgent) {
             KitTipBar(
                 stringResource(if (state.stoppingAgentTurn) R.string.chat_stopping_agent else R.string.chat_agent_replying),
-                "loader",
+                "loader-circle",
                 action = if (state.stoppingAgentTurn) null else stringResource(R.string.chat_stop_agent),
                 onAction = if (state.stoppingAgentTurn) null else ({ onAction(ChatAction.StopAgentTurn()) }),
+                loading = true,
                 tag = "chat-stop-agent"
             )
         }
@@ -1017,6 +1030,7 @@ private fun Composer(state: ChatState, onAction: (ChatAction) -> Unit, bottomIns
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.AttachMenu(
     showCamera: Boolean,
+    bottomInset: WindowInsets,
     onAction: (ChatAction) -> Unit,
     onClose: () -> Unit
 ) {
@@ -1042,7 +1056,7 @@ private fun androidx.compose.foundation.layout.BoxScope.AttachMenu(
             onClose()
             onAction(ChatAction.Pick(sources[index]))
         },
-        Modifier.align(Alignment.BottomStart).padding(theme.gap.dp),
+        Modifier.align(Alignment.BottomStart).windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom)).padding(theme.gap.dp),
         tag = "attach-menu"
     )
 }
@@ -1394,7 +1408,7 @@ private const val HOUR_12 = "hm"
 
 /** The confirmation of "Delete for everyone" in an MLS group: nothing is deleted until the Delete tap. */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.GroupDeleteConfirm(onAction: (ChatAction) -> Unit) {
+private fun androidx.compose.foundation.layout.BoxScope.GroupDeleteConfirm(bottomInset: WindowInsets, onAction: (ChatAction) -> Unit) {
     val theme = LocalRFTheme.current
     val cancelFocus = rememberCancelFocus()
     BackHandler { onAction(ChatAction.CancelDelete) }
@@ -1408,7 +1422,9 @@ private fun androidx.compose.foundation.layout.BoxScope.GroupDeleteConfirm(onAct
     Column(
         Modifier.align(
             Alignment.BottomCenter
-        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(theme.gap.dp)
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet))
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .padding(theme.gap.dp)
             .confirmPane(stringResource(R.string.group_delete_title)).testTag("mls-delete-confirm"),
         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {

@@ -42,7 +42,7 @@ fun PermissionsScreen(state: PermissionsState, onAction: (PermissionsAction) -> 
                         if (state.unavailable) Text(stringResource(R.string.permissions_media_help))
                         if (state.needed) {
                             KitEmpty(
-                                "inbox",
+                                "shield",
                                 stringResource(R.string.permissions_needed),
                                 stringResource(R.string.permissions_needed_help)
                             )

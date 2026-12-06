@@ -16,6 +16,7 @@
     <string name="failure_detail_name_reason">código %1$s, %2$s: %3$s</string>
     <string name="failure_directory_unavailable">Los nombres de usuario no están disponibles en este nodo por ahora.</string>
     <string name="kit_navigate_up">Subir</string>
+    <string name="kit_clear">Borrar</string>
     <string name="time_yesterday">Ayer</string>
     <string name="failure_generic">Algo salió mal. Inténtalo de nuevo.</string>
     <string name="failure_network">No se puede acceder a tu nodo. Revisa tu conexión e inténtalo de nuevo.</string>

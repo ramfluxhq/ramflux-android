@@ -329,4 +329,6 @@
     <string name="settings_call_always_relay_switch">Always relay calls</string>
     <string name="settings_call_always_relay_help">Route voice and video calls through your node\'s relay server to hide your IP address and help on VPNs or restrictive networks. Applies to the next call.</string>
     <string name="settings_username_auth_required">The username directory could not verify this request. Try again.</string>
+    <string name="settings_copy">Copy</string>
+    <string name="settings_copied">Copied</string>
 </resources>

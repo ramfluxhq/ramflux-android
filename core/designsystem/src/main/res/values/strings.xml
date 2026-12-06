@@ -21,6 +21,7 @@
     <!-- The service refused because this node has no username directory. -->
     <string name="failure_directory_unavailable">Usernames are not available on this node right now.</string>
     <string name="kit_navigate_up">Navigate up</string>
+    <string name="kit_clear">Clear</string>
     <string name="time_yesterday">Yesterday</string>
     <string name="failure_generic">Something went wrong. Try again.</string>
     <string name="failure_network">Can\'t reach your node. Check your connection and try again.</string>

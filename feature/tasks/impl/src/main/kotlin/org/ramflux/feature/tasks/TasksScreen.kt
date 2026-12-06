@@ -36,7 +36,7 @@ fun TasksScreen(state: TasksState, onAction: (TasksAction) -> Unit, modifier: Mo
                 ) {
                     if (state.loading || state.busy) {
                         item("loading") {
-                            KitEmpty("loader", stringResource(R.string.tasks_loading), "")
+                            KitEmpty("loader-circle", stringResource(R.string.tasks_loading), "")
                         }
                     }
                     if (!state.fresh) item("stale", contentType = "notice") { Text(stringResource(R.string.tasks_stale)) }
@@ -47,7 +47,7 @@ fun TasksScreen(state: TasksState, onAction: (TasksAction) -> Unit, modifier: Mo
                     if (state.unavailable) {
                         item("unavailable") {
                             KitEmpty(
-                                "inbox",
+                                "clipboard-list",
                                 stringResource(R.string.tasks_unavailable),
                                 stringResource(R.string.tasks_unavailable_detail)
                             )

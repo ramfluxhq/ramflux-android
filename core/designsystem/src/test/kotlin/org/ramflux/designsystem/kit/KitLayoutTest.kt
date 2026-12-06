@@ -220,7 +220,7 @@ class KitLayoutTest {
     @Test fun anEmptyStateCanCarryACompactOutlinedAction() {
         compose.setContent {
             RamfluxTheme(dark = false) {
-                KitEmpty("inbox", "Empty", "", action = "Retry", onAction = {}, tag = "empty", compactAction = true)
+                KitEmpty("info", "Empty", "", action = "Retry", onAction = {}, tag = "empty", compactAction = true)
             }
         }
         compose.onNodeWithTag("empty-action", useUnmergedTree = true).assertHeightIsEqualTo(44.dp)

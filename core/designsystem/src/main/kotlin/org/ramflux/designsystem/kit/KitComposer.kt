@@ -24,8 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import org.ramflux.designsystem.LocalRFTheme
@@ -157,16 +155,15 @@ fun KitComposer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))
         ) {
-            Box(
-                Modifier.size(
-                    dp(RfMetrics.iconButton)
-                ).alpha(if (attachEnabled) 1f else RfMetrics.disabledAlpha)
-                    .semantics { contentDescription = attachLabel }
-                    .clickableNoRipple(attachEnabled, onAttach),
-                contentAlignment = Alignment.Center
-            ) {
-                KitIcon("plus", RfMetrics.attachIcon, theme.secondary)
-            }
+            IconHit(
+                "plus",
+                RfMetrics.attachIcon,
+                theme.secondary,
+                onAttach,
+                modifier = Modifier.alpha(if (attachEnabled) 1f else RfMetrics.disabledAlpha),
+                label = attachLabel,
+                enabled = attachEnabled
+            )
             Row(
                 Modifier
                     .weight(1f)
