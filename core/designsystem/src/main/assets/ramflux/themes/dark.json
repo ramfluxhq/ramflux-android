@@ -102,6 +102,54 @@
         "alpha": 1.0
       }
     },
+    "chart-3": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.24705882352941178,
+          0.7098039215686275,
+          0.47843137254901963
+        ],
+        "alpha": 1.0
+      }
+    },
+    "chart-4": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.6627450980392157,
+          0.4549019607843137,
+          0.8784313725490196
+        ],
+        "alpha": 1.0
+      }
+    },
+    "chart-5": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.8980392156862745,
+          0.3764705882352941,
+          0.6039215686274509
+        ],
+        "alpha": 1.0
+      }
+    },
+    "chart-6": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.788235294117647,
+          0.6352941176470588,
+          0.15294117647058825
+        ],
+        "alpha": 1.0
+      }
+    },
     "column-max": {
       "$type": "dimension",
       "$value": {

@@ -16,7 +16,7 @@
   }
  },
  "color": {
-  "count": 50,
+  "count": 54,
   "values": {
    "rf-bg": {
     "light": "#FCFBF9",
@@ -217,6 +217,22 @@
    "rf-chart-2": {
     "light": "#EB6834",
     "dark": "#D95926"
+   },
+   "rf-chart-3": {
+    "light": "#1E8A5A",
+    "dark": "#3FB57A"
+   },
+   "rf-chart-4": {
+    "light": "#8E44C9",
+    "dark": "#A974E0"
+   },
+   "rf-chart-5": {
+    "light": "#C2185B",
+    "dark": "#E5609A"
+   },
+   "rf-chart-6": {
+    "light": "#8A6D00",
+    "dark": "#C9A227"
    }
   },
   "usage": {

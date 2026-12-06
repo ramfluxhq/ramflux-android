@@ -49,6 +49,7 @@
     <string name="card_chart_show_table">Table</string>
     <string name="card_chart_show_chart">Chart</string>
     <string name="card_chart_column_label">Label</string>
+    <string name="card_chart_total">Total</string>
     <!-- Task (spec 4.17). -->
     <string name="card_task_pending">Waiting to start</string>
     <string name="card_task_delivered">Delivered</string>

@@ -257,4 +257,175 @@ class CardWindowsTest {
     @Test fun aSliderWithAMinBeyondFloatRangeDrawsWithoutCrashing() = sliderCase(-1e39, 100.0)
 
     @Test fun aSliderWithAMaxBeyondFloatRangeDrawsWithoutCrashing() = sliderCase(0.0, 1e39)
+
+    @Test fun donutChartRendersSliceLegendAndTapReadout() {
+        val tree = tree(
+            node("root", "Column", null),
+            node(
+                "chart",
+                "Chart",
+                "root",
+                0,
+                buildJsonObject {
+                    put("title", "Traffic share")
+                    put("kind", "donut")
+                    put("unit", "req")
+                    put(
+                        "series",
+                        JsonArray(
+                            listOf(
+                                buildJsonObject {
+                                    put("label", "Share")
+                                    put(
+                                        "points",
+                                        JsonArray(
+                                            listOf(
+                                                buildJsonObject {
+                                                    put("label", "API")
+                                                    put("value", 75.0)
+                                                },
+                                                buildJsonObject {
+                                                    put("label", "Web")
+                                                    put("value", 25.0)
+                                                }
+                                            )
+                                        )
+                                    )
+                                }
+                            )
+                        )
+                    )
+                }
+            )
+        )
+        compose.setContent { RamfluxTheme { CardRenderer(input(tree), Recorder(), 360.dp, Modifier) } }
+        compose.onNodeWithText("Traffic share").assertExists()
+        compose.onNodeWithText("API").assertExists()
+        compose.onNodeWithText("Web").assertExists()
+        compose.onNodeWithText("API").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("75.0%").assertExists()
+    }
+
+    @Test fun extendedButtonToggleChoicePickerTableAndTaskAttributesRenderAndRespond() {
+        val tree = tree(
+            node("root", "Column", null),
+            node("btn", "Button", "root", 0, buildJsonObject { put("variant", "danger") }),
+            node("btn_label", "Text", "btn", 0, buildJsonObject { put("text", "Delete archive") }),
+            node(
+                "toggle",
+                "CheckBox",
+                "root",
+                1,
+                buildJsonObject {
+                    put("label", "Auto-sync")
+                    put("variant", "toggle")
+                    put("value", false)
+                }
+            ),
+            node(
+                "picker",
+                "ChoicePicker",
+                "root",
+                2,
+                buildJsonObject {
+                    put("label", "Mode")
+                    put("variant", "mutuallyExclusive")
+                    put("value", "safe")
+                    put(
+                        "options",
+                        JsonArray(
+                            listOf(
+                                buildJsonObject {
+                                    put("label", "Safe")
+                                    put("value", "safe")
+                                    put("description", "Keep existing data")
+                                    put("variant", "primary")
+                                },
+                                buildJsonObject {
+                                    put("label", "Wipe")
+                                    put("value", "wipe")
+                                    put("description", "Erase local cache")
+                                    put("variant", "danger")
+                                }
+                            )
+                        )
+                    )
+                }
+            ),
+            node(
+                "tbl",
+                "Table",
+                "root",
+                3,
+                buildJsonObject {
+                    put(
+                        "columns",
+                        JsonArray(
+                            listOf("A", "B", "C", "D", "E", "F").mapIndexed { idx, name ->
+                                buildJsonObject {
+                                    put("id", "c$idx")
+                                    put("label", name)
+                                    put("align", listOf("start", "center", "end")[idx % 3])
+                                }
+                            }
+                        )
+                    )
+                    put(
+                        "rows",
+                        JsonArray(
+                            listOf(
+                                buildJsonObject {
+                                    put("id", "r1")
+                                    val values = listOf(
+                                        JsonPrimitive("x"),
+                                        JsonPrimitive(1),
+                                        JsonPrimitive(2),
+                                        JsonPrimitive(3),
+                                        JsonPrimitive(4),
+                                        JsonPrimitive(5)
+                                    )
+                                    put("cells", JsonArray(values))
+                                }
+                            )
+                        )
+                    )
+                }
+            ),
+            node(
+                "task",
+                "Task",
+                "root",
+                4,
+                buildJsonObject {
+                    put("title", "Deploy")
+                    put("owner", "Bot")
+                    put("status", "running")
+                    put(
+                        "steps",
+                        JsonArray(
+                            listOf(
+                                buildJsonObject {
+                                    put("text", "Upload")
+                                    put("status", "running")
+                                    put("detail", "Sending bundle to node")
+                                }
+                            )
+                        )
+                    )
+                }
+            )
+        )
+        val actions = Recorder()
+        compose.setContent { RamfluxTheme { CardRenderer(input(tree), actions, 360.dp, Modifier) } }
+        compose.onNodeWithText("Delete archive").performClick()
+        compose.onNodeWithContentDescription("Auto-sync").performClick()
+        compose.onNodeWithText("Keep existing data").assertExists()
+        compose.onNodeWithText("Erase local cache").assertExists()
+        compose.onNodeWithText("Wipe").performClick()
+        compose.onNodeWithText("F").assertExists()
+        compose.onNodeWithText("Sending bundle to node").assertExists()
+        assertEquals(listOf("btn:activate", "toggle:input", "picker:input"), actions.events)
+        assertEquals(listOf<JsonElement>(JsonPrimitive(true), JsonPrimitive("wipe")), actions.inputs)
+    }
 }

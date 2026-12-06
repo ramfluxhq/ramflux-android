@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -80,6 +81,7 @@ import org.ramflux.designsystem.kit.KitSearchField
 import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.kitStyle
 import org.ramflux.designsystem.kit.shapeOf
+import org.ramflux.generated.RFTheme
 
 /** Text (spec 4.1): `body` or `caption`, Markdown block/inline rendering, nothing for an empty string. */
 @Composable
@@ -156,15 +158,27 @@ internal fun CardImage(node: CardNode, ctx: CardContext) {
     }
 }
 
-/** Chart (spec 4.18): line or bar, one or two series, Y-axis ticks, tap/drag readout, and table toggle. */
+/** Maps a chart series tone (`1..6`, fallback `1 + idx % 6`) to the theme's 6-tone chart palette. */
+internal fun chartPaletteColor(theme: RFTheme, tone: Int?, fallbackIndex: Int): Color = when (chartToneSlot(tone, fallbackIndex)) {
+    1 -> theme.chart_1
+    2 -> theme.chart_2
+    3 -> theme.chart_3
+    4 -> theme.chart_4
+    5 -> theme.chart_5
+    else -> theme.chart_6
+}
+
+/** Chart (spec 4.18): line, bar, pie or donut, up to 6 series / 32 points, 6-tone palette, readout, and table toggle. */
 @Composable
 internal fun CardChart(node: CardNode, ctx: CardContext) {
     val theme = LocalRFTheme.current
     val kind = node.attrs.str("kind") ?: "line"
+    val isPie = kind == "pie" || kind == "donut"
     val scale = node.attrs.num("scale") ?: 1.0
     val unit = node.attrs.str("unit")?.let { trusted(it) }
-    val series = node.attrs.arr("series")?.mapNotNull { it as? JsonObject }.orEmpty()
-    val data = series.map { s -> s.arr("points")?.mapNotNull { it as? JsonObject }.orEmpty() }
+    val series = node.attrs.arr("series")?.mapNotNull { it as? JsonObject }.orEmpty().take(CHART_MAX_SERIES)
+    val data = series.map { s -> s.arr("points")?.mapNotNull { it as? JsonObject }.orEmpty().take(CHART_MAX_POINTS) }
+    val seriesColors = series.mapIndexed { idx, s -> chartPaletteColor(theme, s.long("tone")?.toInt(), idx) }
     var table by rememberSaveable(node.key) { mutableStateOf(false) }
     var selectedIndex by rememberSaveable(node.key) { mutableStateOf<Int?>(null) }
     val locale = ctx.format
@@ -180,6 +194,7 @@ internal fun CardChart(node: CardNode, ctx: CardContext) {
             KitButton(
                 label = stringResource(if (table) R.string.card_chart_show_chart else R.string.card_chart_show_table),
                 onClick = { table = !table },
+                modifier = Modifier.width(IntrinsicSize.Max),
                 kind = KitButtonKind.Text
             )
         }
@@ -190,21 +205,58 @@ internal fun CardChart(node: CardNode, ctx: CardContext) {
             }
         } else if (table) {
             ChartTable(series, data, scale, unit, locale)
+        } else if (isPie) {
+            val piePoints = data.firstOrNull().orEmpty()
+            val slices = remember(piePoints) { pieSliceMetrics(piePoints) }
+            val total = remember(slices) { slices.sumOf { it.value } }
+            val activeIdx = selectedIndex?.takeIf { it in slices.indices }
+            val sliceColors = slices.map { chartPaletteColor(theme, null, it.index) }
+            if (activeIdx != null) {
+                PieReadoutStrip(
+                    slice = slices[activeIdx],
+                    color = sliceColors[activeIdx],
+                    scale = scale,
+                    unit = unit,
+                    locale = locale
+                )
+            }
+            PieChartPlot(
+                isDonut = kind == "donut",
+                slices = slices,
+                total = total,
+                scale = scale,
+                unit = unit,
+                locale = locale,
+                selectedIndex = activeIdx,
+                onSelectIndex = { selectedIndex = it },
+                colors = sliceColors,
+                surfaceFill = theme.surface_white,
+                textColor = theme.text,
+                metaColor = theme.secondary
+            )
+            PieLegend(
+                slices = slices,
+                colors = sliceColors,
+                scale = scale,
+                unit = unit,
+                locale = locale,
+                selectedIndex = activeIdx,
+                onSelectIndex = { idx -> selectedIndex = if (selectedIndex == idx) null else idx }
+            )
         } else {
             val activeIdx = selectedIndex?.takeIf { idx -> data.any { idx in it.indices } }
             if (activeIdx != null) {
-                ChartReadoutStrip(activeIdx, series, data, scale, unit, locale)
+                ChartReadoutStrip(activeIdx, series, data, seriesColors, scale, unit, locale)
             } else {
-                ChartLegend(series, data, scale, unit, locale)
+                ChartLegend(series, data, seriesColors, scale, unit, locale)
             }
             ChartPlot(
                 kind = kind,
                 data = data,
+                seriesColors = seriesColors,
                 scale = scale,
                 selectedIndex = activeIdx,
                 onSelectIndex = { selectedIndex = it },
-                first = theme.chart_1,
-                second = theme.chart_2,
                 grid = theme.line,
                 base = theme.line_strong,
                 axisText = theme.secondary,
@@ -216,10 +268,183 @@ internal fun CardChart(node: CardNode, ctx: CardContext) {
 }
 
 @Composable
+private fun PieReadoutStrip(slice: PieSliceMetric, color: Color, scale: Double, unit: String?, locale: Locale) {
+    val theme = LocalRFTheme.current
+    val tabularMono = kitStyle(theme.size_meta, FontWeight.SemiBold, theme.text, 1.3f, FontFamily.Monospace)
+        .copy(fontFeatureSettings = "tnum")
+    FlowRow(
+        Modifier
+            .clip(shapeOf(theme.radius_chip))
+            .background(theme.surface)
+            .border(1.dp, theme.line, shapeOf(theme.radius_chip))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(8.dp).background(color, CircleShape))
+            if (slice.label.isNotEmpty()) {
+                KitText(slice.label, style = kitStyle(theme.size_meta, FontWeight.SemiBold, theme.text, 1.3f))
+            }
+            KitText(formatNumber(slice.value, scale, locale, unit), style = tabularMono)
+            KitMeta(String.format(locale, "%.1f%%", slice.percent))
+        }
+    }
+}
+
+@Composable
+private fun PieChartPlot(
+    isDonut: Boolean,
+    slices: List<PieSliceMetric>,
+    total: Double,
+    scale: Double,
+    unit: String?,
+    locale: Locale,
+    selectedIndex: Int?,
+    onSelectIndex: (Int?) -> Unit,
+    colors: List<Color>,
+    surfaceFill: Color,
+    textColor: Color,
+    metaColor: Color
+) {
+    val theme = LocalRFTheme.current
+    val totalCaption = unit?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.card_chart_total)
+    val activeSlice = selectedIndex?.let { slices.getOrNull(it) }
+    val centerValue = if (activeSlice != null) {
+        formatNumber(activeSlice.value, scale, locale, null)
+    } else {
+        formatNumber(total, scale, locale, null)
+    }
+    val centerSub = if (activeSlice != null) {
+        String.format(locale, "%.0f%%", activeSlice.percent)
+    } else {
+        totalCaption
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val valueStyle = kitStyle(theme.size_subheading, FontWeight.SemiBold, textColor, 1.2f, FontFamily.Monospace)
+        .copy(fontFeatureSettings = "tnum")
+    val captionStyle = kitStyle(theme.size_mobile_caption, FontWeight.Normal, metaColor, 1.2f)
+    val positiveCount = slices.count { it.sweepAngle > 0f }
+
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Canvas(
+            Modifier
+                .size(PIE_CHART_SIZE)
+                .pointerInput(slices, isDonut, selectedIndex) {
+                    detectTapGestures { offset ->
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val outer = minOf(size.width, size.height) / 2f - 4.dp.toPx()
+                        val inner = if (isDonut) outer * DONUT_INNER_RATIO else 0f
+                        val hit = pieSliceIndexAt(offset.x - cx, offset.y - cy, outer, inner, slices)
+                        onSelectIndex(if (hit == selectedIndex) null else hit)
+                    }
+                }
+        ) {
+            val outer = minOf(size.width, size.height) / 2f - 4.dp.toPx()
+            if (outer <= 0f) return@Canvas
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val topLeft = Offset(cx - outer, cy - outer)
+            val arcSize = Size(outer * 2f, outer * 2f)
+            if (total <= 0.0) {
+                drawCircle(color = theme.line, radius = outer, center = Offset(cx, cy))
+            } else {
+                slices.forEachIndexed { idx, slice ->
+                    if (slice.sweepAngle <= 0f) return@forEachIndexed
+                    val color = colors.getOrElse(idx) { theme.chart_1 }
+                    val alpha = if (selectedIndex != null && selectedIndex != idx) 0.45f else 1f
+                    drawArc(
+                        color = color.copy(alpha = alpha),
+                        startAngle = slice.startAngle,
+                        sweepAngle = slice.sweepAngle,
+                        useCenter = true,
+                        topLeft = topLeft,
+                        size = arcSize
+                    )
+                }
+                if (positiveCount > 1) {
+                    slices.forEach { slice ->
+                        if (slice.sweepAngle <= 0f) return@forEach
+                        val rad = Math.toRadians(slice.startAngle.toDouble())
+                        val end = Offset(
+                            cx + (outer * kotlin.math.cos(rad)).toFloat(),
+                            cy + (outer * kotlin.math.sin(rad)).toFloat()
+                        )
+                        drawLine(surfaceFill, Offset(cx, cy), end, strokeWidth = 1.5.dp.toPx())
+                    }
+                }
+            }
+            if (isDonut) {
+                val inner = outer * DONUT_INNER_RATIO
+                drawCircle(color = surfaceFill, radius = inner, center = Offset(cx, cy))
+                val maxTextW = (inner * 1.7f).toInt().coerceAtLeast(1)
+                val valLayout = textMeasurer.measure(
+                    centerValue,
+                    style = valueStyle,
+                    constraints = Constraints(maxWidth = maxTextW),
+                    maxLines = 1
+                )
+                val subLayout = textMeasurer.measure(
+                    centerSub,
+                    style = captionStyle,
+                    constraints = Constraints(maxWidth = maxTextW),
+                    maxLines = 1
+                )
+                val gap = 2.dp.toPx()
+                val totalH = valLayout.size.height + gap + subLayout.size.height
+                val topY = cy - totalH / 2f
+                drawText(valLayout, topLeft = Offset(cx - valLayout.size.width / 2f, topY))
+                drawText(subLayout, topLeft = Offset(cx - subLayout.size.width / 2f, topY + valLayout.size.height + gap))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PieLegend(
+    slices: List<PieSliceMetric>,
+    colors: List<Color>,
+    scale: Double,
+    unit: String?,
+    locale: Locale,
+    selectedIndex: Int?,
+    onSelectIndex: (Int) -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val tabularMeta = kitStyle(theme.size_meta, FontWeight.Normal, theme.secondary, 1.3f)
+        .copy(fontFeatureSettings = "tnum")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        slices.forEachIndexed { index, slice ->
+            val color = colors.getOrElse(index) { theme.chart_1 }
+            val active = selectedIndex == index
+            Row(
+                Modifier
+                    .clip(shapeOf(theme.radius_chip))
+                    .background(if (active) theme.surface else Color.Transparent)
+                    .clickable(role = Role.Button) { onSelectIndex(index) }
+                    .padding(horizontal = if (active) 6.dp else 0.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(8.dp).background(color, CircleShape))
+                Spacer(Modifier.width(6.dp))
+                KitMeta(slice.label)
+                Spacer(Modifier.width(6.dp))
+                KitText(
+                    "${String.format(locale, "%.0f%%", slice.percent)} · ${formatNumber(slice.value, scale, locale, unit)}",
+                    style = tabularMeta
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ChartReadoutStrip(
     index: Int,
     series: List<JsonObject>,
     data: List<List<JsonObject>>,
+    seriesColors: List<Color>,
     scale: Double,
     unit: String?,
     locale: Locale
@@ -242,7 +467,7 @@ private fun ChartReadoutStrip(
         }
         series.forEachIndexed { sIdx, s ->
             val v = data.getOrNull(sIdx)?.getOrNull(index)?.num("value") ?: return@forEachIndexed
-            val color = if (sIdx == 0) theme.chart_1 else theme.chart_2
+            val color = seriesColors.getOrElse(sIdx) { chartPaletteColor(theme, null, sIdx) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Box(Modifier.size(7.dp).background(color, CircleShape))
                 if (series.size > 1) {
@@ -258,13 +483,20 @@ private fun ChartReadoutStrip(
 }
 
 @Composable
-private fun ChartLegend(series: List<JsonObject>, data: List<List<JsonObject>>, scale: Double, unit: String?, locale: Locale) {
+private fun ChartLegend(
+    series: List<JsonObject>,
+    data: List<List<JsonObject>>,
+    seriesColors: List<Color>,
+    scale: Double,
+    unit: String?,
+    locale: Locale
+) {
     val theme = LocalRFTheme.current
     val tabularMeta = kitStyle(theme.size_meta, FontWeight.Normal, theme.secondary, 1.3f)
         .copy(fontFeatureSettings = "tnum")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         series.forEachIndexed { index, s ->
-            val color = if (index == 0) theme.chart_1 else theme.chart_2
+            val color = seriesColors.getOrElse(index) { chartPaletteColor(theme, null, index) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(color, CircleShape))
                 Spacer(Modifier.width(7.dp))
@@ -283,11 +515,10 @@ private fun ChartLegend(series: List<JsonObject>, data: List<List<JsonObject>>, 
 private fun ChartPlot(
     kind: String,
     data: List<List<JsonObject>>,
+    seriesColors: List<Color>,
     scale: Double,
     selectedIndex: Int?,
     onSelectIndex: (Int?) -> Unit,
-    first: Color,
-    second: Color,
     grid: Color,
     base: Color,
     axisText: Color,
@@ -374,13 +605,13 @@ private fun ChartPlot(
             val count = pointCount.coerceAtLeast(1)
             val groups = data.size.coerceAtLeast(1)
             val groupW = plotW / count
-            val innerW = minOf(groupW * 0.72f, groups * 28.dp.toPx())
-            val gapPx = 2.dp.toPx()
-            val barW = maxOf(6.dp.toPx(), (innerW - (groups - 1) * gapPx) / groups)
-            val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            val innerW = minOf(groupW * 0.78f, groups * 28.dp.toPx())
+            val gapPx = if (groups > 2 || count > 12) 1.dp.toPx() else 2.dp.toPx()
+            val barW = maxOf(2.dp.toPx(), (innerW - (groups - 1) * gapPx) / groups)
+            val corner = CornerRadius(minOf(4.dp.toPx(), barW / 2f), minOf(4.dp.toPx(), barW / 2f))
             val showBarLabels = count <= 8 && groups == 1
             data.forEachIndexed { sIdx, points ->
-                val color = if (sIdx == 0) first else second
+                val color = seriesColors.getOrElse(sIdx) { chartPaletteColor(theme, null, sIdx) }
                 points.forEachIndexed { i, p ->
                     val scaled = (p.num("value") ?: 0.0) / divisor
                     val y = yFor(scaled)
@@ -415,7 +646,7 @@ private fun ChartPlot(
             }
 
             data.forEachIndexed { sIdx, points ->
-                val color = if (sIdx == 0) first else second
+                val color = seriesColors.getOrElse(sIdx) { chartPaletteColor(theme, null, sIdx) }
                 if (points.isEmpty()) return@forEachIndexed
                 val path = androidx.compose.ui.graphics.Path()
                 val coords = ArrayList<Offset>(points.size)
@@ -425,11 +656,11 @@ private fun ChartPlot(
                     coords.add(pt)
                     if (i == 0) path.moveTo(pt.x, pt.y) else path.lineTo(pt.x, pt.y)
                 }
-                val effect = if (sIdx == 1) PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null
+                val effect = if (data.size == 2 && sIdx == 1) PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx())) else null
                 drawPath(path, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, pathEffect = effect))
                 coords.forEachIndexed { i, pt ->
                     val active = selectedIndex == i
-                    val r = (if (active) 5.dp else 3.5.dp).toPx()
+                    val r = (if (active) 5.dp else if (count > 16) 2.5.dp else 3.5.dp).toPx()
                     drawCircle(surfaceFill, radius = r, center = pt)
                     drawCircle(color, radius = r, center = pt, style = Stroke(width = 2.dp.toPx()))
                 }
@@ -477,12 +708,19 @@ private fun ChartTable(series: List<JsonObject>, data: List<List<JsonObject>>, s
 
 private enum class SortDir { Asc, Desc }
 
-/** Table (spec 4.19): sortable, searchable (>3 rows), CSV copy, horizontal scroll, tabular numbers, row footer. */
+private data class TableColumnSpec(val label: String, val align: String?)
+
+/** Table (spec 4.19): up to 6 columns with alignment, sortable, searchable (>3 rows), CSV copy, horizontal scroll. */
 @Composable
 internal fun CardTable(node: CardNode, ctx: CardContext) {
     val theme = LocalRFTheme.current
     val context = LocalContext.current
-    val columns = node.attrs.arr("columns")?.mapNotNull { (it as? JsonObject)?.str("label")?.let(::trusted) }.orEmpty()
+    val columns = node.attrs.arr("columns")?.mapNotNull { raw ->
+        val obj = raw as? JsonObject ?: return@mapNotNull null
+        val label = obj.str("label")?.let(::trusted) ?: return@mapNotNull null
+        TableColumnSpec(label = label, align = obj.str("align"))
+    }.orEmpty().take(TABLE_MAX_COLUMNS)
+    val columnLabels = columns.map { it.label }
     val rows = node.attrs.arr("rows")?.mapNotNull { it as? JsonObject }.orEmpty()
     var query by rememberSaveable(node.key) { mutableStateOf("") }
     var sortCol by rememberSaveable(node.key) { mutableStateOf<Int?>(null) }
@@ -552,7 +790,7 @@ internal fun CardTable(node: CardNode, ctx: CardContext) {
                                     val cells = row.arr("cells")
                                     columns.indices.map { idx -> cellText(cells?.getOrNull(idx) as? JsonPrimitive, ctx.format) }
                                 }
-                                val csv = tableToCsv(columns, csvRows)
+                                val csv = tableToCsv(columnLabels, csvRows)
                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                 clipboard?.setPrimaryClip(ClipData.newPlainText(copyLabel, csv))
                                 copied = true
@@ -612,8 +850,14 @@ internal fun CardTable(node: CardNode, ctx: CardContext) {
                             for (r in 0 until rowCount - 1) {
                                 Box(Modifier.background(if (r == 0) theme.line else theme.line_soft))
                             }
-                            columns.forEachIndexed { colIdx, label ->
+                            columns.forEachIndexed { colIdx, col ->
                                 val active = sortCol == colIdx
+                                val headerAlign = resolveTableAlign(col.align, numeric = false)
+                                val headerArrangement = when (headerAlign) {
+                                    TableColumnAlign.Start -> Arrangement.spacedBy(4.dp, Alignment.Start)
+                                    TableColumnAlign.Center -> Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                                    TableColumnAlign.End -> Arrangement.spacedBy(4.dp, Alignment.End)
+                                }
                                 Row(
                                     Modifier
                                         .clickable(role = Role.Button) {
@@ -630,10 +874,10 @@ internal fun CardTable(node: CardNode, ctx: CardContext) {
                                             }
                                         }
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    horizontalArrangement = headerArrangement,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    KitText(label, style = if (active) activeHeaderStyle else headerStyle)
+                                    KitText(col.label, style = if (active) activeHeaderStyle else headerStyle)
                                     if (active) {
                                         KitIcon(
                                             if (sortDir == SortDir.Asc) "arrow-up" else "arrow-down",
@@ -648,14 +892,25 @@ internal fun CardTable(node: CardNode, ctx: CardContext) {
                                 for (colIdx in 0 until colCount) {
                                     val primitive = cells?.getOrNull(colIdx) as? JsonPrimitive
                                     val numeric = isNumericCell(primitive)
+                                    val cellAlign = resolveTableAlign(columns[colIdx].align, numeric = numeric)
+                                    val boxAlign = when (cellAlign) {
+                                        TableColumnAlign.Start -> Alignment.CenterStart
+                                        TableColumnAlign.Center -> Alignment.Center
+                                        TableColumnAlign.End -> Alignment.CenterEnd
+                                    }
+                                    val textAlign = when (cellAlign) {
+                                        TableColumnAlign.Start -> TextAlign.Start
+                                        TableColumnAlign.Center -> TextAlign.Center
+                                        TableColumnAlign.End -> TextAlign.End
+                                    }
                                     Box(
                                         Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                        contentAlignment = if (numeric) Alignment.CenterEnd else Alignment.CenterStart
+                                        contentAlignment = boxAlign
                                     ) {
                                         KitText(
                                             cellText(primitive, ctx.format),
                                             style = if (numeric) numCellStyle else textCellStyle,
-                                            textAlign = if (numeric) TextAlign.End else TextAlign.Start
+                                            textAlign = textAlign
                                         )
                                     }
                                 }
@@ -753,6 +1008,11 @@ private fun cellText(cell: JsonPrimitive?, locale: Locale): String {
 
 private val CHART_Y_GUTTER = 44.dp
 private val CHART_PLOT_HEIGHT = 172.dp
+private val PIE_CHART_SIZE = 180.dp
+private const val DONUT_INNER_RATIO = 0.58f
+private const val CHART_MAX_SERIES = 6
+private const val CHART_MAX_POINTS = 32
+private const val TABLE_MAX_COLUMNS = 6
 private const val COPIED_RESET_MS = 1600L
 
 /** Task (spec 4.17): reported status (untrusted), progress, steps and the outcome line. No actions: the bus has no task event yet. */
@@ -811,22 +1071,33 @@ internal fun CardTask(node: CardNode, ctx: CardContext) {
         }
         visible.forEach { step ->
             val current = step.str("status") == "running"
-            Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                KitIcon(
-                    stepGlyph(step.str("status")),
-                    14f,
-                    stepTint(step.str("status"), theme.text, theme.success, theme.danger, theme.control, theme.secondary)
-                )
-                Spacer(Modifier.width(8.dp))
-                KitText(
-                    trusted(step.str("text").orEmpty()),
-                    style = kitStyle(
-                        theme.size_secondary,
-                        if (current) FontWeight.SemiBold else FontWeight.Normal,
-                        if (current) theme.text else theme.secondary,
-                        1.448f
+            val detail = step.str("detail")?.let(::trusted)?.takeIf { it.isNotEmpty() }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 28.dp).padding(vertical = 2.dp),
+                verticalAlignment = if (detail != null) Alignment.Top else Alignment.CenterVertically
+            ) {
+                Box(Modifier.padding(top = if (detail != null) 3.dp else 0.dp)) {
+                    KitIcon(
+                        stepGlyph(step.str("status")),
+                        14f,
+                        stepTint(step.str("status"), theme.text, theme.success, theme.danger, theme.control, theme.secondary)
                     )
-                )
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    KitText(
+                        trusted(step.str("text").orEmpty()),
+                        style = kitStyle(
+                            theme.size_secondary,
+                            if (current) FontWeight.SemiBold else FontWeight.Normal,
+                            if (current) theme.text else theme.secondary,
+                            1.448f
+                        )
+                    )
+                    if (detail != null) {
+                        KitMeta(detail)
+                    }
+                }
             }
         }
         if (status == "refused") KitMeta(stringResource(R.string.card_task_refused_body))

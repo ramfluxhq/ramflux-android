@@ -35,6 +35,7 @@
     <string name="card_chart_show_table">表</string>
     <string name="card_chart_show_chart">グラフ</string>
     <string name="card_chart_column_label">ラベル</string>
+    <string name="card_chart_total">合計</string>
     <string name="card_task_pending">開始待ち</string>
     <string name="card_task_delivered">配信済み</string>
     <string name="card_task_running">実行中</string>

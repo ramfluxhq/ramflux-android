@@ -184,3 +184,71 @@ internal fun compareTableCells(a: JsonPrimitive?, b: JsonPrimitive?, locale: Loc
     val strB = b?.content.orEmpty()
     return strA.lowercase(locale).compareTo(strB.lowercase(locale))
 }
+
+/** Resolves a chart series tone (`1..6`) to a 1-based palette slot, falling back to `1 + idx % 6`. */
+internal fun chartToneSlot(tone: Int?, fallbackIndex: Int): Int =
+    if (tone != null && tone in 1..CHART_PALETTE_SIZE) tone else 1 + Math.floorMod(fallbackIndex, CHART_PALETTE_SIZE)
+
+internal const val CHART_PALETTE_SIZE = 6
+
+/** Resolved geometry and percentage for one pie/donut chart slice. */
+internal data class PieSliceMetric(
+    val index: Int,
+    val label: String,
+    val value: Double,
+    val share: Double,
+    val percent: Double,
+    val startAngle: Float,
+    val sweepAngle: Float
+)
+
+/** Computes pie/donut slice angles (starting at 12 o'clock / -90 deg) and percentages from non-negative values. */
+internal fun pieSliceMetrics(points: List<JsonObject>): List<PieSliceMetric> {
+    val values = points.map { (it.num("value") ?: 0.0).takeIf { v -> v.isFinite() && v > 0.0 } ?: 0.0 }
+    val total = values.sum()
+    var cursor = -90f
+    return points.mapIndexed { idx, point ->
+        val value = values[idx]
+        val share = if (total > 0.0) value / total else 0.0
+        val sweep = (share * 360.0).toFloat()
+        val metric = PieSliceMetric(
+            index = idx,
+            label = trusted(point.str("label").orEmpty()),
+            value = value,
+            share = share,
+            percent = share * 100.0,
+            startAngle = cursor,
+            sweepAngle = sweep
+        )
+        cursor += sweep
+        metric
+    }
+}
+
+/** Hit-tests a point relative to the pie/donut center and returns the touched slice index, or null outside the ring. */
+internal fun pieSliceIndexAt(dx: Float, dy: Float, outerRadius: Float, innerRadius: Float, slices: List<PieSliceMetric>): Int? {
+    val dist = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+    if (dist > outerRadius || dist < innerRadius) return null
+    val deg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+    // Normalize relative to -90 degrees (12 o'clock) into [0, 360).
+    val fromTop = ((deg + 90f) % 360f + 360f) % 360f
+    var elapsed = 0f
+    for (slice in slices) {
+        if (slice.sweepAngle <= 0f) continue
+        val next = elapsed + slice.sweepAngle
+        if (fromTop >= elapsed && fromTop <= next) return slice.index
+        elapsed = next
+    }
+    return slices.lastOrNull { it.sweepAngle > 0f }?.index
+}
+
+/** Horizontal alignment for table columns and cells (`columns[].align`). */
+internal enum class TableColumnAlign { Start, Center, End }
+
+/** Resolves an optional `columns[].align` (`start`, `center`, `end`), falling back to numeric right-align or start. */
+internal fun resolveTableAlign(align: String?, numeric: Boolean): TableColumnAlign = when (align) {
+    "start" -> TableColumnAlign.Start
+    "center" -> TableColumnAlign.Center
+    "end" -> TableColumnAlign.End
+    else -> if (numeric) TableColumnAlign.End else TableColumnAlign.Start
+}

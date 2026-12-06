@@ -35,6 +35,7 @@
     <string name="card_chart_show_table">Tabla</string>
     <string name="card_chart_show_chart">Gráfico</string>
     <string name="card_chart_column_label">Etiqueta</string>
+    <string name="card_chart_total">Total</string>
     <string name="card_task_pending">Esperando para empezar</string>
     <string name="card_task_delivered">Entregada</string>
     <string name="card_task_running">En curso</string>

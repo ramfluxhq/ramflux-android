@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
@@ -67,6 +68,7 @@ import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitCheckbox
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitSearchField
+import org.ramflux.designsystem.kit.KitSwitch
 import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.kitStyle
@@ -76,14 +78,18 @@ import org.ramflux.designsystem.kit.shapeOf
 private fun buttonLabel(node: CardNode, ctx: CardContext): String =
     node.children.firstNotNullOfOrNull { child -> ctx.tree.nodes[child]?.attrs?.str("text") }.orEmpty().let { trusted(it) }
 
+/** Maps a Button `variant` (`primary`, `borderless`, `danger`, `default`) to [KitButtonKind]. */
+internal fun buttonKindForVariant(variant: String?): KitButtonKind = when (variant) {
+    "primary" -> KitButtonKind.Primary
+    "borderless" -> KitButtonKind.Text
+    "danger" -> KitButtonKind.Destructive
+    else -> KitButtonKind.Secondary
+}
+
 /** Button (spec 4.9): activation is one event; the submit is the host's next call after `pending_submit`. */
 @Composable
 internal fun CardButton(node: CardNode, ctx: CardContext) {
-    val kind = when (node.attrs.str("variant")) {
-        "primary" -> KitButtonKind.Primary
-        "borderless" -> KitButtonKind.Text
-        else -> KitButtonKind.Secondary
-    }
+    val kind = buttonKindForVariant(node.attrs.str("variant"))
     val enabled = ctx.live && node.attrs.bool("disabled") != true
     val busy = ctx.submitting && ctx.pressed.value == node.key
     val label = if (busy) stringResource(R.string.card_submitting) else buttonLabel(node, ctx)
@@ -183,26 +189,68 @@ private fun fieldValue(value: String, number: Boolean): JsonPrimitive {
     return JsonPrimitive(value)
 }
 
-/** CheckBox (spec 4.11): the whole row toggles; the state is sent as a boolean `input`. */
+/** True when a CheckBox node requests the `toggle` switch presentation. */
+internal fun isToggleCheckBox(variant: String?): Boolean = variant == "toggle"
+
+/** CheckBox (spec 4.11): checkbox or toggle switch; the state is sent as a boolean `input`. */
 @Composable
 internal fun CardCheckBox(node: CardNode, ctx: CardContext) {
+    val theme = LocalRFTheme.current
     val key = node.key
     val treeChecked = node.attrs.bool("value") == true
     val staleSeq = staleSeqOf(ctx, key)
     var checked by remember(key, treeChecked, staleSeq) { mutableStateOf(treeChecked) }
     val enabled = ctx.live && node.attrs.bool("disabled") != true
+    val label = trusted(node.attrs.str("label").orEmpty())
+    val toggle = isToggleCheckBox(node.attrs.str("variant"))
+    val onToggle: (Boolean) -> Unit = { value ->
+        if (enabled) {
+            checked = value
+            ctx.event(key, CardEvent.Input(JsonPrimitive(value)))
+        }
+    }
     Column(Modifier.fillMaxWidth()) {
-        KitCheckbox(
-            checked = checked,
-            onChecked = { value ->
-                if (enabled) {
-                    checked = value
-                    ctx.event(key, CardEvent.Input(JsonPrimitive(value)))
+        if (toggle) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (label.isNotEmpty()) {
+                    KitText(
+                        label,
+                        Modifier.weight(1f),
+                        style = kitStyle(theme.size_body, FontWeight.Normal, theme.text, 1.448f)
+                    )
                 }
-            },
-            enabled = enabled,
-            label = trusted(node.attrs.str("label").orEmpty())
-        )
+                KitSwitch(
+                    checked = checked,
+                    onChecked = onToggle,
+                    enabled = enabled,
+                    label = label
+                )
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KitCheckbox(
+                    checked = checked,
+                    onChecked = onToggle,
+                    enabled = enabled,
+                    label = label
+                )
+                if (label.isNotEmpty()) {
+                    KitText(
+                        label,
+                        Modifier.weight(1f),
+                        style = kitStyle(theme.size_body, FontWeight.Normal, theme.text, 1.448f)
+                    )
+                }
+            }
+        }
         node.attrs.firstError()?.let { KitMeta(it) }
     }
 }
@@ -225,7 +273,10 @@ internal fun CardChoicePicker(node: CardNode, ctx: CardContext) {
         if (q.isEmpty()) {
             options
         } else {
-            options.filter { opt -> opt.str("label").orEmpty().contains(q, ignoreCase = true) }
+            options.filter { opt ->
+                opt.str("label").orEmpty().contains(q, ignoreCase = true) ||
+                    opt.str("description").orEmpty().contains(q, ignoreCase = true)
+            }
         }
     }
     fun choose(value: String) {
@@ -262,11 +313,34 @@ internal fun CardChoicePicker(node: CardNode, ctx: CardContext) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 visibleOptions.forEach { option ->
                     val value = option.str("value").orEmpty()
+                    val optVariant = choiceOptionVariant(option.str("variant"))
+                    val labelColor = when (optVariant) {
+                        ChoiceOptionVariant.Danger -> theme.danger
+                        ChoiceOptionVariant.Primary -> theme.primary
+                        ChoiceOptionVariant.Default -> theme.text
+                    }
+                    val labelWeight = when (optVariant) {
+                        ChoiceOptionVariant.Primary -> FontWeight.SemiBold
+                        ChoiceOptionVariant.Danger -> FontWeight.Medium
+                        ChoiceOptionVariant.Default -> FontWeight.Normal
+                    }
+                    val desc = option.str("description")?.let(::trusted)?.takeIf { it.isNotEmpty() }
                     FilterChip(
                         selected = value in selected,
                         onClick = { choose(value) },
                         enabled = enabled,
-                        label = { Text(trusted(option.str("label").orEmpty())) }
+                        label = {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    trusted(option.str("label").orEmpty()),
+                                    color = labelColor,
+                                    fontWeight = labelWeight
+                                )
+                                if (desc != null) {
+                                    KitMeta(desc)
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -274,11 +348,24 @@ internal fun CardChoicePicker(node: CardNode, ctx: CardContext) {
             visibleOptions.forEach { option ->
                 val value = option.str("value").orEmpty()
                 val on = value in selected
+                val optVariant = choiceOptionVariant(option.str("variant"))
+                val labelColor = when (optVariant) {
+                    ChoiceOptionVariant.Danger -> theme.danger
+                    ChoiceOptionVariant.Primary -> theme.primary
+                    ChoiceOptionVariant.Default -> theme.text
+                }
+                val labelWeight = when (optVariant) {
+                    ChoiceOptionVariant.Primary -> FontWeight.SemiBold
+                    ChoiceOptionVariant.Danger -> FontWeight.Medium
+                    ChoiceOptionVariant.Default -> FontWeight.Normal
+                }
+                val desc = option.str("description")?.let(::trusted)?.takeIf { it.isNotEmpty() }
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(32.dp)
-                        .clickable(enabled = enabled, role = if (exclusive) Role.RadioButton else Role.Checkbox) { choose(value) },
+                        .heightIn(min = 36.dp)
+                        .clickable(enabled = enabled, role = if (exclusive) Role.RadioButton else Role.Checkbox) { choose(value) }
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (exclusive) {
@@ -291,15 +378,32 @@ internal fun CardChoicePicker(node: CardNode, ctx: CardContext) {
                         Checkbox(checked = on, onCheckedChange = null, enabled = enabled)
                     }
                     Spacer(Modifier.width(12.dp))
-                    KitText(
-                        trusted(option.str("label").orEmpty()),
-                        style = kitStyle(theme.size_body, FontWeight.Normal, theme.text, 1.448f)
-                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        KitText(
+                            trusted(option.str("label").orEmpty()),
+                            style = kitStyle(theme.size_body, labelWeight, labelColor, 1.448f)
+                        )
+                        if (desc != null) {
+                            KitText(
+                                desc,
+                                style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, 1.35f)
+                            )
+                        }
+                    }
                 }
             }
         }
         node.attrs.firstError()?.let { KitMeta(it) }
     }
+}
+
+/** Display hint for one ChoicePicker option (`default`, `primary`, `danger`). */
+internal enum class ChoiceOptionVariant { Default, Primary, Danger }
+
+internal fun choiceOptionVariant(variant: String?): ChoiceOptionVariant = when (variant) {
+    "primary" -> ChoiceOptionVariant.Primary
+    "danger" -> ChoiceOptionVariant.Danger
+    else -> ChoiceOptionVariant.Default
 }
 
 /** The selected values of a ChoicePicker value: an array (multiple) or one string (mutually exclusive). */

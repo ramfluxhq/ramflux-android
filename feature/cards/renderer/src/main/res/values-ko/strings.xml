@@ -35,6 +35,7 @@
     <string name="card_chart_show_table">표</string>
     <string name="card_chart_show_chart">차트</string>
     <string name="card_chart_column_label">라벨</string>
+    <string name="card_chart_total">합계</string>
     <string name="card_task_pending">시작 대기 중</string>
     <string name="card_task_delivered">전달됨</string>
     <string name="card_task_running">실행 중</string>

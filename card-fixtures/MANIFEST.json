@@ -1,5 +1,5 @@
 {
-  "core_rev": "bd16a383d76330455151b15062796e9039d300e7",
+  "core_rev": "2eb8946c3efa9359648033c0a3cb746db8f6417d",
   "files": [
     {
       "path": "fixtures/approval.edit.json",
@@ -122,6 +122,14 @@
       "sha256": "5e900a8f9d39d699adcc779f4781899b7cb7cbbd453d3daec43f0f2917dc4562"
     },
     {
+      "path": "host-fixtures/button/danger.input.json",
+      "sha256": "17b18ae2ba8859a8b899e9020bee706895bd69d543f8478d583c3a467af23a9c"
+    },
+    {
+      "path": "host-fixtures/button/danger.tree.json",
+      "sha256": "dd25b07a0f6bc35cd3546ecb4f52ecd8667db10be9c16e56851e88c91c9e1080"
+    },
+    {
       "path": "host-fixtures/button/default.input.json",
       "sha256": "3b9c98f498c6a0cc363d199b9089ab444ba1595d9a8b5f1edee85f153f3fa3de"
     },
@@ -147,19 +155,27 @@
     },
     {
       "path": "host-fixtures/chart/unset.input.json",
-      "sha256": "d6c7e1a5c33bc7b227f2086cdc6b1f1276c8c0f6ff26a2801d2ecf4a6c0ef589"
+      "sha256": "11bbf5148feb476bacfb59acbf0874af286632602b37b43404c90f5cb7d6a242"
     },
     {
       "path": "host-fixtures/chart/unset.tree.json",
-      "sha256": "3df112fcffbde45c82ae0947aa6b931c278134347d1a5972f1dd5a34f7304e96"
+      "sha256": "0c705d28cf6f4d3e7f17d71faff8ccfa135a1e512ff3494ae810ef2aa691d060"
     },
     {
-      "path": "host-fixtures/check_box/unset.input.json",
-      "sha256": "e9470312150da7436e71c4b42496fa04a59eb466172bf85f9e520004a3143e90"
+      "path": "host-fixtures/check_box/checkbox.input.json",
+      "sha256": "20c607c4b04f5fce076821e526d87236eda63d66c46002010d6e054cb19c5e8f"
     },
     {
-      "path": "host-fixtures/check_box/unset.tree.json",
-      "sha256": "83b5b7e85f5b33d6ed1b2b356800167dd4fcaa631ef8089ac49e95e1c8edc63a"
+      "path": "host-fixtures/check_box/checkbox.tree.json",
+      "sha256": "331620c1d7f7246c72bfeb1d605a1958036b5e2adc6843188454d75dd52d55d4"
+    },
+    {
+      "path": "host-fixtures/check_box/toggle.input.json",
+      "sha256": "44bd12791b5459392e910e5992ce5ff3842eb7c95acf6fdc69afc0c2eb060762"
+    },
+    {
+      "path": "host-fixtures/check_box/toggle.tree.json",
+      "sha256": "f004d2ffade072d34f2adc34ff66d5c14047fd1a7ee8aafc862ae0d005990455"
     },
     {
       "path": "host-fixtures/choice_picker/multipleSelection.input.json",
@@ -171,19 +187,19 @@
     },
     {
       "path": "host-fixtures/choice_picker/mutuallyExclusive.input.json",
-      "sha256": "6d1506ec67271af91815f0ec939b98df6bc721c46f77c1bb949f38d811b88a2e"
+      "sha256": "79edd698b378fa66f09bdc06aa4a5d176309955a30a3608669fcda27a4efdf44"
     },
     {
       "path": "host-fixtures/choice_picker/mutuallyExclusive.tree.json",
-      "sha256": "e8dec564c0445f0e52dfe0137e3cb64b5748dc01a1bc3419de02e04a1dbf52c5"
+      "sha256": "450b0047f8e29ea6a3e789c27fd265fda9d63450e899eccec73dcba30a8bba6c"
     },
     {
       "path": "host-fixtures/column/unset.input.json",
-      "sha256": "973de2d80996b3c961210a7a2626e919e1a2466395f1fa58e694e6409e6e8bcd"
+      "sha256": "9bb8bf054a073c69f5fc4d89cbd1905ee78b24d4b6b927c048356e84bbd99d80"
     },
     {
       "path": "host-fixtures/column/unset.tree.json",
-      "sha256": "21ddec0795e7db794d5f96922dcd1f6a1e88dbd95741585d1be99b82d80a5d9e"
+      "sha256": "bcead65460c37a6877410a16a9160f4b573778eb7931dc8c0634cc96c78bfd53"
     },
     {
       "path": "host-fixtures/date_time_input/unset.input.json",
@@ -259,7 +275,7 @@
     },
     {
       "path": "host-fixtures/index.json",
-      "sha256": "adf22e6df559bf28896cc65569502a03e934912a69b492403690946c462a001a"
+      "sha256": "b3fea62fd866554840020404619e255fe679a110e3e5e03e1a39b8e58092f67d"
     },
     {
       "path": "host-fixtures/list/unset.input.json",
@@ -295,11 +311,11 @@
     },
     {
       "path": "host-fixtures/table/unset.input.json",
-      "sha256": "f2dccb1d1df6875dbd7745cbdf8ddf3f88eb9171abf1cbd91f2978c6d792067a"
+      "sha256": "06d2f1cce5bb61a0f7c9b59b2afe236f133884cc4f8c9feb30caba4a458b637a"
     },
     {
       "path": "host-fixtures/table/unset.tree.json",
-      "sha256": "7029d7d0be9e41188d10a3a9992175076ff826a028c52d888b7213774b011ac5"
+      "sha256": "2d529e315c2cce39e3cd68472e39645b3054c02cfdfeb2981850c8dba776bcf7"
     },
     {
       "path": "host-fixtures/tabs/unset.input.json",
@@ -311,11 +327,11 @@
     },
     {
       "path": "host-fixtures/task/unset.input.json",
-      "sha256": "feb123fe960ad6badb1cef04627d2a3d339da4de6b72afaa0748a63314d1ed63"
+      "sha256": "adc22219dfa2e2c05807a19c18b6f91f27febe1da93eb882395f427ba507d0bf"
     },
     {
       "path": "host-fixtures/task/unset.tree.json",
-      "sha256": "9f268f9d59333686a6f3c3099e111ce336ab3907edfaf30cf27f97a3f1fc2256"
+      "sha256": "93edf7f174891732b5d023e735604c309a4cd87c667d58251e21f01328d61da9"
     },
     {
       "path": "host-fixtures/text/body.input.json",

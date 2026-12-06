@@ -37,6 +37,7 @@
     <string name="card_chart_show_table">表格</string>
     <string name="card_chart_show_chart">图表</string>
     <string name="card_chart_column_label">标签</string>
+    <string name="card_chart_total">总计</string>
     <string name="card_task_pending">等待开始</string>
     <string name="card_task_delivered">已送达</string>
     <string name="card_task_running">运行中</string>
