@@ -44,7 +44,7 @@ class CardTreeFixtureTest {
 
     @Test fun everyTreeFixtureOpenBatchAppliesAndEqualsItsExpectedTree() {
         val cases = readJson(File(fixtures, "host-fixtures/index.json")).array("cases")
-        assertEquals(32, cases.size)
+        assertEquals(34, cases.size)
         val failures = mutableListOf<String>()
         var applied = 0
         for (case in cases) {
@@ -69,7 +69,7 @@ class CardTreeFixtureTest {
             else applied++
         }
         assertTrue("trees that failed: ${failures.joinToString("; ")}", failures.isEmpty())
-        assertEquals(31, applied)
+        assertEquals(33, applied)
     }
 
     /**
