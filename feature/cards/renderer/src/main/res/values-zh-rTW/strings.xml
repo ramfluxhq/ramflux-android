@@ -55,4 +55,11 @@
     <string name="card_approval_confirm_title">確認核准</string>
     <string name="card_approval_confirm_note">確認後，你的決定會送出，適用於此已驗證的要求。</string>
     <string name="card_approval_confirm">確認</string>
+    <string name="card_table_search">搜尋表格</string>
+    <string name="card_table_copy_csv">複製 CSV</string>
+    <string name="card_table_copied">已複製</string>
+    <plurals name="card_table_rows_count">
+        <item quantity="other">共 %2$d 列，顯示 %1$d 列</item>
+    </plurals>
+    <string name="card_choice_filter_placeholder">篩選選項</string>
 </resources>

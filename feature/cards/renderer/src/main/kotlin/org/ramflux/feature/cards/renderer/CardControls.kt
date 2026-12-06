@@ -22,6 +22,7 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +42,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import java.time.LocalDate
@@ -64,6 +66,7 @@ import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitCheckbox
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitSearchField
 import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.kitStyle
@@ -118,7 +121,10 @@ internal fun CardTextField(node: CardNode, ctx: CardContext) {
     var focused by remember(key) { mutableStateOf(false) }
     var touched by remember(key) { mutableStateOf(false) }
     val enabled = ctx.live && node.attrs.bool("disabled") != true
-    val number = node.attrs.str("variant") == "number"
+    val variant = node.attrs.str("variant")
+    val number = variant == "number"
+    val longText = variant == "longText"
+    val placeholder = node.attrs.str("placeholder")?.let(::trusted).orEmpty()
     val error = when {
         staleHere -> stringResource(R.string.card_stale_value)
         else -> node.attrs.firstError()
@@ -137,8 +143,12 @@ internal fun CardTextField(node: CardNode, ctx: CardContext) {
             if (focused && !state.hasFocus) touched = true
             focused = state.hasFocus
         },
+        placeholder = placeholder,
         error = error?.takeIf { touched || staleHere },
-        enabled = enabled
+        enabled = enabled,
+        singleLine = !longText,
+        minLines = if (longText) LONG_TEXT_MIN_LINES else 1,
+        keyboardType = if (number) KeyboardType.Decimal else null
     )
 }
 
@@ -208,6 +218,16 @@ internal fun CardChoicePicker(node: CardNode, ctx: CardContext) {
     val staleSeq = staleSeqOf(ctx, key)
     var selected by remember(key, treeValues, staleSeq) { mutableStateOf(treeValues) }
     val enabled = ctx.live && node.attrs.bool("disabled") != true
+    val filterable = node.attrs.bool("filterable") == true || options.size > CHOICE_FILTER_THRESHOLD
+    var filterQuery by remember(key) { mutableStateOf("") }
+    val visibleOptions = remember(options, filterQuery) {
+        val q = filterQuery.trim()
+        if (q.isEmpty()) {
+            options
+        } else {
+            options.filter { opt -> opt.str("label").orEmpty().contains(q, ignoreCase = true) }
+        }
+    }
     fun choose(value: String) {
         if (!enabled) return
         val next = when {
@@ -230,9 +250,17 @@ internal fun CardChoicePicker(node: CardNode, ctx: CardContext) {
         node.attrs.str(
             "label"
         )?.let { KitText(trusted(it), style = kitStyle(theme.size_secondary, FontWeight.SemiBold, theme.secondary, 1.448f)) }
+        if (filterable) {
+            KitSearchField(
+                value = filterQuery,
+                onValue = { filterQuery = it },
+                placeholder = stringResource(R.string.card_choice_filter_placeholder),
+                enabled = enabled
+            )
+        }
         if (node.attrs.str("displayStyle") == "chips") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                options.forEach { option ->
+                visibleOptions.forEach { option ->
                     val value = option.str("value").orEmpty()
                     FilterChip(
                         selected = value in selected,
@@ -243,7 +271,7 @@ internal fun CardChoicePicker(node: CardNode, ctx: CardContext) {
                 }
             }
         } else {
-            options.forEach { option ->
+            visibleOptions.forEach { option ->
                 val value = option.str("value").orEmpty()
                 val on = value in selected
                 Row(
@@ -356,8 +384,10 @@ internal fun CardDateTime(node: CardNode, ctx: CardContext) {
     val useTime = node.attrs.bool("enableTime") == true
     val raw = node.attrs.str("value").orEmpty()
     val locale = ctx.format
-    val date = if (useDate) runCatching { LocalDate.parse(raw.take(10)) }.getOrNull() else null
+    val date = if (useDate) parseIsoDatePrefix(raw) else null
     val time = if (useTime) runCatching { LocalTime.parse(raw.substringAfter('T', raw).take(5)) }.getOrNull() else null
+    val minDate = if (useDate) node.attrs.str("min")?.let(::parseIsoDatePrefix) else null
+    val maxDate = if (useDate) node.attrs.str("max")?.let(::parseIsoDatePrefix) else null
     val enabled = ctx.live && node.attrs.bool("disabled") != true
     var pickingDate by remember(key) { mutableStateOf(false) }
     var pickingTime by remember(key) { mutableStateOf(false) }
@@ -399,7 +429,18 @@ internal fun CardDateTime(node: CardNode, ctx: CardContext) {
     if (pickingDate) {
         // The covered effect above resets the picker state when the cover rises.
         AppLockGatedWindow(onCovered = {}) { policy ->
-            val state = rememberDatePickerState(initialSelectedDateMillis = (date ?: LocalDate.now()).toEpochDay() * DAY_MILLIS)
+            val initialDay = clampDateToBounds(date ?: LocalDate.now(), minDate, maxDate)
+            val selectable = remember(minDate, maxDate) {
+                object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean = dateWithinBounds(utcTimeMillis, minDate, maxDate)
+
+                    override fun isSelectableYear(year: Int): Boolean = yearWithinBounds(year, minDate, maxDate)
+                }
+            }
+            val state = rememberDatePickerState(
+                initialSelectedDateMillis = initialDay.toEpochDay() * DAY_MILLIS,
+                selectableDates = selectable
+            )
             DatePickerDialog(
                 onDismissRequest = { pickingDate = false },
                 confirmButton = {
@@ -459,6 +500,32 @@ internal fun CardDateTime(node: CardNode, ctx: CardContext) {
 }
 
 private const val DAY_MILLIS = 86_400_000L
+private const val LONG_TEXT_MIN_LINES = 3
+private const val CHOICE_FILTER_THRESHOLD = 6
+
+internal fun parseIsoDatePrefix(raw: String): LocalDate? =
+    if (raw.length < 10) null else runCatching { LocalDate.parse(raw.take(10)) }.getOrNull()
+
+internal fun dateWithinBounds(utcTimeMillis: Long, minDate: LocalDate?, maxDate: LocalDate?): Boolean {
+    val day = LocalDate.ofEpochDay(Math.floorDiv(utcTimeMillis, DAY_MILLIS))
+    if (minDate != null && day.isBefore(minDate)) return false
+    if (maxDate != null && day.isAfter(maxDate)) return false
+    return true
+}
+
+internal fun yearWithinBounds(year: Int, minDate: LocalDate?, maxDate: LocalDate?): Boolean {
+    if (minDate != null && year < minDate.year) return false
+    if (maxDate != null && year > maxDate.year) return false
+    return true
+}
+
+internal fun clampDateToBounds(day: LocalDate, minDate: LocalDate?, maxDate: LocalDate?): LocalDate {
+    if (minDate != null && maxDate != null && minDate.isAfter(maxDate)) return day
+    var result = day
+    if (minDate != null && result.isBefore(minDate)) result = minDate
+    if (maxDate != null && result.isAfter(maxDate)) result = maxDate
+    return result
+}
 
 private fun formatDateTime(date: LocalDate?, time: LocalTime?, locale: Locale, useDate: Boolean, useTime: Boolean): String {
     val parts = ArrayList<String>(2)

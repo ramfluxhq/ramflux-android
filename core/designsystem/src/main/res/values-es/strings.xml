@@ -30,4 +30,7 @@
     <string name="identity_accept_already">Este cambio ya se ha gestionado.</string>
     <string name="identity_accept_again">La identidad volvió a cambiar. Revísala de nuevo.</string>
     <string name="identity_accept_failed">No se pudo aceptar la nueva identidad. Inténtalo de nuevo.</string>
+    <string name="kit_markdown_copy">Copiar</string>
+    <string name="kit_markdown_copied">Copiado</string>
+    <string name="kit_markdown_code">Código</string>
 </resources>

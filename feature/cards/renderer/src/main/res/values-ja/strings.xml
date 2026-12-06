@@ -55,4 +55,11 @@
     <string name="card_approval_confirm_title">承認を確認</string>
     <string name="card_approval_confirm_note">確認すると、この検証済みリクエストに対するあなたの判断が送信されます。</string>
     <string name="card_approval_confirm">確認</string>
+    <string name="card_table_search">テーブルを検索</string>
+    <string name="card_table_copy_csv">CSV をコピー</string>
+    <string name="card_table_copied">コピー済み</string>
+    <plurals name="card_table_rows_count">
+        <item quantity="other">%2$d 件中 %1$d 件を表示</item>
+    </plurals>
+    <string name="card_choice_filter_placeholder">選択肢を絞り込む</string>
 </resources>

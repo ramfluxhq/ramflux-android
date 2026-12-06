@@ -68,6 +68,9 @@ fun KitTextField(
     secure: Boolean = false,
     /** An opaque code entry (an invite link): no autocorrect, no capitalisation, and the password keyboard variant so the IME makes no suggestions and learns nothing. Off for every other field. */
     code: Boolean = false,
+    singleLine: Boolean = !secure,
+    minLines: Int = 1,
+    keyboardType: KeyboardType? = null,
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: (() -> Unit)? = null
 ) {
@@ -81,6 +84,7 @@ fun KitTextField(
         else -> theme.input_border
     }
     val borderWidth = if (activeFocus) RfMetrics.focusRing else RfMetrics.stroke
+    val multiLine = !singleLine && !secure
     Column(
         modifier.fillMaxWidth().alpha(if (enabled) 1f else RfMetrics.disabledContent).kitBackdrop().kitTag(tag),
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.fieldGap))
@@ -90,7 +94,8 @@ fun KitTextField(
             value = value,
             onValueChange = onValue,
             enabled = enabled,
-            singleLine = !secure,
+            singleLine = singleLine,
+            minLines = if (singleLine) 1 else minLines,
             keyboardOptions = if (secure) {
                 KeyboardOptions(
                     autoCorrectEnabled = false,
@@ -105,6 +110,8 @@ fun KitTextField(
                     keyboardType = KeyboardType.Password,
                     imeAction = imeAction
                 )
+            } else if (keyboardType != null) {
+                KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction)
             } else {
                 KeyboardOptions(imeAction = imeAction)
             },
@@ -120,7 +127,12 @@ fun KitTextField(
                 KeyboardActions.Default
             },
             visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
-            textStyle = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.text, RfMetrics.lineTitle),
+            textStyle = kitStyle(
+                theme.size_mobile_body,
+                FontWeight.Normal,
+                theme.text,
+                if (multiLine) RfMetrics.lineBody else RfMetrics.lineTitle
+            ),
             cursorBrush = SolidColor(theme.focus),
             interactionSource = interaction,
             modifier = Modifier
@@ -128,14 +140,31 @@ fun KitTextField(
                 .heightIn(min = dp(RfMetrics.fieldBox))
                 .background(fieldFill(enabled), shapeOf(theme.radius_input))
                 .border(dp(borderWidth), border, shapeOf(theme.radius_input))
-                .padding(horizontal = dp(RfMetrics.fieldPad)),
+                .then(
+                    if (multiLine) {
+                        Modifier.padding(horizontal = dp(RfMetrics.fieldPad), vertical = dp(RfMetrics.fieldPadV))
+                    } else {
+                        Modifier.padding(horizontal = dp(RfMetrics.fieldPad))
+                    }
+                ),
             decorationBox = { inner ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))) {
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                Row(
+                    verticalAlignment = if (multiLine) Alignment.Top else Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
+                ) {
+                    Box(
+                        Modifier.weight(1f),
+                        contentAlignment = if (multiLine) Alignment.TopStart else Alignment.CenterStart
+                    ) {
                         if (value.isEmpty() && placeholder.isNotEmpty()) {
                             KitText(
                                 placeholder,
-                                style = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.secondary, RfMetrics.lineTitle)
+                                style = kitStyle(
+                                    theme.size_mobile_body,
+                                    FontWeight.Normal,
+                                    theme.secondary,
+                                    if (multiLine) RfMetrics.lineBody else RfMetrics.lineTitle
+                                )
                             )
                         }
                         inner()

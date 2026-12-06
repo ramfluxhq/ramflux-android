@@ -55,4 +55,12 @@
     <string name="card_approval_confirm_title">Confirmar aprobación</string>
     <string name="card_approval_confirm_note">Al confirmar, se envía tu decisión sobre esta solicitud verificada.</string>
     <string name="card_approval_confirm">Confirmar</string>
+    <string name="card_table_search">Buscar en la tabla</string>
+    <string name="card_table_copy_csv">Copiar CSV</string>
+    <string name="card_table_copied">Copiado</string>
+    <plurals name="card_table_rows_count">
+        <item quantity="one">%1$d de %2$d fila</item>
+        <item quantity="other">%1$d de %2$d filas</item>
+    </plurals>
+    <string name="card_choice_filter_placeholder">Filtrar opciones</string>
 </resources>

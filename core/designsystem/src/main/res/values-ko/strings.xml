@@ -29,4 +29,7 @@
     <string name="identity_accept_already">이 변경 사항은 이미 처리되었어요.</string>
     <string name="identity_accept_again">신원이 다시 바뀌었어요. 다시 확인해 주세요.</string>
     <string name="identity_accept_failed">새 신원을 수락할 수 없어요. 다시 시도해 주세요.</string>
+    <string name="kit_markdown_copy">복사</string>
+    <string name="kit_markdown_copied">복사됨</string>
+    <string name="kit_markdown_code">코드</string>
 </resources>

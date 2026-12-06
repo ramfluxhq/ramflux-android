@@ -55,4 +55,11 @@
     <string name="card_approval_confirm_title">승인 확인</string>
     <string name="card_approval_confirm_note">확인하면 이 검증된 요청에 대한 결정이 전송돼요.</string>
     <string name="card_approval_confirm">확인</string>
+    <string name="card_table_search">표 검색</string>
+    <string name="card_table_copy_csv">CSV 복사</string>
+    <string name="card_table_copied">복사됨</string>
+    <plurals name="card_table_rows_count">
+        <item quantity="other">%2$d개 중 %1$d개 행</item>
+    </plurals>
+    <string name="card_choice_filter_placeholder">옵션 필터링</string>
 </resources>

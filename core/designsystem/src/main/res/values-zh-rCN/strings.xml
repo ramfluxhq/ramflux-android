@@ -32,4 +32,7 @@
     <string name="identity_accept_again">身份再次更改。请重新查看。</string>
     <string name="identity_accept_failed">无法接受新身份。请重试。</string>
     <string name="failure_credential_input_refused">输入已取消或被拒绝。请重试。</string>
+    <string name="kit_markdown_copy">复制</string>
+    <string name="kit_markdown_copied">已复制</string>
+    <string name="kit_markdown_code">代码</string>
 </resources>

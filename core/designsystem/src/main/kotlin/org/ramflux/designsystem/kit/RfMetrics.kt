@@ -185,6 +185,7 @@ internal object RfMetrics {
     /** The widest a code or form column grows (landscape and large screens); the slots stop stretching beyond it. */
     val formMaxWidth = 480f
     val fieldPad = 12f
+    val fieldPadV = 10f
     val fieldIcon = 18f
     val rowGap = 12f
     val labelGap = 1f
@@ -195,4 +196,17 @@ internal object RfMetrics {
     val headerGap = 8f
     val headerActionMax = 128f
     val iconButton = 44f
+    val markdownGap = 6f
+    val markdownListIndent = 6f
+    val markdownListGap = 6f
+    val markdownQuoteGap = 10f
+    val markdownCodePadH = 10f
+    val markdownCodePadV = 6f
+    val markdownCodeBodyPad = 10f
+    val markdownCopyIcon = 13f
+    val markdownCellPadH = 10f
+    val markdownCellPadV = 6f
+    val markdownColMin = 64f
+    val markdownColMax = 200f
+    val markdownInlineCodeAlpha = 0.14f
 }

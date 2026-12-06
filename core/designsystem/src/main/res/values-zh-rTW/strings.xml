@@ -29,4 +29,7 @@
     <string name="identity_accept_already">此變更已處理。</string>
     <string name="identity_accept_again">身分再次變更。請重新檢視。</string>
     <string name="identity_accept_failed">無法接受新身分。請再試一次。</string>
+    <string name="kit_markdown_copy">複製</string>
+    <string name="kit_markdown_copied">已複製</string>
+    <string name="kit_markdown_code">程式碼</string>
 </resources>

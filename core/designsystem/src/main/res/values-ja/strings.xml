@@ -29,4 +29,7 @@
     <string name="identity_accept_already">この変更はすでに処理されています。</string>
     <string name="identity_accept_again">ID が再度変更されました。もう一度確認してください。</string>
     <string name="identity_accept_failed">新しい ID を受け入れられませんでした。もう一度お試しください。</string>
+    <string name="kit_markdown_copy">コピー</string>
+    <string name="kit_markdown_copied">コピー済み</string>
+    <string name="kit_markdown_code">コード</string>
 </resources>

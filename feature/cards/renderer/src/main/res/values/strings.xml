@@ -71,4 +71,12 @@
     <string name="card_approval_confirm_title">Confirm approval</string>
     <string name="card_approval_confirm_note">Confirming sends your decision for this verified request.</string>
     <string name="card_approval_confirm">Confirm</string>
+    <string name="card_table_search">Search table</string>
+    <string name="card_table_copy_csv">Copy CSV</string>
+    <string name="card_table_copied">Copied</string>
+    <plurals name="card_table_rows_count">
+        <item quantity="one">%1$d of %2$d row</item>
+        <item quantity="other">%1$d of %2$d rows</item>
+    </plurals>
+    <string name="card_choice_filter_placeholder">Filter options</string>
 </resources>

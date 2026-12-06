@@ -110,3 +110,77 @@ internal fun formatNumber(value: Double, scale: Double, locale: Locale, unit: St
     val formatted = java.text.NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 3 }.format(value / divisor)
     return if (unit.isNullOrEmpty()) formatted else "$formatted $unit"
 }
+
+/** Computes a clean 4-step upper bound for a positive Y-axis (matching PRX A2UiCharts). */
+internal fun niceAxisUpper(rawMax: Double): Double {
+    if (!rawMax.isFinite() || rawMax <= 0.0) return 1.0
+    val roughStep = rawMax / 4.0
+    val pow = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(roughStep)))
+    val frac = roughStep / pow
+    val niceFrac = when {
+        frac <= 1.0 -> 1.0
+        frac <= 2.0 -> 2.0
+        frac <= 2.5 -> 2.5
+        frac <= 5.0 -> 5.0
+        else -> 10.0
+    }
+    return niceFrac * pow * 4.0
+}
+
+/** Computes padded (min, max) Y-axis bounds from scaled series values. */
+internal fun chartAxisBounds(values: List<Double>): Pair<Double, Double> {
+    var maxVal = 0.0
+    var minVal = 0.0
+    for (v in values) {
+        if (!v.isFinite()) continue
+        if (v > maxVal) maxVal = v
+        if (v < minVal) minVal = v
+    }
+    if (maxVal == minVal) maxVal = minVal + 1.0
+    if (minVal >= 0.0) {
+        val upper = niceAxisUpper(maxVal * 1.08)
+        return 0.0 to if (upper > 0.0) upper else 1.0
+    }
+    val range = maxVal - minVal
+    val paddedMax = maxVal + range * 0.12
+    val paddedMin = minVal - range * 0.1
+    return paddedMin to if (paddedMax > paddedMin) paddedMax else paddedMin + 1.0
+}
+
+/** Compact K/M axis tick formatter (matching PRX A2UiCharts). */
+internal fun formatAxisNumber(value: Double): String {
+    if (!value.isFinite()) return "0"
+    val abs = kotlin.math.abs(value)
+    return when {
+        abs >= 1_000_000.0 -> "${String.format(Locale.US, "%.1f", value / 1_000_000.0).removeSuffix(".0")}M"
+        abs >= 1_000.0 -> "${String.format(Locale.US, "%.1f", value / 1_000.0).removeSuffix(".0")}K"
+        value % 1.0 == 0.0 -> value.toLong().toString()
+        else -> String.format(Locale.US, "%.1f", value).removeSuffix(".0")
+    }
+}
+
+/** Encodes table columns and stringified rows as RFC-4180 CSV. */
+internal fun tableToCsv(headers: List<String>, rows: List<List<String>>): String {
+    fun escape(cell: String): String {
+        val needsQuotes = cell.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+        return if (needsQuotes) "\"${cell.replace("\"", "\"\"")}\"" else cell
+    }
+    val lines = ArrayList<String>(rows.size + 1)
+    lines.add(headers.joinToString(",") { escape(it) })
+    for (row in rows) {
+        lines.add(headers.indices.joinToString(",") { idx -> escape(row.getOrNull(idx).orEmpty()) })
+    }
+    return lines.joinToString("\n")
+}
+
+/** Compares two table cells numerically when both parse as finite numbers, otherwise case-insensitively. */
+internal fun compareTableCells(a: JsonPrimitive?, b: JsonPrimitive?, locale: Locale): Int {
+    val numA = a?.takeUnless { it.isString }?.doubleOrNull ?: a?.content?.trim()?.toDoubleOrNull()
+    val numB = b?.takeUnless { it.isString }?.doubleOrNull ?: b?.content?.trim()?.toDoubleOrNull()
+    if (numA != null && numB != null && numA.isFinite() && numB.isFinite()) {
+        return numA.compareTo(numB)
+    }
+    val strA = a?.content.orEmpty()
+    val strB = b?.content.orEmpty()
+    return strA.lowercase(locale).compareTo(strB.lowercase(locale))
+}

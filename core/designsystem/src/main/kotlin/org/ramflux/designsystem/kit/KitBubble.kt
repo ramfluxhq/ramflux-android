@@ -183,6 +183,36 @@ fun KitBubble(
                         }
                     }
                 }
+            } else if (!tombstone && hasMarkdownSyntax(body)) {
+                KitMarkdown(
+                    text = body,
+                    textColor = text,
+                    metaColor = meta,
+                    bodySize = theme.size_mobile_body,
+                    lineHeight = RfMetrics.lineBubble
+                )
+                Row(
+                    Modifier.align(Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.replyRadius)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!edited.isNullOrEmpty()) {
+                        KitText(
+                            edited,
+                            style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, meta, RfMetrics.lineTitle, RfFonts.latin)
+                        )
+                    }
+                    if (!time.isNullOrEmpty()) {
+                        KitText(
+                            time,
+                            style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, meta, RfMetrics.lineTitle, RfFonts.latin)
+                        )
+                    }
+                    if (pending) KitIcon("clock-3", RfMetrics.metaIcon, meta)
+                    if (own && !pending && ticks && (read || !time.isNullOrEmpty())) {
+                        KitIcon("check-check", RfMetrics.metaIcon, if (read) text else meta, description = receiptLabel)
+                    }
+                }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)), verticalAlignment = Alignment.Bottom) {
                     // The paragraph direction follows the message content, not the UI locale.

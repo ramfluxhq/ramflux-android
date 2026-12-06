@@ -57,4 +57,11 @@
     <string name="card_approval_confirm_title">确认审批</string>
     <string name="card_approval_confirm_note">确认后将为此已核验的请求提交你的决定。</string>
     <string name="card_approval_confirm">确认</string>
+    <string name="card_table_search">搜索表格</string>
+    <string name="card_table_copy_csv">复制 CSV</string>
+    <string name="card_table_copied">已复制</string>
+    <plurals name="card_table_rows_count">
+        <item quantity="other">共 %2$d 行，显示 %1$d 行</item>
+    </plurals>
+    <string name="card_choice_filter_placeholder">筛选选项</string>
 </resources>
