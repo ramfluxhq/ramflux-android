@@ -41,7 +41,7 @@
     <string name="calls_ended">Ended</string>
     <string name="calls_authority_unavailable">Identity authority is unavailable.</string>
     <string name="calls_authority_refused">Identity authority refused this call.</string>
-    <string name="calls_relay_unavailable">Relay unavailable.</string>
+    <string name="calls_relay_unavailable">Call relay is unavailable. Try again later or turn off Always relay calls in Privacy settings.</string>
     <string name="calls_lease_expired">Media lease expired.</string>
     <string name="calls_restarted">Call ended after the account service restarted.</string>
     <string name="calls_signaling_unavailable">Signaling transport unavailable.</string>

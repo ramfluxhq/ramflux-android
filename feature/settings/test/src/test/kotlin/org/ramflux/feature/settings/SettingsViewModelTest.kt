@@ -456,4 +456,35 @@ class SettingsViewModelTest {
         assertEquals(1, events.filterIsInstance<SettingsEvent.Recover>().size)
         assertFalse(vm.state.value.networkingRecovery)
     }
+
+    @Test fun privacyPageReadsAndTogglesCallAlwaysRelayAndKeepsStateOnFailure() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity()
+        val vm = SettingsViewModel(
+            FakeSettingsAccounts(),
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            security
+        )
+        observe(vm)
+        runCurrent()
+        vm.onAction(SettingsAction.Page(SettingsPage.PRIVACY))
+        runCurrent()
+        assertEquals(false, vm.state.value.privacy.callAlwaysRelay)
+        assertFalse(vm.state.value.privacy.callAlwaysRelayLoading)
+        assertNull(vm.state.value.privacy.callAlwaysRelayProblem)
+
+        vm.onAction(SettingsAction.CallAlwaysRelay(true))
+        runCurrent()
+        assertEquals(true, vm.state.value.privacy.callAlwaysRelay)
+        assertTrue(security.calls.contains("call-always-relay:true"))
+
+        security.setCallAlwaysRelayResult = failure()
+        vm.onAction(SettingsAction.CallAlwaysRelay(false))
+        runCurrent()
+        assertEquals(true, vm.state.value.privacy.callAlwaysRelay)
+        assertNotNull(vm.state.value.privacy.callAlwaysRelayProblem)
+    }
 }

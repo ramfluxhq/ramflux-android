@@ -428,8 +428,10 @@ class CallSessionViewModel @Inject constructor(
     }
 }
 
-private fun failure(code: Int, status: String?, reason: String?): UiText =
-    failureWords(reason) ?: if (status.isNullOrEmpty()) failureSentence(code, null, reason) else uiText(R.string.call_failed_reason)
+private fun failure(code: Int, status: String?, reason: String?): UiText = when (reason) {
+    "relay_unavailable" -> uiText(R.string.calls_relay_unavailable)
+    else -> failureWords(reason) ?: if (status.isNullOrEmpty()) failureSentence(code, null, reason) else uiText(R.string.call_failed_reason)
+}
 
 private fun localizedCallReason(code: String): UiText = uiText(
     when (code) {

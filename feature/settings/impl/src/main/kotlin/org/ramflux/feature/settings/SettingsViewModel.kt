@@ -284,6 +284,7 @@ class SettingsViewModel @Inject constructor(
             SettingsAction.CancelPairing -> cancelPairing()
             is SettingsAction.RequestPolicy -> writePolicy(action.policy)
             is SettingsAction.AccountReach -> writeReach(action.open)
+            is SettingsAction.CallAlwaysRelay -> writeCallAlwaysRelay(action.enabled)
             is SettingsAction.SetAppLock -> writeAppLock(action.enabled, local.value.appLock.timeoutMs)
             is SettingsAction.AppLockTimeout -> writeAppLock(local.value.appLock.enabled, action.timeoutMs)
             SettingsAction.OpenCodeChange -> if (activeAccount != null) {
@@ -599,12 +600,14 @@ class SettingsViewModel @Inject constructor(
 
     private var policyJob: Job? = null
     private var reachJob: Job? = null
+    private var callSettingsJob: Job? = null
     private fun readPolicy() {
         val account = activeAccount ?: return
         policyJob?.cancel()
         local.update { it.copy(privacy = it.privacy.copy(loading = true, problem = null)) }
         policyJob = viewModelScope.launch { showPolicy(security.requestPolicy(account)) }
         readReach()
+        readCallSettings()
     }
     private fun writePolicy(policy: ContactRequestPolicy) {
         val account = activeAccount ?: return
@@ -664,6 +667,62 @@ class SettingsViewModel @Inject constructor(
                 is ClientResult.Unavailable -> local.update {
                     it.copy(privacy = it.privacy.copy(reachLoading = false, reachProblem = result.reason.message()))
                 }
+            }
+        }
+    }
+    private fun readCallSettings() {
+        val account = activeAccount ?: return
+        callSettingsJob?.cancel()
+        local.update { it.copy(privacy = it.privacy.copy(callAlwaysRelayLoading = true, callAlwaysRelayProblem = null)) }
+        callSettingsJob = viewModelScope.launch {
+            val result = security.callAlwaysRelay(account)
+            local.update {
+                it.copy(
+                    privacy = when (result) {
+                        is ClientResult.Ready -> it.privacy.copy(
+                            callAlwaysRelay = result.value,
+                            callAlwaysRelayLoading = false,
+                            callAlwaysRelayProblem = null
+                        )
+                        is ClientResult.Failed -> it.privacy.copy(
+                            callAlwaysRelayLoading = false,
+                            callAlwaysRelayProblem = result.problem.message()
+                        )
+                        is ClientResult.Unavailable -> it.privacy.copy(
+                            callAlwaysRelay = null,
+                            callAlwaysRelayLoading = false,
+                            callAlwaysRelayProblem = null
+                        )
+                    }
+                )
+            }
+        }
+    }
+    private fun writeCallAlwaysRelay(enabled: Boolean) {
+        val account = activeAccount ?: return
+        val current = local.value.privacy.callAlwaysRelay ?: return
+        if (callSettingsJob?.isActive == true || current == enabled) return
+        local.update { it.copy(privacy = it.privacy.copy(callAlwaysRelayLoading = true, callAlwaysRelayProblem = null)) }
+        callSettingsJob = viewModelScope.launch {
+            val result = security.setCallAlwaysRelay(account, enabled)
+            local.update {
+                it.copy(
+                    privacy = when (result) {
+                        is ClientResult.Ready -> it.privacy.copy(
+                            callAlwaysRelay = result.value,
+                            callAlwaysRelayLoading = false,
+                            callAlwaysRelayProblem = null
+                        )
+                        is ClientResult.Failed -> it.privacy.copy(
+                            callAlwaysRelayLoading = false,
+                            callAlwaysRelayProblem = result.problem.message()
+                        )
+                        is ClientResult.Unavailable -> it.privacy.copy(
+                            callAlwaysRelayLoading = false,
+                            callAlwaysRelayProblem = result.reason.message()
+                        )
+                    }
+                )
             }
         }
     }

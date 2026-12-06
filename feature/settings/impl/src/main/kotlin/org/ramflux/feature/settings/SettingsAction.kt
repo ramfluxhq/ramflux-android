@@ -45,6 +45,9 @@ sealed interface SettingsAction {
     /** Toggles open-account messaging reach (`account.reach.set`). */
     data class AccountReach(val open: Boolean) : SettingsAction
 
+    /** Toggles relay-only mode for 1:1 voice and video calls (`call.settings.set`). */
+    data class CallAlwaysRelay(val enabled: Boolean) : SettingsAction
+
     /** Opens the claim form (claim or change of the account's @username). */
     data object OpenUsernameClaim : SettingsAction
 

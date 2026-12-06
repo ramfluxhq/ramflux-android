@@ -29,6 +29,10 @@ object SettingsMetadataReader {
     fun requestPolicy(reply: SecretReply): CoreResult<String> = consume(reply) { fields ->
         requireNotNull(fields.text(fields.root, "contact_requests", true)).also { require(it == "manual" || it == "auto_accept") }
     }
+    /** `call.settings.get` / `.set`: `{"always_relay": bool}`. */
+    fun callAlwaysRelay(reply: SecretReply): CoreResult<Boolean> = consume(reply) { fields ->
+        fields.boolean(fields.root, "always_relay")
+    }
     /** Core's bound on a device label (`device_label.rs` `MAX_LABEL_BYTES`); a longer one is not shown. */
     private const val DEVICE_LABEL_BYTES = 64
     private fun <T> consume(reply: SecretReply, block: (DisplayFields) -> T): CoreResult<T> = try {

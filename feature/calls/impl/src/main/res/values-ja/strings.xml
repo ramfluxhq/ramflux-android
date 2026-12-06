@@ -41,7 +41,7 @@
     <string name="calls_ended">終了</string>
     <string name="calls_authority_unavailable">ID 認証局を利用できません。</string>
     <string name="calls_authority_refused">ID 認証局がこの通話を拒否しました。</string>
-    <string name="calls_relay_unavailable">リレーを利用できません。</string>
+    <string name="calls_relay_unavailable">通話リレーを利用できません。しばらくしてからやり直すか、プライバシー設定で「通話を常にリレー経由にする」をオフにしてください。</string>
     <string name="calls_lease_expired">メディアのリース期限が切れました。</string>
     <string name="calls_restarted">アカウントサービスの再起動後に通話が終了しました。</string>
     <string name="calls_signaling_unavailable">シグナリングの転送を利用できません。</string>

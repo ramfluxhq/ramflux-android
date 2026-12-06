@@ -227,4 +227,7 @@
     <string name="settings_open_reach_on_help">任何知道你使用者名稱的人都可以向你傳送訊息請求。</string>
     <string name="settings_open_reach_conflict">設定已在其他裝置上更新，請檢視後再試。</string>
     <string name="settings_open_reach_primary_only">僅主裝置可變更訊息接收權限。</string>
+    <string name="settings_calls_privacy">通話</string>
+    <string name="settings_call_always_relay_switch">一律中繼通話</string>
+    <string name="settings_call_always_relay_help">透過你的節點中繼伺服器轉送語音與視訊通話，以隱藏你的 IP 位址並在 VPN 或受限網路下協助建立連線。將於下次通話生效。</string>
 </resources>

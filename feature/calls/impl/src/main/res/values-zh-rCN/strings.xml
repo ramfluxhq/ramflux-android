@@ -41,7 +41,7 @@
     <string name="calls_ended">已结束</string>
     <string name="calls_authority_unavailable">身份授权信息不可用。</string>
     <string name="calls_authority_refused">身份授权拒绝了此通话。</string>
-    <string name="calls_relay_unavailable">中继不可用。</string>
+    <string name="calls_relay_unavailable">通话中继不可用。请稍后重试，或在隐私设置中关闭“始终中继通话”。</string>
     <string name="calls_lease_expired">媒体租约已过期。</string>
     <string name="calls_restarted">账户服务重启后通话已结束。</string>
     <string name="calls_signaling_unavailable">信令传输不可用。</string>

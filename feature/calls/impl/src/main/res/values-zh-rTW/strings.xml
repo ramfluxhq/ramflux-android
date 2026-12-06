@@ -41,7 +41,7 @@
     <string name="calls_ended">已結束</string>
     <string name="calls_authority_unavailable">身分授權服務無法使用。</string>
     <string name="calls_authority_refused">身分授權服務拒絕此通話。</string>
-    <string name="calls_relay_unavailable">中繼服務無法使用。</string>
+    <string name="calls_relay_unavailable">通話中繼服務無法使用。請稍後再試，或在隱私設定中關閉「一律中繼通話」。</string>
     <string name="calls_lease_expired">媒體租約已到期。</string>
     <string name="calls_restarted">帳號服務重新啟動後，通話已結束。</string>
     <string name="calls_signaling_unavailable">訊號傳輸無法使用。</string>

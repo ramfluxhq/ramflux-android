@@ -22,6 +22,8 @@ interface CallsRepository {
     suspend fun mediaSet_video(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun mediaStatus(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun reject(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun settingsGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
+    suspend fun settingsSet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun transportClose(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun transportPush_frame(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun transportPush_pcm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -68,6 +70,12 @@ class DefaultCallsRepository(transport: RepositoryTransport) : SdkRepository(tra
 
     override suspend fun reject(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("call.reject", "call", context, body)
+
+    override suspend fun settingsGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("call.settings.get", "call", context, SecretBody.publicJson("call.settings.get", body))
+
+    override suspend fun settingsSet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("call.settings.set", "call", context, body)
 
     override suspend fun transportClose(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("call.transport.close", "call", context, body)

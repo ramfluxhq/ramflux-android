@@ -116,6 +116,8 @@ object SdkMethodPolicy {
         "call.media.set_video" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.status" to MethodPolicy(true, true, false, false, true, "call"),
         "call.reject" to MethodPolicy(true, true, false, false, true, "call"),
+        "call.settings.get" to MethodPolicy(false, true, false, false, true, "call"),
+        "call.settings.set" to MethodPolicy(true, true, false, false, true, "call"),
         "call.transport.close" to MethodPolicy(true, false, false, false, true, "call"),
         "call.transport.push_frame" to MethodPolicy(true, true, false, false, true, "call"),
         "call.transport.push_pcm" to MethodPolicy(true, true, false, false, true, "call"),

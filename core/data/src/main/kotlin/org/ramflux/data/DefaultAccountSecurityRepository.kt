@@ -21,6 +21,7 @@ internal class DefaultAccountSecurityRepository(
     private val contacts = DefaultContactsRepository(transport)
     private val accounts = DefaultAccountsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
+    private val calls = DefaultCallsRepository(transport)
 
     override suspend fun usernameStatus(account: String): ClientResult<UsernameState> {
         if (account.isBlank() || account.length > 4096) return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
@@ -207,6 +208,26 @@ internal class DefaultAccountSecurityRepository(
             val mode = AccountReachMode.fromWire(parsed.mode.wire)
             if (mode != null) ClientResult.Ready(AccountReachState(mode, parsed.revision)) else null
         } ?: ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+    }
+
+    override suspend fun callAlwaysRelay(account: String): ClientResult<Boolean> {
+        if (!valid(account)) return invalid()
+        return alwaysRelay(calls.settingsGet(RepositoryContext(account), buildJsonObject {}))
+    }
+
+    override suspend fun setCallAlwaysRelay(account: String, alwaysRelay: Boolean): ClientResult<Boolean> {
+        if (!valid(account)) return invalid()
+        val payload = buildJsonObject { put("always_relay", alwaysRelay) }
+        val body = SecretBody.takeJson(payload.toString().toByteArray(Charsets.UTF_8))
+        return alwaysRelay(calls.settingsSet(context(account), body))
+    }
+
+    private fun alwaysRelay(reply: CoreResult<SecretReply>): ClientResult<Boolean> = when (reply) {
+        is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+        is CoreResult.Success -> when (val read = SettingsMetadataReader.callAlwaysRelay(reply.value)) {
+            is CoreResult.Failure -> ClientResult.Failed(read.error.appProblem())
+            is CoreResult.Success -> ClientResult.Ready(read.value)
+        }
     }
 
     override suspend fun changeAccountCode(account: String, current: CharArray, next: CharArray): ClientResult<Unit> {

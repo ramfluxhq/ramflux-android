@@ -227,4 +227,7 @@
     <string name="settings_open_reach_on_help">Cualquiera que conozca tu nombre de usuario puede enviarte una solicitud de mensaje.</string>
     <string name="settings_open_reach_conflict">La configuración se actualizó en otro dispositivo. Revísala e inténtalo de nuevo.</string>
     <string name="settings_open_reach_primary_only">La recepción de mensajes solo se puede cambiar en tu dispositivo principal.</string>
+    <string name="settings_calls_privacy">Llamadas</string>
+    <string name="settings_call_always_relay_switch">Retransmitir siempre las llamadas</string>
+    <string name="settings_call_always_relay_help">Enruta las llamadas de voz y vídeo a través del servidor de retransmisión de tu nodo para ocultar tu dirección IP y ayudar en VPN o redes restringidas. Se aplica a la próxima llamada.</string>
 </resources>

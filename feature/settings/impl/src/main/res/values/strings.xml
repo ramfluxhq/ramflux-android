@@ -325,4 +325,7 @@
     <string name="settings_open_reach_on_help">Anyone who knows your username can send you a message request.</string>
     <string name="settings_open_reach_conflict">Settings were updated on another device. Please review and try again.</string>
     <string name="settings_open_reach_primary_only">Messaging reach can only be changed on your primary device.</string>
+    <string name="settings_calls_privacy">Calls</string>
+    <string name="settings_call_always_relay_switch">Always relay calls</string>
+    <string name="settings_call_always_relay_help">Route voice and video calls through your node\'s relay server to hide your IP address and help on VPNs or restrictive networks. Applies to the next call.</string>
 </resources>

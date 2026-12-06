@@ -41,7 +41,7 @@
     <string name="calls_ended">종료됨</string>
     <string name="calls_authority_unavailable">신원 인증 기관을 사용할 수 없어요.</string>
     <string name="calls_authority_refused">신원 인증 기관이 이 통화를 거부했어요.</string>
-    <string name="calls_relay_unavailable">릴레이를 사용할 수 없어요.</string>
+    <string name="calls_relay_unavailable">통화 릴레이를 사용할 수 없습니다. 나중에 다시 시도하거나 개인정보 설정에서 항상 릴레이로 통화를 꺼 주세요.</string>
     <string name="calls_lease_expired">미디어 임대 기간이 만료됐어요.</string>
     <string name="calls_restarted">계정 서비스가 재시작되어 통화가 종료됐어요.</string>
     <string name="calls_signaling_unavailable">시그널링 전송을 사용할 수 없어요.</string>

@@ -489,6 +489,41 @@ internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (Settings
             )
         }
     }
+    item("call-privacy") {
+        val theme = LocalRFTheme.current
+        val alwaysRelay = privacy.callAlwaysRelay == true
+        SettingsGroup(stringResource(R.string.settings_calls_privacy)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_call_always_relay_switch))
+                    Text(
+                        stringResource(R.string.settings_call_always_relay_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.secondary
+                    )
+                }
+                KitSwitch(
+                    checked = alwaysRelay,
+                    onChecked = { onAction(SettingsAction.CallAlwaysRelay(it)) },
+                    enabled = !privacy.callAlwaysRelayLoading && privacy.callAlwaysRelay != null,
+                    label = stringResource(R.string.settings_call_always_relay_switch),
+                    tag = "call-always-relay",
+                    stateKnown = privacy.callAlwaysRelay != null
+                )
+            }
+            privacy.callAlwaysRelayProblem?.let { problem ->
+                Text(
+                    problem.render(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.danger,
+                    modifier = Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                )
+            }
+        }
+    }
 }
 
 /**

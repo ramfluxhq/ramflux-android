@@ -131,6 +131,14 @@ interface AccountSecurityRepository {
     ): ClientResult<AccountReachState> =
         ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
+    /** `call.settings.get`: whether 1:1 voice and video calls always route through the node's relay server. */
+    suspend fun callAlwaysRelay(account: String): ClientResult<Boolean> =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `call.settings.set`: update whether 1:1 voice and video calls always route through the node's relay server. */
+    suspend fun setCallAlwaysRelay(account: String, alwaysRelay: Boolean): ClientResult<Boolean> =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
     /** `account.app_lock.state` for [account]; an unknown state or a missing field is a failure, never a guess. */
     suspend fun appLockState(account: String): ClientResult<AppLockStatus> =
         ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)

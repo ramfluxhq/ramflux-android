@@ -110,6 +110,8 @@ class FakeAccountSecurity : AccountSecurityRepository {
     val statuses = ArrayDeque<ClientResult<PairingState>>()
     var step: ClientResult<PairingState>? = null
     var policy: ClientResult<ContactRequestPolicy> = ClientResult.Ready(ContactRequestPolicy.MANUAL)
+    var callAlwaysRelay: ClientResult<Boolean> = ClientResult.Ready(false)
+    var setCallAlwaysRelayResult: ClientResult<Boolean>? = null
     var code: ClientResult<Unit> = ClientResult.Ready(Unit)
     val codes = mutableListOf<Pair<String, String>>()
     var appLock: ClientResult<AppLockStatus> = ClientResult.Ready(AppLockStatus(true, 0L, AppLockState.UNLOCKED))
@@ -144,6 +146,14 @@ class FakeAccountSecurity : AccountSecurityRepository {
         calls += "policy:${policy.wire}"
         this.policy = ClientResult.Ready(policy)
         return this.policy
+    }
+    override suspend fun callAlwaysRelay(account: String) = callAlwaysRelay.also { calls += "call-always-relay" }
+    override suspend fun setCallAlwaysRelay(account: String, alwaysRelay: Boolean): ClientResult<Boolean> {
+        calls += "call-always-relay:$alwaysRelay"
+        val forced = setCallAlwaysRelayResult
+        if (forced != null) return forced
+        this.callAlwaysRelay = ClientResult.Ready(alwaysRelay)
+        return this.callAlwaysRelay
     }
     override suspend fun changeAccountCode(account: String, current: CharArray, next: CharArray): ClientResult<Unit> {
         codes += String(current) to String(next)

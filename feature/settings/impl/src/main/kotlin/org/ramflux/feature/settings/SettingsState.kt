@@ -57,14 +57,17 @@ enum class PairingEnd { COMPLETED, CANCELLED, EXPIRED, REJECTED, FAILED }
     val problem: UiText? = null
 )
 
-/** Contact request policy and open-account messaging reach (`account.reach.get` / `set`). */
+/** Contact request policy, open-account messaging reach, and 1:1 call relay policy (`call.settings.get` / `set`). */
 @Immutable data class SettingsPrivacy(
     val policy: ContactRequestPolicy? = null,
     val loading: Boolean = false,
     val problem: UiText? = null,
     val reach: AccountReachState? = null,
     val reachLoading: Boolean = false,
-    val reachProblem: UiText? = null
+    val reachProblem: UiText? = null,
+    val callAlwaysRelay: Boolean? = null,
+    val callAlwaysRelayLoading: Boolean = false,
+    val callAlwaysRelayProblem: UiText? = null
 )
 
 /**

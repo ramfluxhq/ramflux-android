@@ -227,4 +227,7 @@
     <string name="settings_open_reach_on_help">내 사용자 이름을 아는 누구나 메시지 요청을 보낼 수 있습니다.</string>
     <string name="settings_open_reach_conflict">다른 기기에서 설정이 변경되었습니다. 확인 후 다시 시도하세요.</string>
     <string name="settings_open_reach_primary_only">메시지 수신 설정은 기본 기기에서만 변경할 수 있습니다.</string>
+    <string name="settings_calls_privacy">통화</string>
+    <string name="settings_call_always_relay_switch">항상 릴레이로 통화</string>
+    <string name="settings_call_always_relay_help">노드의 릴레이 서버를 통해 음성 및 영상 통화를 연결하여 IP 주소를 숨기고 VPN이나 제한된 네트워크에서 연결을 돕습니다. 다음 통화부터 적용됩니다.</string>
 </resources>

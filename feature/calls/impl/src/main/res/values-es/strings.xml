@@ -41,7 +41,7 @@
     <string name="calls_ended">Finalizada</string>
     <string name="calls_authority_unavailable">La autoridad de identidad no está disponible.</string>
     <string name="calls_authority_refused">La autoridad de identidad ha rechazado esta llamada.</string>
-    <string name="calls_relay_unavailable">Relé no disponible.</string>
+    <string name="calls_relay_unavailable">El servidor de retransmisión de llamadas no está disponible. Inténtalo más tarde o desactiva Retransmitir siempre las llamadas en los ajustes de privacidad.</string>
     <string name="calls_lease_expired">El arrendamiento de medios ha caducado.</string>
     <string name="calls_restarted">La llamada ha finalizado tras reiniciarse el servicio de cuenta.</string>
     <string name="calls_signaling_unavailable">Transporte de señalización no disponible.</string>

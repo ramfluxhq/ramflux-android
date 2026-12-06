@@ -296,4 +296,22 @@ class CallSessionViewModelTest {
         assertFalse(vm.state.value.localVideoEnabled)
         assertTrue(localVideoCalls.isEmpty())
     }
+
+    @Test fun relayUnavailableRendersLocalizedNoticeOnEndedCall() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val ended = callRecord(sequence = 9u, phase = CallPhase.ENDED).copy(
+            failure = "relay_unavailable",
+            endReason = "relay_unavailable"
+        )
+        calls.reading = { ClientResult.Ready(listOf(ended)) }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), RefusingCallMediaEngine())
+        observe(vm)
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        assertEquals(CallStage.ENDED, vm.state.value.stage)
+        assertEquals(
+            org.ramflux.designsystem.uiText(org.ramflux.feature.calls.impl.R.string.calls_relay_unavailable),
+            vm.state.value.endNotice
+        )
+    }
 }

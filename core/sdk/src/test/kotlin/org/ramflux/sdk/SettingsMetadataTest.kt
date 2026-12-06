@@ -19,4 +19,15 @@ class SettingsMetadataTest {
         assertTrue(SettingsMetadataReader.sync(SecretReply(SecretBytes.take(invalid))) is CoreResult.Failure)
         assertTrue(invalid.all { it == 0.toByte() })
     }
+    @Test fun callAlwaysRelayReadsBooleanAndWipesRawBytes() {
+        val enabled = """{"always_relay":true}""".toByteArray()
+        assertEquals(true, (SettingsMetadataReader.callAlwaysRelay(SecretReply(SecretBytes.take(enabled))) as CoreResult.Success).value)
+        assertTrue(enabled.all { it == 0.toByte() })
+        val disabled = """{"always_relay":false}""".toByteArray()
+        assertEquals(false, (SettingsMetadataReader.callAlwaysRelay(SecretReply(SecretBytes.take(disabled))) as CoreResult.Success).value)
+        assertTrue(disabled.all { it == 0.toByte() })
+        val invalid = """{"always_relay":"yes"}""".toByteArray()
+        assertTrue(SettingsMetadataReader.callAlwaysRelay(SecretReply(SecretBytes.take(invalid))) is CoreResult.Failure)
+        assertTrue(invalid.all { it == 0.toByte() })
+    }
 }
