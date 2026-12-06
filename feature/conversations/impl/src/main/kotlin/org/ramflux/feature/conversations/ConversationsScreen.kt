@@ -134,6 +134,19 @@ fun ConversationsScreen(
                                     ConversationsEmpty(onAction, rooted)
                                 }
                             }
+                        } else if (query.isNotBlank() && rows.isEmpty()) {
+                            item("empty-search", contentType = "notice") {
+                                Box(Modifier.fillParentMaxHeight(EMPTY_HEIGHT), contentAlignment = Alignment.Center) {
+                                    KitEmpty(
+                                        "search",
+                                        stringResource(R.string.conversations_search_empty_title),
+                                        stringResource(R.string.conversations_search_empty_body),
+                                        action = stringResource(R.string.conversations_search_clear),
+                                        onAction = { query = "" },
+                                        tag = "conversations-search-empty"
+                                    )
+                                }
+                            }
                         }
                         items(rows, key = { "conversation:" + it.id }, contentType = { "conversation" }) { row ->
                             if (rooted) {

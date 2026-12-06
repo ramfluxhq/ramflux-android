@@ -79,4 +79,5 @@
     <string name="startup_no_app_pin_detail">アプリが求めるコードは6桁のアカウントコードだけです</string>
     <string name="startup_forgot_code">アカウントコードを忘れた</string>
     <string name="startup_forgot_code_detail">リカバリーフレーズを使ってこの端末でアカウントを復元</string>
+    <string name="startup_restore_backup">バックアップから復元</string>
 </resources>

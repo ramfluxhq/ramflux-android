@@ -54,6 +54,7 @@ class OnboardingViewModel @Inject constructor(
     private var candidate: DiscoveredNode? = null
     private var pendingUnlock: String? = null
     private var requestedCreate = false
+    private var requestedConnection = false
     private var requestedUnlock = ""
     private var savedNodes = emptyList<SavedNode>()
     private var ticket = 0L
@@ -89,9 +90,10 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
-    /** Opens create or the existing local unlock when this screen was pushed from startup. */
-    fun requestEntry(create: Boolean, unlockId: String) {
+    /** Opens create, node connection, or the existing local unlock when this screen was pushed from startup. */
+    fun requestEntry(create: Boolean, unlockId: String, connection: Boolean = false) {
         requestedCreate = create
+        requestedConnection = connection
         requestedUnlock = unlockId
         if (unlockId.isNotEmpty()) pendingUnlock = unlockId
         if (session.status.value.phase == ClientPhase.OPEN) {
@@ -123,7 +125,11 @@ class OnboardingViewModel @Inject constructor(
             } else {
                 local.update {
                     it.copy(
-                        page = if (it.page == OnboardingPage.CONFIRM) OnboardingPage.ADDRESS else OnboardingPage.START,
+                        page = when {
+                            it.page == OnboardingPage.CONFIRM -> OnboardingPage.ADDRESS
+                            requestedConnection -> OnboardingPage.CONNECTION
+                            else -> OnboardingPage.START
+                        },
                         busy = false,
                         identity = null,
                         normalizedOrigin = null,
@@ -184,7 +190,7 @@ class OnboardingViewModel @Inject constructor(
                 }
             }
             is OnboardingAction.DisplayName -> if (local.value.page == OnboardingPage.CREATE) {
-                local.update { it.copy(displayName = action.value.trim().take(64), notice = null) }
+                local.update { it.copy(displayName = action.value.take(64), notice = null) }
             }
             OnboardingAction.BeginCreate -> beginCreate()
             OnboardingAction.PhraseSaved -> hidePhrase()
@@ -248,12 +254,14 @@ class OnboardingViewModel @Inject constructor(
             OnboardingPage.LOCAL_UNLOCK
         }
         requestedCreate -> OnboardingPage.CREATE
+        requestedConnection -> OnboardingPage.CONNECTION
         else -> OnboardingPage.START
     }
 
     private fun leavingEntry(): Boolean {
         val page = local.value.page
         return (requestedCreate && page == OnboardingPage.CREATE) ||
+            (requestedConnection && page == OnboardingPage.CONNECTION) ||
             (requestedUnlock.isNotEmpty() && page == OnboardingPage.LOCAL_UNLOCK)
     }
 

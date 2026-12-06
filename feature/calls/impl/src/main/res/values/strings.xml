@@ -110,4 +110,11 @@
     <string name="call_camera_off">Turn camera off</string>
     <string name="call_allow_camera">Allow camera</string>
     <string name="call_camera_permission_denied">Camera permission is off. Staying on audio only.</string>
+    <string name="call_end_confirm_title">End call?</string>
+    <string name="call_end_confirm_body">This will end your current call.</string>
+    <string name="call_decline_confirm_body">Decline this incoming call?</string>
+    <string name="call_stay_in_call">Stay in call</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_speaker_on">Speaker on</string>
+    <string name="call_speaker_off">Speaker off</string>
 </resources>

@@ -1028,7 +1028,8 @@ class SettingsViewModel @Inject constructor(
     private fun usernameProblem(problem: ClientProblem): UiText = when (problem.check) {
         "invalid_username" -> uiText(R.string.settings_username_invalid)
         "username_taken" -> uiText(R.string.settings_username_taken)
-        "authentication_required" -> uiText(R.string.settings_username_phrase_mismatch)
+        "phrase_mismatch" -> uiText(R.string.settings_username_phrase_mismatch)
+        "authentication_required" -> uiText(R.string.settings_username_auth_required)
         "rate_limited", "capacity" -> problem.retryAfterSecs?.let { uiText(R.string.settings_username_retry, UiText.Data(it.toString())) }
             ?: uiText(R.string.settings_username_directory_unreachable)
         "directory_unavailable" -> uiText(R.string.settings_username_directory_unreachable)

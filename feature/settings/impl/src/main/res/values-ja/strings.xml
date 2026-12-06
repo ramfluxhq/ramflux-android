@@ -230,4 +230,5 @@
     <string name="settings_calls_privacy">通話</string>
     <string name="settings_call_always_relay_switch">通話を常にリレー経由にする</string>
     <string name="settings_call_always_relay_help">音声・ビデオ通話をノードのリレーサーバー経由で接続し、IPアドレスを隠してVPNや制限されたネットワークでの接続を助けます。次回の通話から適用されます。</string>
+    <string name="settings_username_auth_required">ユーザー名ディレクトリがこのリクエストを確認できませんでした。もう一度お試しください。</string>
 </resources>

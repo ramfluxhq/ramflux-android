@@ -109,4 +109,11 @@
     <string name="call_camera_off">关闭摄像头</string>
     <string name="call_allow_camera">允许相机权限</string>
     <string name="call_camera_permission_denied">未开启相机权限，当前保持语音通话。</string>
+    <string name="call_end_confirm_title">结束通话？</string>
+    <string name="call_end_confirm_body">这将结束当前通话。</string>
+    <string name="call_decline_confirm_body">拒接此来电？</string>
+    <string name="call_stay_in_call">继续通话</string>
+    <string name="call_unmute">取消静音</string>
+    <string name="call_speaker_on">开启扬声器</string>
+    <string name="call_speaker_off">关闭扬声器</string>
 </resources>

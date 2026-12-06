@@ -47,9 +47,15 @@ fun SettingsScreen(
         }
     )
     Scaffold(modifier = modifier, contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
-            // Sign-out and removal confirm in a dialog window, composed here so it does not depend on the list's scroll.
+        Box(
+            Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            // Sign-out, removal, and app-lock reauth confirm in dialog windows, composed here so they do not depend on scroll.
             AccountExitDialog(state, onAction)
+            if (state.page == SettingsPage.APP_LOCK && state.appLock.reauthOpen) {
+                AppLockReauthSheet(state.appLock, onAction)
+            }
             Column(Modifier.fillMaxSize()) {
                 KitPageHeader(
                     title,

@@ -230,4 +230,5 @@
     <string name="settings_calls_privacy">Llamadas</string>
     <string name="settings_call_always_relay_switch">Retransmitir siempre las llamadas</string>
     <string name="settings_call_always_relay_help">Enruta las llamadas de voz y vídeo a través del servidor de retransmisión de tu nodo para ocultar tu dirección IP y ayudar en VPN o redes restringidas. Se aplica a la próxima llamada.</string>
+    <string name="settings_username_auth_required">El directorio de nombres de usuario no pudo verificar esta solicitud. Inténtalo de nuevo.</string>
 </resources>

@@ -85,4 +85,11 @@
     <string name="call_camera_off">關閉相機</string>
     <string name="call_allow_camera">允許相機權限</string>
     <string name="call_camera_permission_denied">未開啟相機權限，目前保持語音通話。</string>
+    <string name="call_end_confirm_title">結束通話？</string>
+    <string name="call_end_confirm_body">這將結束目前的通話。</string>
+    <string name="call_decline_confirm_body">拒接此來電？</string>
+    <string name="call_stay_in_call">繼續通話</string>
+    <string name="call_unmute">取消靜音</string>
+    <string name="call_speaker_on">開啟揚聲器</string>
+    <string name="call_speaker_off">關閉揚聲器</string>
 </resources>

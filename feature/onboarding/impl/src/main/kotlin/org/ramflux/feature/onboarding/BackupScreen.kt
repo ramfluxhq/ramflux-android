@@ -99,7 +99,7 @@ fun BackupScreen(state: BackupState, onAction: (BackupAction) -> Unit, modifier:
     var filled by remember { mutableIntStateOf(0) }
     var repeated by remember { mutableIntStateOf(0) }
     Scaffold(modifier = modifier.testTag("backup-window"), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+        Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             KitPageHeader(stringResource(if (state.freshInstall) R.string.backup_restore_title else R.string.backup_title), onBack = {
                 onAction(BackupAction.Back)
             })

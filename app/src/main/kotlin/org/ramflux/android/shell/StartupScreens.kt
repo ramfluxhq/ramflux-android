@@ -145,7 +145,8 @@ internal fun WelcomeScreen(
     onCreate: () -> Unit,
     onLink: () -> Unit,
     onRecover: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRestoreBackup: (() -> Unit)? = null
 ) {
     StartupFrame(
         "startup-welcome",
@@ -154,6 +155,16 @@ internal fun WelcomeScreen(
         contentTop = dimensionResource(R.dimen.startup_welcome_top),
         footer = {
             KitButton(stringResource(R.string.startup_create), onCreate, Modifier.fillMaxWidth(), tag = "startup-create")
+            if (onRestoreBackup != null) {
+                Spacer(Modifier.height((LocalRFTheme.current.gap / 2).dp))
+                KitButton(
+                    stringResource(R.string.startup_restore_backup),
+                    onRestoreBackup,
+                    Modifier.fillMaxWidth(),
+                    kind = KitButtonKind.Secondary,
+                    tag = "startup-restore-backup"
+                )
+            }
             Spacer(Modifier.height((LocalRFTheme.current.gap / 2).dp))
             KitButton(
                 stringResource(R.string.startup_link),

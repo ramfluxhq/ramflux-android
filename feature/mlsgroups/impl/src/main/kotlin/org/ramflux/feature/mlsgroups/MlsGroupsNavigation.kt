@@ -45,7 +45,7 @@ fun MlsGroupsNavigation(
             }
         }
     }
-    MlsGroupsScreen(state, vm::onAction, links, modifier)
+    MlsGroupsScreen(state, vm::onAction, links, modifier, rooted = rooted)
 }
 
 /** The create-group form destination. */

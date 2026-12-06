@@ -29,7 +29,10 @@ fun ContactsScreen(state: ContactsState, onAction: (ContactsAction) -> Unit, mod
     val theme = LocalRFTheme.current
     val subtitle = state.accountLabel?.takeIf { it.isNotEmpty() && state.page == ContactsPage.LIST }
     Scaffold(modifier = modifier, contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
             Column(Modifier.fillMaxSize()) {
                 KitPageHeader(
                     stringResource(
@@ -112,21 +115,23 @@ fun ContactsScreen(state: ContactsState, onAction: (ContactsAction) -> Unit, mod
                                             onAction = onAction
                                         )
                                     }
-                                    KitButton(
-                                        stringResource(
-                                            if (state.usernameNeedsLookup()) {
-                                                R.string.contacts_find_username
-                                            } else {
-                                                R.string.contacts_send_request
-                                            }
-                                        ),
-                                        {
-                                            onAction(ContactsAction.Operate(ContactOperation.ADD))
-                                        },
-                                        Modifier.fillMaxWidth(),
-                                        enabled = !state.loading && state.address.isNotBlank(),
-                                        tag = "contacts-send"
-                                    )
+                                    if (state.visibleUsername() !is UsernameLookup.Found) {
+                                        KitButton(
+                                            stringResource(
+                                                if (state.usernameNeedsLookup()) {
+                                                    R.string.contacts_find_username
+                                                } else {
+                                                    R.string.contacts_send_request
+                                                }
+                                            ),
+                                            {
+                                                onAction(ContactsAction.Operate(ContactOperation.ADD))
+                                            },
+                                            Modifier.fillMaxWidth(),
+                                            enabled = !state.loading && state.address.isNotBlank(),
+                                            tag = "contacts-send"
+                                        )
+                                    }
                                 }
                             }
                             ContactsPage.BATCH -> {
@@ -472,7 +477,9 @@ private fun Confirmation(approval: ContactApproval, onAction: (ContactsAction) -
             Text(stringResource(R.string.contacts_confirm), color = theme.text)
             Text(approval.operation.render())
             approval.explanation?.let { Text(it.render(), color = theme.secondary) }
-            Text(stringResource(R.string.contacts_confirm_account, approval.account))
+            if (approval.account.isNotBlank()) {
+                Text(stringResource(R.string.contacts_confirm_account, approval.account))
+            }
             LazyColumn(Modifier.heightIn(max = (theme.gap * 20).dp)) {
                 items(approval.targets.size, key = { it }) { index -> UntrustedText(approval.targets[index], kind = UntrustedKind.Name) }
             }

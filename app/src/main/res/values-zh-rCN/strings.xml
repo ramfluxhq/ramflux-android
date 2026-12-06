@@ -95,4 +95,5 @@
     <string name="startup_forgot_code">忘记账户码</string>
     <!-- Detail of the row about a forgotten account code. -->
     <string name="startup_forgot_code_detail">用恢复短语在这部手机上恢复账户</string>
+    <string name="startup_restore_backup">从备份恢复</string>
 </resources>

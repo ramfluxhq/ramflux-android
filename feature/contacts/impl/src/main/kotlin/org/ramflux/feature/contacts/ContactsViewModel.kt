@@ -495,8 +495,15 @@ class ContactsViewModel @Inject constructor(
                             else -> listOfNotNull(selected?.label)
                         }
                         local.update {
-                            val approval =
-                                ContactApproval(active.id, operation.label(), shown.toPersistentList(), operation.explanation(), operation)
+                            val accountLabel = active.label?.takeIf { label -> label.isNotBlank() }
+                                ?: it.accountLabel?.takeIf { label -> label.isNotBlank() }.orEmpty()
+                            val approval = ContactApproval(
+                                accountLabel,
+                                operation.label(),
+                                shown.toPersistentList(),
+                                operation.explanation(),
+                                operation
+                            )
                             it.copy(approval = approval, unavailable = null)
                         }
                     }

@@ -22,20 +22,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -50,6 +56,7 @@ import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitIconButton
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitTipBar
@@ -108,7 +115,18 @@ fun CallSessionNavigation(
             }
         }
     }
-    BackHandler { vm.onAction(CallSessionAction.Close) }
+    val activeCall = state.stage in ACTIVE_CALL_STAGES
+    var confirmEnd by remember { mutableStateOf(false) }
+    LaunchedEffect(activeCall) {
+        if (!activeCall) confirmEnd = false
+    }
+    BackHandler {
+        if (activeCall) {
+            confirmEnd = true
+        } else {
+            vm.onAction(CallSessionAction.Close)
+        }
+    }
     CallSessionScreen(
         state = state,
         onAction = vm::onAction,
@@ -116,6 +134,22 @@ fun CallSessionNavigation(
         onRemoteSurface = vm::bindRemoteVideoSurface,
         onLocalPreviewSurface = vm::bindLocalPreviewSurface
     )
+    if (confirmEnd && activeCall) {
+        val incoming = state.stage == CallStage.INCOMING
+        KitConfirmDialog(
+            title = stringResource(R.string.call_end_confirm_title),
+            body = stringResource(if (incoming) R.string.call_decline_confirm_body else R.string.call_end_confirm_body),
+            confirm = stringResource(if (incoming) R.string.call_decline else R.string.call_hang_up),
+            dismiss = stringResource(R.string.call_stay_in_call),
+            onConfirm = {
+                confirmEnd = false
+                vm.onAction(if (incoming) CallSessionAction.Decline else CallSessionAction.HangUp)
+            },
+            onDismiss = { confirmEnd = false },
+            tag = "call-end-confirm",
+            destructive = true
+        )
+    }
 }
 
 @Composable
@@ -302,26 +336,29 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
         CallStage.OUTGOING, CallStage.CONNECTING, CallStage.IN_CALL -> {
             val media = !state.mediaUnavailable && state.stage == CallStage.IN_CALL
             Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                KitIconButton(
-                    if (state.muted) "mic-off" else "mic",
-                    stringResource(R.string.call_mute),
-                    { onAction(CallSessionAction.ToggleMute) },
+                CallToggleButton(
+                    icon = if (state.muted) "mic-off" else "mic",
+                    label = stringResource(if (state.muted) R.string.call_unmute else R.string.call_mute),
+                    active = state.muted,
                     enabled = media,
-                    tag = "call-mute"
+                    tag = "call-mute",
+                    onClick = { onAction(CallSessionAction.ToggleMute) }
                 )
-                KitIconButton(
-                    "volume-2",
-                    stringResource(R.string.call_speaker),
-                    { onAction(CallSessionAction.ToggleSpeaker) },
+                CallToggleButton(
+                    icon = "volume-2",
+                    label = stringResource(if (state.speaker) R.string.call_speaker_off else R.string.call_speaker_on),
+                    active = state.speaker,
                     enabled = media,
-                    tag = "call-speaker"
+                    tag = "call-speaker",
+                    onClick = { onAction(CallSessionAction.ToggleSpeaker) }
                 )
-                KitIconButton(
-                    if (state.localVideoEnabled) "video" else "video-off",
-                    stringResource(if (state.localVideoEnabled) R.string.call_camera_off else R.string.call_camera_on),
-                    { onAction(CallSessionAction.ToggleCamera) },
+                CallToggleButton(
+                    icon = if (state.localVideoEnabled) "video" else "video-off",
+                    label = stringResource(if (state.localVideoEnabled) R.string.call_camera_off else R.string.call_camera_on),
+                    active = state.localVideoEnabled,
                     enabled = media,
-                    tag = "call-camera"
+                    tag = "call-camera",
+                    onClick = { onAction(CallSessionAction.ToggleCamera) }
                 )
                 if (state.localVideoEnabled && media) {
                     KitIconButton(
@@ -375,8 +412,25 @@ private fun stageText(stage: CallStage) = when (stage) {
     CallStage.ENDED -> R.string.call_stage_ended
 }
 
+@Composable
+private fun CallToggleButton(icon: String, label: String, active: Boolean, enabled: Boolean, tag: String, onClick: () -> Unit) {
+    val theme = LocalRFTheme.current
+    val highlight = active && enabled
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(if (highlight) theme.primary.copy(alpha = TOGGLE_BG_ALPHA) else Color.Transparent)
+            .then(if (highlight) Modifier.border(TOGGLE_BORDER_DP.dp, theme.primary, CircleShape) else Modifier)
+            .semantics { selected = active }
+    ) {
+        KitIconButton(icon, label, onClick, enabled = enabled, tag = tag)
+    }
+}
+
 private const val AVATAR = 96f
 private const val PIP_WIDTH_DP = 112
 private const val PIP_HEIGHT_DP = 156
 private const val PIP_RADIUS_DP = 12
 private const val PIP_BORDER_DP = 1
+private const val TOGGLE_BG_ALPHA = 0.16f
+private const val TOGGLE_BORDER_DP = 1.5f

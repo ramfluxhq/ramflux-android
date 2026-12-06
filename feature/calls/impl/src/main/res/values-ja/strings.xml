@@ -85,4 +85,11 @@
     <string name="call_camera_off">カメラをオフにする</string>
     <string name="call_allow_camera">カメラを許可</string>
     <string name="call_camera_permission_denied">カメラの権限がオフのため、音声通話のまま継続します。</string>
+    <string name="call_end_confirm_title">通話を終了しますか？</string>
+    <string name="call_end_confirm_body">現在の通話が終了します。</string>
+    <string name="call_decline_confirm_body">この着信を拒否しますか？</string>
+    <string name="call_stay_in_call">通話を続ける</string>
+    <string name="call_unmute">ミュート解除</string>
+    <string name="call_speaker_on">スピーカーをオン</string>
+    <string name="call_speaker_off">スピーカーをオフ</string>
 </resources>

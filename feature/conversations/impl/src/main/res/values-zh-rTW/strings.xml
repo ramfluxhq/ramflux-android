@@ -31,4 +31,7 @@
     <string name="ui_sorted_within_loaded">依最近活動排序，僅限目前已載入的聊天。</string>
     <string name="ui_attachment">附件</string>
     <string name="identity_state_changed">身分已變更</string>
+    <string name="conversations_search_empty_title">沒有符合的對話</string>
+    <string name="conversations_search_empty_body">請嘗試其他搜尋詞或清除搜尋。</string>
+    <string name="conversations_search_clear">清除搜尋</string>
 </resources>

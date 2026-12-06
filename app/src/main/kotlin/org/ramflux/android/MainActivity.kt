@@ -230,6 +230,7 @@ class MainActivity : ComponentActivity() {
                                                 unlockId = route.unlockId,
                                                 recoverId = route.recoverId,
                                                 openAdd = route.openAdd,
+                                                openConnection = route.openConnection,
                                                 modifier = it
                                             )
                                         }

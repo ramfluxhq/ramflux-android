@@ -79,4 +79,5 @@
     <string name="startup_no_app_pin_detail">El código de cuenta de seis dígitos es el único código que pide la app</string>
     <string name="startup_forgot_code">He olvidado mi código de cuenta</string>
     <string name="startup_forgot_code_detail">Restaura la cuenta en este teléfono con tu frase de recuperación</string>
+    <string name="startup_restore_backup">Restaurar desde una copia de seguridad</string>
 </resources>

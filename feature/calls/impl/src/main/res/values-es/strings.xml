@@ -85,4 +85,11 @@
     <string name="call_camera_off">Desactivar cámara</string>
     <string name="call_allow_camera">Permitir cámara</string>
     <string name="call_camera_permission_denied">El permiso de cámara está desactivado. Se mantiene solo el audio.</string>
+    <string name="call_end_confirm_title">¿Finalizar la llamada?</string>
+    <string name="call_end_confirm_body">Esto finalizará la llamada actual.</string>
+    <string name="call_decline_confirm_body">¿Rechazar esta llamada entrante?</string>
+    <string name="call_stay_in_call">Seguir en la llamada</string>
+    <string name="call_unmute">Activar micrófono</string>
+    <string name="call_speaker_on">Activar altavoz</string>
+    <string name="call_speaker_off">Desactivar altavoz</string>
 </resources>

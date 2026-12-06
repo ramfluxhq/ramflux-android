@@ -42,4 +42,7 @@
     <!-- Accessibility text of the warning glyph on a conversation whose contact's identity changed. -->
     <string name="identity_state_changed">Identity changed</string>
     <string name="ui_attachment">Attachment</string>
+    <string name="conversations_search_empty_title">No matching conversations</string>
+    <string name="conversations_search_empty_body">Try a different search term or clear the search.</string>
+    <string name="conversations_search_clear">Clear search</string>
 </resources>

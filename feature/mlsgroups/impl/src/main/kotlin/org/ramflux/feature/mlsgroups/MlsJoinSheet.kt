@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,7 +55,7 @@ internal fun MlsJoinSheet(sheet: MlsJoinSheetUi, onAction: (MlsGroupsAction) -> 
             dragHandle = { KitSheetHandle(Modifier.padding(top = theme.gap.dp)) }
         ) {
             Column(
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = theme.gap.dp, vertical = theme.gap.dp),
+                Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = theme.gap.dp, vertical = theme.gap.dp),
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
                 KitSheetTitle(stringResource(R.string.group_join_title), tag = "mls-join-title")

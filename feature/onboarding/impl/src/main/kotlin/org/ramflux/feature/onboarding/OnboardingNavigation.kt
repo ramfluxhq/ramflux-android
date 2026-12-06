@@ -22,6 +22,7 @@ fun OnboardingNavigation(
     recoverId: String = "",
     /** The welcome page opens with the setup choices shown. */
     openAdd: Boolean = false,
+    openConnection: Boolean = false,
     /**
      * False when this flow is the root page of the app (the account list): back on its first
      * page is then the system's, which leaves the app, instead of [onBack].
@@ -30,8 +31,8 @@ fun OnboardingNavigation(
     vm: OnboardingViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(openCreate, unlockId) {
-        if (openCreate || unlockId.isNotEmpty()) vm.requestEntry(openCreate, unlockId)
+    LaunchedEffect(openCreate, unlockId, openConnection) {
+        if (openCreate || unlockId.isNotEmpty() || openConnection) vm.requestEntry(openCreate, unlockId, openConnection)
     }
     LaunchedEffect(recoverId) {
         if (recoverId.isNotEmpty()) vm.requestRecovery(recoverId)

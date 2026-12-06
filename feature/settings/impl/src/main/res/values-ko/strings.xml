@@ -230,4 +230,5 @@
     <string name="settings_calls_privacy">통화</string>
     <string name="settings_call_always_relay_switch">항상 릴레이로 통화</string>
     <string name="settings_call_always_relay_help">노드의 릴레이 서버를 통해 음성 및 영상 통화를 연결하여 IP 주소를 숨기고 VPN이나 제한된 네트워크에서 연결을 돕습니다. 다음 통화부터 적용됩니다.</string>
+    <string name="settings_username_auth_required">사용자 이름 디렉터리에서 이 요청을 확인하지 못했습니다. 다시 시도하세요.</string>
 </resources>

@@ -79,4 +79,5 @@
     <string name="startup_no_app_pin_detail">六位數帳號碼是應用程式唯一會要求的代碼</string>
     <string name="startup_forgot_code">忘記帳號碼</string>
     <string name="startup_forgot_code_detail">用你的復原短語在這支手機上復原帳號</string>
+    <string name="startup_restore_backup">從備份復原</string>
 </resources>

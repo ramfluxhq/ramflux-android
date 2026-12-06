@@ -520,11 +520,11 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
             enabled = !state.busy,
             tag = "connect"
         )
-        for ((target, label) in listOf(
-            OnboardingPage.CREATE to stringResource(R.string.ui_create_account),
-            OnboardingPage.PAIR to stringResource(R.string.ui_link_device),
-            OnboardingPage.RECOVER to stringResource(R.string.ui_recover_account)
-        )) {
+        val targets = buildList {
+            add(OnboardingPage.CREATE to stringResource(R.string.ui_create_account))
+            if (hasAccounts) add(OnboardingPage.RECOVER to stringResource(R.string.ui_recover_account))
+        }
+        for ((target, label) in targets) {
             KitButton(
                 label,
                 { onAction(OnboardingAction.Page(target)) },

@@ -42,4 +42,7 @@
     <string name="ui_attachment">附件</string>
     <!-- Accessibility text of the warning glyph on a conversation whose contact's identity changed. -->
     <string name="identity_state_changed">身份已更改</string>
+    <string name="conversations_search_empty_title">没有匹配的对话</string>
+    <string name="conversations_search_empty_body">请尝试其他搜索词或清除搜索。</string>
+    <string name="conversations_search_clear">清除搜索</string>
 </resources>

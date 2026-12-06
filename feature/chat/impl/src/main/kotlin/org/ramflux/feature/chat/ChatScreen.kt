@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -209,13 +210,13 @@ fun ChatScreen(
                             } ?: stringResource(R.string.group_state_dissolved)
                         },
                         "info",
-                        Modifier.padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
+                        Modifier.windowInsetsPadding(bottomInset).padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
                         tag = "mls-readonly"
                     )
                     mls?.limitedUntil != null -> KitTipBar(
                         groupDeliveryText(GroupDelivery(GroupDeliveryKind.NOT_SENT, GroupReason.RATE_LIMITED, mls.limitedUntil)),
                         "info",
-                        Modifier.padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
+                        Modifier.windowInsetsPadding(bottomInset).padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
                         tag = "mls-limited"
                     )
                     else -> Composer(state, onAction, bottomInset) {
@@ -950,6 +951,7 @@ private fun androidx.compose.foundation.layout.BoxScope.AttachMenu(
     onClose: () -> Unit
 ) {
     val theme = LocalRFTheme.current
+    BackHandler(onBack = onClose)
     Box(
         Modifier
             .matchParentSize()
@@ -985,6 +987,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ChatMenu(
     onClose: () -> Unit
 ) {
     val theme = LocalRFTheme.current
+    BackHandler(onBack = onClose)
     Box(
         Modifier
             .matchParentSize()
@@ -1135,6 +1138,7 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     onAction: (ChatAction) -> Unit
 ) {
     val theme = LocalRFTheme.current
+    BackHandler { onAction(ChatAction.Dismiss) }
     val gap = theme.gap
     val own = row.own
     val actions = actionsFor(row, state.mls != null)

@@ -201,9 +201,11 @@ class CallSessionViewModel @Inject constructor(
             }
             CallSessionAction.AppLocked -> disableLocalCameraImmediately()
             CallSessionAction.Close -> {
-                localVideoWanted = false
-                engine.stop()
-                viewModelScope.launch { channel.send(CallSessionEvent.Close) }
+                if (local.value.stage !in ACTIVE_CALL_STAGES) {
+                    localVideoWanted = false
+                    engine.stop()
+                    viewModelScope.launch { channel.send(CallSessionEvent.Close) }
+                }
             }
         }
     }
@@ -427,6 +429,13 @@ class CallSessionViewModel @Inject constructor(
         engine.stop()
     }
 }
+
+internal val ACTIVE_CALL_STAGES = setOf(
+    CallStage.IN_CALL,
+    CallStage.CONNECTING,
+    CallStage.OUTGOING,
+    CallStage.INCOMING
+)
 
 private fun failure(code: Int, status: String?, reason: String?): UiText = when (reason) {
     "relay_unavailable" -> uiText(R.string.calls_relay_unavailable)

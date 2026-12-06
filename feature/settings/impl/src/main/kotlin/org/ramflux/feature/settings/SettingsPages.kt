@@ -756,11 +756,6 @@ internal fun LazyListScope.appLockPage(state: SettingsState, onAction: (Settings
             }
         }
     }
-    if (lock.reauthOpen) {
-        item("app-lock-reauth") {
-            AppLockReauthSheet(lock, onAction)
-        }
-    }
 }
 
 /**
@@ -774,7 +769,7 @@ val LocalAppLockReauthSecure = staticCompositionLocalOf { true }
  * are refused; the digits go straight to the view model, and cancelling or dismissing it refuses the request.
  */
 @Composable
-private fun AppLockReauthSheet(lock: SettingsAppLock, onAction: (SettingsAction) -> Unit) {
+internal fun AppLockReauthSheet(lock: SettingsAppLock, onAction: (SettingsAction) -> Unit) {
     val theme = LocalRFTheme.current
     val secure = LocalAppLockReauthSecure.current
     // Under the app-lock cover the sheet is removed and the request refused (CancelReauth), as a dismissal does.

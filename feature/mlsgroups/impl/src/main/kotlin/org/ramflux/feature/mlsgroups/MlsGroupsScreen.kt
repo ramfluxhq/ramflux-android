@@ -47,13 +47,20 @@ private const val AVATAR = 40f
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MlsGroupsScreen(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit, links: MlsLinkActions, modifier: Modifier = Modifier) {
+fun MlsGroupsScreen(
+    state: MlsGroupsState,
+    onAction: (MlsGroupsAction) -> Unit,
+    links: MlsLinkActions,
+    modifier: Modifier = Modifier,
+    rooted: Boolean = false
+) {
     val theme = LocalRFTheme.current
     Box(modifier.fillMaxSize().background(theme.bg)) {
         Column(Modifier.fillMaxSize()) {
             KitPageHeader(
                 stringResource(R.string.group_list_title),
-                onBack = { onAction(MlsGroupsAction.Back) },
+                large = rooted,
+                onBack = if (rooted) null else ({ onAction(MlsGroupsAction.Back) }),
                 tag = "mls-groups-header"
             )
             Row(

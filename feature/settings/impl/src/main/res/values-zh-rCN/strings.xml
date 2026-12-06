@@ -324,4 +324,5 @@
     <string name="settings_calls_privacy">通话</string>
     <string name="settings_call_always_relay_switch">始终中继通话</string>
     <string name="settings_call_always_relay_help">通过你的节点中继服务器转发语音和视频通话，以隐藏你的 IP 地址并在 VPN 或受限网络下帮助建立连接。将在下次通话生效。</string>
+    <string name="settings_username_auth_required">用户名目录无法验证此请求，请重试。</string>
 </resources>
