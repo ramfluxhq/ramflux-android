@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,11 @@ fun OnboardingScreen(
     val unlockCode = remember { ErasableBuffer() }
     val recovery = remember { RecoveryEntry() }
     val pairJoin = remember { PairJoinEntry() }
+    DisposableEffect(state.page) {
+        onDispose {
+            if (state.page == OnboardingPage.PAIR) pairJoin.clear()
+        }
+    }
     Scaffold(modifier = modifier.testTag("onboarding-window"), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
         // The keyboard never covers the helper or the button: the body scrolls above it and the footer rides on it.
         val frame = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()
@@ -330,13 +336,15 @@ private fun OnboardingFooter(
                         tag = "join-pair-no-match"
                     )
                 }
-                JoinPairingStep.WAITING, JoinPairingStep.COMPLETING -> KitButton(
-                    stringResource(R.string.ui_cancel),
-                    { onAction(OnboardingAction.CancelJoinPairing) },
-                    kind = KitButtonKind.Secondary,
-                    enabled = !state.busy,
-                    tag = "join-pair-cancel"
-                )
+                JoinPairingStep.WAITING, JoinPairingStep.COMPLETING -> if (state.pairing.canCancel) {
+                    KitButton(
+                        stringResource(R.string.ui_cancel),
+                        { onAction(OnboardingAction.CancelJoinPairing) },
+                        kind = KitButtonKind.Secondary,
+                        enabled = !state.busy,
+                        tag = "join-pair-cancel"
+                    )
+                }
                 JoinPairingStep.COMPLETED -> KitButton(
                     stringResource(R.string.ui_continue_into_the_account),
                     { onAction(OnboardingAction.ContinueJoined) },

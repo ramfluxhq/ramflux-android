@@ -144,7 +144,9 @@ class OnboardingViewModel @Inject constructor(
                 local.update { it.copy(recovery = null) }
                 viewModelScope.launch { ceremony.cancelRecover() }
             }
-            if (activeJoinAccount != null && activeJoinState != null && !activeJoinState.phase.terminal) {
+            if (activeJoinAccount != null && activeJoinState != null &&
+                !activeJoinState.phase.terminal && activeJoinState.phase !in JOIN_FINALIZING_PHASES
+            ) {
                 viewModelScope.launch {
                     security.cancelPairing(activeJoinAccount, activeJoinState.operationId, activeJoinState.generation)
                 }
@@ -680,17 +682,26 @@ class OnboardingViewModel @Inject constructor(
         val label = action.displayName.trim().ifBlank { defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL) }
         joinPoll?.cancel()
         launch {
-            when (val result = security.joinPairing(tokenChars, codeChars, label)) {
-                is ClientResult.Ready -> {
-                    checkCurrent()
-                    val joined = result.value
-                    joinAccountId = joined.accountId
-                    joinState = joined.state
-                    applyJoinState(joined.accountId, joined.state)
-                    if (!joined.state.phase.terminal) startJoinPolling(joined.accountId)
+            try {
+                when (val result = security.joinPairing(tokenChars, codeChars, label)) {
+                    is ClientResult.Ready -> {
+                        checkCurrent()
+                        val joined = result.value
+                        joinAccountId = joined.accountId
+                        joinState = joined.state
+                        applyJoinState(joined.accountId, joined.state)
+                        if (!joined.state.phase.terminal) startJoinPolling(joined.accountId)
+                    }
+                    else -> failure(result)
                 }
-                else -> failure(result)
+            } finally {
+                tokenChars.fill('\u0000')
+                codeChars.fill('\u0000')
             }
+        }
+        work?.invokeOnCompletion {
+            tokenChars.fill('\u0000')
+            codeChars.fill('\u0000')
         }
     }
 
@@ -715,9 +726,10 @@ class OnboardingViewModel @Inject constructor(
     }
 
     private fun cancelJoinPairing() {
+        val current = joinState
+        if (current != null && current.phase in JOIN_FINALIZING_PHASES) return
         joinPoll?.cancel()
         val accountId = joinAccountId
-        val current = joinState
         joinAccountId = null
         joinState = null
         local.update { it.copy(pairing = JoinPairingState(), notice = null) }
@@ -802,7 +814,8 @@ class OnboardingViewModel @Inject constructor(
                     peerName = state.peerName,
                     emoji = (state.emojiIndices ?: emptyList()).toPersistentList(),
                     phase = phaseText,
-                    result = terminalResult
+                    result = terminalResult,
+                    canCancel = !state.phase.terminal && state.phase !in JOIN_FINALIZING_PHASES
                 )
             )
         }
@@ -1021,14 +1034,16 @@ class OnboardingViewModel @Inject constructor(
 private const val NETWORK_ATTEMPTS = 45
 private const val NETWORK_INTERVAL_MS = 2_000L
 private const val PAIRING_POLL_MS = 1_500L
-private val JOIN_COMPLETING_PHASES = setOf(
-    PairingPhase.MUTUALLY_CONFIRMED,
-    PairingPhase.PROPOSAL_PENDING,
+private val JOIN_FINALIZING_PHASES = setOf(
     PairingPhase.PREPARED,
     PairingPhase.SUBMITTED,
     PairingPhase.ACKNOWLEDGED,
     PairingPhase.LOCALLY_INSTALLED
 )
+private val JOIN_COMPLETING_PHASES = setOf(
+    PairingPhase.MUTUALLY_CONFIRMED,
+    PairingPhase.PROPOSAL_PENDING
+) + JOIN_FINALIZING_PHASES
 
 private fun SavedNode.item() = NodeItem(id, url, keyChanged, isDefault, enabled)
 

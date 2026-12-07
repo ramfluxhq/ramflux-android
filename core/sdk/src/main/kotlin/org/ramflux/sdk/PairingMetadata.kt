@@ -41,6 +41,16 @@ object PairingMetadataReader {
         "submitted", "acknowledged", "locally_installed", "completed", "cancelled", "expired", "rejected",
     )
 
+    /** Reads the public `invitation.body.request_id` (the pairing `operation_id`) from raw `InviteToken` UTF-8 bytes. */
+    fun inviteRequestId(raw: ByteArray): String? = try {
+        val f = DisplayFields(raw)
+        val invitation = f.field(f.root, "invitation")?.takeIf { it.kind == 123 } ?: return null
+        val body = f.field(invitation, "body")?.takeIf { it.kind == 123 } ?: return null
+        f.text(body, "request_id", true)
+    } catch (_: Exception) {
+        null
+    }
+
     fun read(reply: SecretReply): CoreResult<PairingOutcomeDisplay> = try {
         reply.useOnce { raw ->
             val f = DisplayFields(raw)

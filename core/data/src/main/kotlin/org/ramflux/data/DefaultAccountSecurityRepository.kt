@@ -3,7 +3,9 @@
 
 package org.ramflux.data
 
+import java.util.Base64
 import java.util.UUID
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -15,6 +17,7 @@ import org.ramflux.sdk.*
 internal class DefaultAccountSecurityRepository(
     private val transport: RepositoryTransport,
     private val stores: AccountScopedStores = AccountScopedStores(),
+    private val joinRecoveryDelayMs: Long = JOIN_RECOVERY_DELAY_MS,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : AccountSecurityRepository {
     private val devices = DefaultDevicesRepository(transport)
@@ -79,11 +82,9 @@ internal class DefaultAccountSecurityRepository(
         try {
             if (displayName.isBlank() || displayName.length > 128) return invalid()
             AccountCode.newCodeRefusal(code)?.let { return codeRefused(it) }
-            val tokenBytes = try {
-                SecretBytes.utf8Of(token)
-            } catch (_: IllegalArgumentException) {
-                return invalid()
-            }
+            val decoded = decodePairingToken(token) ?: return invalid()
+            val tokenBytes = decoded.first
+            val requestId = decoded.second
             val body = try {
                 SecretBody.fields {
                     header("Join")
@@ -109,7 +110,14 @@ internal class DefaultAccountSecurityRepository(
                 return codeRefused(AccountCodeRefusal.APP_LOCK_CHANGE_BUSY)
             }
             return when (reply) {
-                is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+                is CoreResult.Failure -> {
+                    val problem = reply.appProblem()
+                    if (problem.outcome == ClientOutcome.UNKNOWN && requestId != null) {
+                        recoverJoinedPairing(accountId, requestId) ?: ClientResult.Failed(problem)
+                    } else {
+                        ClientResult.Failed(problem)
+                    }
+                }
                 is CoreResult.Success -> when (val read = PairingMetadataReader.read(reply.value)) {
                     is CoreResult.Failure -> ClientResult.Failed(read.error.appProblem())
                     is CoreResult.Success -> when (val outcome = read.value) {
@@ -341,6 +349,66 @@ internal class DefaultAccountSecurityRepository(
         publicText("operation_id", state.operationId)
         publicUnsigned("generation", state.generation)
     }
+    /**
+     * Recovers an in-flight `device.pair.join` whose outcome was unconfirmed (`ClientOutcome.UNKNOWN`) by polling
+     * `device.pair.status(operation_id = requestId, generation = 1)` with brief backoff retries.
+     */
+    private suspend fun recoverJoinedPairing(accountId: String, requestId: String): ClientResult<JoinedPairing>? {
+        repeat(JOIN_RECOVERY_ATTEMPTS) { attempt ->
+            if (attempt > 0 && joinRecoveryDelayMs > 0L) delay(joinRecoveryDelayMs)
+            when (val status = pairingStatus(accountId, requestId, 1uL)) {
+                is ClientResult.Ready -> return ClientResult.Ready(JoinedPairing(accountId, status.value))
+                is ClientResult.Unavailable -> return null
+                is ClientResult.Failed -> Unit
+            }
+        }
+        return null
+    }
+
+    /**
+     * Decodes a pairing invitation token from either a `ramflux-pair-v2:<base64url>` link code or raw JSON `{...}`,
+     * returning the secret bytes alongside the public `invitation.body.request_id` (if present).
+     * Wipes all intermediate char/byte buffers on every path.
+     */
+    private fun decodePairingToken(token: CharArray): Pair<SecretBytes, String?>? {
+        var start = 0
+        var end = token.size
+        while (start < end && token[start].isWhitespace()) start++
+        while (end > start && token[end - 1].isWhitespace()) end--
+        if (end <= start) return null
+        val trimmedLen = end - start
+        val hasPrefix = trimmedLen > PAIR_LINK_PREFIX.length &&
+            (0 until PAIR_LINK_PREFIX.length).all { token[start + it] == PAIR_LINK_PREFIX[it] }
+        val rawBytes: ByteArray = if (!hasPrefix) {
+            val copy = token.copyOfRange(start, end)
+            val encoded = try {
+                SecretBytes.utf8Of(copy)
+            } catch (_: IllegalArgumentException) {
+                return null
+            } finally {
+                copy.fill('\u0000')
+            }
+            encoded.useOnce { it.copyOf() }
+        } else {
+            val payloadStart = start + PAIR_LINK_PREFIX.length
+            val payload = token.copyOfRange(payloadStart, end)
+            val encoded = try {
+                SecretBytes.utf8Of(payload)
+            } catch (_: IllegalArgumentException) {
+                return null
+            } finally {
+                payload.fill('\u0000')
+            }
+            try {
+                encoded.useOnce { raw -> Base64.getUrlDecoder().decode(raw) }
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        }
+        val requestId = PairingMetadataReader.inviteRequestId(rawBytes)
+        return SecretBytes.take(rawBytes) to requestId
+    }
+
     private fun context(account: String) = RepositoryContext(account, UUID.randomUUID().toString())
     private fun valid(value: String) = value.isNotBlank() && value.length <= 128
     private fun operation(value: String) = value.isNotBlank() && value.length <= 128
@@ -359,6 +427,9 @@ internal class DefaultAccountSecurityRepository(
         const val MAX_USERNAME_INPUT = 65
         /** The attended code window (60 s) plus a margin: the default request deadline would cut it short. */
         const val ATTENDED_DEADLINE_MS = 90_000L
+        const val JOIN_RECOVERY_ATTEMPTS = 5
+        const val JOIN_RECOVERY_DELAY_MS = 500L
+        const val PAIR_LINK_PREFIX = "ramflux-pair-v2:"
         val APP_LOCK_STATES = setOf(APP_LOCK_FOREGROUND, APP_LOCK_BACKGROUND, APP_LOCK_DEVICE_LOCKED)
     }
 }

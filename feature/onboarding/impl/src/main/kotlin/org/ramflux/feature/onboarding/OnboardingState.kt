@@ -84,7 +84,8 @@ enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDE
     val peerName: String? = null,
     val emoji: ImmutableList<Int> = persistentListOf(),
     val phase: UiText? = null,
-    val result: UiText? = null
+    val result: UiText? = null,
+    val canCancel: Boolean = true
 )
 
 @Immutable data class OnboardingState(
