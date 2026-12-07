@@ -98,4 +98,46 @@ class CallDirectoryDataTest {
             assertTrue(operation in native.abi.cancelled); assertTrue(operation in native.abi.released)
         } finally { client.close() }
     }
+
+    @Test fun listParsesEndedSummaryRowsNestedVideoAndMediaHeldAnswer() = runTest(timeout = 5.seconds) {
+        val delegate = FakeAbi()
+        val abi = object : NativeCore by delegate {
+            override fun submit(core: Long, request: ByteArray, ownership: LongArray): NativeReply {
+                val frame = Json.parseToJsonElement(request.decodeToString()).jsonObject
+                delegate.completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "call.list" -> Json.parseToJsonElement(
+                        """{"calls":[
+                            {"call_id":"ended-1","conversation_id":"dm:1","caller_principal_id":"alice","callee_principal_id":"bob","direction":"incoming","state":"ended","created_at":1700000000,"ended_at":1700000010,"end_reason":"hangup"},
+                            {"call_id":"live-1","conversation_id":"dm:2","peer_id":"carol","direction":"incoming","state":"incoming_ringing","seq":2,"media_generation":1,"created_at":1700000020,"video":{"offered":true,"negotiated":false,"local_enabled":false,"peer_enabled":true}}
+                        ]}"""
+                    ).jsonObject
+                    "call.answer" -> Json.parseToJsonElement(
+                        """{"call_id":"live-1","conversation_id":"dm:2","peer_id":"carol","direction":"incoming","state":"incoming_ringing","seq":2,"media_generation":1,"created_at":1700000020,"video":{"offered":true,"negotiated":true,"local_enabled":true,"peer_enabled":true}}"""
+                    ).jsonObject
+                    else -> buildJsonObject {}
+                }
+                return delegate.submit(core, request, ownership)
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/call-wire", "a".repeat(64), StandardTestDispatcher(testScheduler)) as CoreResult.Success).value
+        try {
+            val repo = DefaultCallDirectoryRepository(SdkRepositoryTransport { client })
+            val rows = (repo.list("account") as ClientResult.Ready).value
+            assertEquals(2, rows.size)
+            val ended = rows[0]
+            assertEquals("ended-1", ended.id)
+            assertEquals("alice", ended.peer)
+            assertEquals(0uL, ended.sequence)
+            assertEquals(0uL, ended.mediaGeneration)
+            assertEquals(CallPhase.ENDED, ended.phase)
+            val live = rows[1]
+            assertEquals("live-1", live.id)
+            assertTrue(live.videoNegotiated)
+            assertFalse(live.localVideoEnabled)
+            assertTrue(live.peerVideoEnabled)
+            val answered = (repo.answer("account", live, "ans-1", video = true) as ClientResult.Ready).value
+            assertEquals(CallPhase.INCOMING_RINGING, answered.phase)
+            assertTrue(answered.localVideoEnabled)
+        } finally { client.close() }
+    }
 }

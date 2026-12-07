@@ -85,23 +85,39 @@ object CallMetadataReader {
     private fun record(f: DisplayFields, row: ByteJson.Node): CallDisplay {
         fun text(key: String) = requireNotNull(f.text(row, key, true))
         fun time(key: String): Long? = f.optionalSigned(row, key)?.also { require(it in 0L..253402300799L) }
+        val direction = text("direction")
+        val peer = f.text(row, "peer_id")
+            ?: (if (direction == "incoming") f.text(row, "caller_principal_id") else f.text(row, "callee_principal_id"))
+            ?: f.text(row, "caller_principal_id")
+            ?: f.text(row, "callee_principal_id")
+            ?: ""
+        val sequence = if (f.field(row, "seq")?.takeIf { it.kind != 110 } != null) f.unsigned(row, "seq") else 0uL
+        val generation = if (f.field(row, "media_generation")?.takeIf { it.kind != 110 } != null) f.unsigned(row, "media_generation") else 0uL
+        val videoObj = f.field(row, "video")?.takeIf { it.kind == 123 }
+        val videoNegotiated = videoObj?.let {
+            (f.optionalBoolean(it, "negotiated") == true) || (f.optionalBoolean(it, "offered") == true)
+        } ?: (f.optionalBoolean(row, "video_negotiated") ?: false)
+        val localVideoEnabled = videoObj?.let { f.optionalBoolean(it, "local_enabled") }
+            ?: (f.optionalBoolean(row, "local_video_enabled") ?: false)
+        val peerVideoEnabled = videoObj?.let { f.optionalBoolean(it, "peer_enabled") }
+            ?: (f.optionalBoolean(row, "peer_video_enabled") ?: false)
         return CallDisplay(
             id = text("call_id"),
             conversation = text("conversation_id"),
-            peer = text("peer_id"),
-            direction = text("direction"),
+            peer = peer,
+            direction = direction,
             state = text("state"),
-            sequence = f.unsigned(row, "seq"),
-            generation = f.unsigned(row, "media_generation"),
+            sequence = sequence,
+            generation = generation,
             created = requireNotNull(time("created_at")),
             answered = time("answered_at"),
             ended = time("ended_at"),
             endReason = f.text(row, "end_reason"),
             failure = f.text(row, "failure_reason"),
             peerReason = f.text(row, "peer_reason"),
-            videoNegotiated = f.optionalBoolean(row, "video_negotiated") ?: false,
-            localVideoEnabled = f.optionalBoolean(row, "local_video_enabled") ?: false,
-            peerVideoEnabled = f.optionalBoolean(row, "peer_video_enabled") ?: false,
+            videoNegotiated = videoNegotiated,
+            localVideoEnabled = localVideoEnabled,
+            peerVideoEnabled = peerVideoEnabled,
         )
     }
     private fun mediaRow(f: DisplayFields, row: ByteJson.Node): CallMediaDisplay {
