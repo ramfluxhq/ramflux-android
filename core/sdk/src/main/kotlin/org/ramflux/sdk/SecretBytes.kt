@@ -105,6 +105,30 @@ class SecretFields internal constructor() : Closeable {
         writeChars(name.toCharArray()); put(58)
         "null".forEach { put(it.code) }
     }
+    /** Embeds a validated JSON object from owned UTF-8 bytes without creating an immutable String. Consumes [raw]. */
+    fun rawJsonObject(name: String, raw: SecretBytes) {
+        raw.useOnce { bytes ->
+            var start = 0
+            var end = bytes.size
+            while (start < end && isAsciiWhitespace(bytes[start])) start++
+            while (end > start && isAsciiWhitespace(bytes[end - 1])) end--
+            require(end > start) { "empty json object" }
+            val trimmed = bytes.copyOfRange(start, end)
+            try {
+                val root = ByteJson(trimmed).parse()
+                require(root.kind == 123) { "expected json object" }
+                if (fields++ > 0) put(44)
+                writeChars(name.toCharArray())
+                put(58)
+                require(position + trimmed.size <= output.size)
+                trimmed.copyInto(output, position)
+                position += trimmed.size
+            } finally {
+                trimmed.fill(0)
+            }
+        }
+    }
+    private fun isAsciiWhitespace(b: Byte): Boolean = b == 32.toByte() || b == 9.toByte() || b == 10.toByte() || b == 13.toByte()
     fun publicObject(name: String, block: SecretFields.() -> Unit) {
         val nested = SecretFields()
         try {

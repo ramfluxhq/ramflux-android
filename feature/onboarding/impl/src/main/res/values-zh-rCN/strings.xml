@@ -396,4 +396,27 @@
     <string name="ui_technical_details">技术详情</string>
     <!-- Refusal in the recovery chooser, under the refused row: the account's name (or "Account") and its short id. -->
     <string name="ui_recover_phrase_mismatch_named">恢复短语与 %1$s（%2$s）不匹配。</string>
+    <string name="ui_pair_join_intro">粘贴主设备上显示的配对码，并为此手机设置一个 6 位账户密码。</string>
+    <string name="ui_pair_need_node">配对此设备前，请先连接到你的账户所在节点。</string>
+    <string name="ui_pair_token_label">配对码</string>
+    <string name="ui_pair_enter_token_and_code">请输入配对码和 6 位账户密码。</string>
+    <string name="ui_pair_join_action">关联此设备</string>
+    <string name="ui_pair_waiting_title">正在关联此设备</string>
+    <string name="ui_pair_waiting_body">正在等待主设备响应。</string>
+    <string name="ui_pair_completing_title">正在完成关联</string>
+    <string name="ui_pair_compare_body">请核对这 7 个符号是否与主设备上显示的一致。</string>
+    <string name="ui_pair_sas_match">一致</string>
+    <string name="ui_pair_sas_no_match">不一致</string>
+    <string name="ui_pair_phase_connecting">正在连接主设备。</string>
+    <string name="ui_pair_phase_waiting_approval">请在主设备上批准此设备以完成关联。</string>
+    <string name="ui_pair_phase_finishing">正在此设备上安装你的账户。</string>
+    <string name="ui_pair_completed_title">设备已关联</string>
+    <string name="ui_pair_completed_body">此设备现已关联到你的账户。</string>
+    <string name="ui_pair_ended_title">关联已结束</string>
+    <string name="ui_pair_ended_body">此配对会话已失效。请在主设备上重新生成配对码。</string>
+    <string name="ui_pair_result_cancelled">配对已取消。</string>
+    <string name="ui_pair_result_expired">配对码已过期。</string>
+    <string name="ui_pair_result_rejected">主设备拒绝了此配对请求。</string>
+    <string name="ui_pair_result_sas_mismatch">符号不一致，配对已中止。</string>
+    <string name="ui_pair_try_again">重试</string>
 </resources>

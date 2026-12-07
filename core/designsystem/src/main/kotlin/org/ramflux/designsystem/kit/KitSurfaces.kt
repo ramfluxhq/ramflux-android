@@ -228,8 +228,23 @@ fun KitApprovalCard(
         }
         if (actions) {
             Row(horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))) {
-                Box(Modifier.weight(1f)) { KitButton(decline, onDecline, kind = KitButtonKind.Secondary, size = KitButtonSize.Compact) }
-                Box(Modifier.weight(1f)) { KitButton(approve, onApprove, size = KitButtonSize.Compact) }
+                Box(Modifier.weight(1f)) {
+                    KitButton(
+                        decline,
+                        onDecline,
+                        kind = KitButtonKind.Secondary,
+                        size = KitButtonSize.Compact,
+                        tag = tag?.let { "$it-decline" }
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    KitButton(
+                        approve,
+                        onApprove,
+                        size = KitButtonSize.Compact,
+                        tag = tag?.let { "$it-approve" }
+                    )
+                }
             }
         }
     }

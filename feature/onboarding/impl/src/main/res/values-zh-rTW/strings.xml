@@ -265,4 +265,27 @@
     <string name="ui_recover_caution">只有在您自行發起時才進行復原。切勿因為訊息、網站或其他應用程式的要求而輸入復原短語。</string>
     <string name="ui_technical_details">技術詳情</string>
     <string name="ui_recover_phrase_mismatch_named">復原短語與 %1$s（%2$s）不符。</string>
+    <string name="ui_pair_join_intro">貼上主裝置顯示的配對碼，並為這支手機設定 6 位數帳戶密碼。</string>
+    <string name="ui_pair_need_node">連結此裝置前，請先連線到你的帳戶所在節點。</string>
+    <string name="ui_pair_token_label">配對碼</string>
+    <string name="ui_pair_enter_token_and_code">請輸入配對碼與 6 位數帳戶密碼。</string>
+    <string name="ui_pair_join_action">連結此裝置</string>
+    <string name="ui_pair_waiting_title">正在連結此裝置</string>
+    <string name="ui_pair_waiting_body">正在等待主裝置回應。</string>
+    <string name="ui_pair_completing_title">正在完成連結</string>
+    <string name="ui_pair_compare_body">請核對這 7 個符號是否與主裝置顯示的一致。</string>
+    <string name="ui_pair_sas_match">一致</string>
+    <string name="ui_pair_sas_no_match">不一致</string>
+    <string name="ui_pair_phase_connecting">正在連線到主裝置。</string>
+    <string name="ui_pair_phase_waiting_approval">請在主裝置上核准此裝置以完成連結。</string>
+    <string name="ui_pair_phase_finishing">正在此裝置上安裝你的帳戶。</string>
+    <string name="ui_pair_completed_title">裝置已連結</string>
+    <string name="ui_pair_completed_body">此裝置現已連結到你的帳戶。</string>
+    <string name="ui_pair_ended_title">連結已結束</string>
+    <string name="ui_pair_ended_body">此配對工作階段已失效。請在主裝置上重新產生配對碼。</string>
+    <string name="ui_pair_result_cancelled">配對已取消。</string>
+    <string name="ui_pair_result_expired">配對碼已過期。</string>
+    <string name="ui_pair_result_rejected">主裝置拒絕了此配對要求。</string>
+    <string name="ui_pair_result_sas_mismatch">符號不一致，配對已中止。</string>
+    <string name="ui_pair_try_again">再試一次</string>
 </resources>

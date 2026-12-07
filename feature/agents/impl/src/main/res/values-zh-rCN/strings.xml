@@ -129,4 +129,12 @@
     <string name="agents_value_rejected">PRX 拒绝了其中一个值。</string>
     <string name="agents_field_avatar">头像</string>
     <string name="agents_field_instructions">指令</string>
+    <string name="agents_pending_scope_ready">需要你的批准</string>
+    <string name="agents_pending_detail">允许桌面端在你的账户下注册并托管此智能体。</string>
+    <string name="agents_pending_approve">批准</string>
+    <string name="agents_pending_decline">拒绝</string>
+    <string name="agents_pending_approve_explanation">确认后，桌面端将在你的账户下完成此智能体的创建。</string>
+    <string name="agents_pending_decline_explanation">确认后，将拒绝此创建请求，不会创建任何智能体。</string>
+    <string name="agents_pending_approved">已批准智能体创建。</string>
+    <string name="agents_pending_declined">已拒绝智能体创建。</string>
 </resources>

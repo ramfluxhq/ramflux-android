@@ -206,8 +206,10 @@ a refresh (resume, retry, after an own change) asks `agent.watch` for the record
 journal cursor and reloads only when something changed. The phone edits the persona (`agent.persona.edit`)
 and deletes an active agent (`agent.delete`), both with `confirmed` after the host confirmation; the delete
 review says that the agent's keys on the desktop and its node record are not removed. Creation stays on the
-desktop. A creation waiting for this device (`agent.operation.get` with an empty id) is shown read only:
-`agent.creation.decide` needs the plan hash, which the C ABI does not return. The access policy is read only:
+desktop. A creation waiting for this device (`agent.operation.get` with an empty id) reads
+`requestHash` from `AgentCustodyStatus` and offers Approve and Decline actions wired to
+`agent.creation.decide` after host confirmation, refreshing the pending request and agent list on
+completion. The access policy is read only:
 `agent.access.set` needs a base identity the read result does not carry. "Message" opens the direct conversation
 with the agent through `DirectConversations` (below).
 

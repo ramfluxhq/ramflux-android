@@ -277,13 +277,14 @@ delivery needs the node's push and background-delivery design (request R21: what
 phone may decrypt or must fetch, and the wake path) and, for incoming calls, the call wake of request R28.
 No Firebase Cloud Messaging or other push dependency is added until that design exists.
 
-Joining an existing account from this phone (`device.pair.join`, request R32) is not
-built yet. The pinned SDK offers the in-process credential channel it needs:
-`ramflux_v2_set_credential_provider` installs a native callback that answers
-`device.credential.request` (action `setup` for a join: the new code twice) with
-SDK-owned buffers. Using it needs a JNI callback into an erasable code entry and a
-join screen; the plain-HTTP local test node does not advertise `device_pairing_v2`,
-so a join cannot be exercised against it.
+Joining an existing account from this phone (`device.pair.join`) uses the pinned SDK's
+in-process credential channel: `ramflux_v2_set_credential_provider` installs a native callback
+(`credential_jni.cpp`) that answers `device.credential.request` (`unlock` for app-lock
+re-authentication, and `setup` for `device.pair.join`, writing both passphrase and confirmation
+into SDK-owned buffers). `DefaultAccountSecurityRepository.joinPairing` encodes the canonical
+`Join` body via `SecretFields.rawJsonObject` and drives `OnboardingPage.PAIR` through SAS symbol
+comparison (`device.pair.confirm`), status polling (`device.pair.status`), and cancellation
+(`device.pair.cancel`).
 
 Card sessions (`card.session.open/update/present/event/slot/submit/suspend/resume/dispose`)
 are in the pinned policy and cross the bridge through the ordinary execute and secret

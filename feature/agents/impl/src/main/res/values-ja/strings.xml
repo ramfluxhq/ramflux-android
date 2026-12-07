@@ -68,4 +68,12 @@
     <string name="agents_value_rejected">PRX がいずれかの値を拒否しました。</string>
     <string name="agents_field_avatar">アバター</string>
     <string name="agents_field_instructions">指示</string>
+    <string name="agents_pending_scope_ready">承認が必要です</string>
+    <string name="agents_pending_detail">このアカウントでパソコンがこのエージェントを登録・ホストすることを許可します。</string>
+    <string name="agents_pending_approve">承認</string>
+    <string name="agents_pending_decline">拒否</string>
+    <string name="agents_pending_approve_explanation">確認すると、パソコンがこのアカウントでこのエージェントの作成を完了します。</string>
+    <string name="agents_pending_decline_explanation">この作成リクエストは拒否され、エージェントは作成されません。</string>
+    <string name="agents_pending_approved">エージェントの作成を承認しました。</string>
+    <string name="agents_pending_declined">エージェントの作成を拒否しました。</string>
 </resources>

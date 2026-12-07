@@ -46,10 +46,16 @@ data class AgentChanges(val records: List<AgentSummary>, val journal: String, va
 
 /**
  * A creation started on a paired desktop that waits for this device's decision (`agent.operation.get` with an
- * empty id). The phone cannot approve it today: `agent.creation.decide` needs the plan hash, which the C ABI does
- * not return.
+ * empty id). [requestHash] is the `register_plan_hash` repeated back to `agent.creation.decide`.
  */
-data class PendingAgentCreation(val requestId: String, val state: String, val anchor: String?, val name: String?, val expiresAt: Long?) {
+data class PendingAgentCreation(
+    val requestId: String,
+    val state: String,
+    val anchor: String?,
+    val name: String?,
+    val expiresAt: Long?,
+    val requestHash: String? = null
+) {
     override fun toString() = "PendingAgentCreation(<redacted>)"
 }
 
@@ -61,6 +67,14 @@ interface AgentDirectoryRepository {
 
     /** The oldest creation waiting for this device, or null when none waits. */
     suspend fun pendingCreation(account: String): ClientResult<PendingAgentCreation?>
+
+    /** Approves or declines a pending desktop agent creation (`agent.creation.decide`). */
+    suspend fun decideCreation(
+        account: String,
+        requestId: String,
+        requestHash: String,
+        approved: Boolean
+    ): ClientResult<PendingAgentCreation> = ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** Requires the host confirmation ([confirmed]); returns the stored record after the edit. */
     suspend fun editPersona(account: String, anchor: String, persona: AgentPersona, confirmed: Boolean): ClientResult<AgentSummary>

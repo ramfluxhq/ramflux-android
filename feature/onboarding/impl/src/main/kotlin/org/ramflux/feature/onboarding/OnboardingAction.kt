@@ -38,6 +38,18 @@ sealed interface OnboardingAction {
     /** The handler owns both buffers: it reads them once and erases them after the call returns. */
     class ConfirmRecover(val phrase: ErasableBuffer, val code: ErasableBuffer) : OnboardingAction
 
+    /** Starts `device.pair.join`: the handler owns [token] and [code], reads them once, and erases them. */
+    class SubmitJoinPairing(val token: ErasableBuffer, val code: ErasableBuffer, val displayName: String) : OnboardingAction
+
+    /** Confirms or rejects the 7 SAS symbols during `device.pair.join`. */
+    data class ConfirmJoinSas(val match: Boolean) : OnboardingAction
+
+    /** Cancels an active `device.pair.join` ceremony or resets a terminal one back to the form. */
+    data object CancelJoinPairing : OnboardingAction
+
+    /** Continues into the newly linked account after `device.pair.join` completes. */
+    data object ContinueJoined : OnboardingAction
+
     data object ContinueCreated : OnboardingAction
     data object Back : OnboardingAction
     data object RestoreBackup : OnboardingAction

@@ -298,13 +298,55 @@ class OnboardingViewModelTest {
         vm.onAction(OnboardingAction.Page(OnboardingPage.PAIR))
         runCurrent()
         assertEquals(OnboardingPage.PAIR, vm.state.value.page)
-        assertEquals(OnboardingNoticeKind.UNAVAILABLE, vm.state.value.notice?.kind)
+        assertNull(vm.state.value.notice)
+        assertEquals(JoinPairingStep.FORM, vm.state.value.pairing.step)
         // Recovery lists the accounts on this phone instead of a setup refusal.
         vm.onAction(OnboardingAction.Page(OnboardingPage.RECOVER))
         runCurrent()
         assertEquals(OnboardingPage.RECOVER, vm.state.value.page)
         assertNull(vm.state.value.notice)
-        assertEquals(1, accounts.setups)
+        assertEquals(0, accounts.setups)
+    }
+
+    @Test fun joinPairingFlowComparesSasAndCompletesIntoAccount() = runTest(timeout = 5.seconds) {
+        val access = FakeAccountAccess()
+        val nodes = FakeNodeSetup().apply {
+            listing = ClientResult.Ready(listOf(SavedNode("node-1", "https://node.example", "key", true, false, true)))
+        }
+        val sasState = PairingState(
+            "op-1", 1u, PairingPhase.SAS_PENDING, 2_000_000_000L, "th-1",
+            listOf(0, 1, 2, 3, 4, 5, 63), "primary", "Owner iPhone", listOf("message"), 2_000_000_000L, null, null
+        )
+        val security = FakeOnboardingSecurity().apply {
+            joinResult = ClientResult.Ready(JoinedPairing("account-joined", sasState))
+            confirmResult = ClientResult.Ready(sasState.copy(phase = PairingPhase.MUTUALLY_CONFIRMED, emojiIndices = null))
+            statuses.addLast(ClientResult.Ready(sasState.copy(phase = PairingPhase.COMPLETED, emojiIndices = null, result = "Completed")))
+        }
+        val vm = OnboardingViewModel(access, nodes, FakeOnboardingSession(), security = security)
+        vm.pairingPollIntervalMs = 50L
+        observe(vm)
+        runCurrent()
+        val events = mutableListOf<OnboardingEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(OnboardingAction.Page(OnboardingPage.PAIR))
+        runCurrent()
+        val token = ErasableBuffer().apply { replace("""{"schema":"ramflux.pairing.InviteToken.v2","version":2}""".toCharArray()) }
+        val code = ErasableBuffer().apply { replace("258036".toCharArray()) }
+        vm.onAction(OnboardingAction.SubmitJoinPairing(token, code, "Pixel 9"))
+        runCurrent()
+        assertTrue(token.isEmpty() && code.isEmpty())
+        assertEquals(JoinPairingStep.COMPARE, vm.state.value.pairing.step)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 63), vm.state.value.pairing.emoji)
+        vm.onAction(OnboardingAction.ConfirmJoinSas(true))
+        runCurrent()
+        assertEquals(listOf(true), security.confirmedMatches)
+        assertEquals(JoinPairingStep.COMPLETING, vm.state.value.pairing.step)
+        advanceTimeBy(100L)
+        runCurrent()
+        assertEquals(JoinPairingStep.COMPLETED, vm.state.value.pairing.step)
+        vm.onAction(OnboardingAction.ContinueJoined)
+        runCurrent()
+        assertEquals(listOf(OnboardingEvent.AccountCreated("account-joined")), events)
     }
 
     @Test fun createDrawsThePhraseOnceAndLeavesItOutOfState() = runTest(timeout = 5.seconds) {

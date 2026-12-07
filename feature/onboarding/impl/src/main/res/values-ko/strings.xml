@@ -265,4 +265,27 @@
     <string name="ui_recover_caution">본인이 직접 시작한 경우에만 복구하세요. 메시지, 웹사이트 또는 다른 앱의 요청으로 복구 문구를 입력하지 마세요.</string>
     <string name="ui_technical_details">기술 세부 정보</string>
     <string name="ui_recover_phrase_mismatch_named">복구 문구가 %1$s(%2$s)과(와) 일치하지 않습니다.</string>
+    <string name="ui_pair_join_intro">기본 기기에 표시된 페어링 코드를 붙여넣고 이 휴대폰에서 사용할 6자리 계정 코드를 설정하세요.</string>
+    <string name="ui_pair_need_node">이 기기를 연결하기 전에 먼저 계정의 노드에 연결하세요.</string>
+    <string name="ui_pair_token_label">페어링 코드</string>
+    <string name="ui_pair_enter_token_and_code">페어링 코드와 6자리 계정 코드를 입력해 주세요.</string>
+    <string name="ui_pair_join_action">이 기기 연결</string>
+    <string name="ui_pair_waiting_title">이 기기를 연결하는 중</string>
+    <string name="ui_pair_waiting_body">기본 기기의 응답을 기다리고 있어요.</string>
+    <string name="ui_pair_completing_title">연결을 마무리하는 중</string>
+    <string name="ui_pair_compare_body">이 7개의 기호가 기본 기기에 표시된 기호와 일치하는지 확인하세요.</string>
+    <string name="ui_pair_sas_match">일치해요</string>
+    <string name="ui_pair_sas_no_match">일치하지 않아요</string>
+    <string name="ui_pair_phase_connecting">기본 기기에 연결하는 중이에요.</string>
+    <string name="ui_pair_phase_waiting_approval">완료하려면 기본 기기에서 이 기기를 승인하세요.</string>
+    <string name="ui_pair_phase_finishing">이 기기에 계정을 설치하는 중이에요.</string>
+    <string name="ui_pair_completed_title">기기가 연결되었어요</string>
+    <string name="ui_pair_completed_body">이 기기가 계정에 연결되었어요.</string>
+    <string name="ui_pair_ended_title">연결이 종료되었어요</string>
+    <string name="ui_pair_ended_body">이 페어링 세션은 더 이상 유효하지 않아요. 기본 기기에서 새 페어링 코드를 시작하세요.</string>
+    <string name="ui_pair_result_cancelled">페어링이 취소되었어요.</string>
+    <string name="ui_pair_result_expired">페어링 코드가 만료되었어요.</string>
+    <string name="ui_pair_result_rejected">기본 기기에서 페어링 요청이 거절되었어요.</string>
+    <string name="ui_pair_result_sas_mismatch">기호가 일치하지 않아 페어링이 중단되었어요.</string>
+    <string name="ui_pair_try_again">다시 시도</string>
 </resources>

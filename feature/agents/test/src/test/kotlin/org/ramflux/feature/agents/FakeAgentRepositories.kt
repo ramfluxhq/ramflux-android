@@ -26,6 +26,8 @@ class FakeAgentDirectory : AgentDirectoryRepository {
     val cursors = mutableListOf<String?>()
     val edits = mutableListOf<Pair<String, AgentPersona>>()
     val deletes = mutableListOf<String>()
+    val decisions = mutableListOf<Triple<String, String, Boolean>>()
+    var decideRefusal: ClientProblem? = null
     var watches = 0
     override suspend fun agentPage(account: String, cursor: String?): ClientResult<AgentPage> {
         cursors.add(cursor)
@@ -51,6 +53,27 @@ class FakeAgentDirectory : AgentDirectoryRepository {
         return ClientResult.Ready(AgentChanges(changed, journal + "+", false))
     }
     override suspend fun pendingCreation(account: String): ClientResult<PendingAgentCreation?> = ClientResult.Ready(waiting)
+    override suspend fun decideCreation(
+        account: String,
+        requestId: String,
+        requestHash: String,
+        approved: Boolean
+    ): ClientResult<PendingAgentCreation> {
+        decideRefusal?.let { return ClientResult.Failed(it) }
+        decisions.add(Triple(requestId, requestHash, approved))
+        val current = waiting
+        waiting = null
+        return ClientResult.Ready(
+            PendingAgentCreation(
+                requestId = requestId,
+                state = if (approved) "authorized" else "refused",
+                anchor = current?.anchor,
+                name = current?.name,
+                expiresAt = current?.expiresAt,
+                requestHash = requestHash
+            )
+        )
+    }
     override suspend fun editPersona(
         account: String,
         anchor: String,

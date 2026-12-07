@@ -69,4 +69,12 @@
     <string name="agents_value_rejected">PRX rechazó uno de los valores.</string>
     <string name="agents_field_avatar">Avatar</string>
     <string name="agents_field_instructions">Instrucciones</string>
+    <string name="agents_pending_scope_ready">Se solicita tu aprobación</string>
+    <string name="agents_pending_detail">Permite que tu ordenador registre y aloje este agente en tu cuenta.</string>
+    <string name="agents_pending_approve">Aprobar</string>
+    <string name="agents_pending_decline">Rechazar</string>
+    <string name="agents_pending_approve_explanation">Tu ordenador terminará de crear este agente en tu cuenta.</string>
+    <string name="agents_pending_decline_explanation">Se rechazará esta solicitud y no se creará ningún agente.</string>
+    <string name="agents_pending_approved">Creación de agente aprobada.</string>
+    <string name="agents_pending_declined">Creación de agente rechazada.</string>
 </resources>

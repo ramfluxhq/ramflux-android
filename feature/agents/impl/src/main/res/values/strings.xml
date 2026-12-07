@@ -130,4 +130,12 @@
     <string name="agents_value_rejected">PRX rejected one of the values.</string>
     <string name="agents_field_avatar">Avatar</string>
     <string name="agents_field_instructions">Instructions</string>
+    <string name="agents_pending_scope_ready">Approval requested</string>
+    <string name="agents_pending_detail">Allow your desktop to register and host this agent under your account.</string>
+    <string name="agents_pending_approve">Approve</string>
+    <string name="agents_pending_decline">Decline</string>
+    <string name="agents_pending_approve_explanation">Your desktop will finish creating this agent under your account.</string>
+    <string name="agents_pending_decline_explanation">This creation request will be refused and no agent will be created.</string>
+    <string name="agents_pending_approved">Agent creation approved.</string>
+    <string name="agents_pending_declined">Agent creation declined.</string>
 </resources>

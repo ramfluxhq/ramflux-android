@@ -100,4 +100,32 @@ class AccountSecurityDataTest {
             assertEquals("740395", rotate["body"]!!.jsonObject["new_passphrase"]?.jsonPrimitive?.content)
         } finally { client.close() }
     }
+
+    @Test fun joinPairingSendsCanonicalJoinBodyAndWipesSecrets() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply { completionBody = result(update("sas_pending", "null")) }
+        val client = (CoreClient.open(abi, "/test/pair-join", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAccountSecurityRepository(SdkRepositoryTransport { client })
+            val badToken = "not-json".toCharArray()
+            val badCode = "258036".toCharArray()
+            assertTrue(repo.joinPairing(badToken, badCode, "Pixel 9") is ClientResult.Failed)
+            assertTrue(badToken.all { it == '\u0000' } && badCode.all { it == '\u0000' })
+            assertEquals(0, abi.submitted.size)
+
+            val token = """  {"schema":"ramflux.pairing.InviteToken.v2","version":2}  """.toCharArray()
+            val code = "258036".toCharArray()
+            val joined = (repo.joinPairing(token, code, "Pixel 9") as ClientResult.Ready).value
+            assertTrue(token.all { it == '\u0000' } && code.all { it == '\u0000' })
+            assertTrue(joined.accountId.startsWith("account-"))
+            assertEquals(PairingPhase.SAS_PENDING, joined.state.phase)
+            val sent = abi.submitted.single()
+            assertEquals("device.pair.join", sent["method"]?.jsonPrimitive?.content)
+            assertEquals(joined.accountId, sent["account_id"]?.jsonPrimitive?.content)
+            val body = sent["body"]!!.jsonObject
+            assertEquals("ramflux.pairing.Join.v2", body["schema"]?.jsonPrimitive?.content)
+            assertEquals(2, body["version"]?.jsonPrimitive?.int)
+            assertEquals("Pixel 9", body["display_name"]?.jsonPrimitive?.content)
+            assertEquals("ramflux.pairing.InviteToken.v2", body["token"]?.jsonObject?.get("schema")?.jsonPrimitive?.content)
+        } finally { client.close() }
+    }
 }

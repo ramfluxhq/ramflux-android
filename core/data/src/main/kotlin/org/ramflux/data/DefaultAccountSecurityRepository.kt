@@ -74,6 +74,61 @@ internal class DefaultAccountSecurityRepository(
         }
     }
 
+    override suspend fun joinPairing(token: CharArray, code: CharArray, displayName: String): ClientResult<JoinedPairing> {
+        val codeForCallback = code.copyOf()
+        try {
+            if (displayName.isBlank() || displayName.length > 128) return invalid()
+            AccountCode.newCodeRefusal(code)?.let { return codeRefused(it) }
+            val tokenBytes = try {
+                SecretBytes.utf8Of(token)
+            } catch (_: IllegalArgumentException) {
+                return invalid()
+            }
+            val body = try {
+                SecretBody.fields {
+                    header("Join")
+                    rawJsonObject("token", tokenBytes)
+                    publicText("display_name", displayName.trim())
+                }
+            } catch (_: IllegalArgumentException) {
+                tokenBytes.close()
+                return invalid()
+            }
+            val accountId = "account-${UUID.randomUUID()}"
+            val context = RepositoryContext(
+                accountId,
+                UUID.randomUUID().toString(),
+                deadlineUnixMs = System.currentTimeMillis() + ATTENDED_DEADLINE_MS,
+            )
+            val reply = try {
+                transport.withAttendedCode(accountId, answer = { codeForCallback.copyOf() }) {
+                    devices.pairJoin(context, body)
+                }
+            } catch (_: AttendedCodeBusyException) {
+                body.close()
+                return codeRefused(AccountCodeRefusal.APP_LOCK_CHANGE_BUSY)
+            }
+            return when (reply) {
+                is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+                is CoreResult.Success -> when (val read = PairingMetadataReader.read(reply.value)) {
+                    is CoreResult.Failure -> ClientResult.Failed(read.error.appProblem())
+                    is CoreResult.Success -> when (val outcome = read.value) {
+                        is PairingOutcomeDisplay.Update -> ClientResult.Ready(JoinedPairing(accountId, outcome.value.state()))
+                        is PairingOutcomeDisplay.Refused -> refused(outcome)
+                        is PairingOutcomeDisplay.Invitation -> {
+                            outcome.value.token.close()
+                            invalid()
+                        }
+                    }
+                }
+            }
+        } finally {
+            token.fill('\u0000')
+            code.fill('\u0000')
+            codeForCallback.fill('\u0000')
+        }
+    }
+
     override suspend fun pairingStatus(account: String, operationId: String, generation: ULong): ClientResult<PairingState> {
         if (!valid(account) || !operation(operationId)) return invalid()
         val body = buildJsonObject {

@@ -75,6 +75,18 @@ enum class OnboardingNoticeKind { ERROR, UNAVAILABLE, UNKNOWN_OUTCOME }
 /** Networking of a newly created account: pending right after creation, live once its node session works. */
 enum class CreatedNetworking { CONNECTING, LIVE, NOT_CONFIRMED }
 
+/** Steps of joining an existing account from this device (`device.pair.join`). */
+enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDED }
+
+@Immutable data class JoinPairingState(
+    val step: JoinPairingStep = JoinPairingStep.FORM,
+    val accountId: String? = null,
+    val peerName: String? = null,
+    val emoji: ImmutableList<Int> = persistentListOf(),
+    val phase: UiText? = null,
+    val result: UiText? = null
+)
+
 @Immutable data class OnboardingState(
     val page: OnboardingPage = OnboardingPage.START,
     val accounts: ImmutableList<AccountItem> = persistentListOf(),
@@ -110,5 +122,7 @@ enum class CreatedNetworking { CONNECTING, LIVE, NOT_CONFIRMED }
     /** The throttle wait of the code page, counted down each second; the code field and Unlock are disabled meanwhile. */
     val unlockWaitSecs: Long = 0L,
     /** Counts the waits of the code page that started: a wait is announced once, when it starts. */
-    val unlockWaitStarts: Int = 0
+    val unlockWaitStarts: Int = 0,
+    /** Active `device.pair.join` onboarding ceremony state. */
+    val pairing: JoinPairingState = JoinPairingState()
 )

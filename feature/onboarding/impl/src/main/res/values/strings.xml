@@ -404,4 +404,27 @@
     <string name="ui_technical_details">Technical details</string>
     <!-- Refusal in the recovery chooser, under the refused row: the account's name (or "Account") and its short id. -->
     <string name="ui_recover_phrase_mismatch_named">The recovery phrase does not match %1$s (%2$s).</string>
+    <string name="ui_pair_join_intro">Paste the pairing code shown on your primary device and choose a 6-digit account code for this phone.</string>
+    <string name="ui_pair_need_node">Connect to your account\'s node first before linking this device.</string>
+    <string name="ui_pair_token_label">Pairing code</string>
+    <string name="ui_pair_enter_token_and_code">Enter the pairing code and a 6-digit account code.</string>
+    <string name="ui_pair_join_action">Link this device</string>
+    <string name="ui_pair_waiting_title">Linking this device</string>
+    <string name="ui_pair_waiting_body">Waiting for your primary device to respond.</string>
+    <string name="ui_pair_completing_title">Finishing link</string>
+    <string name="ui_pair_compare_body">Compare these seven symbols with the ones shown on your primary device.</string>
+    <string name="ui_pair_sas_match">They match</string>
+    <string name="ui_pair_sas_no_match">They don\'t match</string>
+    <string name="ui_pair_phase_connecting">Connecting to your primary device.</string>
+    <string name="ui_pair_phase_waiting_approval">Approve this device on your primary device to finish.</string>
+    <string name="ui_pair_phase_finishing">Installing your account on this device.</string>
+    <string name="ui_pair_completed_title">Device linked</string>
+    <string name="ui_pair_completed_body">This device is now linked to your account.</string>
+    <string name="ui_pair_ended_title">Linking ended</string>
+    <string name="ui_pair_ended_body">This pairing session is no longer active. Start a new pairing code on your primary device.</string>
+    <string name="ui_pair_result_cancelled">Pairing was cancelled.</string>
+    <string name="ui_pair_result_expired">The pairing code expired.</string>
+    <string name="ui_pair_result_rejected">The pairing request was declined on the primary device.</string>
+    <string name="ui_pair_result_sas_mismatch">The symbols did not match, so pairing was stopped.</string>
+    <string name="ui_pair_try_again">Try again</string>
 </resources>

@@ -193,16 +193,46 @@ class AgentsViewModelTest {
         assertNotNull(vm.state.value.notice)
     }
 
-    @Test fun pendingCreationIsShownReadOnlyAndFailedReadIsNotAnEmptyDirectory() = runTest(timeout = 5.seconds) {
+    @Test fun pendingCreationWithoutHashIsReadOnlyAndFailedReadIsNotAnEmptyDirectory() = runTest(timeout = 5.seconds) {
         val repo = FakeAgentDirectory().apply {
             waiting = PendingAgentCreation("request-1", "authorization_pending", "new", "Planner", 2_000_000_000)
         }
         val vm = open(repo)
         assertEquals("Planner", vm.state.value.pending?.name)
+        assertEquals(false, vm.state.value.pending?.canDecide)
         repo.listing = { ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE)) }
         val failing = open(repo)
         assertFalse(failing.state.value.loaded)
         assertNotNull(failing.state.value.problem)
+    }
+
+    @Test fun pendingCreationWithHashCanBeApprovedAndDeclinedAfterConfirmation() = runTest(timeout = 5.seconds) {
+        val repo = FakeAgentDirectory().apply {
+            waiting = PendingAgentCreation("request-1", "authorization_pending", "new", "Planner", 2_000_000_000, "hash-1")
+        }
+        val vm = open(repo)
+        assertEquals(true, vm.state.value.pending?.canDecide)
+        vm.onAction(AgentsAction.ApprovePending)
+        settle()
+        assertNotNull(vm.state.value.review)
+        assertTrue(repo.decisions.isEmpty())
+        vm.onAction(AgentsAction.Confirm)
+        settle()
+        assertEquals(listOf(Triple("request-1", "hash-1", true)), repo.decisions)
+        assertNull(vm.state.value.pending)
+        assertEquals(uiText(R.string.agents_pending_approved), vm.state.value.notice)
+
+        repo.waiting = PendingAgentCreation("request-2", "authorization_pending", "new-2", "Scout", 2_000_000_000, "hash-2")
+        vm.onAction(AgentsAction.Refresh)
+        settle()
+        assertEquals("Scout", vm.state.value.pending?.name)
+        vm.onAction(AgentsAction.DeclinePending)
+        settle()
+        vm.onAction(AgentsAction.Confirm)
+        settle()
+        assertEquals(Triple("request-2", "hash-2", false), repo.decisions.last())
+        assertNull(vm.state.value.pending)
+        assertEquals(uiText(R.string.agents_pending_declined), vm.state.value.notice)
     }
 
     @Test fun lockedAccountAndClosedSessionConcealAgents() = runTest(timeout = 5.seconds) {

@@ -29,8 +29,14 @@ enum class AgentsPage { LIST, PROFILE, EDIT }
     val groupInvitations: UiText
 )
 
-/** A creation started on the desktop that waits for this device; shown read only. */
-@Immutable data class PendingRow(val id: String, val name: String?, val state: UiText, val expiry: UiText?)
+/** A creation started on the desktop that waits for this device's approval. */
+@Immutable data class PendingRow(
+    val id: String,
+    val name: String?,
+    val state: UiText,
+    val expiry: UiText?,
+    val canDecide: Boolean = false
+)
 
 /** A host-confirmed review of an edit or a delete. [target] is the agent name (agent-controlled). */
 @Immutable data class AgentReview(val operation: UiText, val target: String, val explanation: UiText, val account: String)

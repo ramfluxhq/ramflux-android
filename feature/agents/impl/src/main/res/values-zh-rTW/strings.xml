@@ -68,4 +68,12 @@
     <string name="agents_value_rejected">PRX 拒絕了其中一個值。</string>
     <string name="agents_field_avatar">頭像</string>
     <string name="agents_field_instructions">指示</string>
+    <string name="agents_pending_scope_ready">需要你的核准</string>
+    <string name="agents_pending_detail">允許電腦在你的帳戶下註冊並代管此代理人。</string>
+    <string name="agents_pending_approve">核准</string>
+    <string name="agents_pending_decline">拒絕</string>
+    <string name="agents_pending_approve_explanation">確認後，電腦將在你的帳戶下完成此代理人的建立。</string>
+    <string name="agents_pending_decline_explanation">確認後，將拒絕此建立要求，不會建立任何代理人。</string>
+    <string name="agents_pending_approved">已核准代理人建立。</string>
+    <string name="agents_pending_declined">已拒絕代理人建立。</string>
 </resources>

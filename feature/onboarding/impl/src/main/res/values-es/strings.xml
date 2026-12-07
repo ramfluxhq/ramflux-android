@@ -267,4 +267,27 @@
     <string name="ui_recover_caution">Recupera solo si lo iniciaste tú. Nunca introduzcas tu frase de recuperación porque te lo pida un mensaje, un sitio web u otra aplicación.</string>
     <string name="ui_technical_details">Detalles técnicos</string>
     <string name="ui_recover_phrase_mismatch_named">La frase de recuperación no coincide con %1$s (%2$s).</string>
+    <string name="ui_pair_join_intro">Pega el código de vinculación que aparece en tu dispositivo principal y elige un código de cuenta de 6 dígitos para este teléfono.</string>
+    <string name="ui_pair_need_node">Conéctate primero al nodo de tu cuenta antes de vincular este dispositivo.</string>
+    <string name="ui_pair_token_label">Código de vinculación</string>
+    <string name="ui_pair_enter_token_and_code">Introduce el código de vinculación y un código de cuenta de 6 dígitos.</string>
+    <string name="ui_pair_join_action">Vincular este dispositivo</string>
+    <string name="ui_pair_waiting_title">Vinculando este dispositivo</string>
+    <string name="ui_pair_waiting_body">Esperando respuesta de tu dispositivo principal.</string>
+    <string name="ui_pair_completing_title">Finalizando vinculación</string>
+    <string name="ui_pair_compare_body">Compara estos siete símbolos con los que aparecen en tu dispositivo principal.</string>
+    <string name="ui_pair_sas_match">Coinciden</string>
+    <string name="ui_pair_sas_no_match">No coinciden</string>
+    <string name="ui_pair_phase_connecting">Conectando con tu dispositivo principal.</string>
+    <string name="ui_pair_phase_waiting_approval">Aprueba este dispositivo en tu dispositivo principal para terminar.</string>
+    <string name="ui_pair_phase_finishing">Instalando tu cuenta en este dispositivo.</string>
+    <string name="ui_pair_completed_title">Dispositivo vinculado</string>
+    <string name="ui_pair_completed_body">Este dispositivo ya está vinculado a tu cuenta.</string>
+    <string name="ui_pair_ended_title">Vinculación finalizada</string>
+    <string name="ui_pair_ended_body">Esta sesión de vinculación ya no está activa. Genera un nuevo código en tu dispositivo principal.</string>
+    <string name="ui_pair_result_cancelled">Se canceló la vinculación.</string>
+    <string name="ui_pair_result_expired">El código de vinculación caducó.</string>
+    <string name="ui_pair_result_rejected">La solicitud de vinculación fue rechazada en el dispositivo principal.</string>
+    <string name="ui_pair_result_sas_mismatch">Los símbolos no coincidían, por lo que se detuvo la vinculación.</string>
+    <string name="ui_pair_try_again">Intentar de nuevo</string>
 </resources>

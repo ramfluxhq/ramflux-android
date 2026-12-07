@@ -74,16 +74,7 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
         if (!valid(account)) return invalid()
         return when (val reply = result(source.agentOperationGet(RepositoryContext(account), buildJsonObject { put("operation_id", "") }), "custody")) {
             is ClientResult.Ready -> try {
-                val status = reply.value
-                ClientResult.Ready(
-                    PendingAgentCreation(
-                        requireNotNull(text(status, "requestId")),
-                        requireNotNull(text(status, "state")),
-                        text(status, "agentAnchor"),
-                        text(status, "requestJson")?.let(::planName),
-                        number(status, "expiresAt")
-                    )
-                )
+                ClientResult.Ready(custody(reply.value))
             } catch (_: Exception) {
                 malformed()
             }
@@ -92,6 +83,38 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
             is ClientResult.Unavailable -> reply
         }
     }
+
+    override suspend fun decideCreation(
+        account: String,
+        requestId: String,
+        requestHash: String,
+        approved: Boolean
+    ): ClientResult<PendingAgentCreation> {
+        if (!valid(account) || !valid(requestId) || !valid(requestHash)) return invalid()
+        val body = buildJsonObject {
+            put("request_id", requestId)
+            put("request_hash", requestHash)
+            put("approved", approved)
+        }
+        return when (val reply = result(source.agentCreationDecide(RepositoryContext(account), body), "custody")) {
+            is ClientResult.Ready -> try {
+                ClientResult.Ready(custody(reply.value))
+            } catch (_: Exception) {
+                malformed()
+            }
+            is ClientResult.Failed -> reply
+            is ClientResult.Unavailable -> reply
+        }
+    }
+
+    private fun custody(status: JsonObject) = PendingAgentCreation(
+        requestId = requireNotNull(text(status, "requestId")),
+        state = requireNotNull(text(status, "state")),
+        anchor = text(status, "agentAnchor"),
+        name = text(status, "requestJson")?.let(::planName),
+        expiresAt = number(status, "expiresAt"),
+        requestHash = text(status, "requestHash")?.takeIf { it.isNotBlank() }
+    )
 
     override suspend fun editPersona(account: String, anchor: String, persona: AgentPersona, confirmed: Boolean): ClientResult<AgentSummary> {
         if (!valid(account) || !valid(anchor) || !persona.valid) return invalid()

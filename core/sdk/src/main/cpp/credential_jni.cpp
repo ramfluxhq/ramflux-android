@@ -16,14 +16,18 @@
 
 #include "ramflux_sdk.h"
 
-// Attended account-code callback for `account.app_lock.configure`. The core calls it on a native thread; it asks the
-// host for the code through AttendedCredentialBridge and waits (at most 60 s) for credentialReply. The code is copied
-// into the core's output buffer and every native copy is erased. Nothing here creates a jstring or a std::string.
+// Attended account-code callback for `account.app_lock.configure` (`unlock`) and `device.pair.join` (`setup`).
+// The core calls it on a native thread; it asks the host for the code through AttendedCredentialBridge and waits
+// (at most 60 s) for credentialReply. The code is copied into the core's output buffer and every native copy is erased.
+// Nothing here creates a jstring or a std::string.
 namespace {
 constexpr size_t kPassphraseCapacity = 1024;
 constexpr auto kAnswerWait = std::chrono::seconds(60);
 constexpr std::string_view kActionKey = "\"action\"";
 constexpr std::string_view kUnlockAction = "\"action\":\"unlock\"";
+constexpr std::string_view kSetupAction = "\"action\":\"setup\"";
+
+enum class RequestAction { None, Unlock, Setup };
 
 // Erase temporary native copies before their storage is released.
 void wipe(void* bytes, size_t len) {
@@ -55,13 +59,15 @@ std::shared_ptr<Slot> find_slot(uint64_t handle) {
     return found == slots.end() ? nullptr : found->second;
 }
 
-// Only the unlock action is answered. The metadata is core JSON with one action field; anything else is refused.
-bool is_unlock_request(const uint8_t* metadata, size_t length) {
-    if (metadata == nullptr || length == 0 || length > 4096) return false;
+// Only the unlock and setup actions are answered. The metadata is core JSON with one action field; anything else is refused.
+RequestAction parse_request_action(const uint8_t* metadata, size_t length) {
+    if (metadata == nullptr || length == 0 || length > 4096) return RequestAction::None;
     const std::string_view text(reinterpret_cast<const char*>(metadata), length);
     const auto first = text.find(kActionKey);
-    return first != std::string_view::npos && first == text.rfind(kActionKey) &&
-        text.find(kUnlockAction) != std::string_view::npos;
+    if (first == std::string_view::npos || first != text.rfind(kActionKey)) return RequestAction::None;
+    if (text.find(kUnlockAction) != std::string_view::npos) return RequestAction::Unlock;
+    if (text.find(kSetupAction) != std::string_view::npos) return RequestAction::Setup;
+    return RequestAction::None;
 }
 
 // Only a prompt for the configured account is answered. The metadata names the account once, as its JSON field.
@@ -102,11 +108,15 @@ bool notify_host(uint64_t handle) {
 }
 
 int32_t account_code_callback(const uint8_t* metadata, size_t metadata_len, uint8_t* out_pass, size_t cap_pass,
-    size_t* pass_len, uint8_t*, size_t, size_t* confirm_len, void* user_data) {
+    size_t* pass_len, uint8_t* out_confirm, size_t cap_confirm, size_t* confirm_len, void* user_data) {
     if (confirm_len != nullptr) *confirm_len = 0;
     if (pass_len == nullptr) return 1;
     *pass_len = 0;
-    if (out_pass == nullptr || cap_pass < kPassphraseCapacity || !is_unlock_request(metadata, metadata_len)) return 1;
+    const RequestAction action = parse_request_action(metadata, metadata_len);
+    if (out_pass == nullptr || cap_pass < kPassphraseCapacity || action == RequestAction::None) return 1;
+    if (action == RequestAction::Setup && (out_confirm == nullptr || cap_confirm < kPassphraseCapacity || confirm_len == nullptr)) {
+        return 1;
+    }
     const auto handle = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(user_data));
     const auto slot = find_slot(handle);
     if (!slot || !names_account(metadata, metadata_len, slot->account)) return 1;
@@ -136,7 +146,18 @@ int32_t account_code_callback(const uint8_t* metadata, size_t metadata_len, uint
         if (answered && !answer.empty() && answer.size() <= cap_pass) {
             std::memcpy(out_pass, answer.data(), answer.size());
             *pass_len = answer.size();
-            status = 0;
+            if (action == RequestAction::Setup) {
+                if (answer.size() <= cap_confirm) {
+                    std::memcpy(out_confirm, answer.data(), answer.size());
+                    *confirm_len = answer.size();
+                    status = 0;
+                } else {
+                    wipe(out_pass, answer.size());
+                    *pass_len = 0;
+                }
+            } else {
+                status = 0;
+            }
         }
         wipe(answer.data(), answer.size());
         return status;

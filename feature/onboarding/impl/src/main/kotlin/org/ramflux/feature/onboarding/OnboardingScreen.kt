@@ -39,6 +39,7 @@ fun OnboardingScreen(
     val challenge = remember { ChallengeEntry() }
     val unlockCode = remember { ErasableBuffer() }
     val recovery = remember { RecoveryEntry() }
+    val pairJoin = remember { PairJoinEntry() }
     Scaffold(modifier = modifier.testTag("onboarding-window"), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
         // The keyboard never covers the helper or the button: the body scrolls above it and the footer rides on it.
         val frame = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()
@@ -234,17 +235,14 @@ fun OnboardingScreen(
                                         StatusLine(it.message.render(), tag = "recovery-notice", announce = it)
                                     }
                                 }
-                                // One back control per step: the header's back returns to the start.
-                                OnboardingPage.PAIR -> Text(
-                                    stringResource(R.string.ui_secure_setup_is_unavailable_no_account_phrase_or)
-                                )
+                                OnboardingPage.PAIR -> PairJoinPage(state, pairJoin, onAction)
                             }
                         }
                     }
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(if (narrow) Modifier.kitFormColumn() else Modifier.fillMaxWidth()) {
-                        OnboardingFooter(state, challenge, recovery, onAction)
+                        OnboardingFooter(state, challenge, recovery, pairJoin, onAction)
                     }
                 }
             }
@@ -257,6 +255,7 @@ private fun OnboardingFooter(
     state: OnboardingState,
     challenge: ChallengeEntry,
     recovery: RecoveryEntry,
+    pairJoin: PairJoinEntry,
     onAction: (OnboardingAction) -> Unit
 ) {
     val theme = LocalRFTheme.current
@@ -306,6 +305,55 @@ private fun OnboardingFooter(
                 enabled = !state.busy && state.createdAccountId != null,
                 tag = "continue-created"
             )
+            OnboardingPage.PAIR -> when (state.pairing.step) {
+                JoinPairingStep.FORM -> KitButton(
+                    stringResource(R.string.ui_pair_join_action),
+                    {
+                        val deviceName = org.ramflux.data.defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+                        onAction(OnboardingAction.SubmitJoinPairing(pairJoin.token, pairJoin.code, deviceName))
+                    },
+                    enabled = !state.busy && pairJoin.ready(),
+                    tag = "join-pair-submit"
+                )
+                JoinPairingStep.COMPARE -> {
+                    KitButton(
+                        stringResource(R.string.ui_pair_sas_match),
+                        { onAction(OnboardingAction.ConfirmJoinSas(true)) },
+                        enabled = !state.busy,
+                        tag = "join-pair-match"
+                    )
+                    KitButton(
+                        stringResource(R.string.ui_pair_sas_no_match),
+                        { onAction(OnboardingAction.ConfirmJoinSas(false)) },
+                        kind = KitButtonKind.Secondary,
+                        enabled = !state.busy,
+                        tag = "join-pair-no-match"
+                    )
+                }
+                JoinPairingStep.WAITING, JoinPairingStep.COMPLETING -> KitButton(
+                    stringResource(R.string.ui_cancel),
+                    { onAction(OnboardingAction.CancelJoinPairing) },
+                    kind = KitButtonKind.Secondary,
+                    enabled = !state.busy,
+                    tag = "join-pair-cancel"
+                )
+                JoinPairingStep.COMPLETED -> KitButton(
+                    stringResource(R.string.ui_continue_into_the_account),
+                    { onAction(OnboardingAction.ContinueJoined) },
+                    enabled = !state.busy && state.pairing.accountId != null,
+                    tag = "join-pair-continue"
+                )
+                JoinPairingStep.ENDED -> KitButton(
+                    stringResource(R.string.ui_pair_try_again),
+                    {
+                        pairJoin.clear()
+                        onAction(OnboardingAction.CancelJoinPairing)
+                    },
+                    kind = KitButtonKind.Secondary,
+                    enabled = !state.busy,
+                    tag = "join-pair-retry"
+                )
+            }
             OnboardingPage.IDENTITY, OnboardingPage.IDENTITY_CHANGED -> {
                 val identity = state.identity
                 if (identity?.alreadyTrusted == true) {
@@ -522,6 +570,7 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
         )
         val targets = buildList {
             add(OnboardingPage.CREATE to stringResource(R.string.ui_create_account))
+            add(OnboardingPage.PAIR to stringResource(R.string.ui_link_a_device))
             if (hasAccounts) add(OnboardingPage.RECOVER to stringResource(R.string.ui_recover_account))
         }
         for ((target, label) in targets) {

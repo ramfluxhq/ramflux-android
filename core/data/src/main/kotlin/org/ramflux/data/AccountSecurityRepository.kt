@@ -70,10 +70,12 @@ fun defaultPairingDeviceName(manufacturer: String?, model: String?): String {
     return combined.ifBlank { "Android" }.take(64)
 }
 
+/** Result of `device.pair.join`: the local account id allocated for the staged pairing and its initial state. */
+data class JoinedPairing(val accountId: String, val state: PairingState)
+
 /**
- * Account and security actions of the settings screen: the inviting side of device pairing, the contact
- * request policy and the account-code change. The joining side (`device.pair.join`) is not here: it needs
- * the SDK credential channel the in-process C ABI lacks (request R32, docs/bridge.md).
+ * Account and security actions: device pairing (inviting and joining), the contact request policy,
+ * app lock, reach mode, and account-code rotation.
  */
 /** Who may start a direct message to this account (`account.reach.get` / `set`). */
 enum class AccountReachMode(val wire: String) {
@@ -107,6 +109,17 @@ interface AccountSecurityRepository {
 
     /** `device.pair.begin` with every linked-device capability for [leaseSeconds]; [displayName] names this phone. */
     suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long = DEFAULT_LEASE_SECONDS): ClientResult<PairingInvitation>
+
+    /**
+     * Joins an existing account on this device using a primary device's invitation token (`device.pair.join`).
+     * [token] and [code] are erased on every path.
+     */
+    suspend fun joinPairing(token: CharArray, code: CharArray, displayName: String): ClientResult<JoinedPairing> {
+        token.fill('\u0000')
+        code.fill('\u0000')
+        return ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    }
+
     suspend fun pairingStatus(account: String, operationId: String, generation: ULong): ClientResult<PairingState>
 
     /** Short-authentication-string comparison: [match] false aborts the ceremony. */
@@ -174,5 +187,22 @@ interface AccountSecurityRepository {
 
         /** The longest app lock timeout the SDK accepts: one day. */
         const val MAX_APP_LOCK_TIMEOUT_MS = 86_400_000L
+    }
+}
+
+/** Fallback repository for tests and previews that do not wire account security. */
+object UnavailableAccountSecurityRepository : AccountSecurityRepository {
+    private fun unavailable() = ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long) = unavailable()
+    override suspend fun pairingStatus(account: String, operationId: String, generation: ULong) = unavailable()
+    override suspend fun confirmPairing(account: String, state: PairingState, match: Boolean) = unavailable()
+    override suspend fun approvePairing(account: String, state: PairingState, approved: Boolean) = unavailable()
+    override suspend fun cancelPairing(account: String, operationId: String, generation: ULong) = unavailable()
+    override suspend fun requestPolicy(account: String) = unavailable()
+    override suspend fun setRequestPolicy(account: String, policy: ContactRequestPolicy) = unavailable()
+    override suspend fun changeAccountCode(account: String, current: CharArray, next: CharArray): ClientResult<Unit> {
+        current.fill('\u0000')
+        next.fill('\u0000')
+        return unavailable()
     }
 }

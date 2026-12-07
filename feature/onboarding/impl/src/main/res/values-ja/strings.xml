@@ -265,4 +265,27 @@
     <string name="ui_recover_caution">ご自身で開始した場合のみ復元してください。メッセージ、ウェブサイト、他のアプリからの要求で復元フレーズを入力しないでください。</string>
     <string name="ui_technical_details">技術的な詳細</string>
     <string name="ui_recover_phrase_mismatch_named">復元フレーズが %1$s（%2$s）と一致しません。</string>
+    <string name="ui_pair_join_intro">メイン端末に表示されたペアリングコードを貼り付け、この端末用の6桁のアカウントコードを設定してください。</string>
+    <string name="ui_pair_need_node">この端末をリンクする前に、まずアカウントのノードに接続してください。</string>
+    <string name="ui_pair_token_label">ペアリングコード</string>
+    <string name="ui_pair_enter_token_and_code">ペアリングコードと6桁のアカウントコードを入力してください。</string>
+    <string name="ui_pair_join_action">この端末をリンク</string>
+    <string name="ui_pair_waiting_title">この端末をリンクしています</string>
+    <string name="ui_pair_waiting_body">メイン端末の応答を待っています。</string>
+    <string name="ui_pair_completing_title">リンクを完了しています</string>
+    <string name="ui_pair_compare_body">これら7つの記号がメイン端末に表示されているものと一致しているか確認してください。</string>
+    <string name="ui_pair_sas_match">一致します</string>
+    <string name="ui_pair_sas_no_match">一致しません</string>
+    <string name="ui_pair_phase_connecting">メイン端末に接続しています。</string>
+    <string name="ui_pair_phase_waiting_approval">完了するには、メイン端末でこの端末を承認してください。</string>
+    <string name="ui_pair_phase_finishing">この端末にアカウントをインストールしています。</string>
+    <string name="ui_pair_completed_title">端末がリンクされました</string>
+    <string name="ui_pair_completed_body">この端末はアカウントにリンクされました。</string>
+    <string name="ui_pair_ended_title">リンクが終了しました</string>
+    <string name="ui_pair_ended_body">このペアリングセッションは有効ではありません。メイン端末で新しいペアリングコードを作成してください。</string>
+    <string name="ui_pair_result_cancelled">ペアリングがキャンセルされました。</string>
+    <string name="ui_pair_result_expired">ペアリングコードの有効期限が切れました。</string>
+    <string name="ui_pair_result_rejected">メイン端末でペアリングリクエストが拒否されました。</string>
+    <string name="ui_pair_result_sas_mismatch">記号が一致しなかったため、ペアリングを中止しました。</string>
+    <string name="ui_pair_try_again">もう一度試す</string>
 </resources>

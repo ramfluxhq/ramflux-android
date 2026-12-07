@@ -77,6 +77,17 @@ class AgentDirectoryDataTest {
                 "agent.operation.get" -> buildJsonObject {
                     put("custody", buildJsonObject {
                         put("requestId", "request-1"); put("state", "authorization_pending"); put("agentAnchor", "new-anchor"); put("expiresAt", "2000000000")
+                        put("requestHash", "hash-1")
+                        put("requestJson", Base64.getEncoder().encodeToString("""{"display_name":"${pending ?: ""}","request_id":"request-1"}""".toByteArray()))
+                    })
+                }
+                "agent.creation.decide" -> buildJsonObject {
+                    val approved = body.getValue("approved").jsonPrimitive.boolean
+                    put("custody", buildJsonObject {
+                        put("requestId", body.getValue("request_id").jsonPrimitive.content)
+                        put("state", if (approved) "authorized" else "refused")
+                        put("agentAnchor", "new-anchor")
+                        put("requestHash", body.getValue("request_hash").jsonPrimitive.content)
                         put("requestJson", Base64.getEncoder().encodeToString("""{"display_name":"${pending ?: ""}","request_id":"request-1"}""".toByteArray()))
                     })
                 }
@@ -147,7 +158,20 @@ class AgentDirectoryDataTest {
             val waiting = (repo.pendingCreation("account") as ClientResult.Ready).value
             assertEquals("request-1", waiting?.requestId)
             assertEquals("Planner", waiting?.name)
+            assertEquals("hash-1", waiting?.requestHash)
             assertEquals("", oracle.abi.submitted.last()["body"]?.jsonObject?.get("operation_id")?.jsonPrimitive?.content)
+            val approved = (repo.decideCreation("account", "request-1", "hash-1", approved = true) as ClientResult.Ready).value
+            assertEquals("authorized", approved.state)
+            assertEquals("hash-1", approved.requestHash)
+            val decideCall = oracle.abi.submitted.last()
+            assertEquals("agent.creation.decide", decideCall["method"]?.jsonPrimitive?.content)
+            assertEquals("request-1", decideCall["body"]?.jsonObject?.get("request_id")?.jsonPrimitive?.content)
+            assertEquals("hash-1", decideCall["body"]?.jsonObject?.get("request_hash")?.jsonPrimitive?.content)
+            assertEquals(true, decideCall["body"]?.jsonObject?.get("approved")?.jsonPrimitive?.boolean)
+            val declined = (repo.decideCreation("account", "request-1", "hash-1", approved = false) as ClientResult.Ready).value
+            assertEquals("refused", declined.state)
+            assertTrue(repo.decideCreation("account", "", "hash-1", approved = true) is ClientResult.Failed)
+            assertTrue(repo.decideCreation("account", "request-1", "", approved = true) is ClientResult.Failed)
             assertEquals("dm:agent", (repo.conversation("account", "anchor-3") as ClientResult.Ready).value)
             assertNull((repo.conversation("account", "anchor-9") as ClientResult.Ready).value)
             oracle.refuse = "creation_request_unknown"
