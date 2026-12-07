@@ -439,8 +439,10 @@ class ChatViewModel @Inject constructor(
             ChatAction.ConfirmRemove -> confirmRemove()
             ChatAction.DismissRemove -> local.update { it.copy(removeSend = null) }
             ChatAction.Details -> if (target != null) viewModelScope.launch { channel.send(ChatEvent.Details) }
-            ChatAction.Call -> if (target != null && local.value.groupId == null) viewModelScope.launch { channel.send(ChatEvent.Call) }
-            ChatAction.VideoCall -> if (target != null && local.value.groupId == null) {
+            ChatAction.Call -> if (target != null && local.value.groupId == null && !local.value.titleAi) {
+                viewModelScope.launch { channel.send(ChatEvent.Call) }
+            }
+            ChatAction.VideoCall -> if (target != null && local.value.groupId == null && !local.value.titleAi) {
                 viewModelScope.launch { channel.send(ChatEvent.VideoCall) }
             }
             is ChatAction.CardInteract -> cardInteract(action)

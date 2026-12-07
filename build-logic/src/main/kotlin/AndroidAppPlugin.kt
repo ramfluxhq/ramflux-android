@@ -26,12 +26,19 @@ class AndroidAppPlugin : Plugin<Project> {
             val descriptor = JsonSlurper().parse(rootProject.file("sdk-contract/descriptor.json")) as Map<*, *>
             defaultConfig.buildConfigField("String", "MESSAGE_DESCRIPTOR", "\"${descriptor["blake3"]}\"")
             // The username directory trust pin is provisioned by the build, never learned at run time (c-abi-v2.md,
-            // "Phone provisioning"). All four Gradle properties together provision it; none leaves usernames refused.
-            val pin = listOf("url", "id", "publicKey", "generation").map { providers.gradleProperty("ramflux.usernameDirectory.$it").orNull.orEmpty() }
-            check(pin.all { it.isEmpty() } || pin.none { it.isEmpty() }) { "set all of ramflux.usernameDirectory.url, .id, .publicKey and .generation, or none" }
-            check(pin[3].isEmpty() || pin[3].toLongOrNull()?.let { it > 0 } == true) { "ramflux.usernameDirectory.generation must be a positive integer" }
+            // "Phone provisioning"). Defaults to the public vd2 directory pin; all four Gradle properties together override it.
+            val defaultPin = listOf(
+                "https://central-rf.sylvode.org:59484",
+                "central-rf.sylvode.org",
+                "pYz74XngVfs3Tnq1NWz1czykQrY_W5xikG10vPawcBw",
+                "1"
+            )
+            val overrides = listOf("url", "id", "publicKey", "generation").map { providers.gradleProperty("ramflux.usernameDirectory.$it").orNull.orEmpty() }
+            check(overrides.all { it.isEmpty() } || overrides.none { it.isEmpty() }) { "set all of ramflux.usernameDirectory.url, .id, .publicKey and .generation, or none" }
+            val pin = if (overrides.all { it.isEmpty() }) defaultPin else overrides
+            check(pin[3].toLongOrNull()?.let { it > 0 } == true) { "ramflux.usernameDirectory.generation must be a positive integer" }
             listOf("URL", "ID", "KEY").forEachIndexed { i, name -> defaultConfig.buildConfigField("String", "USERNAME_DIRECTORY_$name", "\"${pin[i]}\"") }
-            defaultConfig.buildConfigField("long", "USERNAME_DIRECTORY_GENERATION", "${pin[3].ifEmpty { "0" }}L")
+            defaultConfig.buildConfigField("long", "USERNAME_DIRECTORY_GENERATION", "${pin[3]}L")
             defaultConfig.buildConfigField("boolean", "REALRUN", "false")
             compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
             buildTypes.getByName("release") { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }

@@ -230,6 +230,20 @@ class ChatScreenTest {
         compose.runOnIdle { assertTrue(actions.any { it is ChatAction.Shown && it.id == "m" }) }
     }
 
+    @Test fun agentDirectChatHidesVoiceAndVideoCallActions() {
+        val state = ChatState(
+            loaded = true,
+            title = UiText.Data("Sylvode Approval"),
+            titleAi = true,
+            rows = persistentListOf(MessageItem("m", "Sylvode Approval", false, false, UiText.Data("Ready"), stamp))
+        )
+        compose.setContent {
+            RamfluxTheme { ChatScreen(state, {}, clock = clock, showDetails = true, showCall = true, showVideoCall = true) }
+        }
+        compose.onNodeWithContentDescription("Call").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Video call").assertDoesNotExist()
+    }
+
     @Test fun theReactionPlusOpensThePlatformEmojiPicker() {
         val state = ChatState(
             loaded = true,

@@ -421,6 +421,7 @@ private fun ChatHeader(
     val locale = LocalConfiguration.current.locales[0]
     val initial = peerTitle?.let { String(Character.toChars(it.codePointAt(0))).uppercase(locale) }
     val group = state.groupId != null
+    val callable = !group && !state.titleAi
     KitChatHeader(
         title,
         null,
@@ -436,8 +437,8 @@ private fun ChatHeader(
         } else {
             { onAction(ChatAction.Back) }
         },
-        onCall = if (showCall && !group) ({ onAction(ChatAction.Call) }) else null,
-        onVideoCall = if (showVideoCall && !group) ({ onAction(ChatAction.VideoCall) }) else null,
+        onCall = if (showCall && callable) ({ onAction(ChatAction.Call) }) else null,
+        onVideoCall = if (showVideoCall && callable) ({ onAction(ChatAction.VideoCall) }) else null,
         onMore = if (state.loaded) onMenu else null,
         onTitleClick = if (showDetails && state.loaded) ({ onAction(ChatAction.Details) }) else null,
         callLabel = stringResource(R.string.chat_call),
