@@ -44,7 +44,11 @@ import org.ramflux.android.shell.StartupView
 import org.ramflux.android.shell.startupView
 import org.ramflux.data.AppLockPhase
 import org.ramflux.data.AppearanceRepository
+import org.ramflux.data.CallDirection
+import org.ramflux.data.CallDirectoryRepository
+import org.ramflux.data.CallPhase
 import org.ramflux.data.ClientPhase
+import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ClientSnapshot
 import org.ramflux.data.LanguageRepository
@@ -66,6 +70,7 @@ import org.ramflux.designsystem.hiddenWhileCovered
 import org.ramflux.designsystem.kit.LocalAccountDialogSecure
 import org.ramflux.feature.appshell.AppShellNavigation
 import org.ramflux.feature.appshell.ShellPage
+import org.ramflux.feature.calls.api.CallRoute
 import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.onboarding.AppLockCover
 import org.ramflux.feature.onboarding.AppLockViewModel
@@ -96,6 +101,8 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var session: ClientSessionRepository
 
     @Inject lateinit var mlsGroups: MlsGroupSession
+
+    @Inject lateinit var calls: CallDirectoryRepository
 
     /** Incoming `ramflux://group/join?l=...` deep link held in memory only until the active account unlocks; never logged. */
     private val pendingGroupLink = MutableStateFlow<String?>(null)
@@ -174,6 +181,26 @@ class MainActivity : ComponentActivity() {
                                         StartupHost(navigate, shell = {
                                             // Shown only for an unlocked session: a tapped notification waits here behind the unlock.
                                             NotificationOpener(notificationRoutes, tabs)
+                                            // Present incoming ringing 1:1 calls automatically regardless of active tab.
+                                            val activeAccount = startupUi.activeAccount
+                                            val presentedCallIds = remember { mutableSetOf<String>() }
+                                            LaunchedEffect(activeAccount, covered) {
+                                                if (activeAccount == null || covered) return@LaunchedEffect
+                                                suspend fun presentRinging() {
+                                                    val list = (calls.list(activeAccount) as? ClientResult.Ready)?.value ?: return
+                                                    val activeIds = list.mapTo(mutableSetOf()) { it.id }
+                                                    presentedCallIds.retainAll(activeIds)
+                                                    val ringing = list.firstOrNull {
+                                                        it.direction == CallDirection.INCOMING &&
+                                                            it.phase == CallPhase.INCOMING_RINGING &&
+                                                            it.id !in presentedCallIds
+                                                    } ?: return
+                                                    presentedCallIds.add(ringing.id)
+                                                    navigate(CallRoute(activeAccount, callId = ringing.id))
+                                                }
+                                                presentRinging()
+                                                calls.updates(activeAccount).collect { presentRinging() }
+                                            }
                                             val shellBadges: ShellBadgeModel = hiltViewModel()
                                             val badges by shellBadges.badges.collectAsStateWithLifecycle()
                                             RamfluxShell(
