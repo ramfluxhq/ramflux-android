@@ -51,6 +51,7 @@
     <string name="chat_action_copy">Copiar texto</string>
     <string name="chat_not_sent">No enviado</string>
     <string name="chat_retry">Reintentar</string>
+    <string name="chat_tap_to_retry">Error al enviar · Toca para reintentar</string>
     <string name="chat_discard">Eliminar</string>
     <string name="chat_queued">En cola</string>
     <string name="chat_sending">Enviando</string>

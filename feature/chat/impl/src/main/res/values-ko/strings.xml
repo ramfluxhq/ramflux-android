@@ -51,6 +51,7 @@
     <string name="chat_action_copy">텍스트 복사</string>
     <string name="chat_not_sent">보내지 않음</string>
     <string name="chat_retry">재시도</string>
+    <string name="chat_tap_to_retry">전송 실패 · 탭하여 재전송</string>
     <string name="chat_discard">삭제</string>
     <string name="chat_queued">대기 중</string>
     <string name="chat_sending">보내는 중</string>

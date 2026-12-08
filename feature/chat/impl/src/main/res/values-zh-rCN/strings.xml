@@ -60,6 +60,8 @@
     <string name="chat_not_sent">未发送</string>
     <!-- Action next to "Not sent" that sends the same message again. -->
     <string name="chat_retry">重试</string>
+    <!-- Subtle retry hint under a failed outgoing message; tapping retries sending in place. -->
+    <string name="chat_tap_to_retry">发送失败 · 点击重发</string>
     <!-- Message action that removes an unsent local message from this device. -->
     <string name="chat_discard">删除</string>
     <!-- Status inside an own bubble that waits for a connection before it is sent. -->

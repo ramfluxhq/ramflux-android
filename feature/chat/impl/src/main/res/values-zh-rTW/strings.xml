@@ -51,6 +51,7 @@
     <string name="chat_action_copy">複製文字</string>
     <string name="chat_not_sent">未傳送</string>
     <string name="chat_retry">重試</string>
+    <string name="chat_tap_to_retry">傳送失敗 · 點擊重發</string>
     <string name="chat_discard">刪除</string>
     <string name="chat_queued">排隊中</string>
     <string name="chat_sending">傳送中</string>

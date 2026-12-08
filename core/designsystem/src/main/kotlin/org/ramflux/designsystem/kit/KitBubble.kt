@@ -5,6 +5,7 @@ package org.ramflux.designsystem.kit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,8 +17,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,6 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -256,8 +262,19 @@ fun KitBubble(
 
 /** The danger mark beside an own bubble the SDK did not accept (board MOB-B05). */
 @Composable
-fun KitFailedMark(description: String?, modifier: Modifier = Modifier, tag: String? = null) {
-    KitIcon("circle-alert", RfMetrics.failedMark, LocalRFTheme.current.danger, modifier.kitTag(tag), description)
+fun KitFailedMark(description: String?, modifier: Modifier = Modifier, tag: String? = null, onClick: (() -> Unit)? = null) {
+    val interaction = if (onClick != null) {
+        Modifier
+            .sizeIn(minWidth = dp(RfMetrics.hit), minHeight = dp(RfMetrics.hit))
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
+            .semantics { if (description != null) contentDescription = description }
+    } else {
+        Modifier
+    }
+    Box(modifier.then(interaction).kitTag(tag), contentAlignment = Alignment.Center) {
+        KitIcon("circle-alert", RfMetrics.failedMark, LocalRFTheme.current.danger, description = if (onClick == null) description else null)
+    }
 }
 
 /**

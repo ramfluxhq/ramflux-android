@@ -61,6 +61,8 @@
     <string name="chat_not_sent">Not sent</string>
     <!-- Action next to "Not sent" that sends the same message again. -->
     <string name="chat_retry">Retry</string>
+    <!-- Subtle retry hint under a failed outgoing message; tapping retries sending in place. -->
+    <string name="chat_tap_to_retry">Failed · Tap to retry</string>
     <!-- Message action that removes an unsent local message from this device. -->
     <string name="chat_discard">Delete</string>
     <!-- Status inside an own bubble that waits for a connection before it is sent. -->

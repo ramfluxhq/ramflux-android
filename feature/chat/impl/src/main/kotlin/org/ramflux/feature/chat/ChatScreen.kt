@@ -715,13 +715,23 @@ private fun Message(
     Box(modifier, contentAlignment = if (own) Alignment.CenterEnd else Alignment.CenterStart) {
         Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if ((row.delivery == LocalDelivery.FAILED && row.local != LocalRow.CANCELLED) ||
-                    row.groupDelivery?.kind == GroupDeliveryKind.NOT_SENT
-                ) {
-                    // The one alert mark. Its name is "Not sent" only where no line under the bubble says more; the line
-                    // of a stopped or undecided send is read once, there.
-                    KitFailedMark(if (row.failure == null) stringResource(R.string.chat_not_sent) else null)
-                    Spacer(Modifier.width((LocalRFTheme.current.gap * .5f).dp))
+                val failedOutbox = row.delivery == LocalDelivery.FAILED && row.local != LocalRow.CANCELLED
+                val failedGroup = row.groupDelivery?.kind == GroupDeliveryKind.NOT_SENT
+                if (failedOutbox || failedGroup) {
+                    val canTapRetry = when {
+                        failedGroup -> state.mls?.limitedUntil == null
+                        else ->
+                            row.local == LocalRow.UNDECIDED ||
+                                ((row.local == LocalRow.LOCAL || row.local == LocalRow.SENT_MAYBE) && row.canRetry)
+                    }
+                    val markAction: (() -> Unit)? = if (canTapRetry) ({ onAction(ChatAction.Retry(row.id)) }) else null
+                    val markDescription = if (canTapRetry) stringResource(R.string.chat_tap_to_retry) else null
+                    KitFailedMark(
+                        description = markDescription,
+                        tag = if (failedGroup) "mls-retry-icon" else "chat-retry-icon",
+                        onClick = markAction
+                    )
+                    if (markAction == null) Spacer(Modifier.width((LocalRFTheme.current.gap * .5f).dp))
                 }
                 val press = Modifier.onGloballyPositioned { bubble[0] = it }.then(
                     if (open) {
@@ -766,6 +776,16 @@ private fun GroupStateLine(row: MessageItem, locked: Boolean, onAction: (ChatAct
     val theme = LocalRFTheme.current
     val delivery = row.groupDelivery ?: return
     val failed = delivery.kind == GroupDeliveryKind.NOT_SENT
+    if (failed && !locked && delivery.reason == GroupReason.GENERIC) {
+        KitTextAction(
+            stringResource(R.string.chat_tap_to_retry),
+            { onAction(ChatAction.Retry(row.id)) },
+            Modifier.padding(top = (theme.gap * .25f).dp),
+            tone = KitActionTone.Danger,
+            tag = "mls-retry"
+        )
+        return
+    }
     Row(
         Modifier.padding(top = (theme.gap * .25f).dp),
         horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp),
@@ -818,6 +838,18 @@ private fun Reactions(reactions: List<ReactionCount>) {
 private fun FailedLine(row: MessageItem, onAction: (ChatAction) -> Unit) {
     val theme = LocalRFTheme.current
     val cancelled = row.local == LocalRow.CANCELLED
+    val simpleRetry = !cancelled && row.failure == null && row.failureDetail == null &&
+        (row.local == LocalRow.LOCAL || row.local == LocalRow.SENT_MAYBE) && row.canRetry
+    if (simpleRetry) {
+        KitTextAction(
+            stringResource(R.string.chat_tap_to_retry),
+            { onAction(ChatAction.Retry(row.id)) },
+            Modifier.padding(top = (theme.gap * .25f).dp),
+            tone = KitActionTone.Danger,
+            tag = "chat-retry"
+        )
+        return
+    }
     val first = row.failure?.render() ?: stringResource(R.string.chat_not_sent)
     val detail = row.failureDetail?.render()
     val actions = failedActions(row)
@@ -933,9 +965,6 @@ private fun Bubble(
         pending = row.delivery == LocalDelivery.QUEUED || row.delivery == LocalDelivery.SENDING ||
             (row.groupDelivery != null && row.groupDelivery.kind != GroupDeliveryKind.NOT_SENT),
         read = row.receipt == Receipt.READ,
-        // The mark beside the media is a media send's one alert mark; a cancelled send is neutral.
-        failed = (row.delivery == LocalDelivery.FAILED && row.attachments.isEmpty() && row.local != LocalRow.CANCELLED) ||
-            row.groupDelivery?.kind == GroupDeliveryKind.NOT_SENT,
         quote = row.replyPreview?.render(),
         // A deleted message is a tombstone: quiet outline, italic text, the time stays, no ticks or edit mark.
         tombstone = row.deleted,

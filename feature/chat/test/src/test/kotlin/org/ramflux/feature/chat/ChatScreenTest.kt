@@ -205,11 +205,13 @@ class ChatScreenTest {
         compose.setContent {
             RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = rows, queued = true), { actions.add(it) }, clock = clock) }
         }
-        compose.onNodeWithText("Not sent").assertExists()
+        compose.onNodeWithText("Failed · Tap to retry").assertExists()
         compose.onNodeWithText("Queued").assertExists()
         compose.onNodeWithTag("chat-offline", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("chat-retry", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("chat-retry-icon", useUnmergedTree = true).performClick()
         compose.runOnIdle { assertEquals(ChatAction.Retry("local:1"), actions.last()) }
+        compose.onNodeWithTag("chat-retry", useUnmergedTree = true).performClick()
+        compose.runOnIdle { assertEquals(2, actions.count { it == ChatAction.Retry("local:1") }) }
     }
 
     @Test fun headerActionsAppearOnlyWhenTheHostWiresThem() {
