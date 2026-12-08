@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Compare hand-written RFTokens with the design token file.
 
 The design file's SHA-256 is pinned. CI passes that file and fails if the

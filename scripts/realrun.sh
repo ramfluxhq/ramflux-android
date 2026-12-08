@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 #
 # Opt-in real run of the beta flows: the realrun build of the app (debug under the application id
 # org.ramflux.android.realrun, so it installs beside any other build) with the real SDK against a node you

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Write Lucide stroke icons as Android vector drawables. Geometry comes from Lucide, not the design export.
 
 The icon list and the mirroring table live in core/designsystem/kit-icons.json, shared with
@@ -196,7 +196,7 @@ def kotlin(names):
     )
     return (
         "// SPDX-License-Identifier: AGPL-3.0-or-later\n"
-        "// Copyright (c) 2026 Span Brain\n\n"
+        "// Copyright (c) 2026 Sylvode LLC\n\n"
         "package org.ramflux.designsystem.kit\n\n"
         "import org.ramflux.core.designsystem.R\n\n"
         "internal object KitIcons {\n"

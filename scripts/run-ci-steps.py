@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Run the `run:` steps of a job in .github/workflows/ci.yml locally, as CI runs them.
 
 The commands are read from the workflow, so local verification cannot drift from CI.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Span Brain
+// Copyright (c) 2026 Sylvode LLC
 // Evidence tool for UI review, not a check: records the MLS gallery states; runs only with -Pramflux.mlsGalleryShots=true.
 
 package org.ramflux.android.mlsgallery

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Copyright (c) 2026 Span Brain -->
+<!-- Copyright (c) 2026 Sylvode LLC -->
 <!--
     The realrun build type only (scripts/realrun.sh): the instrumented suite runs in the app process and
     talks plain HTTP to the peer-control server on the device loopback (reached through adb reverse).

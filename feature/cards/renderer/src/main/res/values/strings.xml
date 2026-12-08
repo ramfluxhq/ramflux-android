@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<!-- Copyright (c) 2026 Span Brain -->
+<!-- Copyright (c) 2026 Sylvode LLC -->
 <resources>
     <!-- Accessible label of the control that resumes a suspended card on first tap. -->
     <string name="card_resume_label">Show this card</string>

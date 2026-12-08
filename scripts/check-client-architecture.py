@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Fail if a UI module bypasses Data or depends on a sibling implementation.
 
 Under push/, Google, Firebase and Play services classes appear only in push/international/fcm, and the push

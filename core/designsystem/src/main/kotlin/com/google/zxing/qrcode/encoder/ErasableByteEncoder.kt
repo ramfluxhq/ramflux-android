@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Span Brain
+// Copyright (c) 2026 Sylvode LLC
 
 // This file sits in ZXing's encoder package on purpose: ZXing's public encoder only accepts a String, an
 // immutable copy that cannot be erased. Symbol placement and mask scoring (MatrixUtil, MaskUtil) are

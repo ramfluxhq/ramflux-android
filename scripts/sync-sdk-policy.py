@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Import an immutable SDK policy and generate transport/repository classifications."""
 import argparse
 import hashlib
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='rf-descriptor-pin-') as directory:
     'revision': subprocess.check_output(['git', '-C', a.sdk, 'rev-parse', a.revision], text=True).strip(),
     'blake3': fingerprint, 'sha256': hashlib.sha256(descriptor).hexdigest(),
 }, indent=2) + '\n')
-h = '// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (c) 2026 Span Brain\n// Generated from the pinned SDK method policy.\n\n'
+h = '// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (c) 2026 Sylvode LLC\n// Generated from the pinned SDK method policy.\n\n'
 flags = ['secret_input', 'secret_output', 'show_once', 'key_export', 'bridge_allowed']
 rows = '\n'.join('        "' + m['name'] + '" to MethodPolicy(' + ', '.join(str(m[k]).lower() for k in flags) + ', "' + m['capability'] + '"),' for m in policy['methods'])
 verify = next(m for m in policy['methods'] if m['name'] == 'contact.verify')

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Guard the production manifest permission boundary, including transitive feature manifests.
 
 Services are forbidden except the exact classes in os-service-allowlist.json, each with its declared

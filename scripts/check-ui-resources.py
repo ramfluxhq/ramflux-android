@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Require complete locales and resource-backed host UI text in every installed module.
 
 The shipped locales are the locale folders that exist in any module (the generated locale

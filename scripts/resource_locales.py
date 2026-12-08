@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Map between Android resource folders and BCP 47 tags without a list of languages.
 
 The unqualified `values` folder holds the default locale (`unqualifiedResLocale` in

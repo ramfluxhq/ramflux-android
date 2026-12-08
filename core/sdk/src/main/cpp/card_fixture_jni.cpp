@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Copyright (c) 2026 Span Brain
+// Copyright (c) 2026 Sylvode LLC
 
 // Test-build only (libramflux_card_fixture.so, built with RAMFLUX_CARD_FIXTURE=ON by scripts/build-native.sh and packaged
 // by the realrun build type). It binds the standalone card runtime (ramflux_card_* ABI 5) and the SDK's bundled trust

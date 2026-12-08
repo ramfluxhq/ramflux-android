@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Legal notices & copyright headers: updated all copyright headers, legal documents (`LICENSE`, `NOTICE`, `CLA.md`, `LICENSING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`), security contact (`security@sylvode.org`), and code generators to Sylvode LLC.
 - Core pin (`7c316713af44`): bumped the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`) to Core `7c316713af447908a2d0353d4fb2392bc0620777` (`cas-pin/7c316713af44`, no C ABI header, method manifest, descriptor schema, or card fixture content changes; brings hybrid post-quantum transport `X25519MLKEM768` across rustls/quinn, hybrid ML-KEM-768 + X25519 device pairing, hybrid post-quantum MLS ciphersuite `0x0011` with large-commit blob spilling and leave/update/undo hardening, shared call start-time summary ordering, and boxed custody connection steps).
 - Align failed outgoing message bubble UI and tap-to-retry UX (`:core:designsystem`, `:feature:chat`):
   - Removed the red outer border from failed outgoing `KitBubble` rows in `ChatScreen` (`Bubble`) so failed bubbles keep clean native styling.
