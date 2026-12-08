@@ -1020,6 +1020,138 @@ class ChatViewModelTest {
         assertEquals(listOf("b", "d"), history.marked)
     }
 
+    @Test fun shownIncomingCallSummaryMarksReadWhileOutgoingCallSummaryDoesNot() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            heading = ClientResult.Ready(ConversationHeader("Peer", unread = 1))
+            reading = {
+                ClientResult.Ready(
+                    listOf(
+                        MessageSummary("m1", "peer", false, false, "hi", 10),
+                        CallSummary("call-in", 11, own = false),
+                        CallSummary("call-out", 12, own = true)
+                    )
+                )
+            }
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        assertEquals("call-in", vm.state.value.firstUnreadId)
+        vm.onAction(ChatAction.Shown("call-out"))
+        runCurrent()
+        assertEquals(listOf("call-in"), history.marked)
+        vm.onAction(ChatAction.Shown("call-in"))
+        runCurrent()
+        assertEquals(listOf("call-in"), history.marked)
+    }
+
+    @Test fun refusedCallSummaryReadFallsBackToEarliestSubsequentOwnNonDeletedMessage() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            reading = {
+                ClientResult.Ready(
+                    listOf(
+                        CallSummary("c1", 10, own = false),
+                        CallSummary("c2", 11, own = false),
+                        MessageSummary("own-del", "me", true, true, null, 12),
+                        MessageSummary("own-1", "me", true, false, "calling back", 13),
+                        MessageSummary("own-2", "me", true, false, "second", 14)
+                    )
+                )
+            }
+            marking = { id ->
+                if (id == "c2") {
+                    ClientResult.Failed(
+                        ClientProblem(ClientFailureKind.AUTHORIZATION, 12, ClientOutcome.UNKNOWN, check = "authorization_rejected")
+                    )
+                } else {
+                    ClientResult.Ready(Unit)
+                }
+            }
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Shown("own-2"))
+        runCurrent()
+        assertEquals(listOf("c2", "own-1"), history.marked)
+        // Already advanced past c2 via own-1: showing own-2 again does not repeat markRead.
+        vm.onAction(ChatAction.Shown("own-2"))
+        runCurrent()
+        assertEquals(listOf("c2", "own-1"), history.marked)
+    }
+
+    @Test fun refusedCallSummaryFallbackDoesNotCrossUnseenIncomingMessage() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            reading = {
+                ClientResult.Ready(
+                    listOf(
+                        CallSummary("c1", 10, own = false),
+                        MessageSummary("peer-unseen", "peer", false, false, "later", 11),
+                        MessageSummary("own-1", "me", true, false, "reply", 12)
+                    )
+                )
+            }
+            marking = { id ->
+                if (id == "c1") {
+                    ClientResult.Failed(ClientProblem(ClientFailureKind.AUTHORIZATION, 12, ClientOutcome.REFUSED))
+                } else {
+                    ClientResult.Ready(Unit)
+                }
+            }
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Shown("c1"))
+        runCurrent()
+        assertEquals(listOf("c1"), history.marked)
+        vm.onAction(ChatAction.Shown("peer-unseen"))
+        runCurrent()
+        assertEquals(listOf("c1", "peer-unseen"), history.marked)
+    }
+
+    @Test fun failedMarkReadResetsLastMarkedSoSubsequentShownRetries() = runTest(timeout = 5.seconds) {
+        var attempts = 0
+        val history = FakeChatHistory().apply {
+            reading = {
+                ClientResult.Ready(
+                    listOf(
+                        MessageSummary("m1", "peer", false, false, "one", 10),
+                        CallSummary("c2", 11, own = false)
+                    )
+                )
+            }
+            marking = { id ->
+                if (id == "c2" && attempts++ == 0) {
+                    ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 18, ClientOutcome.NONE))
+                } else {
+                    ClientResult.Ready(Unit)
+                }
+            }
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Shown("m1"))
+        runCurrent()
+        assertEquals(listOf("m1"), history.marked)
+        vm.onAction(ChatAction.Shown("c2"))
+        runCurrent()
+        assertEquals(listOf("m1", "c2"), history.marked)
+        // First c2 attempt failed, so lastMarked rolled back to m1 and a retry fires cleanly.
+        vm.onAction(ChatAction.Shown("c2"))
+        runCurrent()
+        assertEquals(listOf("m1", "c2", "c2"), history.marked)
+        // Once confirmed, another Shown("c2") is a no-op.
+        vm.onAction(ChatAction.Shown("c2"))
+        runCurrent()
+        assertEquals(listOf("m1", "c2", "c2"), history.marked)
+    }
+
     @Test fun draftsAreSealedOnPauseRestoredOnLoadAndErasedOnSend() = runTest(timeout = 5.seconds) {
         val drafts = FakeChatDrafts()
         val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }

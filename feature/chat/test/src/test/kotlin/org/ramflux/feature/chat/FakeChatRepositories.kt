@@ -29,9 +29,10 @@ class FakeChatHistory : MessageHistoryRepository {
     }
     val marked = mutableListOf<String>()
     var markResult: ClientResult<Unit> = ClientResult.Ready(Unit)
+    var marking: (suspend (String) -> ClientResult<Unit>)? = null
     override suspend fun markRead(account: String, conversation: String, message: String): ClientResult<Unit> {
         marked.add(message)
-        return markResult
+        return marking?.invoke(message) ?: markResult
     }
     val reactions = mutableListOf<String>()
     override suspend fun react(

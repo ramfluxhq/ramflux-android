@@ -573,8 +573,10 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, o
     }
     LaunchedEffect(newestShown, list) {
         val shown = (newestShown until list.size).firstNotNullOfOrNull { index ->
-            ((list[index].entry as? Entry.Row)?.item as? MessageItem)?.takeIf {
-                it.delivery == null && !it.id.startsWith(IDENTITY_LINE)
+            when (val item = (list[index].entry as? Entry.Row)?.item) {
+                is MessageItem -> item.takeIf { it.delivery == null && !it.id.startsWith(IDENTITY_LINE) }
+                is CallItem -> item
+                else -> null
             }
         }
         if (shown != null) onAction(ChatAction.Shown(shown.id))

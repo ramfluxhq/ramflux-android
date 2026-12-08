@@ -230,6 +230,21 @@ class ChatScreenTest {
         compose.runOnIdle { assertTrue(actions.any { it is ChatAction.Shown && it.id == "m" }) }
     }
 
+    @Test fun newestCallSummaryRowEmitsShownForReadMarking() {
+        val actions = mutableListOf<ChatAction>()
+        val state = ChatState(
+            loaded = true,
+            rows = persistentListOf(
+                MessageItem("m", "Peer", false, false, UiText.Data("Hi"), stamp),
+                CallItem("call-1", stamp + 60, own = false)
+            )
+        )
+        compose.setContent {
+            RamfluxTheme { ChatScreen(state, { actions.add(it) }, clock = clock) }
+        }
+        compose.runOnIdle { assertTrue(actions.any { it is ChatAction.Shown && it.id == "call-1" }) }
+    }
+
     @Test fun agentDirectChatHidesVoiceAndVideoCallActions() {
         val state = ChatState(
             loaded = true,

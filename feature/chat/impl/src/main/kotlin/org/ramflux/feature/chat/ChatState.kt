@@ -19,7 +19,7 @@ import org.ramflux.designsystem.UiText
     val sentAt: Long?
 }
 
-@Immutable data class CallItem(override val id: String, override val sentAt: Long?) : TimelineItem
+@Immutable data class CallItem(override val id: String, override val sentAt: Long?, val own: Boolean = false) : TimelineItem
 
 /**
  * An agent surface in the timeline (beta flow 13). [state] is the card runtime's view of the card; the renderer draws its

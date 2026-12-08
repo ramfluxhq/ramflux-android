@@ -136,7 +136,7 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                 senderName = author?.name, senderAi = author?.ai == true, serviceAction = row.serviceAction,
             )
         }
-        is CallHistoryEntry -> CallSummary(row.id, row.createdAt)
+        is CallHistoryEntry -> CallSummary(row.id, row.createdAt, row.own)
     }
 
     /** The SDK reader's attachment reference as the media layer's model; key material never reaches either. */

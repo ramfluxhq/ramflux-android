@@ -69,6 +69,7 @@ data class CallHistoryEntry(
     override val id: String,
     override val conversationId: String,
     override val createdAt: Long?,
+    val own: Boolean = false,
 ) : TimelineMetadata {
     override fun toString() = "CallHistoryEntry(<redacted>)"
 }
@@ -212,7 +213,7 @@ object MessageHistoryMetadataReader {
         val erasure = fields.field(row, "erasure")?.takeIf { it.kind == 123 }
         val state = fields.text(row, "state")
         if (state == "tombstone" || erasure != null) return deleted(id, conversation, own, createdAt)
-        if (kind == "call") return CallHistoryEntry(id, conversation, createdAt)
+        if (kind == "call") return CallHistoryEntry(id, conversation, createdAt, own)
         val sequence = fields.field(row, "device_sequence")
         val sequenceOk = sequence == null || sequence.kind == 110 ||
             (sequence.kind == 34 && fields.text(row, "device_sequence")?.matches(Regex("\\d{20}")) == true)

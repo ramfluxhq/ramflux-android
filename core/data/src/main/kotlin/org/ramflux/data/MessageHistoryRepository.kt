@@ -39,7 +39,11 @@ data class MessageSummary(
 ) : TimelineSummary {
     override fun toString() = "MessageSummary(<redacted>)"
 }
-data class CallSummary(override val id: String, override val createdAt: Long?) : TimelineSummary {
+data class CallSummary(
+    override val id: String,
+    override val createdAt: Long?,
+    val own: Boolean = false,
+) : TimelineSummary {
     override fun toString() = "CallSummary(<redacted>)"
 }
 /**

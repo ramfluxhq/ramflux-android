@@ -101,6 +101,7 @@ class ChatViewModel @Inject constructor(
     /** The SDK reported sending available for the open conversation (queued sends may go). */
     private var sendReady = false
     private var lastMarked: String? = null
+    private var lastConfirmedMarked: String? = null
     private var markRefused = false
     private var unreadAtOpen = 0L
     private var dividerPlaced = false
@@ -1516,7 +1517,7 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** Marks the newest incoming message at or before [id] as read, once, through the SDK. */
+    /** Marks the newest incoming message or call summary at or before [id] as read, once, through the SDK. */
     private fun shown(id: String) {
         val currentTarget = target ?: return
         val index = window.indexOfFirst { it.id == id }
@@ -1530,15 +1531,58 @@ class ChatViewModel @Inject constructor(
             return
         }
         if (markRefused || session.status.value.phase != ClientPhase.OPEN) return
-        val incoming = (index downTo 0).asSequence().map { window[it] }
-            .firstOrNull { it is MessageItem && !it.own && !it.deleted } ?: return
+        val incomingIndex = (index downTo 0).firstOrNull { window[it].isIncomingReadable() } ?: return
+        val incoming = window[incomingIndex]
         val marked = lastMarked?.let { last -> window.indexOfFirst { it.id == last } } ?: -1
-        if (marked >= window.indexOf(incoming)) return
+        if (marked >= incomingIndex) return
+        val fallback = if (incoming is CallItem) fallbackReadAnchor(incomingIndex) else null
+        val generation = session.status.value.generation
         lastMarked = incoming.id
         viewModelScope.launch {
             val result = history.markRead(currentTarget.account, currentTarget.conversation, incoming.id)
-            if (result is ClientResult.Unavailable) markRefused = true
+            if (target != currentTarget || generation != session.status.value.generation) return@launch
+            when (result) {
+                is ClientResult.Ready -> confirmMarked(incoming.id)
+                is ClientResult.Unavailable -> {
+                    if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
+                    markRefused = true
+                }
+                is ClientResult.Failed -> {
+                    if (fallback != null && shouldFallbackCallRead(result.problem)) {
+                        val fallbackResult = history.markRead(currentTarget.account, currentTarget.conversation, fallback.id)
+                        if (target != currentTarget || generation != session.status.value.generation) return@launch
+                        when (fallbackResult) {
+                            is ClientResult.Ready -> confirmMarked(fallback.id)
+                            is ClientResult.Unavailable -> {
+                                if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
+                                markRefused = true
+                            }
+                            is ClientResult.Failed -> if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
+                        }
+                    } else if (lastMarked == incoming.id) {
+                        lastMarked = lastConfirmedMarked
+                    }
+                }
+            }
         }
+    }
+
+    /**
+     * Call summary rows carry `hlc = 0` in the SDK's shared identity, so `message.receipt.read` can be refused when
+     * an earlier read cursor has a higher order key. Advancing the local read cursor to the earliest subsequent own
+     * non-deleted message clears the stale unread count without marking unseen incoming rows.
+     */
+    private fun fallbackReadAnchor(callIndex: Int): MessageItem? = ((callIndex + 1)..window.lastIndex).asSequence()
+        .map { window[it] }
+        .takeWhile { !it.isIncomingReadable() }
+        .firstOrNull { it is MessageItem && it.own && !it.deleted } as? MessageItem
+
+    private fun confirmMarked(id: String) {
+        val next = window.indexOfFirst { it.id == id }
+        val current = lastConfirmedMarked?.let { last -> window.indexOfFirst { it.id == last } } ?: -1
+        if (next >= 0 && next >= current) lastConfirmedMarked = id
+        val optimistic = lastMarked?.let { last -> window.indexOfFirst { it.id == last } } ?: -1
+        if (next > optimistic) lastMarked = id
     }
 
     /** Publishes the window plus the outbox as the timeline, and places the unread divider once. */
@@ -1708,8 +1752,8 @@ class ChatViewModel @Inject constructor(
         if (unreadAtOpen <= 0) return null
         var remaining = unreadAtOpen
         for (index in window.indices.reversed()) {
-            val row = window[index] as? MessageItem ?: continue
-            if (row.own || row.deleted) continue
+            val row = window[index]
+            if (!row.isIncomingReadable()) continue
             remaining--
             if (remaining == 0L) return row.id
         }
@@ -1747,6 +1791,7 @@ class ChatViewModel @Inject constructor(
         writingOutbox = null
         sendReady = false
         lastMarked = null
+        lastConfirmedMarked = null
         markRefused = false
         unreadAtOpen = 0
         dividerPlaced = false
@@ -2127,7 +2172,7 @@ class ChatViewModel @Inject constructor(
         }
     }
     private fun itemOf(row: TimelineSummary): TimelineItem = when (row) {
-        is CallSummary -> CallItem(row.id, row.createdAt)
+        is CallSummary -> CallItem(row.id, row.createdAt, row.own)
         is MessageSummary -> messageItem(row)
     }
 
@@ -3201,6 +3246,20 @@ private val ONLINE_RETRY_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L)
 /** Clock skew tolerance (seconds) when reconciling a local text outbox entry against server history. */
 private const val RECONCILE_CLOCK_SKEW_SECS = 30L
 private const val LOCAL_PREFIX = "local:"
+private const val PERMISSION_DENIED_CODE = 12
+private const val AUTHORIZATION_REJECTED = "authorization_rejected"
+
+private fun TimelineItem.isIncomingReadable(): Boolean = when (this) {
+    is MessageItem -> !own && !deleted
+    is CallItem -> !own
+    is CardItem -> false
+}
+
+private fun shouldFallbackCallRead(problem: ClientProblem): Boolean = problem.code == PERMISSION_DENIED_CODE ||
+    problem.kind == ClientFailureKind.AUTHORIZATION ||
+    problem.outcome == ClientOutcome.UNKNOWN ||
+    problem.check == AUTHORIZATION_REJECTED ||
+    problem.statusName == AUTHORIZATION_REJECTED
 
 /** Ids of the local identity and encryption service lines; they are never message ids. */
 internal const val IDENTITY_LINE = "identity-line:"

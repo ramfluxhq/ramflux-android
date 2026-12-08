@@ -16,9 +16,20 @@ class MessageHistoryMetadataTest {
         assertEquals(listOf("one", "call", "deleted"), rows.map { it.id })
         assertEquals(listOf(10L, 11L, 12L), rows.map { it.createdAt })
         assertTrue(rows[1] is CallHistoryEntry)
+        assertFalse((rows[1] as CallHistoryEntry).own)
         assertNull((rows[2] as MessageHistoryEntry).text)
         assertNull((rows[2] as MessageHistoryEntry).sender)
         assertTrue(raw.all { it == 0.toByte() })
+    }
+
+    @Test fun callHistoryPreservesOwnDirection() {
+        val raw = page(
+            """{"id":"call-in","conversation_id":"c","kind":"call","is_own":false,"hlc_ms":1000}""",
+            """{"id":"call-out","conversation_id":"c","kind":"call","is_own":true,"hlc_ms":2000}""",
+        )
+        val rows = read(raw)
+        assertFalse((rows[0] as CallHistoryEntry).own)
+        assertTrue((rows[1] as CallHistoryEntry).own)
     }
 
     @Test fun millisTimestampBecomesEpochSecondsAndUnknownKindStaysOnThePage() {
