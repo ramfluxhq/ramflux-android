@@ -112,6 +112,7 @@ class CallSessionViewModel @Inject constructor(
     private var cameraGranted = false
     private var videoRequested = false
     private var localVideoWanted = false
+    private var pendingAnswerVideo: Boolean? = null
     private var watch: Job? = null
     private val local = MutableStateFlow(CallSessionState())
     private val channel = Channel<CallSessionEvent>(Channel.BUFFERED)
@@ -163,9 +164,21 @@ class CallSessionViewModel @Inject constructor(
                     callId = action.callId
                     videoRequested = action.videoRequested
                     localVideoWanted = action.videoRequested && action.callId == null
+                    pendingAnswerVideo = null
                     start()
                 } else if (local.value.stage == CallStage.PERMISSION && microphone) {
                     start()
+                } else {
+                    val pending = pendingAnswerVideo
+                    if (pending != null && record?.phase == CallPhase.INCOMING_RINGING) {
+                        if (microphone && (!pending || cameraGranted)) {
+                            pendingAnswerVideo = null
+                            answer(withVideo = pending)
+                        } else if (microphone && pending && !cameraGranted) {
+                            local.update { it.copy(cameraPermissionDenied = true) }
+                            viewModelScope.launch { channel.send(CallSessionEvent.CameraPermission) }
+                        }
+                    }
                 }
             }
             CallSessionAction.Retry -> if (
@@ -202,6 +215,7 @@ class CallSessionViewModel @Inject constructor(
             CallSessionAction.AppLocked -> disableLocalCameraImmediately()
             CallSessionAction.Close -> {
                 if (local.value.stage !in ACTIVE_CALL_STAGES) {
+                    pendingAnswerVideo = null
                     localVideoWanted = false
                     engine.stop()
                     viewModelScope.launch { channel.send(CallSessionEvent.Close) }
@@ -339,6 +353,7 @@ class CallSessionViewModel @Inject constructor(
             }
         }
         if (stage == CallStage.ENDED) {
+            pendingAnswerVideo = null
             localVideoWanted = false
             localVideoOn = false
             engine.stop()
@@ -382,11 +397,18 @@ class CallSessionViewModel @Inject constructor(
         val id = account ?: return
         val current = record ?: return
         if (local.value.busy || current.phase != CallPhase.INCOMING_RINGING) return
+        if (!microphone) {
+            pendingAnswerVideo = withVideo
+            viewModelScope.launch { channel.send(CallSessionEvent.Permission) }
+            return
+        }
         if (withVideo && !cameraGranted) {
+            pendingAnswerVideo = true
             local.update { it.copy(cameraPermissionDenied = true) }
             viewModelScope.launch { channel.send(CallSessionEvent.CameraPermission) }
             return
         }
+        pendingAnswerVideo = null
         localVideoWanted = withVideo
         local.update { it.copy(busy = true, cameraPermissionDenied = false) }
         viewModelScope.launch {
@@ -407,6 +429,7 @@ class CallSessionViewModel @Inject constructor(
         val id = account ?: return
         val current = record ?: return
         if (local.value.busy || !current.canHangup || (decline && !current.canDecline)) return
+        pendingAnswerVideo = null
         localVideoWanted = false
         engine.setLocalVideo(false)
         local.update { it.copy(busy = true, localVideoEnabled = false) }

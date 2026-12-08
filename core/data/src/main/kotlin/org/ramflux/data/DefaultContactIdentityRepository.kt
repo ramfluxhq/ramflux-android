@@ -143,8 +143,8 @@ internal class DefaultContactIdentityRepository(
 
     private fun state(raw: String?) = when (raw) {
         "verified" -> IdentityState.VERIFIED
-        "tofu" -> IdentityState.TOFU
-        "changed" -> IdentityState.CHANGED
+        "tofu", "unverified" -> IdentityState.TOFU
+        "changed", "verification_stale", "blocked_by_policy" -> IdentityState.CHANGED
         else -> IdentityState.UNKNOWN
     }
 

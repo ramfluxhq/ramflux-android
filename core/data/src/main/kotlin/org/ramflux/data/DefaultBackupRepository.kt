@@ -276,3 +276,6 @@ const val UNKNOWN_INSTALLS_FULL = "unknown_installs_full"
 
 /** The SDK's install preflight refusal: a fresh install needs its new six-digit code; the verified job stays. */
 const val RESTORE_SETUP_REQUIRED = "restore_setup_required"
+
+/** The SDK refused `account.backup.jobs` because this device/scope cannot access backups (for example, a secondary device). */
+const val BACKUP_CAPABILITY_DENIED = "CapabilityDenied"

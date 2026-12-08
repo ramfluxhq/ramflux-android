@@ -53,7 +53,7 @@ object ContactIdentityMetadataReader {
     fun status(reply: SecretReply): CoreResult<ContactIdentityStatus> = try {
         reply.useOnce { raw ->
             val fields = DisplayFields(raw)
-            val state = token(fields.text(fields.root, "identity_state"))
+            val state = token(fields.text(fields.root, "identity_state") ?: fields.text(fields.root, "verification_state"))
             CoreResult.Success(ContactIdentityStatus(state, anchor(fields, fields.root, "pending_anchor"), anchor(fields, fields.root, "previous_anchor"), fields.optionalBoolean(fields.root, "ai_flag")))
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }

@@ -51,6 +51,7 @@ object PairingWireResult {
     const val NOT_FOUND = "NotFound"
     const val PRIMARY_REQUIRED = "PrimaryRequired"
     const val PUBLICATION_PENDING = "PublicationPending"
+    const val RETIRED = "Retired"
     const val SAS_MISMATCH = "SasMismatch"
     const val UPDATE_REQUIRED = "UpdateRequired"
     const val VAULT_UNAVAILABLE = "VaultUnavailable"

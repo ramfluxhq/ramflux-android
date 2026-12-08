@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.ramflux.data.AccountScopedStore
 import org.ramflux.data.AesGcmDraftCipher
+import org.ramflux.data.AndroidNetworkConnectivity
 import org.ramflux.data.AttachmentHost
 import org.ramflux.data.ChatDraftRepository
 import org.ramflux.data.ChatOutboxCoordinator
@@ -28,6 +29,7 @@ import org.ramflux.data.MediaRepository
 import org.ramflux.data.MediaStager
 import org.ramflux.data.MediaTransfers
 import org.ramflux.data.MessageHistoryRepository
+import org.ramflux.data.NetworkConnectivity
 import org.ramflux.data.UnavailableMediaRepository
 import org.ramflux.media.AndroidMediaStager
 import org.ramflux.media.Blake3PlaintextDigest
@@ -110,6 +112,9 @@ object ChatDataModule {
 
     @Provides @Singleton
     fun stager(@ApplicationContext context: Context, media: MediaRepository): MediaStager = AndroidMediaStager(context, media)
+
+    @Provides @Singleton
+    fun networkConnectivity(@ApplicationContext context: Context): NetworkConnectivity = AndroidNetworkConnectivity(context)
 
     private const val MEDIA_MARKER_KEY = "org.ramflux.media.markers.v1"
 }

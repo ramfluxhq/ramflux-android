@@ -2576,4 +2576,70 @@ class ChatViewModelTest {
         assertTrue("the rows in memory stay on screen", state.rows.any { it.id == "l1" } && state.rows.any { it.id == "l2" })
         assertNull(state.mls?.historyUnavailable)
     }
+
+    @Test fun onlineTransientSendFailureRetriesWithBoundedBackoffWithoutOfflineBanner() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            sendResult = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN, statusName = "busy"))
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history,
+            FakeChatAccounts(),
+            session,
+            FakeChatDrafts(),
+            media,
+            FakeChatStager(),
+            queue(media, session),
+            FakeChatCards(),
+            coordinator(FakeChatOutbox()),
+            UnavailableContactIdentity,
+            NoOpAvatarRepository,
+            UnavailableAgentDirectory,
+            NetworkConnectivity { true }
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Draft("retry me"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        assertEquals(1, history.sends)
+        assertFalse("online transient retry must not show offline banner", vm.state.value.queued)
+        assertEquals(LocalDelivery.QUEUED, (vm.state.value.rows.single() as MessageItem).delivery)
+        history.sendResult = ClientResult.Ready(SendReceipt("m1"))
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(2, history.sends)
+        assertFalse(vm.state.value.queued)
+        assertTrue(vm.state.value.rows.none { (it as MessageItem).delivery != null })
+    }
+
+    @Test fun reconcilesFailedLocalSendWhenServerHistoryContainsOwnMessage() = runTest(timeout = 5.seconds) {
+        val now = System.currentTimeMillis() / 1000
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            sendResult = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.REFUSED, statusName = "refused"))
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Draft("hello peer"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        assertEquals(LocalDelivery.FAILED, (vm.state.value.rows.single() as MessageItem).delivery)
+        // Server history arrives with the same own message; local failed copy is pruned instead of duplicating.
+        history.reading = {
+            ClientResult.Ready(listOf(MessageSummary("srv-1", "me", true, false, "hello peer", now)))
+        }
+        vm.onAction(ChatAction.Refresh)
+        runCurrent()
+        val items = vm.state.value.rows.filterIsInstance<MessageItem>()
+        assertEquals(1, items.size)
+        assertEquals("srv-1", items.single().id)
+        assertNull(items.single().delivery)
+        assertNull(vm.state.value.deliveryNotice)
+    }
 }

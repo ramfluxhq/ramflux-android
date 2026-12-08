@@ -69,7 +69,7 @@ class CallSessionViewModelTest {
         val calls = FakeCalls()
         val vm = CallSessionViewModel(calls, FakeCallSession(), RefusingCallMediaEngine())
         observe(vm)
-        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = false))
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
         runCurrent()
         assertEquals(CallStage.INCOMING, vm.state.value.stage)
         vm.onAction(CallSessionAction.Answer)
@@ -84,6 +84,26 @@ class CallSessionViewModelTest {
         other.onAction(CallSessionAction.Decline)
         runCurrent()
         assertEquals(CallStage.ENDED, other.state.value.stage)
+    }
+
+    @Test fun answeringIncomingCallWithoutMicrophoneRequestsPermissionThenAnswers() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val events = mutableListOf<CallSessionEvent>()
+        val vm = CallSessionViewModel(calls, FakeCallSession(), RefusingCallMediaEngine())
+        observe(vm)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = false))
+        runCurrent()
+        assertEquals(CallStage.INCOMING, vm.state.value.stage)
+        vm.onAction(CallSessionAction.Answer)
+        runCurrent()
+        assertTrue("must not answer before microphone permission is granted", calls.answers.isEmpty())
+        assertTrue(CallSessionEvent.Permission in events)
+        // Returning from permission flow with grant completes the pending answer automatically.
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        assertEquals(1, calls.answers.size)
+        assertEquals(CallStage.CONNECTING, vm.state.value.stage)
     }
 
     @Test fun offlineFailureAndALostSessionAreTheirOwnStates() = runTest(timeout = 5.seconds) {

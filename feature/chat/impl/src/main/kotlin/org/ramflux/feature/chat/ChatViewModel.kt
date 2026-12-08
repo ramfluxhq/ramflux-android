@@ -42,7 +42,8 @@ class ChatViewModel @Inject constructor(
     store: ChatOutboxRepository = MemoryChatOutbox(),
     private val identity: ContactIdentityRepository = UnavailableContactIdentity,
     private val avatars: AvatarRepository = NoOpAvatarRepository,
-    private val agents: AgentDirectoryRepository = UnavailableAgentDirectory
+    private val agents: AgentDirectoryRepository = UnavailableAgentDirectory,
+    private val network: NetworkConnectivity = NetworkConnectivity { false }
 ) : ViewModel() {
     /**
      * The outbox and the one gate of its sends. The application hands its process-wide gate; a host that hands a bare store
@@ -84,6 +85,7 @@ class ChatViewModel @Inject constructor(
     private var detached = false
     private var olderJob: Job? = null
     private val outbox = LinkedHashMap<String, Outgoing>()
+    private val onlineRetryJobs = HashMap<String, Job>()
 
     /** Media sends admitted moments ago by local id, so a delete confirmed just after still finds the message. */
     private val recentlySent = LinkedHashMap<String, Outgoing>()
@@ -269,6 +271,7 @@ class ChatViewModel @Inject constructor(
 
     /** The decoded outbox leaves memory (its account closed); nothing is written over the store until it is read back. */
     private fun dropOutbox() {
+        cancelAllOnlineRetries()
         local.update { it.copy(cancelSend = null, removeSend = null, confirmDelete = null) }
         outbox.clear()
         recentlySent.clear()
@@ -423,6 +426,7 @@ class ChatViewModel @Inject constructor(
             is ChatAction.Discard -> outbox[action.id]?.takeIf { !it.issued }?.let { outgoing ->
                 // Only a send whose request never left this device is dropped here; any other ends through a delete for
                 // everyone. A media send is dropped by the local cancel sequence; a discarded send leaves no staged file.
+                cancelOnlineRetry(action.id)
                 if (outgoing.staged.isEmpty() && outgoing.media.isEmpty()) {
                     outbox.remove(action.id)
                     publish()
@@ -798,6 +802,7 @@ class ChatViewModel @Inject constructor(
             if (sent is ClientResult.Failed && sent.problem.statusName == MediaTransfers.STOPPED_HERE) return@launch
             when (sent) {
                 is ClientResult.Ready -> {
+                    cancelOnlineRetry(id)
                     outbox.remove(id)
                     if (staged.isNotEmpty()) recentlySent[id] = outgoing.also { it.messageId = sent.value.messageId }
                     // The sent state lives on the bubble; no progress line is raised, and a failure line from an earlier send ends.
@@ -808,6 +813,7 @@ class ChatViewModel @Inject constructor(
                 }
                 is ClientResult.Unavailable -> {
                     // Sending is not available here at all: give the words back to the composer.
+                    cancelOnlineRetry(id)
                     outbox.remove(id)
                     local.update {
                         it.copy(
@@ -879,10 +885,30 @@ class ChatViewModel @Inject constructor(
                     val busy = block == null && staged.isNotEmpty() && SendRefusals.reconcile(sent.problem)
                     if (busy) outgoing.busyWaits++ else outgoing.busyWaits = 0
                     val busyWait = if (busy) RECONCILE_WAITS_MS.getOrNull(outgoing.busyWaits - 1) else null
+                    val online = network.isOnline()
+                    val transientText = block == null && staged.isEmpty() && (
+                        sent.problem.outcome == ClientOutcome.UNKNOWN ||
+                            sent.problem.kind == ClientFailureKind.UNAVAILABLE ||
+                            sent.problem.statusName in TRANSIENT_TEXT_RETRY ||
+                            sent.problem.check in TRANSIENT_TEXT_RETRY
+                        )
+                    val onlineTextRetryWait = if (transientText && online && workable()) {
+                        ONLINE_RETRY_DELAYS_MS.getOrNull(outgoing.onlineRetries)
+                    } else {
+                        null
+                    }
+                    if (onlineTextRetryWait != null) outgoing.onlineRetries++
+                    val mediaOffline = staged.isNotEmpty() && (
+                        sent.problem.kind == ClientFailureKind.UNAVAILABLE ||
+                            sent.problem.statusName in OFFLINE ||
+                            code in MEDIA_WAITING ||
+                            SendRefusals.noAnswer(sent.problem)
+                        )
                     val offline = block == null && !needsCard && (
                         busyWait != null ||
-                            sent.problem.kind == ClientFailureKind.UNAVAILABLE || sent.problem.statusName in OFFLINE ||
-                            (staged.isNotEmpty() && (code in MEDIA_WAITING || SendRefusals.noAnswer(sent.problem)))
+                            onlineTextRetryWait != null ||
+                            (!online && (sent.problem.kind == ClientFailureKind.UNAVAILABLE || sent.problem.statusName in OFFLINE)) ||
+                            mediaOffline
                         )
                     val problem = sent.problem
                     clientDebugEvent(
@@ -914,8 +940,12 @@ class ChatViewModel @Inject constructor(
                     // Its prepares are held, so no automatic media resume takes them either.
                     outgoing.blocked = block != null
                     if (block != null) {
+                        cancelOnlineRetry(id)
                         queue.hold(currentTarget.account, outgoing.prepares, true)
                         blockedByIdentity(currentTarget, block)
+                    }
+                    if (onlineTextRetryWait != null) {
+                        scheduleOnlineRetry(currentTarget, id, onlineTextRetryWait)
                     }
                     if (busyWait != null) {
                         viewModelScope.launch {
@@ -965,7 +995,7 @@ class ChatViewModel @Inject constructor(
         if (changed) publish()
     }
 
-    private fun retry(id: String) {
+    private fun retry(id: String, automatic: Boolean = false) {
         val currentTarget = target ?: return
         deleteJob(id)?.let { job ->
             // A delete for everyone is tried again as a delete, never as a send.
@@ -974,6 +1004,10 @@ class ChatViewModel @Inject constructor(
         }
         val outgoing = outbox[id] ?: return
         if (outgoing.delivery == LocalDelivery.SENDING || session.status.value.phase != ClientPhase.OPEN) return
+        if (!automatic) {
+            cancelOnlineRetry(id)
+            outgoing.onlineRetries = 0
+        }
         if (outgoing.blocked) {
             // A blocked send is resent only after the identity change was accepted. While the state is changed, or not read yet,
             // the tap sends nothing: it shows the composer prompt and opens the review, or reads the status first and sends
@@ -1039,6 +1073,7 @@ class ChatViewModel @Inject constructor(
         again.body = if (fresh) null else outgoing.body
         again.uncertain = !fresh && outgoing.uncertain
         again.busyWaits = outgoing.busyWaits
+        again.onlineRetries = outgoing.onlineRetries
         if (fresh) again.fraction = null
         outbox[id] = again
         publish()
@@ -1054,9 +1089,33 @@ class ChatViewModel @Inject constructor(
                 !send.blocked
         }.forEach {
             retry(
-                it.key
+                it.key,
+                automatic = true
             )
         }
+    }
+
+    private fun scheduleOnlineRetry(currentTarget: Target, id: String, waitMs: Long) {
+        cancelOnlineRetry(id)
+        onlineRetryJobs[id] = viewModelScope.launch {
+            delay(waitMs)
+            onlineRetryJobs.remove(id)
+            val row = outbox[id] ?: return@launch
+            if (target == currentTarget && row.delivery == LocalDelivery.QUEUED &&
+                !row.paused && !row.deleting && !row.cancelled && !row.blocked && workable()
+            ) {
+                retry(id, automatic = true)
+            }
+        }
+    }
+
+    private fun cancelOnlineRetry(id: String) {
+        onlineRetryJobs.remove(id)?.cancel()
+    }
+
+    private fun cancelAllOnlineRetries() {
+        onlineRetryJobs.values.forEach { it.cancel() }
+        onlineRetryJobs.clear()
     }
 
     /**
@@ -1366,6 +1425,7 @@ class ChatViewModel @Inject constructor(
         if (window.isEmpty()) {
             window.addAll(mapped)
             older = page.older
+            reconcileTextOutbox()
             return
         }
         if (detached) return
@@ -1379,6 +1439,43 @@ class ChatViewModel @Inject constructor(
         } else {
             window.subList(overlap, window.size).clear()
             window.addAll(mapped)
+        }
+        reconcileTextOutbox()
+    }
+
+    /**
+     * Prunes local failed/queued text outbox entries whose message already landed as an own server row in [window]
+     * (for example after an `outcome_unknown` send), preventing duplicate failed + sent bubbles.
+     */
+    private fun reconcileTextOutbox() {
+        if (outbox.isEmpty() || window.isEmpty()) return
+        val ownRows = window.asSequence()
+            .filterIsInstance<MessageItem>()
+            .filter { it.own && !it.deleted && !it.service && it.delivery == null }
+            .toList()
+        if (ownRows.isEmpty()) return
+        val usedRowIds = HashSet<String>()
+        val matchedIds = ArrayList<String>()
+        for ((id, outgoing) in outbox) {
+            if (outgoing.staged.isNotEmpty() || outgoing.media.isNotEmpty() || outgoing.blocked || outgoing.deleting) continue
+            if (outgoing.delivery == LocalDelivery.SENDING) continue
+            val match = ownRows.firstOrNull { row ->
+                row.id !in usedRowIds &&
+                    (row.content as? UiText.Data)?.value == outgoing.text &&
+                    (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
+            }
+            if (match != null) {
+                usedRowIds.add(match.id)
+                matchedIds.add(id)
+            }
+        }
+        if (matchedIds.isEmpty()) return
+        for (id in matchedIds) {
+            cancelOnlineRetry(id)
+            outbox.remove(id)
+        }
+        if (outbox.values.none { it.delivery == LocalDelivery.FAILED }) {
+            local.update { it.copy(deliveryNotice = null, problem = null) }
         }
     }
 
@@ -1515,7 +1612,9 @@ class ChatViewModel @Inject constructor(
             it.copy(
                 rows = withCards(window + serviceLines + pending).toPersistentList(),
                 hasOlder = older != null,
-                queued = outbox.values.any { item -> item.delivery == LocalDelivery.QUEUED }
+                queued = !network.isOnline() && outbox.values.any { item ->
+                    item.delivery == LocalDelivery.QUEUED && !item.paused && !item.deleting
+                }
             )
         }
         persistOutbox()
@@ -1639,6 +1738,7 @@ class ChatViewModel @Inject constructor(
         window.clear()
         older = null
         detached = false
+        cancelAllOnlineRetries()
         outbox.clear()
         recentlySent.clear()
         outboxRestored = null
@@ -3051,6 +3151,9 @@ private data class Outgoing(
     /** `authority_unavailable` refusals in a row. */
     var authorityRefusals: Int = 0
 
+    /** Automatic online retry attempts consumed for transient text send failures. */
+    var onlineRetries: Int = 0
+
     override fun toString() = "Outgoing(<redacted>)"
 }
 
@@ -3088,6 +3191,15 @@ private val STOPPED = ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.N
 
 /** Status names of failures that mean "no live session"; such sends wait in the queue. */
 private val OFFLINE = setOf("unavailable", "offline", "closed")
+
+/** Status/check names for transient text send failures eligible for bounded online backoff retry. */
+private val TRANSIENT_TEXT_RETRY = setOf("busy", "account_busy", "unavailable", "offline", "closed", "timeout")
+
+/** Bounded automatic online retry schedule (2s, 5s, 10s) before settling a transient text failure. */
+private val ONLINE_RETRY_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L)
+
+/** Clock skew tolerance (seconds) when reconciling a local text outbox entry against server history. */
+private const val RECONCILE_CLOCK_SKEW_SECS = 30L
 private const val LOCAL_PREFIX = "local:"
 
 /** Ids of the local identity and encryption service lines; they are never message ids. */

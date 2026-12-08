@@ -15,4 +15,11 @@ class ContactIdentityMetadataTest {
         assertNull(status("""{"identity_state":"changed","pending_anchor":"n"}""").aiFlag)
         assertEquals(false, status("""{"identity_state":"changed","pending_anchor":"n","ai_flag":false}""").aiFlag)
     }
+
+    @Test fun statusFallsBackToVerificationStateField() {
+        assertEquals("verified", status("""{"verification_state":"verified"}""").state)
+        assertEquals("unverified", status("""{"verification_state":"unverified"}""").state)
+        assertEquals("verification_stale", status("""{"verification_state":"verification_stale","pending_anchor":"n"}""").state)
+        assertEquals("blocked_by_policy", status("""{"verification_state":"blocked_by_policy"}""").state)
+    }
 }

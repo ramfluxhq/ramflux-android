@@ -70,6 +70,7 @@ import org.ramflux.designsystem.hiddenWhileCovered
 import org.ramflux.designsystem.kit.LocalAccountDialogSecure
 import org.ramflux.feature.appshell.AppShellNavigation
 import org.ramflux.feature.appshell.ShellPage
+import org.ramflux.feature.calls.CallSessionNavigation
 import org.ramflux.feature.calls.api.CallRoute
 import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.onboarding.AppLockCover
@@ -196,7 +197,10 @@ class MainActivity : ComponentActivity() {
                                                             it.id !in presentedCallIds
                                                     } ?: return
                                                     presentedCallIds.add(ringing.id)
-                                                    navigate(CallRoute(activeAccount, callId = ringing.id))
+                                                    val openCall = tabs.current.lastOrNull() as? CallRoute
+                                                    if (openCall?.callId != ringing.id) {
+                                                        navigate(CallRoute(activeAccount, callId = ringing.id))
+                                                    }
                                                 }
                                                 presentRinging()
                                                 calls.updates(activeAccount).collect { presentRinging() }
@@ -225,6 +229,20 @@ class MainActivity : ComponentActivity() {
                                                 finished()
                                                 onBack()
                                             }, modifier = it)
+                                        }
+                                    }
+                                    entry<CallRoute> { route ->
+                                        ShellPage {
+                                            CallSessionNavigation(
+                                                route.accountId,
+                                                route.conversationId,
+                                                route.callId,
+                                                onClose = onBack,
+                                                onMicrophonePermission = { navigate(PermissionsRoute(PermissionEntry.MICROPHONE)) },
+                                                modifier = it,
+                                                video = route.video,
+                                                onCameraPermission = { navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) }
+                                            )
                                         }
                                     }
                                     entry<DeliveryRoute> { ShellPage { DeliveryNavigation(onBack, modifier = it) } }

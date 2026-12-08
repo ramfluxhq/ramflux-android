@@ -182,4 +182,72 @@ class SettingsSecurityTest {
         assertEquals(PairingStep.ENDED, vm.state.value.pairing.step)
         assertEquals(PairingEnd.COMPLETED, vm.state.value.pairing.ended)
     }
+
+    @Test fun pairingBusyRecoversPersistedOperationAndAllowsResumeOrCancel() = runTest(timeout = 5.seconds) {
+        val store = MemoryPairingOperationStore()
+        store.save("a", SavedPairingOperation("op-saved", 4u))
+        val security = FakeAccountSecurity().apply {
+            begin = ClientResult.Failed(
+                ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "Busy", retryAfterSecs = 1)
+            )
+            statuses += ClientResult.Ready(
+                PairingState(
+                    "op-saved", 4u, PairingPhase.SAS_PENDING, 2_000_000_000, "th",
+                    listOf(0, 1, 2, 3, 4, 5), "laptop", "Laptop", listOf("message"), 1_900_000_000, null, null
+                )
+            )
+            step = ClientResult.Ready(state(PairingPhase.CANCELLED).copy(operationId = "op-saved", generation = 4u))
+        }
+        val vm = SettingsViewModel(
+            FakeSettingsAccounts(),
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            security,
+            NoOpAvatarRepository,
+            store
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        runCurrent()
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        runCurrent()
+        assertEquals(PairingStep.COMPARE, vm.state.value.pairing.step)
+        assertEquals("Laptop", vm.state.value.pairing.peerName)
+        vm.onAction(SettingsAction.CancelPairing)
+        runCurrent()
+        assertEquals("cancel:op-saved", security.calls.last())
+        assertNull("cancelled operation is cleared from store", store.load("a"))
+    }
+
+    @Test fun leavingFinalizingPairingDoesNotCancelAndResumesOnReopen() = runTest(timeout = 5.seconds) {
+        val store = MemoryPairingOperationStore()
+        val security = FakeAccountSecurity().apply {
+            begin = ClientResult.Ready(PairingInvitation("op-fin", 2u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+            statuses += ClientResult.Ready(state(PairingPhase.PREPARED).copy(operationId = "op-fin"))
+        }
+        val vm = SettingsViewModel(
+            FakeSettingsAccounts(),
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            security,
+            NoOpAvatarRepository,
+            store
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        runCurrent()
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm.onAction(SettingsAction.StartPairing)
+        runCurrent()
+        assertEquals(PairingStep.WORKING, vm.state.value.pairing.step)
+        assertFalse(vm.state.value.pairing.canCancel)
+        vm.onAction(SettingsAction.Back)
+        runCurrent()
+        assertFalse("finalizing pairing must not be cancelled on Back", security.calls.any { it.startsWith("cancel:") })
+        assertNotNull("persisted operation stays stored when finalizing", store.load("a"))
+    }
 }

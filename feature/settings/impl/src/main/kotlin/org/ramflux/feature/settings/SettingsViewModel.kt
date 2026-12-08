@@ -24,7 +24,8 @@ class SettingsViewModel @Inject constructor(
     private val session: ClientSessionRepository,
     private val language: LanguageRepository,
     private val security: AccountSecurityRepository,
-    private val avatars: AvatarRepository
+    private val avatars: AvatarRepository,
+    private val pairingStore: PairingOperationStore = MemoryPairingOperationStore()
 ) : ViewModel() {
     constructor(
         accounts: AccountAccessRepository,
@@ -34,7 +35,17 @@ class SettingsViewModel @Inject constructor(
         session: ClientSessionRepository,
         language: LanguageRepository,
         security: AccountSecurityRepository
-    ) : this(accounts, devices, accountStatus, preferences, session, language, security, NoOpAvatarRepository)
+    ) : this(
+        accounts,
+        devices,
+        accountStatus,
+        preferences,
+        session,
+        language,
+        security,
+        NoOpAvatarRepository,
+        MemoryPairingOperationStore()
+    )
     private val local = MutableStateFlow(SettingsState())
     private val channel = Channel<SettingsEvent>(Channel.BUFFERED)
     val events = channel.receiveAsFlow()
@@ -194,6 +205,7 @@ class SettingsViewModel @Inject constructor(
                 local.update { it.copy(page = action.page, problem = null, unavailable = null) }
                 if (action.page == SettingsPage.PRIVACY) readPolicy()
                 if (action.page == SettingsPage.APP_LOCK) readAppLock()
+                if (action.page == SettingsPage.PAIRING) resumePersistedPairingIfAny()
             }
             is SettingsAction.Theme -> if (preferenceJob?.isActive != true && (action.id == null || ThemeCatalog.find(action.id) != null)) {
                 capability?.cancel()
@@ -400,14 +412,37 @@ class SettingsViewModel @Inject constructor(
         pairingAccount = account
         local.update { it.copy(pairing = SettingsPairing(step = PairingStep.STARTING)) }
         pairingJob = viewModelScope.launch {
-            when (val begun = withBusyRetry { security.beginPairing(account, DEVICE_NAME) }) {
-                is ClientResult.Ready -> begun.value.use { started ->
+            var begun = withBusyRetry { security.beginPairing(account, DEVICE_NAME) }
+            if (begun is ClientResult.Failed && begun.problem.statusName == PAIRING_BUSY) {
+                val saved = pairingStore.load(account)
+                if (saved != null) {
+                    when (val status = security.pairingStatus(account, saved.operationId, saved.generation)) {
+                        is ClientResult.Ready -> if (!status.value.phase.terminal) {
+                            pairingAccount = account
+                            pairingOperation = saved.operationId to saved.generation
+                            if (!apply(status.value)) follow(account, saved.operationId, saved.generation)
+                            return@launch
+                        } else {
+                            pairingStore.clear(account)
+                            begun = security.beginPairing(account, DEVICE_NAME)
+                        }
+                        is ClientResult.Failed -> if (status.problem.statusName in TERMINAL_PAIRING_ERRORS) {
+                            pairingStore.clear(account)
+                            begun = security.beginPairing(account, DEVICE_NAME)
+                        }
+                        is ClientResult.Unavailable -> Unit
+                    }
+                }
+            }
+            when (val startedResult = begun) {
+                is ClientResult.Ready -> startedResult.value.use { started ->
                     val chars = started.token.useOnce { bytes -> Charsets.UTF_8.decode(java.nio.ByteBuffer.wrap(bytes)) }
                     val token = CharArray(chars.remaining()).also { chars.get(it) }
                     if (chars.hasArray()) chars.array().fill('\u0000')
                     invitation = token
                     invitationQr = InvitationQr.encode(token)
                     pairingOperation = started.operationId to started.generation
+                    pairingStore.save(account, SavedPairingOperation(started.operationId, started.generation))
                     pairing {
                         it.copy(
                             step = PairingStep.INVITED,
@@ -421,13 +456,43 @@ class SettingsViewModel @Inject constructor(
                 }
                 is ClientResult.Failed -> {
                     clearPairingSession()
-                    pairing { failedPairing(begun.problem) }
+                    pairing { failedPairing(startedResult.problem) }
                 }
                 is ClientResult.Unavailable -> {
                     clearPairingSession()
                     pairing {
-                        SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.FAILED, problem = begun.reason.message())
+                        SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.FAILED, problem = startedResult.reason.message())
                     }
+                }
+            }
+        }
+    }
+
+    /** Resumes any non-terminal pairing operation persisted for the active account when reopening Pairing. */
+    private fun resumePersistedPairingIfAny() {
+        val account = activeAccount ?: return
+        if (pairingJob?.isActive == true || local.value.pairing.step != PairingStep.IDLE) return
+        val saved = pairingStore.load(account) ?: return
+        pairingAccount = account
+        pairingOperation = saved.operationId to saved.generation
+        local.update { it.copy(pairing = SettingsPairing(step = PairingStep.WORKING, canCancel = true)) }
+        pairingJob = viewModelScope.launch {
+            when (val status = security.pairingStatus(account, saved.operationId, saved.generation)) {
+                is ClientResult.Ready -> if (!status.value.phase.terminal) {
+                    if (!apply(status.value)) follow(account, saved.operationId, saved.generation)
+                } else {
+                    pairingStore.clear(account)
+                    clearPairingSession()
+                    local.update { it.copy(pairing = SettingsPairing()) }
+                }
+                is ClientResult.Failed -> {
+                    if (status.problem.statusName in TERMINAL_PAIRING_ERRORS) pairingStore.clear(account)
+                    clearPairingSession()
+                    local.update { it.copy(pairing = SettingsPairing()) }
+                }
+                is ClientResult.Unavailable -> {
+                    clearPairingSession()
+                    local.update { it.copy(pairing = SettingsPairing()) }
                 }
             }
         }
@@ -446,6 +511,7 @@ class SettingsViewModel @Inject constructor(
                     if (expired) {
                         eraseInvitation()
                         withBusyRetry { security.cancelPairing(account, operationId, generation) }
+                        pairingStore.clear(account)
                         clearPairingSession()
                         pairing {
                             SettingsPairing(
@@ -464,6 +530,7 @@ class SettingsViewModel @Inject constructor(
                         pollDelay = maxOf(PAIRING_POLL_MILLIS, waitMs)
                     } else if (read.problem.outcome == ClientOutcome.REFUSED) {
                         eraseInvitation()
+                        pairingStore.clear(account)
                         clearPairingSession()
                         pairing {
                             it.copy(
@@ -508,7 +575,10 @@ class SettingsViewModel @Inject constructor(
             else -> null
         }
         val finishing = state.phase in FINISHING_PHASES || state.result == PairingWireResult.PUBLICATION_PENDING
-        if (step == PairingStep.ENDED) clearPairingSession()
+        if (step == PairingStep.ENDED) {
+            pairingAccount?.let(pairingStore::clear)
+            clearPairingSession()
+        }
         pairing {
             it.copy(
                 step = step, expiresAt = state.expiresAt, emoji = (state.emojiIndices ?: emptyList()).toPersistentList(),
@@ -556,10 +626,12 @@ class SettingsViewModel @Inject constructor(
             when (val result = withBusyRetry { security.cancelPairing(account, operation, generation) }) {
                 is ClientResult.Ready -> apply(result.value)
                 is ClientResult.Failed -> {
+                    if (result.problem.statusName in TERMINAL_PAIRING_ERRORS) pairingStore.clear(account)
                     clearPairingSession()
                     pairing { failedPairing(result.problem) }
                 }
                 is ClientResult.Unavailable -> {
+                    pairingStore.clear(account)
                     clearPairingSession()
                     pairing {
                         it.copy(step = PairingStep.ENDED, ended = PairingEnd.FAILED, problem = result.reason.message())
@@ -575,26 +647,30 @@ class SettingsViewModel @Inject constructor(
         pairingAccount = null
     }
 
-    /** Leaving the pairing page: an unfinished ceremony is cancelled at the SDK, the invitation erased. */
+    /** Leaving the pairing page: a cancellable unfinished ceremony is cancelled at the SDK, the invitation erased. */
     private fun endPairing() {
-        val step = local.value.pairing.step
+        val currentPairing = local.value.pairing
+        val step = currentPairing.step
         if (step != PairingStep.IDLE && step != PairingStep.ENDED) {
             val account = pairingAccount
             val operation = pairingOperation
             pairingJob?.cancel()
-            if (account != null && operation != null) {
+            if (currentPairing.canCancel && account != null && operation != null) {
                 viewModelScope.launch {
-                    security.cancelPairing(
-                        account,
-                        operation.first,
-                        operation.second
-                    )
+                    val cancelled = security.cancelPairing(account, operation.first, operation.second)
+                    if (cancelled is ClientResult.Ready ||
+                        cancelled is ClientResult.Unavailable ||
+                        (cancelled is ClientResult.Failed && cancelled.problem.statusName in TERMINAL_PAIRING_ERRORS)
+                    ) {
+                        pairingStore.clear(account)
+                    }
                 }
             }
         }
         eraseInvitation()
         pairingState = null
         pairingOperation = null
+        pairingAccount = null
         local.update { it.copy(pairing = SettingsPairing()) }
     }
 
@@ -1372,6 +1448,7 @@ private fun ClientProblem.pairingMessage(): UiText = when (statusName) {
 private const val INVITATION_CHUNK = 32
 private const val PAIRING_POLL_MILLIS = 2_000L
 private const val PAIRING_BUSY = PairingWireResult.BUSY
+private val TERMINAL_PAIRING_ERRORS = setOf(PairingWireResult.NOT_FOUND, PairingWireResult.EXPIRED, PairingWireResult.RETIRED)
 private const val MAX_BUSY_WAIT_SECS = 5L
 private val FINISHING_PHASES = setOf(
     PairingPhase.PREPARED,

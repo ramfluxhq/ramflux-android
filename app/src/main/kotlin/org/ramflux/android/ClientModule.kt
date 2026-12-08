@@ -10,6 +10,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import dagger.multibindings.Multibinds
 import javax.inject.Singleton
 import org.ramflux.data.*
@@ -93,6 +94,12 @@ object ClientModule {
     @Provides fun devices(data: AndroidClientData): DeviceDirectoryRepository = data.devices
 
     @Provides fun security(data: AndroidClientData): AccountSecurityRepository = data.security
+
+    @Provides @Singleton
+    fun pairingOperationStore(@ApplicationContext context: Context): PairingOperationStore = SharedPrefsPairingOperationStore(context)
+
+    @Provides @Singleton @IntoSet
+    fun pairingOperationAccountStore(store: PairingOperationStore): AccountScopedStore = AccountScopedStore { store.clear(it) }
 
     @Provides fun backups(data: AndroidClientData): BackupRepository = data.backups
 

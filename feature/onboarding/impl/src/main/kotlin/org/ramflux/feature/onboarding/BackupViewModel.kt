@@ -131,6 +131,9 @@ class BackupViewModel @Inject constructor(
     /** The private copy of a picked archive until its verify job exists. */
     private var imported: String? = null
 
+    /** The SDK refused `account.backup.jobs` with `CapabilityDenied` on this scope (for example, a secondary device). */
+    private var jobsDenied = false
+
     fun onAction(action: BackupAction) {
         when (action) {
             is BackupAction.Open -> if (!opened) {
@@ -140,7 +143,7 @@ class BackupViewModel @Inject constructor(
             }
             is BackupAction.Visible -> if (action.visible) {
                 // Back in the foreground: the job list may have moved on (a verified staging can expire) while hidden.
-                if (local.value.ready) viewModelScope.launch { reload() }
+                if (local.value.ready && !jobsDenied) viewModelScope.launch { reload() }
                 watch()
             } else {
                 watch?.cancel()
@@ -401,10 +404,11 @@ class BackupViewModel @Inject constructor(
      * job is running the list is also reread every [JOB_POLL_MS].
      */
     private fun watch() {
-        if (!local.value.ready || watch?.isActive == true) return
+        if (!local.value.ready || jobsDenied || watch?.isActive == true) return
         val account = local.value.account
         watch = viewModelScope.launch {
             backups.changes(account).collect { change ->
+                if (jobsDenied) return@collect
                 if (change is ClientResult.Ready) {
                     reload()
                 } else if (change is ClientResult.Failed) local.update { it.copy(problem = change.problem.backupMessage()) }
@@ -429,12 +433,14 @@ class BackupViewModel @Inject constructor(
         }
     }
 
-    private fun pollNeeded() = local.value.unknownInstalls.isNotEmpty() || local.value.jobs.any { it.state.running }
+    private fun pollNeeded() = !jobsDenied && (local.value.unknownInstalls.isNotEmpty() || local.value.jobs.any { it.state.running })
 
     private suspend fun reload() {
+        if (jobsDenied) return
         local.update { it.copy(loading = true) }
         when (val rows = backups.jobs(local.value.account)) {
             is ClientResult.Ready -> {
+                jobsDenied = false
                 // A restore archive copy is removed as soon as its job ends.
                 rows.value.filter { it.kind == BackupJobKind.RESTORE && it.state.terminal }.forEach { backups.discard(it.id) }
                 rows.value.filter {
@@ -454,8 +460,16 @@ class BackupViewModel @Inject constructor(
                 refreshRecoverable(rows.value)
             }
             // While an install outcome is unknown, that stays the message: an unreadable list does not answer it.
-            is ClientResult.Failed -> local.update {
-                it.copy(loading = false, problem = if (it.unknownInstalls.isNotEmpty()) it.problem else rows.problem.backupMessage())
+            is ClientResult.Failed -> {
+                if (rows.problem.statusName == BACKUP_CAPABILITY_DENIED || rows.problem.check == "capability_denied") {
+                    jobsDenied = true
+                    watch?.cancel()
+                    watch = null
+                    poll?.cancel()
+                }
+                local.update {
+                    it.copy(loading = false, problem = if (it.unknownInstalls.isNotEmpty()) it.problem else rows.problem.backupMessage())
+                }
             }
             is ClientResult.Unavailable -> local.update {
                 it.copy(
