@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Loopback control server for the opt-in real-run UI suite (scripts/realrun.sh).
 
 The instrumented suite on the phone reaches this server over plain HTTP through `adb reverse` (and,

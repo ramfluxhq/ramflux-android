@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 set -euo pipefail
 # Product SDK and cbindgen header must be from the same checkout/build.
 core="${RAMFLUX_CORE_DIR:?Set RAMFLUX_CORE_DIR to the product checkout with C ABI v2}"

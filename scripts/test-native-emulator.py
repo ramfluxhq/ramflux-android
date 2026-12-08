@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Pin retry boundaries: boot at most twice, APK install/test at most once."""
 from contextlib import contextmanager
 import importlib.util

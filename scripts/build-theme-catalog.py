@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Compile named DTCG token files to typed bindings/resources; no theme-name switch in app code."""
 import argparse
 import json
@@ -84,7 +84,7 @@ def compile_catalog(themes, schema, java_output, res_output):
         raise ValueError('Light and dark are required fallbacks')
     binding = java_output / 'org/ramflux/designsystem/generated/ThemeTokenFiles.kt'
     binding.parent.mkdir(parents=True, exist_ok=True)
-    binding.write_text('// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (c) 2026 Span Brain\n'
+    binding.write_text('// SPDX-License-Identifier: AGPL-3.0-or-later\n// Copyright (c) 2026 Sylvode LLC\n'
         '// Generated from token files. Edit the theme data instead.\npackage org.ramflux.designsystem.generated\n'
         'import androidx.compose.ui.graphics.Color\nimport org.ramflux.generated.RFTheme\n'
         'import org.ramflux.designsystem.NamedThemeTokens\nimport org.ramflux.designsystem.ThemeLayoutTokens\nimport org.ramflux.core.designsystem.R\n'

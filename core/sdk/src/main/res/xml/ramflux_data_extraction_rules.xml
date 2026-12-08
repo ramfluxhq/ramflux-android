@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
-<!-- Copyright (c) 2026 Span Brain -->
+<!-- Copyright (c) 2026 Sylvode LLC -->
 <!--
     Android 12 and newer. Nothing of this application is copied to a cloud backup or to
     another device. The account database, its WAL, the object spool and the wrapped vault

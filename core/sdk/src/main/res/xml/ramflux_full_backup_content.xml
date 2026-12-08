@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
-<!-- Copyright (c) 2026 Span Brain -->
+<!-- Copyright (c) 2026 Sylvode LLC -->
 <!-- Android 11 and older: the same exclusion in the legacy format. -->
 <full-backup-content>
     <exclude domain="root" path="." />

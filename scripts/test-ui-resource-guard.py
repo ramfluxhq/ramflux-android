@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Prove the UI guard rejects missing translations, malformed formats and direct host text."""
 import importlib.util
 from pathlib import Path

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Own one CI emulator; retry boot once before installing or testing any APK."""
 import argparse
 from contextlib import contextmanager

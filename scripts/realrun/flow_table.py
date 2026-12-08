@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Write the Android real-run flow table (Markdown) from DIR/results.json; flows without a result are NOT RUN.
 
 Usage: flow_table.py DIR SECONDS

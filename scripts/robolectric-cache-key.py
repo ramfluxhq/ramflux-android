@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (c) 2026 Span Brain
+# Copyright (c) 2026 Sylvode LLC
 """Print the cache key part for the Robolectric android-all jars.
 
 The key covers only the Robolectric version and the android-all jar versions in
