@@ -540,6 +540,9 @@ class MediaTransfers(
         withContext(Dispatchers.IO) { job.media.forEach { java.io.File(it.path).delete() } }
     }
 
+    /** Records [message] learned from an async `conversation.send.changed` event for any delete job of [operation]. */
+    fun learnDelivered(account: String, operation: String, message: String) = learn(account, operation, message)
+
     /** A send's own answer carried [message]: kept in memory, and in the delete record when one exists and the account is open. */
     private fun learn(account: String, operation: String, message: String) {
         val key = uploadKey(account, operation)

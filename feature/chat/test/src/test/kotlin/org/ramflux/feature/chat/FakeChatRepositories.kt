@@ -114,6 +114,12 @@ class FakeChatHistory : MessageHistoryRepository {
         typingCalls++
         return typingResult
     }
+    var pendingSendsResult: ClientResult<PendingSendPage>? = null
+    override suspend fun pendingSends(account: String, cursor: String?, limit: Int): ClientResult<PendingSendPage> =
+        pendingSendsResult ?: super.pendingSends(account, cursor, limit)
+    var sendStatusFor: ((String) -> ClientResult<SendStatusSummary>)? = null
+    override suspend fun sendStatus(account: String, operationId: String): ClientResult<SendStatusSummary> =
+        sendStatusFor?.invoke(operationId) ?: super.sendStatus(account, operationId)
 }
 class FakeChatAccounts : AccountAccessRepository {
     var active = "a"
@@ -365,7 +371,7 @@ class FakeChatMedia : MediaRepository {
                 progress(sendProgress)
                 it.await()
             }
-            (sendResult as? ClientResult.Ready)?.let { delivered(it.value.messageId) }
+            (sendResult as? ClientResult.Ready)?.value?.messageId?.takeIf { it.isNotEmpty() }?.let(delivered)
             return sendResult
         } finally {
             running -= operationId

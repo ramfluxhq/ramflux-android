@@ -12,6 +12,25 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+/** Reconciled state of an outbox row after consulting `conversation.send.pending` and `conversation.send.status`. */
+enum class ReconciledSendState {
+    /** Not known to be running or failed in the SDK; eligible for automatic resend when open. */
+    QUEUED,
+    /** Still live / delivering in the SDK; stay in `SENDING` and await `conversation.send.changed`. */
+    IN_FLIGHT,
+    /** Terminal failure reported by `conversation.send.status` (`phase == "failed"`); show failed with tap-to-retry. */
+    FAILED,
+}
+
+/** Result of [ChatOutboxCoordinator.reconcileDetailed]: remaining rows, their reconciled states, and pruned rows. */
+data class ReconciledOutbox(
+    val sends: List<QueuedSend>,
+    val states: Map<String, ReconciledSendState> = emptyMap(),
+    val pruned: List<QueuedSend> = emptyList(),
+) {
+    override fun toString() = "ReconciledOutbox(count=${sends.size}, pruned=${pruned.size})"
+}
+
 /**
  * The chat outbox of the process and the one gate of its sends. Every read and write of the outbox store goes through it,
  * the view models' and the media queue's alike, and every send of an outbox entry runs through [send] in [scope], not in a
@@ -112,38 +131,87 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         account: String,
         conversation: String,
         history: MessageHistoryRepository
-    ): List<QueuedSend> {
+    ): List<QueuedSend> = reconcileDetailed(account, conversation, history).sends
+
+    /**
+     * Like [reconcile], also reporting whether each remaining entry is still [ReconciledSendState.IN_FLIGHT],
+     * [ReconciledSendState.FAILED] (`phase == "failed"`), or [ReconciledSendState.QUEUED].
+     */
+    suspend fun reconcileDetailed(
+        account: String,
+        conversation: String,
+        history: MessageHistoryRepository
+    ): ReconciledOutbox {
         val current = load(account, conversation)
-        if (current.isEmpty()) return current
+        if (current.isEmpty()) return ReconciledOutbox(current)
         val activeKeys = guard.withLock { inflight.keys.toSet() }
         // Warm pending list for observability / prepare-backed sends; ignore unavailable/failed gracefully.
-        val pendingOps = when (val page = history.pendingSends(account)) {
+        val pendingByOp = when (val page = history.pendingSends(account)) {
             is ClientResult.Ready -> page.value.sends
                 .filter { it.conversationId == conversation }
-                .mapTo(HashSet()) { it.operationId }
-            else -> emptySet()
+                .associateBy { it.operationId }
+            else -> emptyMap()
         }
         val pruneOps = HashSet<String>()
+        val states = HashMap<String, ReconciledSendState>()
         for (row in current) {
             val key = Key(account, conversation, row.operation)
-            if (key in activeKeys) continue
-            // A send still live in conversation.send.pending stays queued for resume/replay.
-            if (row.operation in pendingOps) continue
+            if (key in activeKeys) {
+                // An in-process send is already running under this key; restore as QUEUED so a reopened screen joins it.
+                states[row.operation] = ReconciledSendState.QUEUED
+                continue
+            }
+            // A send still listed in conversation.send.pending stays in outbox; live non-paused ones wait for events.
+            val pending = pendingByOp[row.operation]
+            if (pending != null) {
+                states[row.operation] = if (pending.live && !pending.drainPaused) {
+                    ReconciledSendState.IN_FLIGHT
+                } else {
+                    ReconciledSendState.QUEUED
+                }
+                continue
+            }
             when (val status = history.sendStatus(account, row.operation)) {
                 is ClientResult.Ready -> {
                     val info = status.value
-                    if (info.delivered == true || info.phase == "completed" || info.cancelled) {
-                        pruneOps += row.operation
+                    when {
+                        info.delivered == true || info.phase == "completed" || info.cancelled -> pruneOps += row.operation
+                        info.phase == "failed" -> states[row.operation] = ReconciledSendState.FAILED
+                        info.phase in IN_FLIGHT_PHASES -> states[row.operation] = ReconciledSendState.IN_FLIGHT
+                        else -> states[row.operation] = ReconciledSendState.QUEUED
                     }
                 }
-                else -> Unit
+                else -> states[row.operation] = ReconciledSendState.QUEUED
             }
         }
-        if (pruneOps.isEmpty()) return current
+        if (pruneOps.isEmpty()) return ReconciledOutbox(current, states)
+        val pruned = current.filter { it.operation in pruneOps }
         guard.withLock {
             store.update(account, conversation) { rows -> rows.filterNot { it.operation in pruneOps } }
         }
-        return load(account, conversation)
+        return ReconciledOutbox(load(account, conversation), states, pruned)
+    }
+
+    /** Removes a previously pending outbox entry once `conversation.send.changed` confirms submission. */
+    suspend fun completePending(account: String, conversation: String, operation: String) {
+        guard.withLock {
+            store.update(account, conversation) { rows -> rows.filterNot { it.operation == operation } }
+        }
+    }
+
+    /** Marks a pending outbox entry blocked when `conversation.send.changed` reports a review refusal. */
+    suspend fun blockPending(account: String, conversation: String, operation: String) {
+        val key = Key(account, conversation, operation)
+        guard.withLock {
+            remember(key)
+            store.edit(account, conversation) { stored ->
+                if (stored.none { it.operation == operation && !it.blocked }) {
+                    null
+                } else {
+                    stored.map { if (it.operation == operation) it.copy(blocked = true) else it }
+                }
+            }
+        }
     }
 
     private suspend fun run(key: Key, id: String, call: suspend () -> ClientResult<SendReceipt>): ClientResult<SendReceipt> {
@@ -161,7 +229,7 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
                             }
                         }
                     }
-                } else if (result is ClientResult.Ready) {
+                } else if (result is ClientResult.Ready && !result.value.pending) {
                     guard.withLock {
                         store.update(key.account, key.conversation) { stored -> stored.filterNot { it.id == id && it.operation == key.operation } }
                     }
@@ -190,5 +258,6 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
     private companion object {
         const val REFUSED_LIMIT = 512
         const val REFUSAL_CODE = 4
+        val IN_FLIGHT_PHASES = setOf("committed", "granted", "admitted", "delivering", "submitting", "pending")
     }
 }

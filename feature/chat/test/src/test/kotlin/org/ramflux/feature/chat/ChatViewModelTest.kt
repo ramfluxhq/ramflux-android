@@ -2774,4 +2774,351 @@ class ChatViewModelTest {
         assertNull(items.single().delivery)
         assertNull(vm.state.value.deliveryNotice)
     }
+
+    @Test fun asyncPendingTextSendStaysSendingAcrossParkedEventAndSettlesOnSubmittedWithoutRetryLoop() = runTest(timeout = 5.seconds) {
+        val now = System.currentTimeMillis() / 1000
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            sendResult = ClientResult.Ready(
+                SendReceipt(messageId = null, pending = true, clientMessageId = "VT3bvEhz", reason = "submitting")
+            )
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val outbox = FakeChatOutbox()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            queue(media, session), FakeChatCards(), coordinator(outbox),
+            UnavailableContactIdentity, NoOpAvatarRepository, UnavailableAgentDirectory,
+            NetworkConnectivity { true }
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        val events = mutableListOf<ChatEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+
+        vm.onAction(ChatAction.Draft("hello async"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+
+        val opId = requireNotNull(history.sentOperation)
+        assertEquals(1, history.sends)
+        assertEquals(LocalDelivery.SENDING, (vm.state.value.rows.single() as MessageItem).delivery)
+        assertFalse(vm.state.value.queued)
+        assertTrue(events.none { it is ChatEvent.Sent })
+
+        // Intermediate parked state: stays cleanly SENDING, never retry-loops even while online.
+        history.signal(
+            ChatSignal(
+                refresh = false,
+                sendChanged = SendChangedSignal(
+                    operationId = opId,
+                    clientMessageId = "VT3bvEhz",
+                    conversationId = "c",
+                    deliveryState = SendDeliveryState.PENDING,
+                    messageId = null,
+                    reason = "awaiting_device_add"
+                )
+            )
+        )
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals("pending send must not trigger online retry loop", 1, history.sends)
+        assertEquals(LocalDelivery.SENDING, (vm.state.value.rows.single() as MessageItem).delivery)
+
+        // Terminal submitted event arrives: prunes outbox, emits Sent, refreshes server row without duplicates.
+        history.reading = {
+            ClientResult.Ready(listOf(MessageSummary("n7TX9YtG", "me", true, false, "hello async", now)))
+        }
+        history.signal(
+            ChatSignal(
+                refresh = false,
+                sendChanged = SendChangedSignal(
+                    operationId = opId,
+                    clientMessageId = "VT3bvEhz",
+                    conversationId = "c",
+                    deliveryState = SendDeliveryState.SUBMITTED,
+                    messageId = "n7TX9YtG"
+                )
+            )
+        )
+        runCurrent()
+
+        assertEquals(1, history.sends)
+        assertTrue(events.any { it is ChatEvent.Sent })
+        assertTrue(outbox.stored["a/c"].isNullOrEmpty())
+        val items = vm.state.value.rows.filterIsInstance<MessageItem>()
+        assertEquals(1, items.size)
+        assertEquals("n7TX9YtG", items.single().id)
+        assertNull(items.single().delivery)
+    }
+
+    @Test fun sendChangedArrivingBeforePendingResponseIsHonoredForBothSubmittedAndFailed() = runTest(timeout = 5.seconds) {
+        val now = System.currentTimeMillis() / 1000
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            sendGate = CompletableDeferred()
+            sendResult = ClientResult.Ready(
+                SendReceipt(messageId = null, pending = true, clientMessageId = "VT3bvEhz", reason = "submitting")
+            )
+        }
+        val outbox = FakeChatOutbox()
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            queue(media, session), FakeChatCards(), coordinator(outbox),
+            UnavailableContactIdentity, NoOpAvatarRepository, UnavailableAgentDirectory,
+            NetworkConnectivity { true }
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        // Case 1: submitted event arrives BEFORE conversation.send response returns pending.
+        vm.onAction(ChatAction.Draft("race win"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        val firstOp = requireNotNull(history.sentOperation)
+        history.reading = {
+            ClientResult.Ready(listOf(MessageSummary("n7TX9YtG", "me", true, false, "race win", now)))
+        }
+        history.signal(
+            ChatSignal(
+                refresh = false,
+                sendChanged = SendChangedSignal(
+                    operationId = firstOp,
+                    clientMessageId = "VT3bvEhz",
+                    conversationId = "c",
+                    deliveryState = SendDeliveryState.SUBMITTED,
+                    messageId = "n7TX9YtG"
+                )
+            )
+        )
+        runCurrent()
+        history.sendGate?.complete(Unit)
+        runCurrent()
+
+        val afterFirst = vm.state.value.rows.filterIsInstance<MessageItem>()
+        assertEquals(1, afterFirst.size)
+        assertEquals("n7TX9YtG", afterFirst.single().id)
+        assertNull(afterFirst.single().delivery)
+
+        // Case 2: failed event arrives BEFORE conversation.send response returns pending.
+        history.sendGate = CompletableDeferred()
+        vm.onAction(ChatAction.Draft("race fail"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        val secondOp = requireNotNull(history.sentOperation)
+        history.signal(
+            ChatSignal(
+                refresh = false,
+                sendChanged = SendChangedSignal(
+                    operationId = secondOp,
+                    clientMessageId = "VT3bvEhz",
+                    conversationId = "c",
+                    deliveryState = SendDeliveryState.FAILED,
+                    errorCode = "expired"
+                )
+            )
+        )
+        runCurrent()
+        history.sendGate?.complete(Unit)
+        advanceTimeBy(30_000)
+        runCurrent()
+
+        val failedRow = vm.state.value.rows.filterIsInstance<MessageItem>().last()
+        assertEquals("pending response arriving late must not revert FAILED to SENDING", LocalDelivery.FAILED, failedRow.delivery)
+        assertEquals("async failed must not retry-loop", 2, history.sends)
+    }
+
+    @Test fun asyncFailedTextWithExpiredAndNetworkingPendingDoNotRetryLoopAndRespectKeyReuseOnTap() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            sendResult = ClientResult.Ready(
+                SendReceipt(messageId = null, pending = true, clientMessageId = "VT3bvEhz", reason = "submitting")
+            )
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            queue(media, session), FakeChatCards(), coordinator(FakeChatOutbox()),
+            UnavailableContactIdentity, NoOpAvatarRepository, UnavailableAgentDirectory,
+            NetworkConnectivity { true }
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        // NetworkingPending -> FAILED without retry loop; manual tap-to-retry reuses the SAME operation_id.
+        vm.onAction(ChatAction.Draft("net pending"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        val netOp = requireNotNull(history.sentOperation)
+        history.signal(
+            ChatSignal(
+                refresh = false,
+                sendChanged = SendChangedSignal(
+                    operationId = netOp,
+                    conversationId = "c",
+                    deliveryState = SendDeliveryState.FAILED,
+                    errorCode = SendRefusals.NETWORKING_PENDING
+                )
+            )
+        )
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(1, history.sends)
+        val netRow = vm.state.value.rows.single() as MessageItem
+        assertEquals(LocalDelivery.FAILED, netRow.delivery)
+
+        history.sendResult = ClientResult.Ready(SendReceipt("m-net"))
+        vm.onAction(ChatAction.Retry(netRow.id))
+        runCurrent()
+        assertEquals(2, history.sends)
+        assertEquals("NetworkingPending retry must reuse same operation_id", netOp, history.sentOperations[1])
+
+        // expired -> FAILED without retry loop; manual tap-to-retry mints a fresh operation_id.
+        history.sendResult = ClientResult.Ready(
+            SendReceipt(messageId = null, pending = true, clientMessageId = "VT3bvEhz", reason = "submitting")
+        )
+        vm.onAction(ChatAction.Draft("expired msg"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        val expOp = requireNotNull(history.sentOperation)
+        history.signal(
+            ChatSignal(
+                refresh = false,
+                sendChanged = SendChangedSignal(
+                    operationId = expOp,
+                    conversationId = "c",
+                    deliveryState = SendDeliveryState.FAILED,
+                    errorCode = "expired"
+                )
+            )
+        )
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(3, history.sends)
+        val expRow = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.delivery == LocalDelivery.FAILED }
+        history.sendResult = ClientResult.Ready(SendReceipt("m-exp"))
+        vm.onAction(ChatAction.Retry(expRow.id))
+        runCurrent()
+        assertEquals(4, history.sends)
+        assertNotEquals("expired text retry mints a fresh operation_id", expOp, history.sentOperations[3])
+    }
+
+    @Test fun asyncPendingMediaSendStaysSendingAndSettlesOnSubmittedOrFailed() = runTest(timeout = 5.seconds) {
+        val dir = java.nio.file.Files.createTempDirectory("async-media").toFile()
+        try {
+            val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
+            val media = FakeChatMedia().apply {
+                sendResult = ClientResult.Ready(
+                    SendReceipt(messageId = null, pending = true, clientMessageId = "VT3bvEhz", reason = "submitting")
+                )
+            }
+            val stager = FakeChatStager().apply { directory = dir }
+            val outbox = FakeChatOutbox()
+            val session = FakeChatSession()
+            val vm = ChatViewModel(
+                history, FakeChatAccounts(), session, FakeChatDrafts(), media, stager,
+                queue(media, session), FakeChatCards(), coordinator(outbox),
+                UnavailableContactIdentity, NoOpAvatarRepository, UnavailableAgentDirectory,
+                NetworkConnectivity { true }
+            )
+            observe(vm)
+            runCurrent()
+            load(vm)
+
+            // Media send returns pending: must stay SENDING (not flip to FAILED) and keep staged file.
+            vm.onAction(ChatAction.Picked(listOf("content://photo-1"), PickSource.CAMERA))
+            runCurrent()
+            val op1 = media.sentOperations.single()
+            val stagedFile1 = media.sent.single().single().file
+            assertEquals(LocalDelivery.SENDING, (vm.state.value.rows.single() as MessageItem).delivery)
+            assertTrue(stagedFile1.exists())
+
+            // Async failed (NetworkingPending): transitions cleanly to FAILED, tap-to-retry reuses op1.
+            history.signal(
+                ChatSignal(
+                    refresh = false,
+                    sendChanged = SendChangedSignal(
+                        operationId = op1,
+                        conversationId = "c",
+                        deliveryState = SendDeliveryState.FAILED,
+                        errorCode = SendRefusals.NETWORKING_PENDING
+                    )
+                )
+            )
+            runCurrent()
+            val failedRow = vm.state.value.rows.single() as MessageItem
+            assertEquals(LocalDelivery.FAILED, failedRow.delivery)
+            assertTrue(stagedFile1.exists())
+
+            vm.onAction(ChatAction.Retry(failedRow.id))
+            runCurrent()
+            assertEquals(2, media.sentOperations.size)
+            assertEquals(op1, media.sentOperations[1])
+            assertEquals(LocalDelivery.SENDING, (vm.state.value.rows.single() as MessageItem).delivery)
+
+            // Async submitted: prunes outbox cleanly.
+            history.signal(
+                ChatSignal(
+                    refresh = false,
+                    sendChanged = SendChangedSignal(
+                        operationId = op1,
+                        conversationId = "c",
+                        deliveryState = SendDeliveryState.SUBMITTED,
+                        messageId = "n7TX9YtG"
+                    )
+                )
+            )
+            runCurrent()
+            assertTrue(outbox.stored["a/c"].isNullOrEmpty())
+            assertTrue(vm.state.value.rows.none { (it as? MessageItem)?.delivery != null })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun restoreOutboxReconcilesFailedAndCompletedSendStatusCleanly() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            pendingSendsResult = ClientResult.Ready(PendingSendPage(emptyList(), null))
+            sendStatusFor = { op ->
+                when (op) {
+                    "op-done" -> ClientResult.Ready(SendStatusSummary("completed", true, "submitted", false, "n7TX9YtG"))
+                    "op-failed" -> ClientResult.Ready(SendStatusSummary("failed", false, "none", false, null))
+                    else -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "not_found"))
+                }
+            }
+        }
+        val outbox = FakeChatOutbox().apply {
+            stored["a/c"] = listOf(
+                QueuedSend("local:op-done", "op-done", "done", 1L),
+                QueuedSend("local:op-failed", "op-failed", "failed", 2L)
+            )
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            queue(media, session), FakeChatCards(), coordinator(outbox),
+            UnavailableContactIdentity, NoOpAvatarRepository, UnavailableAgentDirectory,
+            NetworkConnectivity { true }
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        // Completed row pruned; failed row restored cleanly as FAILED without automatic resend.
+        assertEquals(0, history.sends)
+        val rows = vm.state.value.rows.filterIsInstance<MessageItem>()
+        assertEquals(1, rows.size)
+        assertEquals("local:op-failed", rows.single().id)
+        assertEquals(LocalDelivery.FAILED, rows.single().delivery)
+    }
 }

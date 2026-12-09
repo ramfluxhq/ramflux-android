@@ -562,6 +562,44 @@ class MediaDataTest {
         }
     }
 
+    @Test fun asyncPendingMediaSendAcceptsPendingAndPreservesStagedFile() = runTest(timeout = 5.seconds) {
+        val root = Files.createTempDirectory("media-pending").toFile()
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "attachment.enable" -> json("""{"enabled":true,"source":"node","authority_generation":1}""")
+                    "attachment.limits" -> json("""{"max_devices":64,"encoded_ceiling":60000}""")
+                    "attachment.prepare.begin" -> json(
+                        """{"prepare_id":"p1","generation":1,"max_chunk":524288,"state":"accepting","accepted_through":0}""",
+                    )
+                    "attachment.prepare.chunk", "attachment.prepare.finish" -> json("""{"prepare_id":"p1","state":"accepted"}""")
+                    "conversation.send" -> json(
+                        """{"client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a","deliveries":[],""" +
+                            """"delivery_state":"pending","message_id":null,"reason":"submitting"}""",
+                    )
+                    else -> json("{}")
+                }
+            }
+        }
+        val client = open(abi, "/test/media-send-pending")
+        try {
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {})
+            repo.gate.open("a")
+            val staged = File(repo.outbox("a"), "IMG_pending.jpg").apply { writeBytes(ByteArray(128) { 5 }) }
+            val item = StagedMedia(staged, "IMG_pending.jpg", "image/jpeg")
+            val sent = repo.send("a", MediaDestination("dm:OXhDd7a", null), "cap", listOf(item), "lat-media")
+            val receipt = (sent as ClientResult.Ready).value
+            assertTrue(receipt.pending)
+            assertNull(receipt.messageId)
+            assertEquals("VT3bvEhz", receipt.clientMessageId)
+            assertEquals("submitting", receipt.reason)
+            assertTrue("staged file must stay until conversation.send.changed settles", staged.exists())
+        } finally {
+            client.close()
+            root.deleteRecursively()
+        }
+    }
+
     /** Holds every call of [method] until [gate] opens, after telling [entered]; the rest go through. */
     private class Gated(
         private val inner: RepositoryTransport,

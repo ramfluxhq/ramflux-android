@@ -374,6 +374,9 @@ object SendRefusals {
     /** The bus name of the refusal that means another run of the same operation is still admitted. */
     const val RECONCILE = "OperationReconciliationRequired"
 
+    /** Async/queued send refusal or error code that is explicitly retryable under the same `operation_id`. */
+    const val NETWORKING_PENDING = "NetworkingPending"
+
     /** Status names that mean "no answer now": a lock, a drain, a suspend, a lost connection. The call may be made again. */
     val NO_ANSWER = setOf(
         "app_locked", "account_unavailable", "shutdown_draining", "locked", "Suspended", "AccountBusy", "unavailable", "offline",

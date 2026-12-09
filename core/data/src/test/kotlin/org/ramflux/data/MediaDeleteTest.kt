@@ -405,4 +405,61 @@ class MediaDeleteTest {
         mock.override = { method, _, _ -> if (method == "attachment.prepare.cancel") CoreMock.suspended(method) else null }
         assertEquals(NewKey.UNKNOWN, repo.retireForNewKey("a", listOf("p1")))
     }
+
+    @Test fun pendingReplayResolvesViaSendStatusInsteadOfNoIdPrematurely() = core {
+        row("p1", "cleaning")
+        var statusPolls = 0
+        mock.override = { method, _, _ ->
+            when (method) {
+                "conversation.send" -> CoreMock.ok(
+                    method,
+                    parsed(
+                        """{"client_message_id":"VT3bvEhz","conversation_id":"c","deliveries":[],""" +
+                            """"delivery_state":"pending","message_id":null,"reason":"submitting"}""",
+                    ),
+                )
+                "conversation.send.status" -> {
+                    statusPolls++
+                    if (statusPolls == 1) {
+                        CoreMock.ok(
+                            method,
+                            parsed("""{"phase":"delivering","delivered":false,"effects":"none","message_id":null,"cancelled":false,"attachments":[]}"""),
+                        )
+                    } else {
+                        CoreMock.ok(
+                            method,
+                            parsed("""{"phase":"completed","delivered":true,"effects":"submitted","message_id":"n7TX9YtG","cancelled":false,"attachments":[]}"""),
+                        )
+                    }
+                }
+                else -> null
+            }
+        }
+        assertEquals(DeleteEnd.DELETED, run(job("p1")))
+        assertEquals(2, statusPolls)
+        assertEquals(listOf("n7TX9YtG" to "delete:op"), mock.deletes)
+        assertEquals(listOf("n7TX9YtG"), learned)
+    }
+
+    @Test fun pendingReplayWithFailedSendStatusEndsUndecidedWithoutDelete() = core {
+        row("p1", "cleaning")
+        mock.override = { method, _, _ ->
+            when (method) {
+                "conversation.send" -> CoreMock.ok(
+                    method,
+                    parsed(
+                        """{"client_message_id":"VT3bvEhz","conversation_id":"c","deliveries":[],""" +
+                            """"delivery_state":"pending","message_id":null,"reason":"submitting"}""",
+                    ),
+                )
+                "conversation.send.status" -> CoreMock.ok(
+                    method,
+                    parsed("""{"phase":"failed","delivered":false,"effects":"none","message_id":null,"cancelled":false,"attachments":[]}"""),
+                )
+                else -> null
+            }
+        }
+        assertEquals(DeleteEnd.UNDECIDED, run(job("p1")))
+        assertEquals(0, mock.count("conversation.delete"))
+    }
 }

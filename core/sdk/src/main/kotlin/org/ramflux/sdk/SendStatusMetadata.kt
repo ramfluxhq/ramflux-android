@@ -33,15 +33,19 @@ data class SendStatusDisplay(
     val cancelled: Boolean,
     val messageId: String?,
     val attachments: List<SendAttachmentStateDisplay>,
+    val errorCode: String? = null,
 ) {
+    val isFailed: Boolean get() = phase == "failed"
+    val isCompleted: Boolean get() = delivered == true || phase == "completed"
+
     override fun toString() = "SendStatusDisplay(phase=$phase, delivered=$delivered, cancelled=$cancelled)"
 }
 
 /** Bounded readers for `conversation.send.pending` and `conversation.send.status` secret replies. */
 object SendStatusMetadataReader {
-    private val PENDING_PHASES = setOf("reserved", "preparing", "uploading", "wrapping", "delivering")
+    private val PENDING_PHASES = setOf("reserved", "preparing", "uploading", "wrapping", "delivering", "submitting", "pending")
     private val STATUS_PHASES = setOf(
-        "uncommitted", "committed", "granted", "admitted", "delivering", "cleaning", "completed", "failed"
+        "uncommitted", "committed", "granted", "admitted", "delivering", "submitting", "pending", "cleaning", "completed", "failed"
     )
 
     fun pending(reply: SecretReply): CoreResult<PendingSendPageDisplay> = try {
@@ -88,8 +92,9 @@ object SendStatusMetadataReader {
                     delivered = f.optionalBoolean(f.root, "delivered"),
                     effects = f.text(f.root, "effects"),
                     cancelled = f.optionalBoolean(f.root, "cancelled") == true,
-                    messageId = f.text(f.root, "message_id"),
+                    messageId = f.text(f.root, "message_id")?.takeIf { it.isNotEmpty() },
                     attachments = attachments,
+                    errorCode = f.text(f.root, "error_code")?.takeIf { it.isNotEmpty() && it.length <= 256 },
                 )
             )
         }

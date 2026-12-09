@@ -25,6 +25,7 @@ import org.ramflux.sdk.MessageDelivery
 import org.ramflux.sdk.MessageHistoryEntry
 import org.ramflux.sdk.MessageHistoryMetadataReader
 import org.ramflux.sdk.SecretBody
+import org.ramflux.sdk.SendChanged
 import org.ramflux.sdk.SendStatusMetadataReader
 import org.ramflux.sdk.SubscriptionFilter
 import org.ramflux.sdk.TimelineAttachment
@@ -36,6 +37,7 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
     constructor(client: org.ramflux.sdk.CoreClient) : this(SdkRepositoryTransport { client })
     private val source = DefaultConversationsRepository(transport)
     private val sends = linkedMapOf<String, Attempt<SendReceipt>>()
+    private val recentSendChanges = linkedMapOf<String, SendChanged>()
     private val mutations = linkedMapOf<String, Attempt<Unit>>()
     private val devices = DefaultDeviceDirectoryRepository(transport)
     private val readers = HashMap<String, String>()
@@ -249,11 +251,13 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                 publicText("conversation_id", conversation)
                 chars("text", text.toCharArray())
             }
+            val key = changeKey(account, id)
+            synchronized(recentSendChanges) { recentSendChanges.remove(key) }
             when (val result = source.conversationSend(RepositoryContext(account, id), body)) {
                 is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
                 is CoreResult.Success -> when (val delivery = MessageHistoryMetadataReader.delivery(result.value, conversation, null)) {
                     is CoreResult.Failure -> unknown()
-                    is CoreResult.Success -> acceptSend(delivery.value)
+                    is CoreResult.Success -> resolvePendingSend(key, acceptSend(delivery.value))
                 }
             }
         }
@@ -344,10 +348,24 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                     val signal = MessageHistoryMetadataReader.signal(update.body, System.currentTimeMillis())
                     val typing = signal.typing
                     val erase = signal.erase
+                    val sendChanged = signal.sendChanged
+                    if (sendChanged != null) recordSendChanged(account, sendChanged)
                     emit(ClientResult.Ready(ChatSignal(
-                        refresh = erase == null,
+                        refresh = erase == null && sendChanged == null,
                         peerTyping = typing?.let { PeerTyping(it.conversationId, it.active, it.expiresAtMs) },
                         erase = erase?.let { HistoryEraseStep(it.conversationId, it.agentId, it.attempt, HistoryEraseState.of(it.state)) },
+                        sendChanged = sendChanged?.let {
+                            SendChangedSignal(
+                                operationId = it.operationId,
+                                clientMessageId = it.clientMessageId,
+                                conversationId = it.conversationId,
+                                deliveryState = SendDeliveryState.of(it.deliveryState),
+                                messageId = it.messageId,
+                                reason = it.reason,
+                                errorCode = it.errorCode ?: it.deliveries.firstNotNullOfOrNull { row -> row.errorCode },
+                                partial = it.partial,
+                            )
+                        },
                     )))
                 }
                 is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
@@ -460,7 +478,8 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                         decoded.value.delivered,
                         decoded.value.effects,
                         decoded.value.cancelled,
-                        decoded.value.messageId
+                        decoded.value.messageId,
+                        decoded.value.errorCode,
                     )
                 )
             }
@@ -469,10 +488,71 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
 
     private fun acceptSend(delivery: MessageDelivery): ClientResult<SendReceipt> = when {
         delivery.partial -> unknown()
-        delivery.state == "submitted" && delivery.messageId.isNotEmpty() -> ClientResult.Ready(SendReceipt(delivery.messageId))
-        delivery.state == "failed" -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.NONE))
+        delivery.state == "submitted" && !delivery.messageId.isNullOrEmpty() ->
+            ClientResult.Ready(SendReceipt(delivery.messageId, pending = false, clientMessageId = delivery.clientMessageId))
+        delivery.state == "pending" ->
+            ClientResult.Ready(
+                SendReceipt(
+                    messageId = delivery.messageId,
+                    pending = true,
+                    clientMessageId = delivery.clientMessageId,
+                    reason = delivery.reason,
+                ),
+            )
+        delivery.state == "failed" -> ClientResult.Failed(
+            ClientProblem(
+                ClientFailureKind.FAILED,
+                if (delivery.errorCode == SendBlock.IDENTITY_CHANGE_PENDING) 4 else 16,
+                if (delivery.errorCode == SendBlock.IDENTITY_CHANGE_PENDING) ClientOutcome.REFUSED else ClientOutcome.NONE,
+                statusName = delivery.errorCode,
+                check = delivery.errorCode,
+            ),
+        )
         else -> unknown()
     }
+
+    private fun recordSendChanged(account: String, change: SendChanged) {
+        if (change.deliveryState != SendChanged.SUBMITTED && change.deliveryState != SendChanged.FAILED) return
+        val key = changeKey(account, change.operationId)
+        synchronized(recentSendChanges) {
+            recentSendChanges.remove(key)
+            recentSendChanges[key] = change
+            while (recentSendChanges.size > 64) {
+                recentSendChanges.remove(recentSendChanges.keys.first())
+            }
+        }
+    }
+
+    private fun resolvePendingSend(key: String, initial: ClientResult<SendReceipt>): ClientResult<SendReceipt> {
+        if (initial !is ClientResult.Ready || !initial.value.pending) return initial
+        val early = synchronized(recentSendChanges) { recentSendChanges.remove(key) } ?: return initial
+        return when {
+            early.partial -> unknown()
+            early.deliveryState == SendChanged.SUBMITTED && !early.messageId.isNullOrEmpty() ->
+                ClientResult.Ready(
+                    SendReceipt(
+                        messageId = early.messageId,
+                        pending = false,
+                        clientMessageId = early.clientMessageId ?: initial.value.clientMessageId,
+                    ),
+                )
+            early.deliveryState == SendChanged.FAILED -> {
+                val code = early.errorCode ?: early.deliveries.firstNotNullOfOrNull { it.errorCode }
+                ClientResult.Failed(
+                    ClientProblem(
+                        ClientFailureKind.FAILED,
+                        if (code == SendBlock.IDENTITY_CHANGE_PENDING) 4 else 16,
+                        if (code == SendBlock.IDENTITY_CHANGE_PENDING) ClientOutcome.REFUSED else ClientOutcome.NONE,
+                        statusName = code,
+                        check = code,
+                    ),
+                )
+            }
+            else -> initial
+        }
+    }
+
+    private fun changeKey(account: String, operationId: String) = account + "\u0000" + operationId
 
     private fun acceptMutation(delivery: MessageDelivery, states: Set<String>): ClientResult<Unit> = when {
         delivery.partial -> unknown()
@@ -494,10 +574,12 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
             if (existing.fingerprint != fingerprint) return invalid()
             val stored = existing.result
             if (stored == null) return unknown()
-            if (stored is ClientResult.Ready) return stored
-            if (stored is ClientResult.Failed && stored.problem.outcome == ClientOutcome.UNKNOWN) {
+            val pending = ((stored as? ClientResult.Ready)?.value as? SendReceipt)?.pending == true
+            if (stored is ClientResult.Ready && !pending) return stored
+            if (pending || (stored is ClientResult.Failed && stored.problem.outcome == ClientOutcome.UNKNOWN)) {
                 val again = call(existing.operationId)
-                if (again !is ClientResult.Failed || again.problem.outcome != ClientOutcome.UNKNOWN) {
+                val againPending = ((again as? ClientResult.Ready)?.value as? SendReceipt)?.pending == true
+                if (!againPending && (again !is ClientResult.Failed || again.problem.outcome != ClientOutcome.UNKNOWN)) {
                     synchronized(store) { existing.result = again }
                 }
                 return again
@@ -524,7 +606,8 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
         while (store.size > 64) {
             val drop = store.entries.firstOrNull { entry ->
                 val result = entry.value.result
-                result is ClientResult.Ready ||
+                val pending = ((result as? ClientResult.Ready)?.value as? SendReceipt)?.pending == true
+                (result is ClientResult.Ready && !pending) ||
                     (result is ClientResult.Failed && result.problem.outcome != ClientOutcome.UNKNOWN)
             }?.key ?: return
             store.remove(drop)
@@ -544,7 +627,7 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
 
         /** `group.event` (MLS group posts and changes) is delivered on every account subscription even when not listed. */
         private val TOPICS = listOf(
-            "message.received", "group.event", "message.updated", "conversation.changed", "message.transient", HistoryErase.TOPIC,
+            "message.received", "group.event", "message.updated", "conversation.changed", "message.transient", HistoryErase.TOPIC, SendChanged.TOPIC,
         )
     }
 

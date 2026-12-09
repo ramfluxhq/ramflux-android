@@ -232,4 +232,44 @@ class ChatOutboxCoordinatorTest {
         assertEquals(listOf("l-3", "l-4"), remaining.map { it.id })
         assertEquals(listOf("l-3", "l-4"), store.stored["a/c"].orEmpty().map { it.id })
     }
+
+    @Test fun pendingAsyncSendStaysInStoreUntilCompletePendingAndReconcileDetailedClassifiesFailed() = runTest(timeout = 5.seconds) {
+        val store = Store().apply {
+            stored["a/c"] = listOf(
+                row(id = "l-1", operation = "op-async"),
+                row(id = "l-2", operation = "op-failed"),
+                row(id = "l-3", operation = "op-completed"),
+                row(id = "l-4", operation = "op-delivering")
+            )
+        }
+        val coordinator = coordinator(store)
+        val pendingReceipt = coordinator.send("a", "c", "l-1", "op-async") {
+            ClientResult.Ready(SendReceipt(messageId = null, pending = true, clientMessageId = "VT3bvEhz", reason = "submitting"))
+        }
+        assertTrue(pendingReceipt is ClientResult.Ready && pendingReceipt.value.pending)
+        assertTrue("pending async send must remain stored until settled", store.stored["a/c"].orEmpty().any { it.id == "l-1" })
+
+        coordinator.completePending("a", "c", "op-async")
+        assertFalse(store.stored["a/c"].orEmpty().any { it.id == "l-1" })
+
+        val history = object : MessageHistoryRepository {
+            override suspend fun read(account: String, conversation: String) = ClientResult.Ready(emptyList<TimelineSummary>())
+            override suspend fun header(account: String, conversation: String) =
+                ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+            override suspend fun sendAvailability() = ClientResult.Ready(Unit)
+            override suspend fun send(account: String, conversation: String, text: String, operationId: String) = accepted()
+            override suspend fun pendingSends(account: String, cursor: String?, limit: Int) = ClientResult.Ready(PendingSendPage(emptyList(), null))
+            override suspend fun sendStatus(account: String, operationId: String): ClientResult<SendStatusSummary> = when (operationId) {
+                "op-completed" -> ClientResult.Ready(SendStatusSummary("completed", true, "submitted", false, "n7TX9YtG"))
+                "op-failed" -> ClientResult.Ready(SendStatusSummary("failed", false, "none", false, null))
+                "op-delivering" -> ClientResult.Ready(SendStatusSummary("delivering", false, "none", false, null))
+                else -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "not_found"))
+            }
+        }
+        val reconciled = coordinator.reconcileDetailed("a", "c", history)
+        assertEquals(listOf("l-2", "l-4"), reconciled.sends.map { it.id })
+        assertEquals(listOf("l-3"), reconciled.pruned.map { it.id })
+        assertEquals(ReconciledSendState.FAILED, reconciled.states["op-failed"])
+        assertEquals(ReconciledSendState.IN_FLIGHT, reconciled.states["op-delivering"])
+    }
 }

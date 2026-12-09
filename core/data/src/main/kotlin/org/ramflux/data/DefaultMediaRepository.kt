@@ -358,7 +358,7 @@ class DefaultMediaRepository(
                     // The delivered id is learned whatever the delivery state: a delete for everyone needs it.
                     result.json.text("message_id")?.takeIf { usable(it) }?.let(delivered)
                     receipt(result.json, destination).also {
-                        if (it is ClientResult.Ready) items.forEach { item -> item.file.delete() }
+                        if (it is ClientResult.Ready && !it.value.pending) items.forEach { item -> item.file.delete() }
                     }
                 }
             }
@@ -378,16 +378,45 @@ class DefaultMediaRepository(
         put("prepares", buildJsonArray { prepares.forEach { add(buildJsonObject { put("prepare_id", it) }) } })
     }.toString()
 
-    /** The send's answer: sent only when every device got it; a partial or failed delivery is not "sent". */
+    /** The send's answer: sent when every device got it, pending when async-queued, failed/unknown otherwise. */
     private fun receipt(body: JsonObject, destination: MediaDestination): ClientResult<SendReceipt> {
         val unknown = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN))
         if (body.text("conversation_id") != destination.conversation) return unknown
-        val deliveries = (body["deliveries"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.text("state") }
+        val deliveryObjects = (body["deliveries"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val deliveries = deliveryObjects.mapNotNull { it.text("state") }
         val partial = "submitted" in deliveries && "failed" in deliveries
         val message = body.text("message_id")?.takeIf { usable(it) }
+        val clientMessageId = body.text("client_message_id")?.takeIf { usable(it) }
+        val reason = body.text("reason")?.takeIf { usable(it) }
+        val errorCode = body.text("error_code")?.takeIf { usable(it) }
+            ?: deliveryObjects.firstNotNullOfOrNull { it.text("error_code")?.takeIf { code -> usable(code) } }
         return when (body.text("delivery_state")) {
-            "submitted" -> if (message != null && !partial) ClientResult.Ready(SendReceipt(message)) else unknown
-            "failed" -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.NONE))
+            "submitted" -> if (message != null && !partial) {
+                ClientResult.Ready(SendReceipt(message, pending = false, clientMessageId = clientMessageId))
+            } else {
+                unknown
+            }
+            "pending" -> if (!partial) {
+                ClientResult.Ready(
+                    SendReceipt(
+                        messageId = message,
+                        pending = true,
+                        clientMessageId = clientMessageId,
+                        reason = reason,
+                    ),
+                )
+            } else {
+                unknown
+            }
+            "failed" -> ClientResult.Failed(
+                ClientProblem(
+                    ClientFailureKind.FAILED,
+                    if (errorCode == SendBlock.IDENTITY_CHANGE_PENDING) 4 else 16,
+                    if (errorCode == SendBlock.IDENTITY_CHANGE_PENDING) ClientOutcome.REFUSED else ClientOutcome.NONE,
+                    statusName = errorCode,
+                    check = errorCode,
+                ),
+            )
             else -> unknown
         }
     }
@@ -771,7 +800,12 @@ class DefaultMediaRepository(
                 conversations.conversationSend(RepositoryContext(account, job.operation), SecretBody.takeJson(body.toByteArray()))
             }
             val answer = when (reply) {
-                is Reply.Body -> reply.json.text("message_id")?.takeIf { usable(it) }?.let { ReplayAnswer.Delivered(it) } ?: ReplayAnswer.NoId
+                is Reply.Body -> reply.json.text("message_id")?.takeIf { usable(it) }?.let { ReplayAnswer.Delivered(it) }
+                    ?: if (reply.json.text("delivery_state") == "pending") {
+                        statusAnswer(account, epoch, job.operation)
+                    } else {
+                        ReplayAnswer.NoId
+                    }
                 is Reply.Problem -> when {
                     SendRefusals.reconcile(reply.problem) -> ReplayAnswer.Busy
                     MediaRefusals.code(reply.problem) == "cancelled" -> ReplayAnswer.Refused
@@ -782,6 +816,27 @@ class DefaultMediaRepository(
             if (answer != ReplayAnswer.Busy || waits >= reconcileWaits.size) return answer
             pause(reconcileWaits[waits++])
             if (!gate.isOpen(account, epoch)) return ReplayAnswer.NoAnswer
+        }
+    }
+
+    /** Resolves a `delivery_state: "pending"` replay via `conversation.send.status` before concluding `NoId`. */
+    private suspend fun statusAnswer(account: String, epoch: Long, operation: String): ReplayAnswer {
+        val reply = ask(account, epoch) {
+            conversations.conversationSendStatus(
+                RepositoryContext(account),
+                buildJsonObject { put("operation_id", operation) },
+            )
+        }
+        return when (reply) {
+            is Reply.Body -> {
+                reply.json.text("message_id")?.takeIf { usable(it) }?.let { return ReplayAnswer.Delivered(it) }
+                if (reply.json.flag("cancelled") == true) return ReplayAnswer.Refused
+                when (reply.json.text("phase")) {
+                    "completed", "failed" -> ReplayAnswer.NoId
+                    else -> ReplayAnswer.Busy
+                }
+            }
+            is Reply.Problem -> if (SendRefusals.noAnswer(reply.problem)) ReplayAnswer.NoAnswer else ReplayAnswer.Busy
         }
     }
 

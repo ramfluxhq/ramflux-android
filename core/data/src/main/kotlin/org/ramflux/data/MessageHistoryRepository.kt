@@ -65,7 +65,12 @@ data class ConversationHeader(
 ) {
     override fun toString() = "ConversationHeader(<redacted>)"
 }
-data class SendReceipt(val messageId: String) {
+data class SendReceipt(
+    val messageId: String?,
+    val pending: Boolean = false,
+    val clientMessageId: String? = null,
+    val reason: String? = null,
+) {
     override fun toString() = "SendReceipt(<redacted>)"
 }
 data class PeerTyping(val conversationId: String, val active: Boolean, val expiresAtMs: Long) {
@@ -89,11 +94,51 @@ data class HistoryEraseStep(val conversationId: String, val agentId: String?, va
     override fun toString() = "HistoryEraseStep(<redacted>)"
 }
 
+/** Delivery state carried by `conversation.send.changed`. */
+enum class SendDeliveryState {
+    PENDING, SUBMITTED, FAILED, LOCAL;
+
+    companion object {
+        fun of(wire: String): SendDeliveryState = when (wire) {
+            org.ramflux.sdk.SendChanged.SUBMITTED -> SUBMITTED
+            org.ramflux.sdk.SendChanged.FAILED -> FAILED
+            org.ramflux.sdk.SendChanged.LOCAL -> LOCAL
+            else -> PENDING
+        }
+    }
+}
+
+/** One async send lifecycle update (`conversation.send.changed`). */
+data class SendChangedSignal(
+    val operationId: String,
+    val clientMessageId: String? = null,
+    val conversationId: String,
+    val deliveryState: SendDeliveryState,
+    val messageId: String? = null,
+    val reason: String? = null,
+    val errorCode: String? = null,
+    val partial: Boolean = false,
+) {
+    /** True when the async failure is explicitly retryable under the same `operation_id`. */
+    val retryableSameKey: Boolean get() = errorCode == SendRefusals.NETWORKING_PENDING
+
+    /** Converts an async failure code into a typed [ClientProblem] for UI and block handling. */
+    fun failureProblem(): ClientProblem = when (errorCode) {
+        SendBlock.IDENTITY_CHANGE_PENDING ->
+            ClientProblem(ClientFailureKind.FAILED, 4, ClientOutcome.REFUSED, statusName = errorCode, check = errorCode)
+        else ->
+            ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.NONE, statusName = errorCode, check = errorCode)
+    }
+
+    override fun toString() = "SendChangedSignal(<redacted>)"
+}
+
 data class ChatSignal(
     val refresh: Boolean,
     val peerTyping: PeerTyping? = null,
     val resubscribe: Boolean = false,
     val erase: HistoryEraseStep? = null,
+    val sendChanged: SendChangedSignal? = null,
 )
 enum class MessageDeleteScope { LOCAL, EVERYONE }
 
@@ -235,6 +280,7 @@ data class SendStatusSummary(
     val effects: String?,
     val cancelled: Boolean,
     val messageId: String?,
+    val errorCode: String? = null,
 )
 
 private fun unavailable(): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)

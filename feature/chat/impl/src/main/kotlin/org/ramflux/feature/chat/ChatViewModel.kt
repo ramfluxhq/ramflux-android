@@ -87,6 +87,9 @@ class ChatViewModel @Inject constructor(
     private val outbox = LinkedHashMap<String, Outgoing>()
     private val onlineRetryJobs = HashMap<String, Job>()
 
+    /** Terminal `conversation.send.changed` events seen for operations in this chat (guards event-before-response races). */
+    private val settledSendEvents = LinkedHashMap<String, SendChangedSignal>()
+
     /** Media sends admitted moments ago by local id, so a delete confirmed just after still finds the message. */
     private val recentlySent = LinkedHashMap<String, Outgoing>()
 
@@ -275,6 +278,7 @@ class ChatViewModel @Inject constructor(
         cancelAllOnlineRetries()
         local.update { it.copy(cancelSend = null, removeSend = null, confirmDelete = null) }
         outbox.clear()
+        settledSendEvents.clear()
         recentlySent.clear()
         outboxRestored = null
         persistedOutbox = null
@@ -796,21 +800,40 @@ class ChatViewModel @Inject constructor(
                 return@launch
             }
             // A send the person deletes for everyone ends in the delete, and a cancelled one stays cancelled, whatever its
-            // own result was.
-            if (outbox[id] == null || outbox[id]?.deleting == true || outbox[id]?.cancelled == true) return@launch
+            // own result was. A send already settled by an early `conversation.send.changed` event keeps that outcome.
+            val currentRow = outbox[id]
+            if (currentRow == null || currentRow.deleting || currentRow.cancelled ||
+                currentRow.operation != outgoing.operation || currentRow.asyncSettled
+            ) {
+                return@launch
+            }
             // Stopped on this device: the cancel sequence that asked for the stop decides the row; until its mark is
             // stored the row keeps its label.
             if (sent is ClientResult.Failed && sent.problem.statusName == MediaTransfers.STOPPED_HERE) return@launch
             when (sent) {
                 is ClientResult.Ready -> {
-                    cancelOnlineRetry(id)
-                    outbox.remove(id)
-                    if (staged.isNotEmpty()) recentlySent[id] = outgoing.also { it.messageId = sent.value.messageId }
-                    // The sent state lives on the bubble; no progress line is raised, and a failure line from an earlier send ends.
-                    local.update { it.copy(deliveryNotice = null) }
-                    publish()
-                    channel.send(ChatEvent.Sent)
-                    if (request?.isActive == true) needsRefresh = true else read()
+                    if (sent.value.pending) {
+                        sent.value.clientMessageId?.let { outgoing.clientMessageId = it }
+                        sent.value.messageId?.let { outgoing.messageId = it }
+                        val early = settledSendEvents.remove(outgoing.operation)
+                        if (early != null) {
+                            applySendChanged(currentTarget, early)
+                        } else {
+                            // Accepted asynchronously; stay cleanly in SENDING until conversation.send.changed.
+                            outgoing.delivery = LocalDelivery.SENDING
+                            publish()
+                        }
+                    } else {
+                        cancelOnlineRetry(id)
+                        settledSendEvents.remove(outgoing.operation)
+                        outbox.remove(id)
+                        if (staged.isNotEmpty()) recentlySent[id] = outgoing.also { it.messageId = sent.value.messageId }
+                        // The sent state lives on the bubble; no progress line is raised, and a failure line from an earlier send ends.
+                        local.update { it.copy(deliveryNotice = null) }
+                        publish()
+                        channel.send(ChatEvent.Sent)
+                        if (request?.isActive == true) needsRefresh = true else read()
+                    }
                 }
                 is ClientResult.Unavailable -> {
                     // Sending is not available here at all: give the words back to the composer.
@@ -1075,6 +1098,9 @@ class ChatViewModel @Inject constructor(
         again.uncertain = !fresh && outgoing.uncertain
         again.busyWaits = outgoing.busyWaits
         again.onlineRetries = outgoing.onlineRetries
+        again.asyncSettled = false
+        again.clientMessageId = if (fresh) null else outgoing.clientMessageId
+        settledSendEvents.remove(again.operation)
         if (fresh) again.fraction = null
         outbox[id] = again
         publish()
@@ -1459,7 +1485,11 @@ class ChatViewModel @Inject constructor(
         val matchedIds = ArrayList<String>()
         for ((id, outgoing) in outbox) {
             if (outgoing.staged.isNotEmpty() || outgoing.media.isNotEmpty() || outgoing.blocked || outgoing.deleting) continue
-            if (outgoing.delivery == LocalDelivery.SENDING) continue
+            if (outgoing.delivery == LocalDelivery.SENDING) {
+                val boundId = outgoing.messageId
+                if (boundId != null && ownRows.any { it.id == boundId }) matchedIds.add(id)
+                continue
+            }
             val match = ownRows.firstOrNull { row ->
                 row.id !in usedRowIds &&
                     (row.content as? UiText.Data)?.value == outgoing.text &&
@@ -1673,9 +1703,16 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch {
             // A closed account's stored sends are not read: the chat restores them once the account opens.
             if (next.account !in queue.open.value || !outboxStore.readable(next.account)) return@launch
-            val stored = outboxStore.reconcile(next.account, next.conversation, history)
+            val reconciled = outboxStore.reconcileDetailed(next.account, next.conversation, history)
+            val stored = reconciled.sends
             // A send whose delete for everyone is in the journal is owned by the queue: never restored, never sent.
             val deleting = queue.deleteOperations(next.account)
+            if (reconciled.pruned.isNotEmpty()) {
+                val prunedFiles = reconciled.pruned.filter { it.operation !in deleting }.flatMap { it.media }.map { File(it.path) }
+                if (prunedFiles.isNotEmpty()) {
+                    viewModelScope.launch(Dispatchers.IO + NonCancellable) { prunedFiles.forEach { it.delete() } }
+                }
+            }
             if (target != next || session.status.value.phase != ClientPhase.OPEN) return@launch
             for (send in stored) {
                 if (send.id in outbox || outbox.size >= OUTBOX_LIMIT) continue
@@ -1697,8 +1734,13 @@ class ChatViewModel @Inject constructor(
                 if (!complete && !send.issued) continue
                 // A send stored as cancelled by an older build after its prepares were stored is issued: the issued rules apply.
                 val cancelled = send.cancelled && !send.issued
+                val restoredDelivery = when (reconciled.states[send.operation]) {
+                    ReconciledSendState.IN_FLIGHT -> LocalDelivery.SENDING
+                    ReconciledSendState.FAILED -> LocalDelivery.FAILED
+                    else -> LocalDelivery.QUEUED
+                }
                 outbox[send.id] = Outgoing(
-                    send.operation, send.text, send.sentAt, LocalDelivery.QUEUED, send.definite, if (complete) staged else emptyList()
+                    send.operation, send.text, send.sentAt, restoredDelivery, send.definite, if (complete) staged else emptyList()
                 ).also {
                     it.paused = send.paused && complete && !cancelled
                     it.fraction = send.fraction
@@ -1720,6 +1762,9 @@ class ChatViewModel @Inject constructor(
                 }
             }
             outboxRestored = next
+            for ((operation, event) in settledSendEvents.toMap()) {
+                if (outbox.values.any { it.operation == operation }) applySendChanged(next, event)
+            }
             watchTransfers(next)
             // Downloads that were running when the process stopped continue under their operation ids.
             queue.resumePending(next.account)
@@ -1784,6 +1829,7 @@ class ChatViewModel @Inject constructor(
         detached = false
         cancelAllOnlineRetries()
         outbox.clear()
+        settledSendEvents.clear()
         recentlySent.clear()
         outboxRestored = null
         draftKnown = null
@@ -2070,12 +2116,121 @@ class ChatViewModel @Inject constructor(
                     if (result is ClientResult.Ready) {
                         result.value.peerTyping?.let { typing -> applyPeerTyping(current, typing) }
                         result.value.erase?.let { step -> applyErase(current, step) }
+                        result.value.sendChanged?.let { changed -> applySendChanged(current, changed) }
                         if (result.value.refresh) {
                             if (request?.isActive == true) needsRefresh = true else read()
                         }
                         if (result.value.resubscribe) again = true
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Handles an async `conversation.send.changed` update for the open conversation, correlating by `operationId`
+     * (or `clientMessageId`) and supporting both event-before-response and event-after-response ordering.
+     */
+    private fun applySendChanged(current: Target, update: SendChangedSignal) {
+        if (update.conversationId != current.conversation) return
+        val matched = outbox.entries.firstOrNull { (_, row) ->
+            row.operation == update.operationId ||
+                (update.clientMessageId != null && row.clientMessageId == update.clientMessageId)
+        }
+        val id = matched?.key
+        val outgoing = matched?.value
+        if (update.deliveryState == SendDeliveryState.SUBMITTED || update.deliveryState == SendDeliveryState.FAILED) {
+            settledSendEvents.remove(update.operationId)
+            settledSendEvents[update.operationId] = update
+            while (settledSendEvents.size > SETTLED_SEND_LIMIT) {
+                settledSendEvents.remove(settledSendEvents.keys.first())
+            }
+        }
+        update.messageId?.let { messageId ->
+            queue.learnDelivered(current.account, update.operationId, messageId)
+        }
+        if (id == null || outgoing == null) {
+            if (update.deliveryState == SendDeliveryState.SUBMITTED) {
+                if (request?.isActive == true) needsRefresh = true else read()
+            }
+            return
+        }
+        if (outgoing.deleting || outgoing.cancelled) return
+        update.clientMessageId?.let { outgoing.clientMessageId = it }
+        update.messageId?.let { outgoing.messageId = it }
+        when (update.deliveryState) {
+            SendDeliveryState.PENDING -> {
+                if (!outgoing.asyncSettled && outgoing.delivery != LocalDelivery.SENDING) {
+                    outgoing.delivery = LocalDelivery.SENDING
+                    publish()
+                }
+            }
+            SendDeliveryState.SUBMITTED, SendDeliveryState.LOCAL -> {
+                val messageId = update.messageId
+                if (!update.partial && !messageId.isNullOrEmpty()) {
+                    outgoing.asyncSettled = true
+                    cancelOnlineRetry(id)
+                    outbox.remove(id)
+                    if (outgoing.staged.isNotEmpty()) {
+                        recentlySent[id] = outgoing.also { it.messageId = messageId }
+                        val files = outgoing.staged.map { it.file }
+                        viewModelScope.launch(Dispatchers.IO + NonCancellable) { files.forEach { it.delete() } }
+                    }
+                    viewModelScope.launch(NonCancellable) {
+                        outboxStore.completePending(current.account, current.conversation, outgoing.operation)
+                    }
+                    local.update { it.copy(deliveryNotice = null) }
+                    publish()
+                    viewModelScope.launch { channel.send(ChatEvent.Sent) }
+                    if (request?.isActive == true) needsRefresh = true else read()
+                } else {
+                    outgoing.asyncSettled = true
+                    cancelOnlineRetry(id)
+                    outgoing.delivery = LocalDelivery.FAILED
+                    outgoing.definite = false
+                    outgoing.uncertain = true
+                    val problem = ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN)
+                    local.update { it.copy(problem = sendFailure(problem), deliveryNotice = null) }
+                    publish()
+                    if (request?.isActive == true) needsRefresh = true else read()
+                }
+            }
+            SendDeliveryState.FAILED -> {
+                outgoing.asyncSettled = true
+                cancelOnlineRetry(id)
+                val problem = update.failureProblem()
+                val code = MediaRefusals.code(problem)
+                val block = SendBlock.of(problem, peerRoot)
+                val staged = outgoing.staged
+                outgoing.delivery = LocalDelivery.FAILED
+                outgoing.reason = code
+                outgoing.definite = when {
+                    update.retryableSameKey -> false
+                    staged.isEmpty() -> true
+                    else -> code in SendRefusals.DEFINITE
+                }
+                if (staged.isNotEmpty() && !outgoing.definite) outgoing.uncertain = true
+                outgoing.blocked = block != null
+                if (block != null) {
+                    queue.hold(current.account, outgoing.prepares, true)
+                    viewModelScope.launch(NonCancellable) {
+                        outboxStore.blockPending(current.account, current.conversation, outgoing.operation)
+                    }
+                    blockedByIdentity(current, block)
+                }
+                local.update {
+                    it.copy(
+                        problem = when {
+                            block != null -> null
+                            staged.isNotEmpty() && code == "cancelled" -> null
+                            staged.isNotEmpty() -> mediaFailure(problem, mediaLimits.maxDevices, local.value.title)
+                                ?: sendFailure(problem)
+                            else -> sendFailure(problem)
+                        },
+                        deliveryNotice = if (block != null || staged.isNotEmpty()) null else failedNotice(problem)
+                    )
+                }
+                publish()
             }
         }
     }
@@ -3086,7 +3241,7 @@ class ChatViewModel @Inject constructor(
                 staged.isEmpty() -> history.send(account, conversation, caption, operation)
                 else -> queue.upload(account, MediaDestination(conversation, destination.group), caption, staged, operation)
             }
-            if (sent !is ClientResult.Ready) staged.forEach { it.file.delete() }
+            if (sent !is ClientResult.Ready || sent.value.pending) staged.forEach { it.file.delete() }
             val stale = forwarding?.messageId != job.messageId || target != job.target
             if (stale || generation != session.status.value.generation) return@launch
             when (sent) {
@@ -3199,6 +3354,12 @@ private data class Outgoing(
     /** Automatic online retry attempts consumed for transient text send failures. */
     var onlineRetries: Int = 0
 
+    /** Correlation id returned by an async `conversation.send` `pending` reply, when provided. */
+    var clientMessageId: String? = null
+
+    /** True once a terminal `conversation.send.changed` event has settled this send attempt. */
+    var asyncSettled: Boolean = false
+
     override fun toString() = "Outgoing(<redacted>)"
 }
 
@@ -3273,6 +3434,7 @@ private fun kindOf(mime: String) = when (MediaAttachment.kindOf(mime)) {
     MediaKind.FILE -> AttachmentKind.FILE
 }
 private const val OUTBOX_LIMIT = 64
+private const val SETTLED_SEND_LIMIT = 128
 private const val CARD_PAGES = 4
 private const val CARD_WINDOW = 200
 

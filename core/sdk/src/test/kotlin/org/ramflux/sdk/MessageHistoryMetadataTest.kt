@@ -159,6 +159,113 @@ class MessageHistoryMetadataTest {
         assertNull(signal("""{"conversation_id":"c","agent_id":null,"attempt":1,"state":"unknown"}""").erase)
     }
 
+    @Test fun asyncPendingSendDeliveryAndSendChangedEventsParseExactWirePayloads() {
+        // Async conversation.send pending response.
+        val pendingRaw = (
+            """{"client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a","deliveries":[],""" +
+                """"delivery_state":"pending","message_id":null,"reason":"submitting"}"""
+            ).toByteArray()
+        val pending = (MessageHistoryMetadataReader.delivery(SecretReply(SecretBytes.take(pendingRaw)), "dm:OXhDd7a", null) as CoreResult.Success).value
+        assertEquals("pending", pending.state)
+        assertNull(pending.messageId)
+        assertEquals("VT3bvEhz", pending.clientMessageId)
+        assertEquals("submitting", pending.reason)
+        assertFalse(pending.partial)
+        assertTrue(pendingRaw.all { it == 0.toByte() })
+
+        // Sync submitted with null message_id still fails closed.
+        val badSubmitted = """{"conversation_id":"dm:OXhDd7a","delivery_state":"submitted","message_id":null}""".toByteArray()
+        assertTrue(MessageHistoryMetadataReader.delivery(SecretReply(SecretBytes.take(badSubmitted)), "dm:OXhDd7a", null) is CoreResult.Failure)
+
+        // Failed delivery with null message_id, error_code, and submitting target row.
+        val failedRaw = (
+            """{"conversation_id":"dm:OXhDd7a","delivery_state":"failed","message_id":null,"error_code":"expired",""" +
+                """"deliveries":[{"target":"device-_","state":"submitting","error_code":"NetworkingPending"}]}"""
+            ).toByteArray()
+        val failed = (MessageHistoryMetadataReader.delivery(SecretReply(SecretBytes.take(failedRaw)), "dm:OXhDd7a", null) as CoreResult.Success).value
+        assertEquals("failed", failed.state)
+        assertNull(failed.messageId)
+        assertEquals("expired", failed.errorCode)
+        assertFalse(failed.partial)
+
+        // Exact captured conversation.send.changed events.
+        fun sendChangedSignal(body: String): SendChanged? {
+            val frame = (
+                """{"bus_protocol":"ramflux.local_bus.v1","frame_id":"f","kind":"event","request_id":"","account_id":"acct",""" +
+                    """"method":"conversation.send.changed","sdk_api":"stream","seq":55,"at":1796825096,""" +
+                    """"body":$body,"subscription_generation":"7"}"""
+                ).toByteArray()
+            val secret = checkNotNull((ReplyCodec.decodeEvent(NativeReply(0, frame), "acct", 7u) as CoreResult.Success).value)
+            return MessageHistoryMetadataReader.signal(secret, 0).sendChanged
+        }
+
+        val submitted = checkNotNull(
+            sendChangedSignal(
+                """{"operation_id":"lat-a48e","client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a",""" +
+                    """"delivery_state":"submitted","message_id":"n7TX9YtG",""" +
+                    """"deliveries":[{"target":"device-_","state":"submitted","message_id":"n7TX9YtG"},""" +
+                    """{"target":"tvNmi-8A","state":"submitted","message_id":"n7TX9YtG"}]}"""
+            )
+        )
+        assertEquals("lat-a48e", submitted.operationId)
+        assertEquals("VT3bvEhz", submitted.clientMessageId)
+        assertEquals("dm:OXhDd7a", submitted.conversationId)
+        assertEquals(SendChanged.SUBMITTED, submitted.deliveryState)
+        assertEquals("n7TX9YtG", submitted.messageId)
+        assertFalse(submitted.partial)
+        assertEquals(2, submitted.deliveries.size)
+        assertFalse(submitted.toString().contains("n7TX9YtG"))
+
+        val parked = checkNotNull(
+            sendChangedSignal(
+                """{"operation_id":"lat-a48e","client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a",""" +
+                    """"delivery_state":"pending","message_id":null,"reason":"awaiting_device_add","deliveries":[]}"""
+            )
+        )
+        assertEquals(SendChanged.PENDING, parked.deliveryState)
+        assertEquals("awaiting_device_add", parked.reason)
+        assertNull(parked.messageId)
+
+        val asyncFailed = checkNotNull(
+            sendChangedSignal(
+                """{"operation_id":"lat-a48e","client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a",""" +
+                    """"delivery_state":"failed","message_id":null,"error_code":"NetworkingPending",""" +
+                    """"deliveries":[{"target":"device-_","state":"submitting","error_code":"NetworkingPending"}]}"""
+            )
+        )
+        assertEquals(SendChanged.FAILED, asyncFailed.deliveryState)
+        assertEquals("NetworkingPending", asyncFailed.errorCode)
+        assertEquals("submitting", asyncFailed.deliveries.single().state)
+        assertEquals("NetworkingPending", asyncFailed.deliveries.single().errorCode)
+    }
+
+    @Test fun sendStatusReaderHandlesCompletedAndFailedPhasesCleanly() {
+        val completedRaw = (
+            """{"phase":"completed","delivered":true,"effects":"submitted","message_id":"n7TX9YtG",""" +
+                """"cancelled":false,"attachments":[]}"""
+            ).toByteArray()
+        val completed = (SendStatusMetadataReader.status(SecretReply(SecretBytes.take(completedRaw))) as CoreResult.Success).value
+        assertEquals("completed", completed.phase)
+        assertEquals(true, completed.delivered)
+        assertEquals("submitted", completed.effects)
+        assertEquals("n7TX9YtG", completed.messageId)
+        assertFalse(completed.cancelled)
+        assertTrue(completed.isCompleted)
+        assertFalse(completed.isFailed)
+        assertTrue(completedRaw.all { it == 0.toByte() })
+
+        val failedRaw = (
+            """{"phase":"failed","delivered":false,"effects":"none","message_id":null,"cancelled":false,"attachments":[]}"""
+            ).toByteArray()
+        val failed = (SendStatusMetadataReader.status(SecretReply(SecretBytes.take(failedRaw))) as CoreResult.Success).value
+        assertEquals("failed", failed.phase)
+        assertEquals(false, failed.delivered)
+        assertNull(failed.messageId)
+        assertFalse(failed.cancelled)
+        assertTrue(failed.isFailed)
+        assertFalse(failed.isCompleted)
+    }
+
     @Test fun earlyEpochMillisStayMillisecondsAndAQuotedTimestampFailsClosed() {
         val early = page(message("one", 1000, """"text":"approved","author":{"device_id":"peer"}"""))
         assertEquals(1L, read(early).single().createdAt)
