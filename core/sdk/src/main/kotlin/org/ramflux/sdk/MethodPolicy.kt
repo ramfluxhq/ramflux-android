@@ -330,6 +330,6 @@ object ContactVerifyCas {
     const val CONTRACT = "CONTACT-VERIFY-CAS-01"
     const val REQUEST_TYPE = "ramflux.message.v1.ContactSafetyVerifyRequest"
     const val RESPONSE_TYPE = "ramflux.message.v1.ContactSafetyVerifyResult"
-    const val MESSAGE_DESCRIPTOR = "e5dde8245513c44f75a1e14e01d32cefaf8002738aea8e2543cb371fc2a3ed5c"
-    const val PRODUCT_PIN = "80ed05c5c353e2dbfd766dbb695ff1880ec7d8c1"
+    const val MESSAGE_DESCRIPTOR = "4aefdd7925ec36548184d3533c2225b2858831ae90a183a18dd016f4feff1e7b"
+    const val PRODUCT_PIN = "e5341cd53cfbfa05763519154444cd8666270e7d"
 }
