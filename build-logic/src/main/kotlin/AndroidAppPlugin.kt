@@ -10,6 +10,8 @@ import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
+import java.io.File
+import java.util.Properties
 
 class AndroidAppPlugin : Plugin<Project> {
     override fun apply(target: Project) = with(target) {
@@ -41,7 +43,34 @@ class AndroidAppPlugin : Plugin<Project> {
             defaultConfig.buildConfigField("long", "USERNAME_DIRECTORY_GENERATION", "${pin[3]}L")
             defaultConfig.buildConfigField("boolean", "REALRUN", "false")
             compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-            buildTypes.getByName("release") { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }
+            // Optional external release signing properties (`-Pramflux.signing.propertiesFile=/abs/path`).
+            // When unset or missing, release signingConfig stays unchanged so CI and open-source builds remain unaffected.
+            val releaseSigning = providers.gradleProperty("ramflux.signing.propertiesFile")
+                .orNull
+                ?.takeIf { it.isNotBlank() }
+                ?.let { rootProject.file(it) }
+                ?.takeIf { it.isFile }
+                ?.let { propsFile ->
+                    val props = Properties().apply { propsFile.inputStream().use(::load) }
+                    fun required(key: String): String =
+                        requireNotNull(props.getProperty(key)?.takeIf { it.isNotBlank() }) {
+                            "ramflux.signing.propertiesFile is missing required property: $key"
+                        }
+                    val storePath = required("storeFile")
+                    val keystoreFile = File(storePath).let { if (it.isAbsolute) it else propsFile.parentFile.resolve(it) }
+                    require(keystoreFile.isFile) { "ramflux.signing.propertiesFile storeFile does not exist" }
+                    signingConfigs.maybeCreate("release").apply {
+                        storeFile = keystoreFile
+                        storePassword = required("storePassword")
+                        keyAlias = required("keyAlias")
+                        keyPassword = required("keyPassword")
+                    }
+                }
+            buildTypes.getByName("release") {
+                isMinifyEnabled = true
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+                if (releaseSigning != null) signingConfig = releaseSigning
+            }
             // Debug installs beside the release app under its own application id (and so its own Keystore keys,
             // notification channels and push registration); `realrun` below replaces the suffix.
             buildTypes.getByName("debug") { isPseudoLocalesEnabled = true; applicationIdSuffix = ".dev" }
