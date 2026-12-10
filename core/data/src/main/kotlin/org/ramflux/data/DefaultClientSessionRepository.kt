@@ -7,21 +7,102 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.ramflux.data.cards.CardLifecycleHooks
 
 internal class DefaultClientSessionRepository(
     private val driver: ClientLifecycleDriver,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Cards are suspended before the client goes to the background or the app lock engages, and resumed after. */
+    private val cards: CardLifecycleHooks = NoCardLifecycle,
+    /**
+     * Host state that may not outlive the app lock (the MLS groups session) hears here when a lock read finds an account held
+     * (or cannot be read) and when a later read finds the lock open again. A refusal alone never clears it: the read decides.
+     */
+    private val stores: AccountScopedStores = AccountScopedStores(),
+    /** Waits before the suspend is asked again while the SDK answers that a call is still unfinished (`AccountBusy`). */
+    private val busyWaits: List<Long> = listOf(250L, 500L, 1_000L, 2_000L),
+    private val wait: suspend (Long) -> Unit = { delay(it) },
 ) : ClientSessionRepository {
     private val transitions = Mutex()
     private val mutable = MutableStateFlow(ClientSnapshot())
+    /** The lock covered the screens since the last release: their reads failed behind the cover and must be redone. */
+    @Volatile private var lockEngaged = false
+    /** A read of the app lock is running; a refusal it meets is its own answer, not a reason to read again. */
+    @Volatile private var readingLock = false
+    /** A refusal arrived while a read was running; a read that then ends OPEN reads once more (see [readAppLock]). */
+    @Volatile private var refusedDuringRead = false
+    /** The cards were suspended and not yet resumed; guarded by [transitions]. */
+    private var cardsSuspended = false
+    /** [stores] heard the app lock engage and not yet open again; guarded by [transitions]. */
+    private var storesHeld = false
+    private val refusals = CoroutineScope(SupervisorJob() + io)
     override val status = mutable.asStateFlow()
+
+    init {
+        // A refusal that names the app lock covers the screens at once, outside the transition lock, so no card call or
+        // lifecycle step can delay the cover. The cards suspend afterwards; they cannot resume while the lock is not open.
+        driver.onAppLockRefused { locked(null) }
+        // The core closed the event subscription for good (a terminal `stream.lagged`): the account it names is locked,
+        // or a permission check failed. Only the account the window shows is covered; another account's close changes
+        // nothing here. The subscription opens afresh once a read finds that account open again (see [readAppLock]).
+        // Configuring the app lock while unlocked no longer closes the subscription, so nothing reopens it after a configure.
+        driver.onSubscriptionTerminated { account ->
+            val current = mutable.value
+            if (current.phase == ClientPhase.OPEN && (current.shownAccount == null || current.shownAccount == account)) locked(account)
+        }
+    }
+
+    /** An app-lock refusal ([account] null: whichever account) or a terminal subscription close for [account]. */
+    private fun locked(account: String?) {
+        // The cover rises at once; only a read that finds the presented account held marks the screens as locked
+        // behind it (a refusal for an account that does not cover changes nothing the screens read).
+        mutable.update { if (it.phase == ClientPhase.OPEN) it.copy(appLock = AppLockPhase.LOCKED, appLockPage = false) else it }
+        // A refusal during a read is that read's own answer. Any other refusal is followed by a read, so the lock rule
+        // decides which account the lock names: the cover stays only when the presented account is held.
+        val recheck = !readingLock
+        if (!recheck) refusedDuringRead = true
+        refusals.launch {
+            transitions.withLock {
+                withContext(io + NonCancellable) {
+                    if (mutable.value.phase == ClientPhase.OPEN) {
+                        dropCards(account)
+                        // A refusal met by a read was settled by that read, which ran first: when it left the lock open,
+                        // the cards come back at once instead of staying down under an open phase.
+                        if (recheck && !mutable.value.suspended) readAppLock() else resumeCards()
+                    }
+                }
+            }
+        }
+    }
+
     // Acquire in caller order before dispatching IO, so a late foreground cannot overtake background.
     override suspend fun foreground() {
         transitions.withLock {
             withContext(io + NonCancellable) {
-                mutable.value = mutable.value.copy(phase = ClientPhase.OPENING, problem = null)
+                val current = mutable.value
+                if (current.phase == ClientPhase.OPEN && current.suspended) {
+                    // Return from the background: the same client resumes; no new generation, no account code.
+                    mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
+                    val held = holdsLock(current)
+                    mutable.value = when (val result = driver.open()) {
+                        is ClientResult.Ready -> current.copy(appLock = AppLockPhase.UNKNOWN, suspended = false, problem = null)
+                        is ClientResult.Failed -> current.copy(phase = ClientPhase.FAILED, problem = result.problem, suspended = false, lockHeld = held)
+                        is ClientResult.Unavailable -> current.copy(phase = ClientPhase.FAILED, suspended = false, lockHeld = held,
+                            problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
+                    }
+                    if (mutable.value.phase == ClientPhase.OPEN) readAppLock()
+                    resumeCards()
+                    clientDebugEvent("session.resume:" + mutable.value.phase)
+                    return@withContext
+                }
+                mutable.value = current.copy(phase = ClientPhase.OPENING, problem = null, suspended = false)
                 when (val result = driver.open()) {
-                    is ClientResult.Ready -> mutable.value = ClientSnapshot(ClientPhase.OPEN, mutable.value.generation + 1)
+                    is ClientResult.Ready -> {
+                        mutable.value = ClientSnapshot(ClientPhase.OPEN, mutable.value.generation + 1)
+                        clientDebugEvent("session.open")
+                        readAppLock()
+                        resumeCards()
+                    }
                     is ClientResult.Failed -> mutable.value = mutable.value.copy(phase = ClientPhase.FAILED, problem = result.problem)
                     is ClientResult.Unavailable -> mutable.value = mutable.value.copy(phase = ClientPhase.FAILED,
                         problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
@@ -29,21 +110,181 @@ internal class DefaultClientSessionRepository(
             }
         }
     }
+    /**
+     * Background: the cover rises first and stays until the next foreground read. The open client then suspends
+     * (files and network released, accounts kept unlocked); nothing else changes.
+     */
     override suspend fun background() {
         transitions.withLock {
             withContext(io + NonCancellable) {
-                mutable.value = mutable.value.copy(phase = ClientPhase.CLOSING, problem = null)
-                when (val result = driver.close()) {
-                    is ClientResult.Failed -> mutable.value = mutable.value.copy(phase = ClientPhase.FAILED, problem = result.problem)
-                    is ClientResult.Ready -> mutable.value = mutable.value.copy(phase = ClientPhase.CLOSED)
-                    is ClientResult.Unavailable -> mutable.value = mutable.value.copy(phase = ClientPhase.FAILED,
-                        problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
+                val current = mutable.value
+                if (current.phase != ClientPhase.OPEN || current.suspended) return@withContext
+                val held = holdsLock(current)
+                mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
+                suspendCards()
+                // Best effort: the SDK arms the deadline on suspend as well.
+                driver.appLockLifecycle(APP_LOCK_BACKGROUND)
+                var suspended = driver.suspend()
+                // `AccountBusy`: a call is still unfinished, or the suspend raced a resume. Asked again, never shown.
+                for (pause in busyWaits) {
+                    if ((suspended as? ClientResult.Failed)?.problem?.code != ACCOUNT_BUSY) break
+                    wait(pause)
+                    suspended = driver.suspend()
                 }
+                mutable.update {
+                    when (suspended) {
+                        is ClientResult.Ready -> it.copy(suspended = true)
+                        // Still busy after every retry: the client stays open and resumes as it is; no error is shown.
+                        is ClientResult.Failed -> if (suspended.problem.code == ACCOUNT_BUSY) it
+                            else it.copy(phase = ClientPhase.FAILED, problem = suspended.problem, lockHeld = held)
+                        is ClientResult.Unavailable -> it.copy(phase = ClientPhase.FAILED, lockHeld = held,
+                            problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
+                    }
+                }
+                clientDebugEvent("session.suspend:" + (if (mutable.value.suspended) "ok" else "failed." + mutable.value.problem?.code))
             }
         }
     }
+    /**
+     * The screen went off or the device locked: every open account gets `device_locked`, which arms an enabled app lock's
+     * deadline as the background does. Nothing is sent while the client is suspended (its suspend armed every enabled lock
+     * and it refuses calls) or not open. Serialized with foreground and background.
+     */
+    override suspend fun deviceLocked() {
+        transitions.withLock {
+            withContext(io + NonCancellable) {
+                val current = mutable.value
+                if (current.phase != ClientPhase.OPEN || current.suspended) return@withContext
+                driver.appLockLifecycle(APP_LOCK_DEVICE_LOCKED)
+                clientDebugEvent("session.device_locked")
+            }
+        }
+    }
+
+    /** Whether the lock was on, engaged or unread before the session left OPEN: a later failure keeps the cover up. */
+    private fun holdsLock(current: ClientSnapshot): Boolean =
+        current.appLockEnabled || lockEngaged || current.appLock != AppLockPhase.OPEN
+
+    override suspend fun recheckAppLock() {
+        transitions.withLock {
+            withContext(io + NonCancellable) {
+                // A suspended client cannot answer; the next foreground reads the lock again.
+                if (mutable.value.phase == ClientPhase.OPEN && !mutable.value.suspended) readAppLock()
+            }
+        }
+    }
+    /**
+     * Reads the app lock of the open account. Only an unlocked account read is followed by the foreground lifecycle call, and
+     * the state that reply carries decides the phase; a failed call, or any state that is not readable, leaves the cover up.
+     */
+    private suspend fun readAppLock(again: Boolean = true) {
+        refusedDuringRead = false
+        readingLock = true
+        val (reading, phase) = try {
+            val read = driver.appLockRead()
+            read to when (read.phase) {
+                AppLockPhase.OPEN ->
+                    if (read.foreground) driver.appLockLifecycle(APP_LOCK_FOREGROUND).phase(read.enabled) else AppLockPhase.OPEN
+                else -> read.phase
+            }
+        } catch (failed: Throwable) {
+            // A read that did not complete may have met a real lock: the host state is held, as for an unknown read.
+            holdStores(null)
+            throw failed
+        } finally {
+            readingLock = false
+        }
+        if (phase == AppLockPhase.LOCKED) {
+            lockEngaged = true
+            dropCards(reading.account)
+            holdStores(reading.account)
+        } else if (phase == AppLockPhase.UNKNOWN) {
+            // Fail closed: nobody can tell which account is held, so every account's host state is held until a read opens.
+            holdStores(null)
+        }
+        // The lock closed the account in the SDK, so every screen read behind the cover failed or saw no active account.
+        // The release is a new generation: open screens clear and read again, and the navigation stack stays as it was.
+        val released = phase == AppLockPhase.OPEN && lockEngaged
+        if (released) lockEngaged = false
+        // Whatever an earlier read held is admitted again by the first read that finds the lock open.
+        if (phase == AppLockPhase.OPEN && storesHeld) {
+            storesHeld = false
+            stores.appUnlocked()
+        }
+        mutable.update {
+            if (it.phase == ClientPhase.OPEN) {
+                it.copy(
+                    appLock = phase,
+                    appLockEnabled = reading.enabled,
+                    appLockAccount = reading.account.takeIf { phase == AppLockPhase.LOCKED },
+                    shownAccount = reading.account.takeIf { phase == AppLockPhase.OPEN },
+                    appLockPage = reading.page && phase == AppLockPhase.LOCKED,
+                    generation = if (released) it.generation + 1 else it.generation,
+                )
+            } else {
+                it
+            }
+        }
+        clientDebugEvent("session.app_lock:$phase")
+        // The shown account reads open (after the account code, or it never locked): a subscription the core closed for good
+        // on its lock opens afresh. The event hub ignores this when it holds no termination for that account.
+        if (phase == AppLockPhase.OPEN && mutable.value.phase == ClientPhase.OPEN) reading.account?.let { driver.resubscribeAfterUnlock(it) }
+        // Cards come back only after the cover is down, so a card never draws behind the lock. Idempotent: a recheck
+        // that reads OPEN after a failed read still resumes cards an earlier cover suspended.
+        resumeCards()
+        // A refusal that met this read was not followed by a read of its own. If the read still ended OPEN it may predate the
+        // refusal, so the lock is read once more. Bounded: the second read never reads again, whatever it meets, so a refusal
+        // that every read provokes cannot loop.
+        if (again && refusedDuringRead && phase == AppLockPhase.OPEN && mutable.value.phase == ClientPhase.OPEN) {
+            readAppLock(again = false)
+        }
+    }
+
+    /**
+     * Suspends the cards on every cover or background. The call is idempotent per card, and it always runs: a card opened
+     * or resumed while the flag was already set (a screen that opened under the cover) must not stay running.
+     */
+    private suspend fun suspendCards() {
+        cardsSuspended = true
+        cards.background()
+    }
+
+    /**
+     * The app lock engaged: core dropped the locked account's card sessions (every account's when [account] is null), so the
+     * handles are forgotten here with no bus call. Idempotent, and the cards come back through [resumeCards] only after the
+     * lock lifts, as suspended cards that open on the next tap.
+     */
+    private suspend fun dropCards(account: String? = null) {
+        cardsSuspended = true
+        cards.locked(account)
+    }
+
+    /** A read found [account] held (null: unknown, every account): the host state that may not survive a lock is cleared. */
+    private suspend fun holdStores(account: String?) {
+        storesHeld = true
+        stores.appLocked(account)
+    }
+
+    /** Resumes suspended cards only when the client is open and the app lock is open. */
+    private suspend fun resumeCards() {
+        val current = mutable.value
+        if (!cardsSuspended || current.phase != ClientPhase.OPEN || current.appLock != AppLockPhase.OPEN) return
+        cardsSuspended = false
+        cards.foreground()
+    }
+
     override suspend fun availability(feature: ClientFeature): ClientResult<Unit> =
         if (status.value.phase != ClientPhase.OPEN) ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 9, ClientOutcome.NONE))
         else if (feature in setOf(ClientFeature.ONBOARDING, ClientFeature.CONVERSATIONS, ClientFeature.SETTINGS, ClientFeature.CONTACTS, ClientFeature.GROUPS, ClientFeature.CALLS, ClientFeature.AGENTS, ClientFeature.TASKS, ClientFeature.CARDS)) ClientResult.Ready(Unit)
         else ClientResult.Unavailable(feature)
+}
+
+/** The SDK status of a suspend refused while a call of the account is unfinished. */
+private const val ACCOUNT_BUSY = 18
+
+/** Hosts without card sessions: nothing to suspend or resume. */
+private object NoCardLifecycle : CardLifecycleHooks {
+    override suspend fun background() = Unit
+    override suspend fun foreground() = Unit
+    override suspend fun locked(account: String?) = Unit
 }

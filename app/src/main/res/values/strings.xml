@@ -19,7 +19,7 @@
     <string name="shell_more_tasks">Tasks</string>
     <string name="shell_more_tasks_detail">View tasks and pending items</string>
     <string name="shell_nav_add">Add shortcut</string>
-    <string name="shell_nav_core_note">Messages, Groups, and Agents can be reordered and cannot be removed.</string>
+    <string name="shell_nav_core_note">Chats, Groups, and Agents can be reordered and cannot be removed.</string>
     <string name="shell_nav_done">Done</string>
     <string name="shell_nav_down">Move down</string>
     <string name="shell_nav_lock">Locked</string>
@@ -31,7 +31,7 @@
     <string name="shell_notices_title">Open-source notices</string>
     <string name="shell_tab_agents">Agents</string>
     <string name="shell_tab_groups">Groups</string>
-    <string name="shell_tab_messages">Messages</string>
+    <string name="shell_tab_messages">Chats</string>
     <string name="shell_tab_more">More</string>
     <string name="startup_account_on_device">Account already on this device</string>
     <string name="startup_change_node">Change node</string>
@@ -68,6 +68,12 @@
     <string name="shell_detail_empty_body">Choose an item in the list to open it here.</string>
     <!-- Title of the local notification for a message that arrived while the app was not in front. It must stay generic: never a sender, conversation or message text. -->
     <string name="notification_new_message">New message</string>
+    <!-- One-line preview of the in-app banner for a call. Fixed text: it never carries message content. -->
+    <string name="banner_preview_call">Call</string>
+    <!-- One-line preview of the in-app banner for a system event of a conversation (member added, name changed, ...). Fixed text. -->
+    <string name="banner_preview_update">Conversation update</string>
+    <!-- One-line preview of the in-app banner for a message that only carries media. Fixed text. -->
+    <string name="banner_preview_attachment">Attachment</string>
     <!-- Accessibility label of the info button next to a section title on the unlock pages. -->
     <string name="startup_info">More information</string>
     <!-- Accessibility label of the info button that opens the unlock details of an account; %1$s is the account name. -->
@@ -93,5 +99,7 @@
     <!-- Row title about a forgotten account code. -->
     <string name="startup_forgot_code">Forgot your account code</string>
     <!-- Detail of the row about a forgotten account code. -->
-    <string name="startup_forgot_code_detail">Restore the account on this phone with your recovery phrase</string>
+    <string name="startup_forgot_code_detail">Remove this local account and restore from a backup</string>
+    <string name="startup_restore_backup">Restore from a backup</string>
+    <string name="shell_tab_badge_overflow">99+</string>
 </resources>

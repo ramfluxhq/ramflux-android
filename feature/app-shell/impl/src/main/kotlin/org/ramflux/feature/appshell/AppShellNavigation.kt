@@ -4,6 +4,7 @@
 package org.ramflux.feature.appshell
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -119,7 +120,10 @@ fun AppShellNavigation(
 @Composable
 fun ShellPage(content: @Composable (Modifier) -> Unit) {
     val theme = LocalRFTheme.current
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.TopCenter) {
+    Box(
+        Modifier.fillMaxSize().background(theme.bg).windowInsetsPadding(WindowInsets.safeDrawing),
+        contentAlignment = Alignment.TopCenter
+    ) {
         content(Modifier.widthIn(max = theme.column_max.dp))
     }
 }

@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 name: Android client
+# Runs on pushes and pull requests to main and next.
 on:
   push:
-    branches: [main, 'feat/**']
+    branches: [main, next]
   pull_request:
+    branches: [main, next]
 permissions:
   contents: read
 concurrency:
@@ -12,7 +14,7 @@ concurrency:
 jobs:
   kotlin:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -39,6 +41,7 @@ jobs:
             robolectric-android-all-v1-${{ runner.os }}-
       - run: python3 scripts/check-secret-boundary.py
       - run: python3 scripts/check-client-architecture.py
+      - run: python3 scripts/check-app-lock-windows.py
       - run: python3 scripts/check-os-permissions.py
       - run: python3 scripts/test-native-emulator.py
       - run: python3 scripts/check-ui-resources.py
@@ -47,10 +50,10 @@ jobs:
       - run: python3 scripts/test-ui-resource-guard.py
       - run: python3 scripts/test-board-compare.py
       - run: python3 scripts/sync-board-references.py check app/src/test/resources/shell-previews
-      - run: ./gradlew ktlintCheck :core:designsystem:testDebugUnitTest :app:testDebugUnitTest :core:navigation:testDebugUnitTest :core:sdk:testDebugUnitTest :core:data:testDebugUnitTest :core:media:testDebugUnitTest :feature:permissions:test:testDebugUnitTest :feature:cards:test:testDebugUnitTest :feature:tasks:test:testDebugUnitTest :feature:agents:test:testDebugUnitTest :feature:calls:test:testDebugUnitTest :feature:groups:test:testDebugUnitTest :feature:app-shell:test:testDebugUnitTest :feature:onboarding:test:testDebugUnitTest :feature:conversations:test:testDebugUnitTest :feature:chat:test:testDebugUnitTest :feature:settings:test:testDebugUnitTest :feature:contacts:test:testDebugUnitTest --console=plain
+      - run: ./gradlew ktlintCheck :core:designsystem:testDebugUnitTest :app:testDebugUnitTest :core:navigation:testDebugUnitTest :core:sdk:testDebugUnitTest :core:data:testDebugUnitTest :core:media:testDebugUnitTest :feature:permissions:test:testDebugUnitTest :feature:cards:test:testDebugUnitTest :feature:tasks:test:testDebugUnitTest :feature:agents:test:testDebugUnitTest :feature:calls:test:testDebugUnitTest :feature:mlsgroups:impl:testDebugUnitTest :feature:app-shell:test:testDebugUnitTest :feature:onboarding:test:testDebugUnitTest :feature:conversations:test:testDebugUnitTest :feature:chat:test:testDebugUnitTest :feature:settings:test:testDebugUnitTest :feature:contacts:test:testDebugUnitTest :push:api:testDebugUnitTest :push:impl:testDebugUnitTest :push:international:compat:testDebugUnitTest :push:international:fcm:testDebugUnitTest --console=plain
       - run: python3 scripts/check-os-permissions.py
       - name: Record client screenshots
-        run: ./gradlew :feature:app-shell:test:recordRoborazziDebug :feature:onboarding:test:recordRoborazziDebug :feature:conversations:test:recordRoborazziDebug :feature:chat:test:recordRoborazziDebug :feature:settings:test:recordRoborazziDebug :feature:permissions:test:recordRoborazziDebug :feature:cards:test:recordRoborazziDebug :feature:tasks:test:recordRoborazziDebug :feature:agents:test:recordRoborazziDebug :feature:calls:test:recordRoborazziDebug :feature:groups:test:recordRoborazziDebug :feature:contacts:test:recordRoborazziDebug --console=plain
+        run: ./gradlew :feature:app-shell:test:recordRoborazziDebug :feature:onboarding:test:recordRoborazziDebug :feature:conversations:test:recordRoborazziDebug :feature:chat:test:recordRoborazziDebug :feature:settings:test:recordRoborazziDebug :feature:permissions:test:recordRoborazziDebug :feature:cards:test:recordRoborazziDebug :feature:tasks:test:recordRoborazziDebug :feature:agents:test:recordRoborazziDebug :feature:calls:test:recordRoborazziDebug :feature:contacts:test:recordRoborazziDebug --console=plain
       - name: Record kit screenshots and compare master frames
         run: |
           CI=true ./gradlew :core:designsystem:recordRoborazziDebug --tests org.ramflux.designsystem.kit.KitScreenshotTest --console=plain

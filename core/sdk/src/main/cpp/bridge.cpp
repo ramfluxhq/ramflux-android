@@ -13,6 +13,9 @@
 
 namespace {
 constexpr size_t kMaxFrame = 1024 * 1024;
+constexpr size_t kMaxVideoAu = 48000;
+constexpr size_t kMaxAccountId = 4096;
+constexpr size_t kMaxCallId = 256;
 
 // Erase temporary native copies before their storage is released.
 void wipe(void* bytes, size_t len) {
@@ -23,10 +26,10 @@ void wipe(void* bytes, size_t len) {
 struct Input {
     std::vector<uint8_t> bytes;
     bool valid = false;
-    Input(JNIEnv* env, jbyteArray input) {
+    Input(JNIEnv* env, jbyteArray input, size_t maxLen = kMaxFrame) {
         if (input == nullptr) return;
         const jsize length = env->GetArrayLength(input);
-        if (length <= 0 || static_cast<size_t>(length) > kMaxFrame) return;
+        if (length <= 0 || static_cast<size_t>(length) > maxLen) return;
         try { bytes.resize(static_cast<size_t>(length)); }
         catch (const std::bad_alloc&) {
             jclass error = env->FindClass("java/lang/OutOfMemoryError");
@@ -140,4 +143,186 @@ Java_org_ramflux_sdk_JniCore_eventReset(JNIEnv*, jobject, jlong core, jlong gene
 extern "C" JNIEXPORT jint JNICALL
 Java_org_ramflux_sdk_JniCore_releaseClosed(JNIEnv*, jobject, jlong core) {
     return ramflux_v2_client_release(static_cast<uint64_t>(core));
+}
+
+// Background: stop networking and close files while the unlocked accounts stay in memory (C-ABI-SUSPEND-01).
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_suspendClient(JNIEnv*, jobject, jlong core) {
+    return ramflux_v2_client_suspend(static_cast<uint64_t>(core));
+}
+
+// Foreground: reopen files and reconnect; never asks for the account code.
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_resumeClient(JNIEnv*, jobject, jlong core) {
+    return ramflux_v2_client_resume(static_cast<uint64_t>(core));
+}
+
+// Signs a username draft with the account's recovery phrase. The phrase is borrowed for this call only: the native copy
+// is erased by Input, and the Java array is erased by the caller. Output is the signed JSON (code 0) or the error JSON.
+extern "C" JNIEXPORT jobject JNICALL
+Java_org_ramflux_sdk_JniCore_usernameAuthorize(JNIEnv* env, jobject, jlong core, jbyteArray publicRequest, jbyteArray phrase) {
+    Input request(env, publicRequest);
+    Input words(env, phrase);
+    if (!request.valid || !words.valid) return env->ExceptionCheck() ? nullptr : reply(env, 1);
+    RamfluxBuffer* signed_out = nullptr;
+    RamfluxBuffer* error_out = nullptr;
+    const int32_t code = ramflux_v2_username_authorize(
+        static_cast<uint64_t>(core), request.bytes.data(), request.bytes.size(),
+        words.bytes.data(), words.bytes.size(), &signed_out, &error_out);
+    if (code == 0 && signed_out != nullptr) {
+        ramflux_v2_buffer_free(error_out);
+        return reply(env, 0, signed_out);
+    }
+    ramflux_v2_buffer_free(signed_out);
+    // A success without signed output is a contract breach; report it as an invalid reply.
+    return reply(env, code == 0 ? 16 : code, error_out);
+}
+
+// Real-time 20 ms (960-sample, 48 kHz mono s16 native-endian) SPSC PCM bridge.
+// Uses a fixed stack buffer: zero heap allocations, zero JNI class lookups, zero locks.
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_mediaCapture(
+    JNIEnv* env, jobject, jlong core, jlong mediaToken, jlong ioGeneration, jshortArray pcm, jint samples) {
+    if (pcm == nullptr || samples != 960 || env->GetArrayLength(pcm) < samples) return 1;
+    int16_t buf[960];
+    env->GetShortArrayRegion(pcm, 0, samples, reinterpret_cast<jshort*>(buf));
+    if (env->ExceptionCheck()) return 1;
+    return ramflux_v2_media_capture(
+        static_cast<uint64_t>(core),
+        static_cast<uint64_t>(mediaToken),
+        static_cast<uint64_t>(ioGeneration),
+        buf,
+        static_cast<size_t>(samples));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_mediaRender(
+    JNIEnv* env, jobject, jlong core, jlong mediaToken, jlong ioGeneration, jshortArray pcm, jint samples) {
+    if (pcm == nullptr || samples != 960 || env->GetArrayLength(pcm) < samples) return 1;
+    int16_t buf[960];
+    const int32_t code = ramflux_v2_media_render(
+        static_cast<uint64_t>(core),
+        static_cast<uint64_t>(mediaToken),
+        static_cast<uint64_t>(ioGeneration),
+        buf,
+        static_cast<size_t>(samples));
+    env->SetShortArrayRegion(pcm, 0, samples, reinterpret_cast<const jshort*>(buf));
+    if (env->ExceptionCheck()) return 1;
+    return code;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_videoSubmit(
+    JNIEnv* env, jobject, jlong core, jbyteArray account, jbyteArray callId,
+    jlong frameId, jlong ptsUs, jint trackRevision, jint configRevision,
+    jint rotation, jint flags, jbyteArray au, jint auLen) {
+    if (rotation < 0 || rotation > 3 || (flags & ~3) != 0) return 1;
+    if (au == nullptr || auLen <= 0 || static_cast<size_t>(auLen) > kMaxVideoAu) return 1;
+    if (env->GetArrayLength(au) < auLen) return 1;
+    Input acc(env, account, kMaxAccountId);
+    Input cid(env, callId, kMaxCallId);
+    if (!acc.valid || !cid.valid) return 1;
+    std::vector<uint8_t> buf;
+    try { buf.resize(static_cast<size_t>(auLen)); }
+    catch (const std::bad_alloc&) { return 16; }
+    env->GetByteArrayRegion(au, 0, auLen, reinterpret_cast<jbyte*>(buf.data()));
+    if (env->ExceptionCheck()) {
+        wipe(buf.data(), buf.size());
+        return 1;
+    }
+    RamfluxV2VideoFrame frame{};
+    frame.struct_size = static_cast<uint32_t>(sizeof(RamfluxV2VideoFrame));
+    frame.version = 1;
+    frame.frame_id = static_cast<uint64_t>(frameId);
+    frame.pts_us = static_cast<uint64_t>(ptsUs);
+    frame.track_revision = static_cast<uint32_t>(trackRevision);
+    frame.config_revision = static_cast<uint32_t>(configRevision);
+    frame.rotation = static_cast<uint16_t>(rotation);
+    frame.flags = static_cast<uint16_t>(flags);
+    frame.reserved = 0;
+    const int32_t code = ramflux_v2_video_submit(
+        static_cast<uint64_t>(core),
+        acc.bytes.data(), acc.bytes.size(),
+        cid.bytes.data(), cid.bytes.size(),
+        &frame,
+        buf.data(), buf.size());
+    wipe(buf.data(), buf.size());
+    return code;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_videoTake(
+    JNIEnv* env, jobject, jlong core, jbyteArray account, jbyteArray callId,
+    jlongArray metaOut, jbyteArray auOut) {
+    if (metaOut == nullptr || env->GetArrayLength(metaOut) < 7) return 1;
+    if (auOut == nullptr) return 1;
+    const jsize cap = env->GetArrayLength(auOut);
+    if (cap <= 0 || static_cast<size_t>(cap) > kMaxVideoAu) return 1;
+    Input acc(env, account, kMaxAccountId);
+    Input cid(env, callId, kMaxCallId);
+    if (!acc.valid || !cid.valid) return 1;
+    std::vector<uint8_t> buf;
+    try { buf.resize(static_cast<size_t>(cap)); }
+    catch (const std::bad_alloc&) { return 16; }
+    RamfluxV2VideoFrame frame{};
+    frame.struct_size = static_cast<uint32_t>(sizeof(RamfluxV2VideoFrame));
+    frame.version = 1;
+    frame.reserved = 0;
+    size_t written = 0;
+    const int32_t code = ramflux_v2_video_take(
+        static_cast<uint64_t>(core),
+        acc.bytes.data(), acc.bytes.size(),
+        cid.bytes.data(), cid.bytes.size(),
+        &frame,
+        buf.data(), buf.size(), &written);
+    if (code == 0) {
+        if (written > static_cast<size_t>(cap)) {
+            wipe(buf.data(), buf.size());
+            return 16;
+        }
+        if (written > 0) {
+            env->SetByteArrayRegion(auOut, 0, static_cast<jsize>(written), reinterpret_cast<const jbyte*>(buf.data()));
+        }
+        const jlong meta[7] = {
+            static_cast<jlong>(frame.frame_id),
+            static_cast<jlong>(frame.pts_us),
+            static_cast<jlong>(frame.track_revision),
+            static_cast<jlong>(frame.config_revision),
+            static_cast<jlong>(frame.rotation),
+            static_cast<jlong>(frame.flags),
+            static_cast<jlong>(written),
+        };
+        env->SetLongArrayRegion(metaOut, 0, 7, meta);
+        wipe(buf.data(), buf.size());
+        if (env->ExceptionCheck()) return 1;
+        return 0;
+    }
+    wipe(buf.data(), buf.size());
+    return code;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_videoStatus(
+    JNIEnv* env, jobject, jlong core, jbyteArray account, jbyteArray callId, jintArray statusOut) {
+    if (statusOut == nullptr || env->GetArrayLength(statusOut) < 3) return 1;
+    Input acc(env, account, kMaxAccountId);
+    Input cid(env, callId, kMaxCallId);
+    if (!acc.valid || !cid.valid) return 1;
+    RamfluxV2VideoStatus st{};
+    st.struct_size = static_cast<uint32_t>(sizeof(RamfluxV2VideoStatus));
+    const int32_t code = ramflux_v2_video_status(
+        static_cast<uint64_t>(core),
+        acc.bytes.data(), acc.bytes.size(),
+        cid.bytes.data(), cid.bytes.size(),
+        &st);
+    if (code == 0) {
+        const jint out[3] = {
+            static_cast<jint>(st.video_target_bps),
+            static_cast<jint>(st.keyframe_request_revision),
+            static_cast<jint>(st.keyframe_ack_revision),
+        };
+        env->SetIntArrayRegion(statusOut, 0, 3, out);
+        if (env->ExceptionCheck()) return 1;
+    }
+    return code;
 }

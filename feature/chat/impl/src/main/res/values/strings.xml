@@ -1,35 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="ui_account_access_is_unavailable_value">Account access is unavailable: %1$s</string>
-    <string name="ui_account_state_could_not_be_read_code_value">Account state could not be read (code %1$s).</string>
     <string name="ui_back">Back</string>
-    <string name="ui_conversation">Conversation</string>
+    <string name="ui_conversation">Chat</string>
     <string name="ui_loading_messages">Loading messages</string>
     <string name="ui_message_content_is_unavailable">Message content is unavailable.</string>
-    <string name="ui_message_deleted">Message deleted</string>
+    <string name="ui_message_deleted">This message was deleted</string>
     <string name="ui_message_history_is_unavailable">Message history is unavailable.</string>
     <string name="ui_no_messages">No messages</string>
     <string name="ui_private_data_is_closed">Private data is closed.</string>
-    <string name="ui_read_failed_code_value">Read failed (code %1$s).</string>
     <string name="ui_reading_private_data">Reading private data…</string>
-    <string name="ui_refresh">Refresh</string>
     <string name="ui_secure_account_access_is_required_on_this_device">secure account access is required on this device.</string>
     <string name="ui_send">Send</string>
-    <string name="ui_send_availability_failed_code_value">Send availability failed (code %1$s).</string>
     <string name="ui_send_outcome_is_unknown_refresh_before_making_another">Send outcome is unknown. Refresh before making another request.</string>
     <string name="ui_sending_unavailable_draft_kept">Sending unavailable. Draft kept.</string>
     <string name="ui_sending_unavailable_value">Sending unavailable: %1$s</string>
     <string name="ui_the_active_account_changed_return_to_conversations">The active account changed. Return to conversations.</string>
     <string name="ui_the_feature_is_not_installed">the feature is not installed.</string>
-    <string name="ui_the_message_was_not_sent_code_value">The message was not sent (code %1$s).</string>
-    <string name="ui_the_sdk_operation_is_not_available_in_this">the SDK operation is not available in this version.</string>
+    <string name="ui_the_sdk_operation_is_not_available_in_this">Not available yet.</string>
     <string name="ui_this_conversation_has_no_messages">This conversation has no messages.</string>
     <string name="ui_unable_to_continue">Unable to continue</string>
     <string name="ui_conversation_details_unavailable">Conversation details unavailable</string>
     <string name="ui_call_record_unavailable">Call record · details unavailable</string>
     <string name="ui_attach">Attach</string>
-    <string name="ui_delivery_submitted">Submitted</string>
     <string name="ui_delivery_failed">Delivery failed</string>
     <string name="ui_edited">Edited</string>
     <string name="ui_reply">Reply</string>
@@ -38,11 +32,10 @@
     <string name="ui_delete_for_me">Delete for me</string>
     <string name="ui_delete_for_everyone">Delete for everyone</string>
     <string name="ui_message_placeholder">This message cannot be displayed.</string>
-    <string name="ui_service_message">Service message</string>
+    <string name="ui_service_message">Group updated</string>
+    <string name="chat_member_fallback">Unnamed person</string>
     <string name="ui_peer_typing">The other person is typing.</string>
     <string name="ui_typing_unavailable">Typing is unavailable.</string>
-    <string name="ui_action_failed_code_value">Action failed (code %1$s).</string>
-    <string name="ui_action_failed_status_value">Action failed (%1$s, code %2$s).</string>
     <string name="ui_cancel">Cancel</string>
     <string name="ui_receipt_sent">Sent</string>
     <string name="ui_receipt_delivered">Delivered</string>
@@ -50,7 +43,6 @@
     <string name="ui_replying">Replying</string>
     <string name="ui_editing">Editing</string>
     <string name="ui_reaction_ack">Acknowledged</string>
-    <string name="ui_the_message_was_not_sent_status_value">The message was not sent (%1$s, code %2$s).</string>
     <!-- Placeholder inside the empty message composer. -->
     <string name="chat_composer_placeholder">Message…</string>
     <!-- Date chip above the messages sent today. -->
@@ -65,15 +57,17 @@
     <string name="chat_message_actions">Message actions</string>
     <!-- Message action that copies the message text to the clipboard. -->
     <string name="chat_action_copy">Copy text</string>
-    <!-- Status line under an own message the SDK refused or failed to send. -->
+    <!-- Status line under an own message the service refused or failed to send. -->
     <string name="chat_not_sent">Not sent</string>
     <!-- Action next to "Not sent" that sends the same message again. -->
     <string name="chat_retry">Retry</string>
+    <!-- Subtle retry hint under a failed outgoing message; tapping retries sending in place. -->
+    <string name="chat_tap_to_retry">Failed · Tap to retry</string>
     <!-- Message action that removes an unsent local message from this device. -->
-    <string name="chat_discard">Discard</string>
+    <string name="chat_discard">Delete</string>
     <!-- Status inside an own bubble that waits for a connection before it is sent. -->
     <string name="chat_queued">Queued</string>
-    <!-- Status inside an own bubble that is being handed to the SDK. -->
+    <!-- Status inside an own bubble that is being handed to the service. -->
     <string name="chat_sending">Sending</string>
     <!-- Notice above the timeline while messages wait for the connection to return. -->
     <string name="chat_offline_notice">Offline · messages will be sent when the connection returns</string>
@@ -81,6 +75,7 @@
     <string name="chat_conversation_details">Conversation details</string>
     <!-- Header action that starts a one-to-one call. -->
     <string name="chat_call">Call</string>
+    <string name="chat_video_call">Video call</string>
     <!-- Row at the top of the timeline while an older page loads. -->
     <string name="chat_loading_older">Loading earlier messages</string>
     <!-- Accessibility label of one quick reaction; %1$s is the emoji, shown as is. -->
@@ -93,10 +88,10 @@
     <string name="chat_media_not_staged">The selected item could not be prepared for sending.</string>
     <!-- Status inside a media bubble that is not on this device yet; tapping downloads it. -->
     <string name="chat_media_download">Tap to download</string>
-    <!-- Status inside a media bubble while it downloads; the SDK reports no byte progress. -->
+    <!-- Status inside a media bubble while it downloads, before any percent is known. -->
     <string name="chat_media_loading">Downloading…</string>
     <!-- Status inside a media bubble whose download failed; tapping retries. -->
-    <string name="chat_media_failed">Download failed · tap to retry</string>
+    <string name="chat_media_failed">Download failed, tap to retry</string>
     <!-- Status of an attachment whose 24-hour access window has passed. -->
     <string name="chat_media_expired">No longer available</string>
     <!-- Status of an attachment the sender removed. -->
@@ -153,12 +148,8 @@
     <string name="chat_media_video_too_long">This video is longer than 10 minutes. Send it as a file instead.</string>
     <!-- Shown when a compressed video is still larger than the 200 MB cap. -->
     <string name="chat_media_video_too_large">This video is still larger than 200 MB after compression. Send it as a file instead.</string>
-    <!-- Shown when a media send is refused because the group has more than 64 recipient devices. -->
-    <string name="chat_media_recipient_limit">Media cannot be sent to a group with more than 64 devices yet.</string>
     <!-- Shown when the recipient's devices are too old to receive encrypted media. -->
-    <string name="chat_media_peer_upgrade">The recipient needs to update Ramflux to receive media.</string>
-    <!-- Shown when the attachment is too large for the relay quota or the device storage. -->
-    <string name="chat_media_too_large">The attachment is too large or storage is full.</string>
+    <string name="chat_media_peer_upgrade">The other person needs to update Ramflux to receive media.</string>
     <!-- Title of the send preview for picked photos and videos. -->
     <string name="chat_preview_title">Send media</string>
     <!-- Button that sends the previewed photos and videos as one message. -->
@@ -236,70 +227,297 @@
     <string name="transfer_notification_title">Transferring media…</string>
     <!-- Accessibility label of the chat header button that opens the conversation menu. -->
     <string name="chat_conversation_menu">More</string>
-    <!-- Shown under an agent card that this device may only show as plain text (not one of this account's own agents). -->
-    <string name="card_plain">Shown as plain text</string>
-    <!-- Shown when part of an agent card cannot be drawn on this phone; the author's fallback text follows. -->
-    <string name="card_partly_unsupported">Part of this card is not supported on this phone. The agent\'s text version:</string>
-    <!-- Placeholder for one card component this phone does not draw. -->
-    <string name="card_component_unsupported">Not supported on this phone</string>
-    <!-- Shown under a link button on a card; links need a confirmation screen that is not available yet. -->
-    <string name="card_link_unsupported">Links from cards cannot be opened on this phone yet.</string>
-    <!-- Status of a card the agent has closed; it has no active controls. -->
-    <string name="card_closed">Closed</string>
-    <!-- Status of a card whose state is behind the agent's; controls stay off until it catches up. -->
-    <string name="card_out_of_sync">Out of date. Waiting for the agent.</string>
-    <!-- Status while a card action is sent to the agent. -->
-    <string name="card_sending">Sending…</string>
-    <!-- Status after a card action was handed to the network. -->
-    <string name="card_sent">Sent</string>
-    <!-- Shown when the card changed after the person saw it, so the action was refused. -->
-    <string name="card_changed">This card changed after you saw it. Review it and try again.</string>
-    <!-- Shown when it is not known whether a card action reached the agent; pressing again retries the same action. -->
-    <string name="card_outcome_unknown">Not sure the agent received this. Press again to retry.</string>
-    <!-- Shown when card actions are not available on this device. -->
-    <string name="card_unavailable">Card actions are not available here.</string>
-    <!-- Requester line of an approval card from one of the person's agents. -->
-    <string name="card_approval_requester">Your agent</string>
-    <!-- Status of an open approval request on a card. -->
-    <string name="card_approval_pending">Waiting for a decision</string>
-    <!-- Label of the scope line of an approval card. -->
-    <string name="card_approval_scope">Decision</string>
-    <!-- Scope detail of an approval card that belongs to a task. -->
-    <string name="card_approval_task">Decide this request in Tasks.</string>
-    <!-- Scope detail of an approval card without a task. -->
-    <string name="card_approval_elsewhere">This request is decided outside the card.</string>
-    <!-- Decline label of an approval card. -->
-    <string name="card_approval_decline">Decline</string>
-    <!-- Approve label of an approval card. -->
-    <string name="card_approval_approve">Approve</string>
     <!-- Reaction bar button and picker title for choosing any emoji as a reaction. -->
     <string name="chat_react_more">More reactions</string>
     <!-- Shown while the direct-conversation details are read. -->
     <string name="direct_details_loading">Reading the conversation details…</string>
-    <!-- Shown when the SDK did not return the conversation row. -->
+    <!-- Shown when the service did not return the conversation row. -->
     <string name="direct_details_unavailable">The conversation details could not be read. Try again later.</string>
     <!-- Switch that mutes this direct conversation. -->
     <string name="direct_details_mute">Mute notifications</string>
-    <!-- Shown when the SDK refused to change the mute state. -->
+    <!-- Shown when the service refused to change the mute state. -->
     <string name="direct_details_mute_failed">Mute did not change. Try again.</string>
-    <!-- Section title for the contact's safety number. -->
-    <string name="direct_details_safety">Safety number</string>
-    <!-- Safety number state: the person compared it with the contact. -->
-    <string name="direct_details_safety_verified">Verified</string>
-    <!-- Safety number state: never compared. -->
-    <string name="direct_details_safety_unverified">Not verified yet. Compare it with your contact in person or on a call.</string>
-    <!-- Safety number state: the contact's keys changed. -->
-    <string name="direct_details_safety_changed">Changed since you verified it. Compare it again before sending anything sensitive.</string>
-    <!-- Safety number state the app cannot name. -->
-    <string name="direct_details_safety_unknown">The verification state is not known.</string>
-    <!-- Shown when the peer has no safety number (not a contact). -->
-    <string name="direct_details_safety_unavailable">The safety number is not available for this person yet. It appears once they are a contact.</string>
-    <!-- Shown when the conversation row has no direct route. -->
-    <string name="direct_details_safety_no_peer">This conversation does not name a person whose safety number can be shown.</string>
     <!-- Row with the size of this conversation's decrypted media on this phone. -->
     <string name="direct_details_storage">Storage for this conversation</string>
     <!-- Status on an attachment this phone is sending: it waits for the connection and goes out on its own. -->
     <string name="chat_media_queued">Waiting to send</string>
     <!-- Status on an attachment this phone tried to send and the service refused. -->
     <string name="chat_media_unsent">Not sent</string>
+    <!-- A send the service refused because the contact's home node is not known yet (no contact card imported); the entry keeps a Retry. -->
+    <string name="chat_card_submit_unknown">The card answer may or may not have been sent. Check the conversation before you answer again.</string>
+    <string name="chat_card_request_changed">This request changed. Review it again.</string>
+    <string name="chat_card_tap_again">The card changed before your tap. Tap again.</string>
+    <string name="chat_card_result_unknown">It is not known whether the card took that. Check the card before you try again.</string>
+    <string name="chat_card_input_not_applied">Your last change to the card was not applied.</string>
+    <string name="chat_send_needs_card">Not sent. Exchange contact cards with this contact to send media.</string>
+    <!-- Centred service line in a group chat: member added. -->
+    <string name="chat_service_member_added">A member was added</string>
+    <!-- Centred service line in a group chat: member removed. -->
+    <string name="chat_service_member_removed">A member was removed</string>
+    <!-- Centred service line in a group chat: name changed. -->
+    <string name="chat_service_name_changed">The group name changed</string>
+    <!-- Centred service line in a group chat: key changed. -->
+    <string name="chat_service_key_changed">A member\'s safety key changed</string>
+    <!-- Centred service line in a group chat: pin added. -->
+    <string name="chat_service_pin_added">A message was pinned</string>
+    <!-- Centred service line in a group chat: pin removed. -->
+    <string name="chat_service_pin_removed">A message was unpinned</string>
+    <!-- Identity and encryption in a direct chat. %1$s is the contact's name. -->
+    <string name="identity_changed_banner">%1$s\'s identity changed. Review it before you continue.</string>
+    <string name="identity_changed_review">Review</string>
+    <string name="identity_send_blocked">Message not sent. %1$s\'s identity changed. Review it before sending.</string>
+    <string name="identity_state_verified">Verified</string>
+    <string name="identity_state_tofu">Identity seen first on this device</string>
+    <string name="identity_state_changed">Identity changed</string>
+    <string name="identity_timeline_changed">%1$s\'s identity changed</string>
+    <string name="identity_timeline_accepted">You accepted %1$s\'s new identity</string>
+    <string name="security_section_title">Encryption</string>
+    <string name="security_state_ok">End-to-end encrypted</string>
+    <string name="security_state_pending">Setting up encryption…</string>
+    <string name="security_state_re_established">Encryption was re-established</string>
+    <plurals name="security_devices">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
+    <string name="security_warning_fork_recovered">Encryption was re-established. Some messages may not have arrived.</string>
+    <string name="group_send_queued_catching_up">Waiting until this device is up to date</string>
+    <string name="group_send_queued_host_unreachable">Waiting for the group\'s server</string>
+    <string name="group_send_queued_fetching_tokens">Preparing to send</string>
+    <string name="group_send_queued_generic">Waiting to send</string>
+    <string name="group_send_delayed">Sends around %1$s for privacy</string>
+    <string name="group_send_rate_limited">Daily limit reached. You can send again at %1$s.</string>
+    <string name="group_send_rate_limited_no_reset">Daily limit reached. Try again later.</string>
+    <string name="group_send_failed">Not sent</string>
+    <string name="group_send_retry">Retry</string>
+    <string name="group_chat_error_not_member">You\'re not a member of this group.</string>
+    <string name="group_chat_error_rejoin_needed">This device needs to rejoin the group.</string>
+    <string name="group_chat_error_too_large">This is too large. The limit is %1$s.</string>
+    <string name="group_chat_error_host_unreachable">Can\'t reach the group\'s server.</string>
+    <string name="group_chat_error_paced">You\'re making changes too quickly. Try again after %1$s.</string>
+    <string name="group_chat_error_message_not_found">This message no longer exists.</string>
+    <string name="group_chat_error_not_author">You can only delete your own messages.</string>
+    <string name="group_chat_error_unavailable">Groups aren\'t available in this version of Ramflux yet.</string>
+    <string name="group_chat_error_generic">Something went wrong. Try again.</string>
+    <string name="group_state_removed">You were removed from this group.</string>
+    <string name="group_chat_history_unavailable">Messages from this group can\'t be loaded because you\'re no longer a member.</string>
+    <string name="group_chat_history_unavailable_not_member">Messages from this group can\'t be loaded because you\'re not a member.</string>
+    <string name="group_state_banned">You were banned from this group.</string>
+    <string name="group_state_dissolved">Group closed.</string>
+    <string name="group_state_dissolved_by">Group closed by %1$s.</string>
+    <string name="group_agent_reset_title">Reset %1$s\'s memory?</string>
+    <string name="group_agent_reset_body">This clears the shared group conversation history for %1$s for all members.</string>
+    <string name="group_agent_reset_confirm">Reset</string>
+    <string name="group_dm_invite_title">Group invite</string>
+    <string name="group_dm_invite_join">Join group</string>
+    <string name="group_state_left">You left this group.</string>
+    <string name="group_delete_action">Delete for everyone</string>
+    <string name="group_delete_title">Delete this message for everyone?</string>
+    <string name="group_delete_confirm">Delete</string>
+    <string name="group_delete_cancel">Cancel</string>
+    <string name="group_delete_deleting">Deleting…</string>
+    <string name="group_timeline_you">You</string>
+    <string name="group_timeline_joined">%1$s joined</string>
+    <string name="group_timeline_left">%1$s left</string>
+    <string name="group_timeline_removed">%1$s removed %2$s</string>
+    <string name="group_timeline_removed_passive">%1$s was removed</string>
+    <string name="group_timeline_banned">%1$s banned %2$s</string>
+    <string name="group_timeline_banned_passive">%1$s was banned</string>
+    <string name="group_timeline_role_admin">%1$s made %2$s an admin</string>
+    <string name="group_timeline_role_member">%1$s made %2$s a member</string>
+    <string name="group_timeline_name">%1$s changed the group name to %2$s</string>
+    <string name="group_timeline_approval_on">%1$s turned on approval for new members</string>
+    <string name="group_timeline_approval_off">%1$s turned off approval for new members</string>
+    <string name="group_timeline_void">Change undone</string>
+    <string name="group_timeline_updated">Group updated</string>
+    <string name="group_timeline_unsupported">This message can\'t be shown yet</string>
+    <string name="group_timeline_deleted">Message deleted</string>
+    <string name="group_timeline_floor">Earlier messages are not available on this device</string>
+    <string name="group_chat_mention">Mention a member</string>
+    <string name="group_chat_refresh">Refresh</string>
+    <string name="group_chat_jump_newest">Jump to newest messages</string>
+    <string name="group_chat_mention_close">Close</string>
+    <string name="group_chat_notice_host_ip">The group\'s server (%1$s) can see your network address. Messages stay end-to-end encrypted.</string>
+    <string name="group_chat_host_unknown">the group host</string>
+    <plurals name="group_send_rate_limited_first_day">
+        <item quantity="one">New members can send %d message on their first day.</item>
+        <item quantity="other">New members can send %d messages on their first day.</item>
+    </plurals>
+    <plurals name="group_timeline_joined_many">
+        <item quantity="one">%1$s and %2$d other joined</item>
+        <item quantity="other">%1$s and %2$d others joined</item>
+    </plurals>
+    <plurals name="group_timeline_left_many">
+        <item quantity="one">%1$s and %2$d other left</item>
+        <item quantity="other">%1$s and %2$d others left</item>
+    </plurals>
+    <!-- MLS M3: catch-up, skip, void, banners, quota and privacy delay in the group chat -->
+    <string name="group_catchup_running">Catching up on messages… %1$d of %2$d</string>
+    <string name="group_catchup_running_indeterminate">Catching up on messages…</string>
+    <string name="group_catchup_skip">Skip</string>
+    <string name="group_catchup_rejoining">Rejoining the group. A member\'s device or an agent needs to be online.</string>
+    <string name="group_skip_title">Skip catching up?</string>
+    <!-- Translator note: fixed text agreed with the protocol team. Do not soften it; it must say the messages can never be read on this device. -->
+    <string name="group_skip_body">Messages in the skipped range can never be read on this device.</string>
+    <string name="group_skip_body_more">Messages you already read stay. Your other devices keep what they have.</string>
+    <string name="group_skip_confirm">Skip</string>
+    <string name="group_skip_cancel">Keep catching up</string>
+    <string name="group_skip_skipping">Skipping…</string>
+    <string name="group_void_action">Undo this change</string>
+    <string name="group_void_title">Undo this change?</string>
+    <string name="group_void_body">The group goes back to how it was before this change. Members whose devices already applied it must rejoin the group. This happens by itself but can take a while.</string>
+    <string name="group_void_confirm">Undo</string>
+    <string name="group_void_undoing">Undoing…</string>
+    <string name="group_void_undone">Undone</string>
+    <string name="group_timeline_void_by">%1$s undid a change</string>
+    <plurals name="group_timeline_undecryptable">
+        <item quantity="one">%d message can\'t be read on this device</item>
+        <item quantity="other">%d messages can\'t be read on this device</item>
+    </plurals>
+    <string name="group_chat_warning_fork_alarm">This group\'s history has split. Messages may not reach everyone. Tell an admin.</string>
+    <string name="group_chat_warning_rejoin_needed_pruned">This device was away too long and is rejoining the group. Messages from that time can\'t be read here.</string>
+    <string name="group_chat_warning_rejoin_needed_gate_rejected">A change from this device was refused. It is rejoining the group.</string>
+    <string name="group_chat_warning_rejoin_needed_apply_failed">This device couldn\'t apply a group change. It is rejoining the group.</string>
+    <string name="group_chat_warning_rejoin_needed_welcome_expired">This device\'s invitation to the group expired. It is rejoining the group.</string>
+    <string name="group_chat_warning_rejoin_needed_state_lost">This device lost its keys for this group. Open the group on your other device, or ask a member to send a new invite.</string>
+    <string name="group_chat_warning_rejoin_needed_generic">This device is rejoining the group to read new messages. A member\'s device or an agent needs to be online.</string>
+    <plurals name="group_chat_warning_undecryptable">
+        <item quantity="one">%d message can\'t be read on this device.</item>
+        <item quantity="other">%d messages can\'t be read on this device.</item>
+    </plurals>
+    <string name="group_warning_undecryptable_show">Show</string>
+    <string name="group_chat_warning_admission_needs_online">New members can join only while a member\'s device or an agent is online.</string>
+    <string name="group_chat_warning_host_unusual">The group\'s server is behaving unusually. Messages may be delayed.</string>
+    <string name="group_chat_warning_head_commit_rejected">Members\' devices refused the latest group change. The group can\'t change again until it\'s undone.</string>
+    <string name="group_warning_head_commit_rejected_action">Undo the change</string>
+    <string name="group_chat_warning_generic">Something is wrong with this group. If messages stop arriving, tell an admin.</string>
+    <string name="group_warning_hide">Hide</string>
+    <plurals name="group_warning_more">
+        <item quantity="one">%d more alert</item>
+        <item quantity="other">%d more alerts</item>
+    </plurals>
+    <string name="group_chat_hint_agent_mobile">You can add an agent from your desktop to keep the group open for joins.</string>
+    <string name="group_chat_hint_agent_invite">Get invite link</string>
+    <string name="group_quota_post" tools:ignore="PluralsCandidate">%1$d of %2$d messages left today</string>
+    <string name="group_quota_post_first_day" tools:ignore="PluralsCandidate">First day: %1$d of %2$d messages left</string>
+    <string name="group_chat_quota_resets">Resets %1$s</string>
+    <string name="group_privacy_delay_eta">Messages you send now go out around %1$s.</string>
+    <string name="group_chat_error_not_admin">Only admins can do this.</string>
+    <string name="group_chat_error_void_not_head">Only the latest change can be undone.</string>
+    <string name="group_chat_error_paced_later">You\'re making changes too quickly. Try again in a moment.</string>
+    <string name="group_timeline_you_object">you</string>
+    <string name="group_timeline_removed_you">You were removed from the group</string>
+    <string name="group_timeline_banned_you">You were banned from the group</string>
+    <string name="ui_try_again">Try again</string>
+    <string name="ui_message_deleted_own">You deleted this message</string>
+    <!-- Media send refused: more recipient devices than the limit; %1$s is the device limit. -->
+    <string name="chat_media_recipient_limit_count">Too many devices to send media to (limit %1$s).</string>
+    <!-- Media send refused: the file is over the size limit. -->
+    <string name="chat_media_file_too_large">This file is too large to send.</string>
+    <!-- Media send refused: too many items in one message. -->
+    <string name="chat_media_manifest_too_large">Too many items to send together. Send fewer at a time.</string>
+    <!-- Media send refused: the account's server storage is full. -->
+    <string name="chat_media_quota_exceeded">Your storage on the server is full.</string>
+    <!-- Media send or download refused: this device has no space left. -->
+    <string name="chat_media_disk_full">Not enough storage on this device.</string>
+    <!-- Media refused because attachments are not available for this account. -->
+    <string name="chat_media_not_enabled">Media is not available for this account yet.</string>
+    <!-- A downloaded file failed its integrity check; the person can retry. -->
+    <string name="chat_media_integrity_failed">Could not verify the file. Try again.</string>
+    <!-- A transfer waits for the connection and continues on its own. -->
+    <string name="chat_media_waiting_connection">Waiting for connection</string>
+    <!-- Status of a download; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_downloading_percent">Downloading %1$s</string>
+    <!-- Status of an own upload; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_sending_percent">Sending %1$s</string>
+    <!-- Status while an own attachment is handed to the service; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_preparing_percent">Preparing %1$s</string>
+    <!-- Status while an own attachment is prepared, before any percent is known. -->
+    <string name="chat_media_preparing">Preparing…</string>
+    <!-- Status of a paused transfer; %1$d is the whole percent done, formatted for the locale when it was paused. -->
+    <string name="chat_media_paused_percent">Paused · %1$s</string>
+    <!-- Status of a paused transfer whose percent is not known. -->
+    <string name="chat_media_paused">Paused</string>
+    <!-- Status of an own send cancelled before it was sent; retry and discard are offered. -->
+    <string name="chat_media_cancelled">Cancelled</string>
+    <!-- Status of a download waiting for a free slot. -->
+    <string name="chat_media_waiting">Waiting</string>
+    <!-- Compact transfer percent on an album tile; %1$s is the whole percent, formatted for the locale. -->
+    <string name="chat_media_percent">%1$s</string>
+    <!-- Size line of a download; %1$s is the size done, %2$s the total size. -->
+    <string name="chat_media_size_of">%1$s of %2$s</string>
+    <!-- Control that pauses an upload or download. -->
+    <string name="chat_transfer_pause">Pause</string>
+    <!-- Control that resumes a paused upload or download. -->
+    <string name="chat_transfer_resume">Resume</string>
+    <!-- Control that cancels an upload or download. -->
+    <string name="chat_transfer_cancel">Cancel</string>
+    <!-- Title of the confirmation before a send already being uploaded is cancelled. -->
+    <string name="chat_cancel_send_title">Delete for everyone?</string>
+    <!-- Body of the cancel-send confirmation. -->
+    <string name="chat_cancel_send_body">The upload stops and the message is removed for everyone in the chat.</string>
+    <!-- Confirm button of the cancel-send confirmation. -->
+    <string name="chat_cancel_send_confirm">Delete for everyone</string>
+    <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
+    <string name="chat_cancel_send_keep">Keep sending</string>
+    <!-- Title of the confirmation before a message is deleted for everyone. -->
+    <string name="chat_delete_everyone_title">Delete for everyone?</string>
+    <!-- Body of the delete-for-everyone confirmation. -->
+    <string name="chat_delete_everyone_body">This removes the message for everyone in the chat.</string>
+    <!-- Title of the confirmation before a message is deleted from the person's own devices. -->
+    <string name="chat_delete_me_title">Delete from your own devices?</string>
+    <!-- Body of the delete-for-me confirmation. -->
+    <string name="chat_delete_me_body">This does not erase copies on other people\'s devices.</string>
+    <!-- Shown over the video while it waits for data, as after a seek. -->
+    <string name="chat_viewer_buffering">Loading…</string>
+    <!-- Accessibility label of the video position slider. -->
+    <string name="chat_viewer_scrubber">Playback position</string>
+    <!-- Send refusal naming the other person (%1$s, their display name) whose app is too old for media. -->
+    <string name="chat_media_peer_upgrade_named">%1$s needs to update Ramflux to receive media.</string>
+    <!-- Row text while a send the person cancelled is being deleted for everyone. -->
+    <string name="chat_media_deleting">Deleting for everyone</string>
+    <!-- Failure line of a send whose delete for everyone did not go through; Retry follows it. -->
+    <string name="chat_delete_everyone_failed">Not deleted for everyone.</string>
+    <!-- Shown when an animated image could not be cleaned of its metadata, so it was not sent. -->
+    <string name="chat_media_metadata_not_removed">This image was not sent. Its location and other details could not be removed.</string>
+    <!-- File row of a running download: percent, then "{done} of {total}". -->
+    <string name="chat_media_percent_size">%1$s · %2$s</string>
+    <!-- Accessibility label of an album tile with its state, as in "Image, removed by sender". -->
+    <string name="chat_media_tile_state">%1$s, %2$s</string>
+    <!-- Second line of a delete for everyone that could not be decided. -->
+    <string name="chat_delete_everyone_maybe_reached">It may have reached the chat.</string>
+    <!-- Action on an undecided delete for everyone: give it up on this phone only. -->
+    <string name="chat_remove_from_phone">Remove from this phone</string>
+    <string name="chat_remove_from_phone_title">Remove from this phone?</string>
+    <string name="chat_remove_from_phone_body">Anyone who already received it keeps it.</string>
+    <string name="chat_remove">Remove</string>
+    <!-- Actions of a send the person cancelled before it left. -->
+    <string name="chat_send_again">Send again</string>
+    <string name="chat_delete">Delete</string>
+    <!-- Reason line of a media send refused without a more specific reason. -->
+    <string name="chat_media_send_failed">Couldn\'t send.</string>
+    <!-- A received item not downloaded yet; %1$s is its size. -->
+    <string name="chat_media_download_size">Tap to download, %1$s</string>
+    <!-- Accessible names of transfer controls; %1$s names the item ("Image", "the album"). -->
+    <string name="chat_media_cancel_download_of">Cancel download of %1$s</string>
+    <string name="chat_media_cancel_sending_of">Cancel sending %1$s</string>
+    <string name="chat_media_delete_sending_of">Delete for everyone: %1$s</string>
+    <string name="chat_media_pause_of">Pause %1$s</string>
+    <string name="chat_media_resume_of">Resume %1$s</string>
+    <string name="chat_media_the_album">the album</string>
+    <string name="chat_media_open_elsewhere">Open in another app</string>
+    <!-- A send this phone stopped without knowing whether it reached anyone. -->
+    <string name="chat_media_send_stopped">Sending stopped.</string>
+    <string name="chat_erase_progress">Erasing the agent\'s history… You will be notified.</string>
+    <string name="chat_erase_done">Agent history erased</string>
+    <string name="chat_erase_failed">The agent\'s history could not be erased.</string>
+    <string name="chat_group_not_in_build">Not available in groups in this build.</string>
+    <string name="chat_group_invite_title">Group invite</string>
+    <string name="chat_group_invite_join">Join group</string>
+    <string name="chat_agent_replying">Agent is replying…</string>
+    <string name="chat_stopping_agent">Stopping…</string>
+    <string name="chat_stop_agent">Stop</string>
+    <string name="chat_stop_agent_refused">Could not stop this reply.</string>
+    <string name="group_chat_state_syncing">Joining / Syncing…</string>
+    <string name="group_chat_mutation_refused">Couldn\'t update that message.</string>
+    <string name="chat_scroll_to_bottom">Scroll to bottom</string>
 </resources>

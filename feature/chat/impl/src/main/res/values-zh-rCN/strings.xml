@@ -2,34 +2,28 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <resources>
     <string name="ui_account_access_is_unavailable_value">账户访问不可用：%1$s</string>
-    <string name="ui_account_state_could_not_be_read_code_value">无法读取账户状态（代码 %1$s）。</string>
     <string name="ui_back">返回</string>
-    <string name="ui_conversation">会话</string>
+    <string name="ui_conversation">聊天</string>
     <string name="ui_loading_messages">正在加载消息</string>
     <string name="ui_message_content_is_unavailable">消息内容不可用。</string>
-    <string name="ui_message_deleted">消息已删除</string>
+    <string name="ui_message_deleted">此消息已删除</string>
     <string name="ui_message_history_is_unavailable">消息历史不可用。</string>
     <string name="ui_no_messages">暂无消息</string>
     <string name="ui_private_data_is_closed">私有数据已关闭。</string>
-    <string name="ui_read_failed_code_value">读取失败（代码 %1$s）。</string>
     <string name="ui_reading_private_data">正在读取私有数据…</string>
-    <string name="ui_refresh">刷新</string>
-    <string name="ui_secure_account_access_is_required_on_this_device">需要此设备上的安全账户访问支持。</string>
+    <string name="ui_secure_account_access_is_required_on_this_device">需要本设备上的安全账户访问支持。</string>
     <string name="ui_send">发送</string>
-    <string name="ui_send_availability_failed_code_value">无法获取发送可用状态（代码 %1$s）。</string>
     <string name="ui_send_outcome_is_unknown_refresh_before_making_another">发送结果未知，请先刷新状态再发起新请求。</string>
     <string name="ui_sending_unavailable_draft_kept">发送不可用，草稿已保留。</string>
     <string name="ui_sending_unavailable_value">发送不可用：%1$s</string>
-    <string name="ui_the_active_account_changed_return_to_conversations">当前账户已变更，请返回会话列表。</string>
+    <string name="ui_the_active_account_changed_return_to_conversations">当前账户已变更，请返回聊天列表。</string>
     <string name="ui_the_feature_is_not_installed">此功能尚未安装。</string>
-    <string name="ui_the_message_was_not_sent_code_value">消息未发送（代码 %1$s）。</string>
-    <string name="ui_the_sdk_operation_is_not_available_in_this">此版本暂不支持该操作。</string>
-    <string name="ui_this_conversation_has_no_messages">此会话暂无消息。</string>
+    <string name="ui_the_sdk_operation_is_not_available_in_this">暂不可用。</string>
+    <string name="ui_this_conversation_has_no_messages">此聊天暂无消息。</string>
     <string name="ui_unable_to_continue">无法继续</string>
-    <string name="ui_conversation_details_unavailable">会话详情不可用</string>
+    <string name="ui_conversation_details_unavailable">聊天详情不可用</string>
     <string name="ui_call_record_unavailable">通话记录 · 详情不可用</string>
     <string name="ui_attach">添加附件</string>
-    <string name="ui_delivery_submitted">已提交</string>
     <string name="ui_delivery_failed">投递失败</string>
     <string name="ui_edited">已编辑</string>
     <string name="ui_reply">回复</string>
@@ -38,11 +32,10 @@
     <string name="ui_delete_for_me">仅为我删除</string>
     <string name="ui_delete_for_everyone">为所有人删除</string>
     <string name="ui_message_placeholder">无法显示此消息。</string>
-    <string name="ui_service_message">服务消息</string>
+    <string name="ui_service_message">群组已更新</string>
+    <string name="chat_member_fallback">未命名用户</string>
     <string name="ui_peer_typing">对方正在输入。</string>
     <string name="ui_typing_unavailable">输入状态不可用。</string>
-    <string name="ui_action_failed_code_value">操作失败（代码 %1$s）。</string>
-    <string name="ui_action_failed_status_value">操作失败（%1$s，代码 %2$s）。</string>
     <string name="ui_cancel">取消</string>
     <string name="ui_receipt_sent">已发送</string>
     <string name="ui_receipt_delivered">已送达</string>
@@ -50,7 +43,6 @@
     <string name="ui_replying">正在回复</string>
     <string name="ui_editing">正在编辑</string>
     <string name="ui_reaction_ack">已确认</string>
-    <string name="ui_the_message_was_not_sent_status_value">消息未发送（%1$s，代码 %2$s）。</string>
     <!-- Placeholder inside the empty message composer. -->
     <string name="chat_composer_placeholder">输入消息…</string>
     <!-- Date chip above the messages sent today. -->
@@ -65,22 +57,23 @@
     <string name="chat_message_actions">消息操作</string>
     <!-- Message action that copies the message text to the clipboard. -->
     <string name="chat_action_copy">复制文字</string>
-    <!-- Status line under an own message the SDK refused or failed to send. -->
     <string name="chat_not_sent">未发送</string>
     <!-- Action next to "Not sent" that sends the same message again. -->
     <string name="chat_retry">重试</string>
+    <!-- Subtle retry hint under a failed outgoing message; tapping retries sending in place. -->
+    <string name="chat_tap_to_retry">发送失败 · 点击重发</string>
     <!-- Message action that removes an unsent local message from this device. -->
-    <string name="chat_discard">丢弃</string>
+    <string name="chat_discard">删除</string>
     <!-- Status inside an own bubble that waits for a connection before it is sent. -->
     <string name="chat_queued">待发送</string>
-    <!-- Status inside an own bubble that is being handed to the SDK. -->
     <string name="chat_sending">发送中</string>
     <!-- Notice above the timeline while messages wait for the connection to return. -->
     <string name="chat_offline_notice">当前离线 · 消息将在恢复连接后发送</string>
     <!-- Header action that opens the conversation details. -->
-    <string name="chat_conversation_details">会话详情</string>
+    <string name="chat_conversation_details">聊天详情</string>
     <!-- Header action that starts a one-to-one call. -->
     <string name="chat_call">通话</string>
+    <string name="chat_video_call">视频通话</string>
     <!-- Row at the top of the timeline while an older page loads. -->
     <string name="chat_loading_older">正在加载更早的消息</string>
     <!-- Accessibility label of one quick reaction; %1$s is the emoji, shown as is. -->
@@ -93,16 +86,15 @@
     <string name="chat_media_not_staged">所选内容无法准备发送。</string>
     <!-- Status inside a media bubble that is not on this device yet; tapping downloads it. -->
     <string name="chat_media_download">点按下载</string>
-    <!-- Status inside a media bubble while it downloads; the SDK reports no byte progress. -->
     <string name="chat_media_loading">正在下载…</string>
     <!-- Status inside a media bubble whose download failed; tapping retries. -->
-    <string name="chat_media_failed">下载失败 · 点按重试</string>
+    <string name="chat_media_failed">下载失败，点按重试</string>
     <!-- Status of an attachment whose 24-hour access window has passed. -->
     <string name="chat_media_expired">已不可用</string>
     <!-- Status of an attachment the sender removed. -->
-    <string name="chat_media_revoked">发送者已移除</string>
+    <string name="chat_media_revoked">已被发送者删除</string>
     <!-- Status of an attachment this device holds no key for (paired after it was sent). -->
-    <string name="chat_media_not_on_device">此设备无法查看</string>
+    <string name="chat_media_not_on_device">在本设备上不可用</string>
     <!-- Status of an attachment from an untrusted sender; nothing is shown until tapped. -->
     <string name="chat_media_hidden">点按显示</string>
     <!-- Status inside an own media bubble while it is prepared and uploaded. -->
@@ -124,13 +116,13 @@
     <!-- Title of the confirmation before a file is opened in another app. -->
     <string name="chat_media_open_title">在其他应用中打开？</string>
     <!-- Body of the open confirmation; %1$s is the file name, shown isolated. -->
-    <string name="chat_media_open_body">%1$s 将交给此设备上的其他应用。Ramflux 之外的副本之后不会被删除。</string>
+    <string name="chat_media_open_body">%1$s 将交给本设备上的其他应用。Ramflux 之外的副本之后不会被删除。</string>
     <!-- Confirm button of the open confirmation. -->
     <string name="chat_media_open">打开</string>
     <!-- Notice after an image was saved to the photo library. -->
     <string name="chat_media_saved">已保存到相册</string>
     <!-- Notice when no app can open or save the file. -->
-    <string name="chat_media_no_app">此设备上没有可打开此文件的应用。</string>
+    <string name="chat_media_no_app">本设备上没有可打开此文件的应用。</string>
     <!-- File bubble meta line; %1$s is the file size, %2$s the transfer status. -->
     <string name="chat_file_meta">%1$s · %2$s</string>
     <!-- Attach menu entry that opens the system camera for one photo. -->
@@ -140,7 +132,7 @@
     <!-- Title of the chooser that picks the conversation to forward a message to. -->
     <string name="chat_forward_title">转发到</string>
     <!-- Shown in the forward chooser when no direct conversation can receive the message. -->
-    <string name="chat_forward_empty">没有可转发的会话</string>
+    <string name="chat_forward_empty">没有可转发的聊天</string>
     <!-- Shown in the forward chooser while the message is encrypted and sent again; no percentage is known. -->
     <string name="chat_forward_sending">正在转发…</string>
     <!-- Notice after a forwarded message was handed to the network. -->
@@ -153,12 +145,8 @@
     <string name="chat_media_video_too_long">此视频超过 10 分钟，请改为以文件发送。</string>
     <!-- Shown when a compressed video is still larger than the 200 MB cap. -->
     <string name="chat_media_video_too_large">压缩后此视频仍超过 200 MB，请改为以文件发送。</string>
-    <!-- Shown when a media send is refused because the group has more than 64 recipient devices. -->
-    <string name="chat_media_recipient_limit">暂不支持向超过 64 台设备的群组发送媒体。</string>
     <!-- Shown when the recipient's devices are too old to receive encrypted media. -->
     <string name="chat_media_peer_upgrade">对方需要更新 Ramflux 才能接收媒体。</string>
-    <!-- Shown when the attachment is too large for the relay quota or the device storage. -->
-    <string name="chat_media_too_large">附件过大或存储空间已满。</string>
     <!-- Title of the send preview for picked photos and videos. -->
     <string name="chat_preview_title">发送媒体</string>
     <!-- Button that sends the previewed photos and videos as one message. -->
@@ -196,7 +184,7 @@
     <!-- Viewer position in a message with several items; %1$d is the item, %2$d the count. -->
     <string name="chat_viewer_position">第 %1$d 项，共 %2$d 项</string>
     <!-- Shown in the viewer when the video cannot be played on this device. -->
-    <string name="chat_viewer_video_failed">此设备无法播放此视频。</string>
+    <string name="chat_viewer_video_failed">本设备无法播放此视频。</string>
     <!-- Elapsed and total video time; %1$s and %2$s are media times in Western digits, shown left to right. -->
     <string name="chat_viewer_time">%1$s / %2$s</string>
     <!-- Title of the conversation media gallery and its menu entry. -->
@@ -208,23 +196,23 @@
     <!-- Shown while the gallery reads older messages for media. -->
     <string name="gallery_loading">正在查找媒体…</string>
     <!-- Shown when the loaded part of the conversation has no media of the selected kind. -->
-    <string name="gallery_empty">此会话中没有媒体</string>
+    <string name="gallery_empty">此聊天中没有媒体</string>
     <!-- Title of the media storage screen and its menu entry. -->
     <string name="storage_title">存储空间</string>
     <!-- Row with the bytes of decrypted media this account keeps on this device. -->
-    <string name="storage_total">此设备上的媒体</string>
+    <string name="storage_total">本设备上的媒体</string>
     <!-- Row with the bytes of outgoing files waiting to be sent. -->
     <string name="storage_outbox">等待发送</string>
     <!-- Explains the retention policy on the storage screen. -->
-    <string name="storage_policy">收到的媒体会保留在此设备上，直到你清除或发送者将其移除。超过一天未发送的文件会自动移除。</string>
+    <string name="storage_policy">收到的媒体会保留在本设备上，直到你清除或发送者将其移除。超过一天未发送的文件会自动移除。</string>
     <!-- Shown while the storage screen measures media files. -->
     <string name="storage_loading">正在计算…</string>
     <!-- Shown when this account keeps no decrypted media on this device. -->
-    <string name="storage_empty">此设备上没有存储媒体</string>
+    <string name="storage_empty">本设备上没有存储媒体</string>
     <!-- Button that clears the media of every conversation after confirmation. -->
     <string name="storage_clear_all">清除所有媒体</string>
     <!-- Title of the confirmation before clearing one conversation's media. -->
-    <string name="storage_clear_title">清除此会话的媒体？</string>
+    <string name="storage_clear_title">清除此聊天的媒体？</string>
     <!-- Title of the confirmation before clearing every conversation's media. -->
     <string name="storage_clear_all_title">清除所有媒体？</string>
     <!-- Body of the clear confirmation; after the relay window the local copy may be the only one. -->
@@ -235,70 +223,276 @@
     <string name="transfer_notification_title">正在传输媒体…</string>
     <!-- Accessibility label of the chat header button that opens the conversation menu. -->
     <string name="chat_conversation_menu">更多</string>
-    <!-- Shown under an agent card that this device may only show as plain text (not one of this account's own agents). -->
-    <string name="card_plain">以纯文本显示</string>
-    <!-- Shown when part of an agent card cannot be drawn on this phone; the author's fallback text follows. -->
-    <string name="card_partly_unsupported">此卡片的部分内容在本机不受支持。智能体的文本版本：</string>
-    <!-- Placeholder for one card component this phone does not draw. -->
-    <string name="card_component_unsupported">本机不支持此内容</string>
-    <!-- Shown under a link button on a card; links need a confirmation screen that is not available yet. -->
-    <string name="card_link_unsupported">本机暂不能打开卡片中的链接。</string>
-    <!-- Status of a card the agent has closed; it has no active controls. -->
-    <string name="card_closed">已关闭</string>
-    <!-- Status of a card whose state is behind the agent's; controls stay off until it catches up. -->
-    <string name="card_out_of_sync">内容已过期，正在等待智能体。</string>
-    <!-- Status while a card action is sent to the agent. -->
-    <string name="card_sending">正在发送…</string>
-    <!-- Status after a card action was handed to the network. -->
-    <string name="card_sent">已发送</string>
-    <!-- Shown when the card changed after the person saw it, so the action was refused. -->
-    <string name="card_changed">此卡片在你查看后已更改，请重新查看后再试。</string>
-    <!-- Shown when it is not known whether a card action reached the agent; pressing again retries the same action. -->
-    <string name="card_outcome_unknown">无法确定智能体是否已收到，再次点按可重试。</string>
-    <!-- Shown when card actions are not available on this device. -->
-    <string name="card_unavailable">此处无法使用卡片操作。</string>
-    <!-- Requester line of an approval card from one of the person's agents. -->
-    <string name="card_approval_requester">你的智能体</string>
-    <!-- Status of an open approval request on a card. -->
-    <string name="card_approval_pending">等待决定</string>
-    <!-- Label of the scope line of an approval card. -->
-    <string name="card_approval_scope">决定</string>
-    <!-- Scope detail of an approval card that belongs to a task. -->
-    <string name="card_approval_task">请在“任务”中决定此请求。</string>
-    <!-- Scope detail of an approval card without a task. -->
-    <string name="card_approval_elsewhere">此请求不在卡片中决定。</string>
-    <!-- Decline label of an approval card. -->
-    <string name="card_approval_decline">拒绝</string>
-    <!-- Approve label of an approval card. -->
-    <string name="card_approval_approve">批准</string>
     <!-- Reaction bar button and picker title for choosing any emoji as a reaction. -->
     <string name="chat_react_more">更多表情</string>
     <!-- Shown while the direct-conversation details are read. -->
-    <string name="direct_details_loading">正在读取会话详情…</string>
-    <!-- Shown when the SDK did not return the conversation row. -->
-    <string name="direct_details_unavailable">无法读取会话详情，请稍后再试。</string>
+    <string name="direct_details_loading">正在读取聊天详情…</string>
+    <string name="direct_details_unavailable">无法读取聊天详情，请稍后再试。</string>
     <!-- Switch that mutes this direct conversation. -->
     <string name="direct_details_mute">静音通知</string>
-    <!-- Shown when the SDK refused to change the mute state. -->
     <string name="direct_details_mute_failed">静音状态未改变，请重试。</string>
-    <!-- Section title for the contact's safety number. -->
-    <string name="direct_details_safety">安全码</string>
-    <!-- Safety number state: the person compared it with the contact. -->
-    <string name="direct_details_safety_verified">已验证</string>
-    <!-- Safety number state: never compared. -->
-    <string name="direct_details_safety_unverified">尚未验证。请当面或通话时与联系人核对。</string>
-    <!-- Safety number state: the contact's keys changed. -->
-    <string name="direct_details_safety_changed">自你验证后已变更。发送敏感内容前请重新核对。</string>
-    <!-- Safety number state the app cannot name. -->
-    <string name="direct_details_safety_unknown">验证状态未知。</string>
-    <!-- Shown when the peer has no safety number (not a contact). -->
-    <string name="direct_details_safety_unavailable">此人的安全码暂不可用，成为联系人后才会显示。</string>
-    <!-- Shown when the conversation row has no direct route. -->
-    <string name="direct_details_safety_no_peer">此会话没有可显示安全码的对方。</string>
     <!-- Row with the size of this conversation's decrypted media on this phone. -->
-    <string name="direct_details_storage">此会话占用的存储</string>
+    <string name="direct_details_storage">此聊天占用的存储</string>
     <!-- Status on an attachment this phone is sending: it waits for the connection and goes out on its own. -->
     <string name="chat_media_queued">等待发送</string>
     <!-- Status on an attachment this phone tried to send and the service refused. -->
     <string name="chat_media_unsent">未发送</string>
+    <string name="chat_card_submit_unknown">卡片回复可能已发出，也可能未发出。请先查看聊天，再决定是否重新回复。</string>
+    <string name="chat_card_request_changed">此请求已变化，请重新查看。</string>
+    <string name="chat_card_tap_again">卡片在你点击前已更新。请再点一次。</string>
+    <string name="chat_card_result_unknown">无法确认卡片是否收到了这次操作。请先查看卡片，再决定是否重试。</string>
+    <string name="chat_card_input_not_applied">你对卡片的最近一次修改未生效。</string>
+    <string name="chat_send_needs_card">未发送。与此联系人交换联系人名片后才能发送媒体。</string>
+    <!-- Centred service line in a group chat: member added. -->
+    <string name="chat_service_member_added">已添加成员</string>
+    <!-- Centred service line in a group chat: member removed. -->
+    <string name="chat_service_member_removed">已移除成员</string>
+    <!-- Centred service line in a group chat: name changed. -->
+    <string name="chat_service_name_changed">群组名称已更改</string>
+    <!-- Centred service line in a group chat: key changed. -->
+    <string name="chat_service_key_changed">成员的安全密钥已更改</string>
+    <!-- Centred service line in a group chat: pin added. -->
+    <string name="chat_service_pin_added">已置顶一条消息</string>
+    <!-- Centred service line in a group chat: pin removed. -->
+    <string name="chat_service_pin_removed">已取消置顶一条消息</string>
+    <!-- Identity and encryption in a direct chat. %1$s is the contact's name. -->
+    <string name="identity_changed_banner">%1$s 的身份已更改。请先查看再继续。</string>
+    <string name="identity_changed_review">查看</string>
+    <string name="identity_send_blocked">消息未发送。%1$s 的身份已更改，请先查看再发送。</string>
+    <string name="identity_state_verified">已验证</string>
+    <string name="identity_state_tofu">首次在此设备上见到此身份</string>
+    <string name="identity_state_changed">身份已更改</string>
+    <string name="identity_timeline_changed">%1$s 的身份已更改</string>
+    <string name="identity_timeline_accepted">你已接受 %1$s 的新身份</string>
+    <string name="security_section_title">加密</string>
+    <string name="security_state_ok">端到端加密</string>
+    <string name="security_state_pending">正在建立加密…</string>
+    <string name="security_state_re_established">加密已重新建立</string>
+    <plurals name="security_devices">
+        <item quantity="other">%1$d 台设备</item>
+    </plurals>
+    <string name="security_warning_fork_recovered">加密已重新建立。部分消息可能未送达。</string>
+    <string name="group_send_queued_catching_up">正在等待此设备同步完成</string>
+    <string name="group_send_queued_host_unreachable">正在等待群组服务器</string>
+    <string name="group_send_queued_fetching_tokens">正在准备发送</string>
+    <string name="group_send_queued_generic">等待发送</string>
+    <string name="group_send_delayed">为保护隐私，将在 %1$s 左右发出</string>
+    <string name="group_send_rate_limited">已达到今日上限。你可以在 %1$s 后再次发送。</string>
+    <string name="group_send_rate_limited_no_reset">已达到今日上限。请稍后再试。</string>
+    <string name="group_send_failed">未发送</string>
+    <string name="group_send_retry">重试</string>
+    <string name="group_chat_error_not_member">你不是此群组的成员。</string>
+    <string name="group_chat_error_rejoin_needed">此设备需要重新加入群组。</string>
+    <string name="group_chat_error_too_large">内容过大。上限为 %1$s。</string>
+    <string name="group_chat_error_host_unreachable">无法连接到群组服务器。</string>
+    <string name="group_chat_error_paced">操作过于频繁。请在 %1$s 之后再试。</string>
+    <string name="group_chat_error_message_not_found">此消息已不存在。</string>
+    <string name="group_chat_error_not_author">你只能删除自己的消息。</string>
+    <string name="group_chat_error_unavailable">此版本的 Ramflux 暂不支持群组。</string>
+    <string name="group_chat_error_generic">出了点问题。请重试。</string>
+    <string name="group_state_removed">你已被移出此群组。</string>
+    <string name="group_chat_history_unavailable">你已不是此群组的成员，因此无法加载群组消息。</string>
+    <string name="group_chat_history_unavailable_not_member">你不是此群组的成员，因此无法加载群组消息。</string>
+    <string name="group_state_banned">你已被此群组封禁。</string>
+    <string name="group_state_left">你已退出此群组。</string>
+    <string name="group_delete_action">为所有人删除</string>
+    <string name="group_delete_title">要为所有人删除这条消息吗？</string>
+    <string name="group_delete_confirm">删除</string>
+    <string name="group_delete_cancel">取消</string>
+    <string name="group_delete_deleting">正在删除…</string>
+    <string name="group_timeline_you">你</string>
+    <string name="group_timeline_joined">%1$s 加入了群组</string>
+    <string name="group_timeline_left">%1$s 退出了群组</string>
+    <string name="group_timeline_removed">%1$s 将 %2$s 移出了群组</string>
+    <string name="group_timeline_removed_passive">%1$s 被移出了群组</string>
+    <string name="group_timeline_banned">%1$s 封禁了 %2$s</string>
+    <string name="group_timeline_banned_passive">%1$s 被封禁</string>
+    <string name="group_timeline_role_admin">%1$s 将 %2$s 设为管理员</string>
+    <string name="group_timeline_role_member">%1$s 将 %2$s 设为普通成员</string>
+    <string name="group_timeline_name">%1$s 将群组名称改为 %2$s</string>
+    <string name="group_timeline_approval_on">%1$s 开启了新成员审批</string>
+    <string name="group_timeline_approval_off">%1$s 关闭了新成员审批</string>
+    <string name="group_timeline_void">更改已撤销</string>
+    <string name="group_timeline_updated">群组已更新</string>
+    <string name="group_timeline_unsupported">暂时无法显示此消息</string>
+    <string name="group_timeline_deleted">消息已删除</string>
+    <string name="group_state_dissolved">群组已关闭。</string>
+    <string name="group_state_dissolved_by">群组已被 %1$s 关闭。</string>
+    <string name="group_agent_reset_title">重置 %1$s 的记忆？</string>
+    <string name="group_agent_reset_body">这将为所有成员清空 %1$s 在此群组中的共享对话历史。</string>
+    <string name="group_agent_reset_confirm">重置</string>
+    <string name="group_dm_invite_title">群组邀请</string>
+    <string name="group_dm_invite_join">加入群组</string>
+    <string name="group_timeline_floor">更早的消息在此设备上不可用</string>
+    <string name="group_chat_mention">提及成员</string>
+    <string name="group_chat_refresh">刷新</string>
+    <string name="group_chat_jump_newest">跳到最新消息</string>
+    <string name="group_chat_mention_close">关闭</string>
+    <string name="group_chat_notice_host_ip">群组服务器（%1$s）可以看到你的网络地址。消息仍保持端到端加密。</string>
+    <string name="group_chat_host_unknown">群组服务器</string>
+    <plurals name="group_send_rate_limited_first_day">
+        <item quantity="other">新成员第一天最多可发送 %d 条消息。</item>
+    </plurals>
+    <plurals name="group_timeline_joined_many">
+        <item quantity="other">%1$s 和其他 %2$d 人加入了群组</item>
+    </plurals>
+    <plurals name="group_timeline_left_many">
+        <item quantity="other">%1$s 和其他 %2$d 人退出了群组</item>
+    </plurals>
+    <!-- MLS M3: catch-up, skip, void, banners, quota and privacy delay in the group chat -->
+    <string name="group_catchup_running">正在同步消息… %1$d / %2$d</string>
+    <string name="group_catchup_running_indeterminate">正在同步消息…</string>
+    <string name="group_catchup_skip">跳过</string>
+    <string name="group_catchup_rejoining">正在重新加入群组。需要某位成员的设备或智能体在线。</string>
+    <string name="group_skip_title">跳过同步？</string>
+    <!-- Translator note: fixed text agreed with the protocol team. Do not soften it; it must say the messages can never be read on this device. -->
+    <string name="group_skip_body">被跳过范围内的消息永远无法在此设备上阅读。</string>
+    <string name="group_skip_body_more">你已读过的消息会保留。你的其他设备上的内容不受影响。</string>
+    <string name="group_skip_confirm">跳过</string>
+    <string name="group_skip_cancel">继续同步</string>
+    <string name="group_skip_skipping">正在跳过…</string>
+    <string name="group_void_action">撤销此更改</string>
+    <string name="group_void_title">撤销此更改？</string>
+    <string name="group_void_body">群组将恢复到此更改之前的状态。已应用此更改的成员设备需要重新加入群组。这会自动进行，但可能需要一些时间。</string>
+    <string name="group_void_confirm">撤销</string>
+    <string name="group_void_undoing">正在撤销…</string>
+    <string name="group_void_undone">已撤销</string>
+    <string name="group_timeline_void_by">%1$s 撤销了一项更改</string>
+    <plurals name="group_timeline_undecryptable">
+        <item quantity="other">%d 条消息无法在此设备上阅读</item>
+    </plurals>
+    <string name="group_chat_warning_fork_alarm">此群组的历史记录出现了分叉。消息可能无法送达所有人。请告知管理员。</string>
+    <string name="group_chat_warning_rejoin_needed_pruned">此设备离开太久，正在重新加入群组。这段时间的消息无法在此设备上阅读。</string>
+    <string name="group_chat_warning_rejoin_needed_gate_rejected">此设备的一项更改被拒绝，正在重新加入群组。</string>
+    <string name="group_chat_warning_rejoin_needed_apply_failed">此设备无法应用一项群组更改，正在重新加入群组。</string>
+    <string name="group_chat_warning_rejoin_needed_welcome_expired">此设备的入群邀请已过期，正在重新加入群组。</string>
+    <string name="group_chat_warning_rejoin_needed_state_lost">此设备丢失了此群组的密钥。请在你的另一台设备上打开此群组，或请群成员重新发送邀请。</string>
+    <string name="group_chat_warning_rejoin_needed_generic">此设备正在重新加入群组以读取新消息。需要某位成员的设备或智能体在线。</string>
+    <plurals name="group_chat_warning_undecryptable">
+        <item quantity="other">%d 条消息无法在此设备上阅读。</item>
+    </plurals>
+    <string name="group_warning_undecryptable_show">查看</string>
+    <string name="group_chat_warning_admission_needs_online">只有在某位成员的设备或智能体在线时，新成员才能加入。</string>
+    <string name="group_chat_warning_host_unusual">群组服务器行为异常。消息可能会延迟。</string>
+    <string name="group_chat_warning_head_commit_rejected">成员设备拒绝了最近一次群组更改。撤销之前，群组无法再进行更改。</string>
+    <string name="group_warning_head_commit_rejected_action">撤销该更改</string>
+    <string name="group_chat_warning_generic">此群组出现异常。如果收不到消息，请告知管理员。</string>
+    <string name="group_warning_hide">隐藏</string>
+    <plurals name="group_warning_more">
+        <item quantity="other">另有 %d 条提醒</item>
+    </plurals>
+    <string name="group_chat_hint_agent_mobile">你可以在桌面端添加智能体，让群组随时可以加入。</string>
+    <string name="group_chat_hint_agent_invite">获取邀请链接</string>
+    <string name="group_quota_post">今天还可发送 %1$d 条消息，共 %2$d 条</string>
+    <string name="group_quota_post_first_day">第一天：还可发送 %1$d 条消息，共 %2$d 条</string>
+    <string name="group_chat_quota_resets">%1$s 重置</string>
+    <string name="group_privacy_delay_eta">你现在发送的消息将在 %1$s 左右发出。</string>
+    <string name="group_chat_error_not_admin">只有管理员可以执行此操作。</string>
+    <string name="group_chat_error_void_not_head">只能撤销最近一次更改。</string>
+    <string name="group_chat_error_paced_later">操作过于频繁。请稍后再试。</string>
+    <string name="group_timeline_you_object">你</string>
+    <string name="group_timeline_removed_you">你已被移出群组</string>
+    <string name="group_timeline_banned_you">你已被封禁</string>
+    <string name="ui_try_again">重试</string>
+    <string name="ui_message_deleted_own">你删除了此消息</string>
+    <!-- Media send refused: more recipient devices than the limit; %1$s is the device limit. -->
+    <string name="chat_media_recipient_limit_count">接收设备过多，无法发送媒体（上限 %1$s 台）。</string>
+    <!-- Media send refused: the file is over the size limit. -->
+    <string name="chat_media_file_too_large">文件过大，无法发送。</string>
+    <!-- Media send refused: too many items in one message. -->
+    <string name="chat_media_manifest_too_large">一次发送的项目过多，请分批发送。</string>
+    <!-- Media send refused: the account's server storage is full. -->
+    <string name="chat_media_quota_exceeded">你在服务器上的存储空间已满。</string>
+    <!-- Media send or download refused: this device has no space left. -->
+    <string name="chat_media_disk_full">此设备存储空间不足。</string>
+    <!-- Media refused because attachments are not available for this account. -->
+    <string name="chat_media_not_enabled">此账户暂时无法使用媒体。</string>
+    <!-- A downloaded file failed its integrity check; the person can retry. -->
+    <string name="chat_media_integrity_failed">无法验证此文件，请重试。</string>
+    <!-- A transfer waits for the connection and continues on its own. -->
+    <string name="chat_media_waiting_connection">正在等待网络连接</string>
+    <!-- Status of a download; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_downloading_percent">正在下载 %1$s</string>
+    <!-- Status of an own upload; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_sending_percent">正在发送 %1$s</string>
+    <!-- Status while an own attachment is handed to the service; %1$d is the whole percent done, formatted for the locale. -->
+    <string name="chat_media_preparing_percent">正在准备 %1$s</string>
+    <!-- Status while an own attachment is prepared, before any percent is known. -->
+    <string name="chat_media_preparing">正在准备…</string>
+    <!-- Status of a paused transfer; %1$d is the whole percent done, formatted for the locale when it was paused. -->
+    <string name="chat_media_paused_percent">已暂停 · %1$s</string>
+    <!-- Status of a paused transfer whose percent is not known. -->
+    <string name="chat_media_paused">已暂停</string>
+    <!-- Status of an own send cancelled before it was sent; retry and discard are offered. -->
+    <string name="chat_media_cancelled">已取消</string>
+    <!-- Status of a download waiting for a free slot. -->
+    <string name="chat_media_waiting">等待中</string>
+    <!-- Compact transfer percent on an album tile; %1$s is the whole percent, formatted for the locale. -->
+    <string name="chat_media_percent">%1$s</string>
+    <!-- Size line of a download; %1$s is the size done, %2$s the total size. -->
+    <string name="chat_media_size_of">%1$s / %2$s</string>
+    <!-- Control that pauses an upload or download. -->
+    <string name="chat_transfer_pause">暂停</string>
+    <!-- Control that resumes a paused upload or download. -->
+    <string name="chat_transfer_resume">继续</string>
+    <!-- Control that cancels an upload or download. -->
+    <string name="chat_transfer_cancel">取消</string>
+    <!-- Title of the confirmation before a send already being uploaded is cancelled. -->
+    <string name="chat_cancel_send_title">要为所有人删除吗？</string>
+    <!-- Body of the cancel-send confirmation. -->
+    <string name="chat_cancel_send_body">上传将停止，该消息将为聊天中的所有人移除。</string>
+    <!-- Confirm button of the cancel-send confirmation. -->
+    <string name="chat_cancel_send_confirm">为所有人删除</string>
+    <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
+    <string name="chat_cancel_send_keep">继续发送</string>
+    <string name="chat_delete_everyone_title">要为所有人删除吗？</string>
+    <string name="chat_delete_everyone_body">这将为聊天中的所有人移除该消息。</string>
+    <string name="chat_delete_me_title">要从你自己的设备中删除吗？</string>
+    <string name="chat_delete_me_body">此操作不会删除他人设备上的副本。</string>
+    <!-- Shown over the video while it waits for data, as after a seek. -->
+    <string name="chat_viewer_buffering">正在加载…</string>
+    <!-- Accessibility label of the video position slider. -->
+    <string name="chat_viewer_scrubber">播放位置</string>
+    <!-- Send refusal naming the other person (%1$s, their display name) whose app is too old for media. -->
+    <string name="chat_media_peer_upgrade_named">%1$s 需要更新 Ramflux 才能接收媒体。</string>
+    <!-- Row text while a send the person cancelled is being deleted for everyone. -->
+    <string name="chat_media_deleting">正在为所有人删除</string>
+    <!-- Failure line of a send whose delete for everyone did not go through; Retry follows it. -->
+    <string name="chat_delete_everyone_failed">未能为所有人删除。</string>
+    <!-- Shown when an animated image could not be cleaned of its metadata, so it was not sent. -->
+    <string name="chat_media_metadata_not_removed">这张图片未发送，无法移除其中的位置等信息。</string>
+    <!-- File row of a running download: percent, then "{done} of {total}". -->
+    <string name="chat_media_percent_size">%1$s · %2$s</string>
+    <!-- Accessibility label of an album tile with its state, as in "Image, removed by sender". -->
+    <string name="chat_media_tile_state">%1$s，%2$s</string>
+    <string name="chat_delete_everyone_maybe_reached">聊天中的其他人可能已收到。</string>
+    <string name="chat_remove_from_phone">从此手机移除</string>
+    <string name="chat_remove_from_phone_title">要从此手机移除吗？</string>
+    <string name="chat_remove_from_phone_body">已收到的人仍会保留它。</string>
+    <string name="chat_remove">移除</string>
+    <string name="chat_send_again">重新发送</string>
+    <string name="chat_delete">删除</string>
+    <string name="chat_media_send_failed">无法发送。</string>
+    <string name="chat_media_download_size">点按下载，%1$s</string>
+    <string name="chat_media_cancel_download_of">取消下载 %1$s</string>
+    <string name="chat_media_cancel_sending_of">取消发送 %1$s</string>
+    <string name="chat_media_delete_sending_of">为所有人删除：%1$s</string>
+    <string name="chat_media_pause_of">暂停 %1$s</string>
+    <string name="chat_media_resume_of">继续 %1$s</string>
+    <string name="chat_media_the_album">此相册</string>
+    <string name="chat_media_open_elsewhere">在其他应用中打开</string>
+    <string name="chat_media_send_stopped">发送已中止。</string>
+    <string name="chat_erase_progress">正在清除智能体的历史记录… 完成后会通知你。</string>
+    <string name="chat_erase_done">智能体历史记录已清除</string>
+    <string name="chat_erase_failed">无法清除智能体的历史记录。</string>
+    <string name="chat_group_not_in_build">此版本的群组中暂不可用。</string>
+    <string name="chat_group_invite_title">群组邀请</string>
+    <string name="chat_group_invite_join">加入群组</string>
+    <string name="chat_agent_replying">智能体正在回复…</string>
+    <string name="chat_stopping_agent">正在停止…</string>
+    <string name="chat_stop_agent">停止</string>
+    <string name="chat_stop_agent_refused">无法停止此回复。</string>
+    <string name="group_chat_state_syncing">正在加入 / 同步中…</string>
+    <string name="group_chat_mutation_refused">无法更新该消息。</string>
+    <string name="chat_scroll_to_bottom">回到底部</string>
 </resources>

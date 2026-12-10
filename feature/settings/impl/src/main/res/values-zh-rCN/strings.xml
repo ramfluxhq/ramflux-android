@@ -5,9 +5,8 @@
     <string name="settings_appearance">外观</string>
     <string name="settings_devices">设备</string>
     <string name="settings_back">返回</string>
-    <string name="settings_refresh">刷新</string>
     <string name="settings_system">跟随系统</string>
-    <string name="settings_appearance_help">为此设备选择主题，更改会立即生效。</string>
+    <string name="settings_appearance_help">为本设备选择主题，更改会立即生效。</string>
     <string name="settings_account">账户</string>
     <string name="settings_account_needed">请打开已解锁的账户以查看状态和设备。</string>
     <string name="settings_open_account">打开账户</string>
@@ -17,14 +16,13 @@
     <string name="settings_unavailable">暂不可用</string>
     <string name="settings_action_missing">此版本尚未包含此操作。</string>
     <string name="settings_sdk_missing">此版本暂不支持此操作。</string>
-    <string name="settings_custody_missing">需要此设备上的安全账户访问支持。</string>
+    <string name="settings_custody_missing">需要本设备上的安全账户访问支持。</string>
     <string name="settings_error">无法继续</string>
-    <string name="settings_read_failed">请求未完成（代码 %1$s）。</string>
     <string name="settings_unknown_outcome">操作结果未知，请先刷新当前状态再发起新请求。</string>
     <string name="settings_account_changed">当前账户已变更，请刷新以读取当前状态。</string>
     <string name="settings_closed">私有数据已关闭，账户详情已隐藏。</string>
     <string name="settings_empty_devices">账户组件未返回任何设备。</string>
-    <string name="settings_current_device">此设备</string>
+    <string name="settings_current_device">本设备</string>
     <string name="settings_other_device">其他设备</string>
     <string name="settings_revoke">撤销</string>
     <string name="settings_sessions">安全会话</string>
@@ -42,14 +40,15 @@
     <string name="settings_last_run">上次运行</string>
     <string name="settings_theme_missing">所选主题不可用，请选择其他主题。</string>
     <string name="settings_language">语言</string>
-    <string name="settings_language_help">仅更改此设备上的宿主界面语言。对方姓名和消息文本保持不变。</string>
+    <string name="settings_language_help">仅更改本设备上的应用语言。</string>
     <string name="settings_apply_language">应用语言</string>
     <string name="settings_permissions">系统权限</string>
     <string name="settings_permissions_help">查看系统权限实时状态与设置</string>
+    <string name="settings_delivery">消息送达</string>
+    <string name="settings_delivery_help">决定消息和来电能否送达的手机设置</string>
     <string name="settings_about">关于</string>
     <string name="settings_version">版本 %1$s（构建 %2$d）</string>
     <!-- Settings row that locks the account on this phone. -->
-    <string name="settings_lock_account">锁定账户</string>
     <!-- Explains what locking does; the account code is six digits. -->
     <string name="settings_lock_account_help">在本机关闭你的账户数据。用六位账户码可再次打开。</string>
     <!-- Title of the confirmation before another device is revoked. -->
@@ -60,6 +59,11 @@
     <string name="settings_revoke_confirm">撤销设备</string>
     <!-- Button that closes the revoke confirmation without revoking. -->
     <string name="settings_cancel">取消</string>
+    <string name="settings_recover_networking">恢复网络连接</string>
+    <string name="settings_networking_pending">网络连接待恢复</string>
+    <string name="settings_recover_networking_confirm_title">恢复网络连接？</string>
+    <string name="settings_recover_networking_confirm_body">接下来需要输入此账户的恢复短语。恢复会为本手机生成此账户的新密钥，并可能让此账户的其他设备退出登录。</string>
+    <string name="settings_recover_networking_continue">继续</string>
     <!-- Section title on the settings page: account and device rows. -->
     <string name="settings_group_account">账户与设备</string>
     <!-- Settings row and page title: account and security. -->
@@ -69,7 +73,7 @@
     <!-- Settings row: this account's devices and sync. -->
     <string name="settings_devices_sync">设备与同步</string>
     <!-- Value under the devices row. -->
-    <string name="settings_devices_sync_help">此设备授权、同步状态</string>
+    <string name="settings_devices_sync_help">本设备授权、同步状态</string>
     <!-- Section title on the settings page: connections and data rows. -->
     <string name="settings_group_data">连接与数据</string>
     <!-- Settings row: the nodes this phone connects to. -->
@@ -81,7 +85,7 @@
     <!-- Settings row: the media files this phone holds for the account. -->
     <string name="settings_storage">存储空间</string>
     <!-- Value under the storage row. -->
-    <string name="settings_storage_help">保存在此设备上的媒体和文件</string>
+    <string name="settings_storage_help">保存在本设备上的媒体和文件</string>
     <!-- Section title on the settings page: application rows. -->
     <string name="settings_group_app">应用</string>
     <!-- Settings row and page title: appearance and language. -->
@@ -95,41 +99,38 @@
     <!-- Section title on the account page. -->
     <string name="settings_security">安全</string>
     <!-- Row that changes the six-digit account code. -->
-    <string name="settings_change_code">修改账户密码</string>
+    <string name="settings_change_code">修改账户码</string>
     <!-- Value under the change-code row. -->
-    <string name="settings_change_code_help">在此手机上打开账户的六位数字密码</string>
+    <string name="settings_change_code_help">在此手机上打开账户的六位账户码</string>
     <!-- Row and page title: privacy settings. -->
     <string name="settings_privacy">隐私</string>
     <!-- Value under the privacy row. -->
     <string name="settings_privacy_help">联系人请求与开放账户</string>
     <!-- Shown after the account code was changed. -->
-    <string name="settings_code_changed">账户密码已修改。</string>
+    <string name="settings_code_changed">账户码已修改。</string>
     <!-- Label of the current account code slots. -->
-    <string name="settings_code_current">当前账户密码</string>
+    <string name="settings_code_current">当前账户码</string>
     <!-- Label of the new account code slots. -->
-    <string name="settings_code_new">新账户密码</string>
-    <!-- Help under the new code: the SDK refuses easy codes. -->
+    <string name="settings_code_new">新账户码</string>
     <string name="settings_code_new_help">六位数字，不能全部相同，也不能是连续数字。</string>
     <!-- Keypad key that deletes the last digit. -->
     <string name="settings_code_delete">删除</string>
     <!-- Button that changes the account code. -->
-    <string name="settings_code_submit">修改密码</string>
+    <string name="settings_code_submit">修改账户码</string>
     <!-- Refusal: the code must have six digits. -->
     <string name="settings_code_not_six">请输入完整的六位数字。</string>
     <!-- Refusal: the new code is too easy. -->
     <string name="settings_code_trivial">请选择不全相同、也不连续的数字。</string>
     <!-- Refusal: the new code equals the current one. -->
-    <string name="settings_code_same">新密码必须与当前密码不同。</string>
+    <string name="settings_code_same">新账户码必须与当前账户码不同。</string>
     <!-- The current code was wrong or the change was refused. -->
-    <string name="settings_code_refused">账户密码未修改，请检查当前密码。</string>
+    <string name="settings_code_refused">账户码未修改，请检查当前账户码。</string>
     <!-- Section title: who can send contact requests. -->
     <string name="settings_contact_requests">联系人请求</string>
     <!-- Contact request policy: review each request. -->
-    <string name="settings_requests_manual">逐个审核请求</string>
     <!-- Help for the manual policy. -->
-    <string name="settings_requests_manual_help">新联系人需等待你的确认。</string>
+    <string name="settings_requests_manual_help">逐个审核每个请求。</string>
     <!-- Contact request policy: accept automatically. -->
-    <string name="settings_requests_auto">自动接受</string>
     <!-- Help for the auto-accept policy. -->
     <string name="settings_requests_auto_help">符合安全规则的请求会被自动接受。</string>
     <!-- Section and row: open account (reachable by anyone). -->
@@ -137,7 +138,7 @@
     <!-- Row: the account's @username. -->
     <string name="settings_username">@用户名</string>
     <!-- Value of a row whose feature the core does not offer yet. -->
-    <string name="settings_blocked_by_sdk">暂不可用：核心尚未提供</string>
+    <string name="settings_blocked_by_sdk">暂不可用。</string>
     <!-- Row and page title: link a new device to this account. -->
     <string name="settings_pairing_title">关联新设备</string>
     <!-- Value under the link-device row. -->
@@ -159,7 +160,7 @@
     <!-- Status chip on the approval card. -->
     <string name="settings_pairing_waiting">等待你的批准</string>
     <!-- Approval card title. -->
-    <string name="settings_pairing_review">批准此设备？</string>
+    <string name="settings_pairing_review">批准本设备？</string>
     <!-- Approval card scope label. -->
     <string name="settings_pairing_rights">它将可以</string>
     <!-- Button: decline the joining device. -->
@@ -194,7 +195,6 @@
     <string name="settings_pairing_expired">邀请已过期。</string>
     <!-- Pairing was rejected. -->
     <string name="settings_pairing_rejected">关联已被拒绝。</string>
-    <!-- Pairing failed; the SDK code follows. -->
     <string name="settings_pairing_failed">关联已中止。</string>
     <!-- Language row value: the language is planned, not translated. -->
     <string name="settings_language_untranslated">翻译进行中</string>
@@ -206,9 +206,7 @@
     <string name="settings_my_card_help">让联系人添加你并连接到你的节点</string>
     <!-- Explanation on the my-contact-card page. -->
     <string name="settings_my_card_explanation">用此名片添加你的联系人也会得知你的节点，这样他们发送的消息和媒体才能送达。名片七天后过期，届时请重新打开获取新名片。</string>
-    <!-- Shown while the SDK signs the contact card. -->
     <string name="settings_my_card_loading">正在准备你的联系人名片…</string>
-    <!-- Shown when the SDK refused to export the contact card. -->
     <string name="settings_my_card_failed">无法准备你的联系人名片。账户可能仍在连接节点。</string>
     <!-- Button that asks for the contact card again. -->
     <string name="settings_my_card_retry">重试</string>
@@ -218,4 +216,115 @@
     <string name="settings_my_card_too_long">名片太长，无法生成二维码。请以文本方式分享。</string>
     <!-- Button that shares the card text with another app. -->
     <string name="settings_my_card_share">分享联系人名片</string>
+    <!-- Settings group with the ways the account leaves this phone (sign-out, removal). -->
+    <string name="settings_account_exit">离开此手机</string>
+    <!-- Settings row that signs the account out on this phone. -->
+    <string name="settings_sign_out">退出登录</string>
+    <!-- Explains signing out: drafts and cached media are erased, the account data stays and the six-digit code opens it again. -->
+    <string name="settings_sign_out_help">关闭账户并清除草稿和缓存的媒体。用六位账户码可再次打开。</string>
+    <!-- Title of the confirmation before signing out. -->
+    <string name="settings_sign_out_title">要在本设备上退出此账户吗？</string>
+    <!-- Consequence of signing out. -->
+    <string name="settings_sign_out_confirm_body">此账户在本机未发送的草稿、排队的消息和缓存的媒体将被清除。账户仍保留在本机，可用账户码再次打开。</string>
+    <!-- Settings row that removes the account and its data from this phone. -->
+    <string name="settings_remove_account">从本设备移除</string>
+    <!-- Explains removal: local data only, nothing on the node. -->
+    <string name="settings_remove_account_help">删除本机上此账户的密钥和数据。你的其他设备和节点仍保留该账户。</string>
+    <!-- Title of the confirmation before removal. -->
+    <string name="settings_remove_account_confirm_title">要从本设备移除此账户吗？</string>
+    <!-- The claimed username; %1$s is the name without the at sign. -->
+    <string name="settings_username_value">@%1$s</string>
+    <string name="settings_username_none">尚未认领用户名</string>
+    <!-- %1$s is the directory's typed refusal code, shown as it is. -->
+    <string name="settings_username_unavailable">此节点暂时无法使用用户名。</string>
+    <string name="settings_username_title">用户名</string>
+    <string name="settings_username_claim">认领或更改用户名</string>
+    <string name="settings_username_name_label">用户名</string>
+    <string name="settings_username_name_placeholder">@名称</string>
+    <string name="settings_username_name_help">发布后，其他人可以用此名称添加你。</string>
+    <string name="settings_username_next">下一步</string>
+    <string name="settings_username_cancel">取消</string>
+    <string name="settings_username_phrase_title">用恢复短语确认</string>
+    <string name="settings_username_phrase_label">恢复短语</string>
+    <string name="settings_username_phrase_help">此短语用于授权本次更改，不会保存在这部手机上。</string>
+    <string name="settings_username_confirm">确认</string>
+    <string name="settings_username_publishing">正在发布…</string>
+    <string name="settings_username_empty">请输入用户名。</string>
+    <string name="settings_username_unchanged">用户名已经是这个名称。</string>
+    <string name="settings_username_committed">用户名已发布。</string>
+    <string name="settings_username_pending">仍在发布，请稍后刷新此页面。</string>
+    <string name="settings_username_aborted">未发布：%1$s</string>
+    <string name="settings_username_aborted_plain">未发布。</string>
+    <string name="settings_username_invalid">此用户名无效。</string>
+    <string name="settings_username_taken">此用户名已被占用。</string>
+    <string name="settings_username_phrase_mismatch">恢复短语与此账户不匹配</string>
+    <string name="settings_username_retry">%1$s 秒后重试</string>
+    <string name="settings_username_directory_unreachable">无法连接用户名服务；消息功能不受影响</string>
+    <string name="settings_app_lock">应用锁</string>
+    <string name="settings_app_lock_on">开启</string>
+    <string name="settings_app_lock_off">关闭</string>
+    <string name="settings_app_lock_title">应用锁</string>
+    <string name="settings_app_lock_switch">离开一段时间后锁定</string>
+    <string name="settings_app_lock_timeout">锁定时机</string>
+    <string name="settings_app_lock_immediately">立即</string>
+    <string name="settings_app_lock_1min">1 分钟</string>
+    <string name="settings_app_lock_5min">5 分钟</string>
+    <string name="settings_app_lock_15min">15 分钟</string>
+    <string name="settings_app_lock_1h">1 小时</string>
+    <string name="settings_app_lock_biometric_group">生物识别</string>
+    <string name="settings_app_lock_biometric">使用生物识别解锁</string>
+    <string name="settings_app_lock_not_available">暂不可用</string>
+    <string name="settings_app_lock_explain">开启后，离开一段时间，Ramflux 会在返回时要求输入账户码。</string>
+    <string name="settings_app_lock_unavailable">本设备无法使用应用锁</string>
+    <string name="settings_app_lock_reauth_title">用账户码确认</string>
+    <string name="settings_app_lock_reauth_off">输入账户码以关闭应用锁。</string>
+    <string name="settings_app_lock_reauth_longer">输入账户码以延长锁定时间。</string>
+    <string name="settings_app_lock_code_label">账户码</string>
+    <string name="settings_app_lock_confirm">确认</string>
+    <string name="settings_app_lock_wrong_code">账户码不正确。请检查后重试。</string>
+    <string name="settings_app_lock_countdown">%1$s:%2$s</string>
+    <string name="settings_app_lock_wait">错误的账户码次数过多。请在 %1$s 后再试。</string>
+    <string name="settings_app_lock_exhausted">错误的账户码次数过多。请用恢复短语恢复此账户。</string>
+    <string name="settings_app_lock_restore">用恢复短语恢复</string>
+    <string name="settings_app_lock_not_changed">应用锁未更改。此更改需要账户码。</string>
+    <string name="settings_app_lock_busy">另一项应用锁更改正在进行中。</string>
+    <string name="settings_code_repeat">再次输入新账户码</string>
+    <string name="settings_code_mismatch">两次输入的账户码不一致。</string>
+    <string name="settings_lock_now">现在锁定</string>
+    <string name="settings_requests_auto_switch">自动接受联系人请求</string>
+    <string name="settings_remove_understand">我已了解</string>
+    <string name="settings_remove_dialog_body">未备份的本地记录将丢失，且无法撤销。之后可以用备份和恢复短语恢复此账户。</string>
+    <!-- Button of the removal confirmation; the same word as the lock page's confirmation. -->
+    <string name="settings_remove_confirm">移除</string>
+    <!-- Shown in the removal confirmation when the account's name is not known (never the id). -->
+    <string name="settings_account_name_fallback">账户</string>
+    <string name="settings_avatar_change">更换头像</string>
+    <string name="settings_avatar_remove">移除头像</string>
+    <string name="settings_avatar_updating">正在更新头像…</string>
+    <string name="settings_avatar_remove_confirm_title">移除个人头像？</string>
+    <string name="settings_avatar_remove_confirm_body">你的联系人将看到你的首字母头像。</string>
+    <string name="settings_avatar_conflict">头像已在其他设备上更改，请重试。</string>
+    <string name="settings_avatar_rate_limited">每分钟最多更改两次头像，请稍后再试。</string>
+    <string name="settings_avatar_too_large">图片无法压缩到 40 KB 以内，请选择更简单的图片。</string>
+    <string name="settings_avatar_invalid">无法使用此图片，请选择 PNG 或 JPEG 图片。</string>
+    <string name="settings_avatar_writer_unavailable">个人头像必须在主设备上更改。</string>
+    <string name="settings_pairing_busy">Ramflux 正忙，请稍后再试。</string>
+    <string name="settings_pairing_primary_required">新设备需要从主设备发起关联。</string>
+    <string name="settings_pairing_sas_mismatch">两台设备不匹配，未关联任何设备。</string>
+    <string name="settings_pairing_head_changed">关联期间你的设备列表发生了变化，请重新开始。</string>
+    <string name="settings_pairing_wrong_context">关联期间状态发生变化，请重新开始。</string>
+    <string name="settings_pairing_update_required">其中一台设备需要先更新才能关联。</string>
+    <string name="settings_pairing_vault_unavailable">此设备的安全存储不可用。请解锁设备后重试。</string>
+    <string name="settings_pairing_not_offered">你的服务器暂未提供设备关联功能。</string>
+    <string name="settings_open_reach_switch">允许知道我用户名的人发消息</string>
+    <string name="settings_open_reach_off_help">仅已接受的联系人可以向你发起对话。</string>
+    <string name="settings_open_reach_on_help">任何知道你用户名的人都可以向你发送消息请求。</string>
+    <string name="settings_open_reach_conflict">设置已在其他设备上更新，请查看后重试。</string>
+    <string name="settings_open_reach_primary_only">仅主设备可更改消息接收权限。</string>
+    <string name="settings_calls_privacy">通话</string>
+    <string name="settings_call_always_relay_switch">始终中继通话</string>
+    <string name="settings_call_always_relay_help">通过你的节点中继服务器转发语音和视频通话，以隐藏你的 IP 地址并在 VPN 或受限网络下帮助建立连接。将在下次通话生效。</string>
+    <string name="settings_username_auth_required">用户名目录无法验证此请求，请重试。</string>
+    <string name="settings_copy">复制</string>
+    <string name="settings_copied">已复制</string>
 </resources>

@@ -18,15 +18,31 @@ import org.ramflux.feature.cards.CardsNavigation
 import org.ramflux.feature.cards.api.CardsRoute
 import org.ramflux.feature.chat.ChatNavigation
 import org.ramflux.feature.chat.MediaStorageNavigation
+import org.ramflux.feature.chat.MlsGroupChatNavigation
 import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.chat.api.MediaStorageRoute
 import org.ramflux.feature.contacts.ContactsNavigation
 import org.ramflux.feature.contacts.api.ContactsRoute
 import org.ramflux.feature.conversations.ConversationsNavigation
 import org.ramflux.feature.conversations.api.ConversationsRoute
-import org.ramflux.feature.groups.GroupsNavigation
-import org.ramflux.feature.groups.api.GroupDetailRoute
-import org.ramflux.feature.groups.api.GroupsRoute
+import org.ramflux.feature.mlsgroups.MlsGroupBansNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupCreateNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupInfoNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupInviteNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupMembersNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupRequestsNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupSettingsNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupTransferNavigation
+import org.ramflux.feature.mlsgroups.MlsGroupsNavigation
+import org.ramflux.feature.mlsgroups.api.MlsGroupBansRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupCreateRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupInfoRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupInvitesRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupMembersRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupRequestsRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupSettingsRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupTransferRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupsRoute
 import org.ramflux.feature.onboarding.api.BackupRoute
 import org.ramflux.feature.onboarding.api.OnboardingRoute
 import org.ramflux.feature.permissions.NotificationPermissionBannerNavigation
@@ -42,8 +58,11 @@ import org.ramflux.navigation.LocalShellBottomInset
 import org.ramflux.navigation.PaneRole
 import org.ramflux.navigation.RoutePolicy
 import org.ramflux.navigation.pane
+import org.ramflux.push.api.DeliveryRoute
+import org.ramflux.push.ui.DeliveryBannerNavigation
+import org.ramflux.push.ui.DeliveryNavigation
+import org.ramflux.push.ui.rememberPermissionFlowFinished
 
-private const val TAB_GROUPS = 1
 private const val TAB_AGENTS = 2
 
 /**
@@ -60,19 +79,21 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             onBack = shell::back,
             onSetupAccount = setup,
             onOpenChat = { account, conversation, title, group -> shell.openDetail(ChatRoute(account, conversation, group, title)) },
-            permissionBanner = { NotificationPermissionBannerNavigation({ shell.navigate(PermissionsRoute()) }) },
+            permissionBanner = {
+                NotificationPermissionBannerNavigation({ shell.navigate(PermissionsRoute()) })
+                DeliveryBannerNavigation({ shell.navigate(DeliveryRoute) })
+            },
             rooted = true,
             onCompose = { shell.navigate(ContactsRoute) },
             onRequests = { shell.navigate(ContactsRoute) }
         )
     }
-    entry<GroupsRoute>(metadata = pane(PaneRole.LIST)) {
-        GroupsNavigation(
+    entry<MlsGroupsRoute>(metadata = pane(PaneRole.LIST)) {
+        MlsGroupsNavigation(
             onBack = shell::back,
-            onSetupAccount = setup,
-            onChat = { account, conversation, group -> shell.openDetail(ChatRoute(account, conversation, group)) },
-            rooted = true,
-            onAtRoot = { shell.reportAtRoot(TAB_GROUPS, it) }
+            onOpenGroup = { account, groupId -> shell.openDetail(ChatRoute(account, groupId, groupId)) },
+            onNewGroup = { account -> shell.navigate(MlsGroupCreateRoute(account)) },
+            rooted = true
         )
     }
     entry<AgentsRoute> {
@@ -99,24 +120,75 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
     entry<NoticesRoute> { OpenSourceNotices(shell::back) }
     entry<ChatRoute>(metadata = pane(PaneRole.DETAIL, ownsBottomInset = true)) { route ->
         val group = route.groupId
-        ChatNavigation(
+        if (group != null) {
+            MlsGroupChatNavigation(
+                route.accountId,
+                group,
+                shell::back,
+                onDetails = { shell.navigate(MlsGroupInfoRoute(route.accountId, group)) },
+                onInvite = { shell.navigate(MlsGroupInvitesRoute(route.accountId, group)) },
+                title = route.title,
+                rooted = LocalPaneRole.current == PaneRole.DETAIL,
+                bottomInset = LocalShellBottomInset.current
+            )
+        } else {
+            ChatNavigation(
+                route.accountId,
+                route.conversationId,
+                shell::back,
+                groupId = null,
+                title = route.title,
+                rooted = LocalPaneRole.current == PaneRole.DETAIL,
+                onDetails = null,
+                onCall = { shell.navigate(CallRoute(route.accountId, route.conversationId)) },
+                onVideoCall = { shell.navigate(CallRoute(route.accountId, route.conversationId, video = true)) },
+                onCameraPermission = { shell.navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) },
+                onStorage = { shell.navigate(MediaStorageRoute(route.accountId)) },
+                onJoinGroupLink = { link -> shell.joinGroupLink(route.accountId, link) },
+                bottomInset = LocalShellBottomInset.current
+            )
+        }
+    }
+    entry<MlsGroupCreateRoute> { route ->
+        MlsGroupCreateNavigation(
             route.accountId,
-            route.conversationId,
-            shell::back,
-            groupId = group,
-            title = route.title,
-            rooted = LocalPaneRole.current == PaneRole.DETAIL,
-            onDetails = group?.let { { shell.navigate(GroupDetailRoute(route.accountId, it)) } },
-            // Calls are one to one: only direct conversations offer one.
-            onCall = if (group == null) ({ shell.navigate(CallRoute(route.accountId, route.conversationId)) }) else null,
-            onCameraPermission = { shell.navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) },
-            onStorage = { shell.navigate(MediaStorageRoute(route.accountId)) },
-            bottomInset = LocalShellBottomInset.current
+            onBack = shell::back,
+            onCreated = { groupId ->
+                shell.back()
+                shell.openDetail(ChatRoute(route.accountId, groupId, groupId))
+            }
         )
     }
-    entry<GroupDetailRoute> { route ->
-        // Opened from the group's chat: opening the chat again returns to it.
-        GroupsNavigation(shell::back, setup, onChat = { _, _, _ -> shell.back() }, openGroup = route.groupId)
+    entry<MlsGroupInvitesRoute> { route ->
+        MlsGroupInviteNavigation(route.accountId, route.groupId, route.fromCreate, onBack = shell::back)
+    }
+    entry<MlsGroupInfoRoute> { route ->
+        MlsGroupInfoNavigation(
+            route.accountId,
+            route.groupId,
+            onBack = shell::back,
+            onInvites = { shell.navigate(MlsGroupInvitesRoute(route.accountId, route.groupId)) },
+            onMembers = { shell.navigate(MlsGroupMembersRoute(route.accountId, route.groupId)) },
+            onRequests = { shell.navigate(MlsGroupRequestsRoute(route.accountId, route.groupId)) },
+            onSettings = { shell.navigate(MlsGroupSettingsRoute(route.accountId, route.groupId)) },
+            onBans = { shell.navigate(MlsGroupBansRoute(route.accountId, route.groupId)) },
+            onTransfer = { shell.navigate(MlsGroupTransferRoute(route.accountId, route.groupId)) }
+        )
+    }
+    entry<MlsGroupBansRoute> { route ->
+        MlsGroupBansNavigation(route.accountId, route.groupId, onBack = shell::back)
+    }
+    entry<MlsGroupTransferRoute> { route ->
+        MlsGroupTransferNavigation(route.accountId, route.groupId, onBack = shell::back)
+    }
+    entry<MlsGroupMembersRoute> { route ->
+        MlsGroupMembersNavigation(route.accountId, route.groupId, onBack = shell::back)
+    }
+    entry<MlsGroupRequestsRoute> { route ->
+        MlsGroupRequestsNavigation(route.accountId, route.groupId, onBack = shell::back)
+    }
+    entry<MlsGroupSettingsRoute> { route ->
+        MlsGroupSettingsNavigation(route.accountId, route.groupId, onBack = shell::back)
     }
     entry<MediaStorageRoute> { route -> MediaStorageNavigation(route.accountId, shell::back) }
     entry<CallRoute> { route ->
@@ -125,7 +197,9 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             route.conversationId,
             route.callId,
             shell::back,
-            onMicrophonePermission = { shell.navigate(PermissionsRoute(PermissionEntry.MICROPHONE)) }
+            onMicrophonePermission = { shell.navigate(PermissionsRoute(PermissionEntry.MICROPHONE)) },
+            video = route.video,
+            onCameraPermission = { shell.navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) }
         )
     }
     entry<ContactsRoute> {
@@ -136,15 +210,24 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
         CallsNavigation(shell::back, setup, onOpenCall = { account, call -> shell.navigate(CallRoute(account, callId = call)) })
     }
     entry<CardsRoute> { CardsNavigation(shell::back) }
-    entry<PermissionsRoute> { route -> PermissionsNavigation(route, shell::back) }
+    entry<PermissionsRoute> { route ->
+        val finished = rememberPermissionFlowFinished()
+        PermissionsNavigation(route, {
+            finished()
+            shell.back()
+        })
+    }
+    entry<DeliveryRoute> { DeliveryNavigation(shell::back) }
     entry<SettingsRoute> {
         SettingsNavigation(
             shell::back,
             setup,
             setup,
             onPermissions = { shell.navigate(PermissionsRoute()) },
+            onDelivery = { shell.navigate(DeliveryRoute) },
             onBackup = { shell.navigate(BackupRoute()) },
-            onStorage = { account -> shell.navigate(MediaStorageRoute(account)) }
+            onStorage = { account -> shell.navigate(MediaStorageRoute(account)) },
+            onRecover = { account -> shell.navigate(OnboardingRoute(recoverId = account)) }
         )
     }
 }

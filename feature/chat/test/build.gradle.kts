@@ -8,5 +8,6 @@ dependencies {
     testImplementation(project(":feature:chat:impl"))
     testImplementation(project(":core:data"))
     testImplementation(project(":core:designsystem"))
+    testImplementation(project(":core:media"))
     testImplementation(libs.collections.immutable)
 }

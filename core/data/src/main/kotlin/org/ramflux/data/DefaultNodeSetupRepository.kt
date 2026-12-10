@@ -4,11 +4,26 @@
 package org.ramflux.data
 
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.*
 import org.ramflux.sdk.*
 
-internal class DefaultNodeSetupRepository(transport: RepositoryTransport) : NodeSetupRepository {
+internal class DefaultNodeSetupRepository(
+    transport: RepositoryTransport,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    override val builtinNodes: List<BuiltinNode> = emptyList(),
+) : NodeSetupRepository {
     private val nodes = DefaultNodesRepository(transport)
+    private val probed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val changed = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val revisions: Flow<Unit> = changed
     private val empty = JsonObject(emptyMap())
     private fun context(mutation: Boolean = false) = RepositoryContext(null, if (mutation) UUID.randomUUID().toString() else null)
     private val invalid get() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.NONE))
@@ -20,7 +35,9 @@ internal class DefaultNodeSetupRepository(transport: RepositoryTransport) : Node
         require(warnings.size <= 64)
         val enabled = (row["enabled"] as? JsonPrimitive)?.booleanOrNull ?: throw IllegalArgumentException("missing enabled")
         return SavedNode(id, text("discovery_url"), text("node_public_key"), id == default,
-            warnings.any { it.jsonPrimitive.content == "key_changed" }, enabled)
+            warnings.any { it.jsonPrimitive.content == "key_changed" }, enabled,
+            (row["pin_source"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.length <= 64 },
+            (row["builtin"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true)
     }
     private fun <T> decode(result: CoreResult<JsonObject>, mutation: Boolean = false, project: (JsonObject) -> T): ClientResult<T> = when (result) {
         is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
@@ -32,7 +49,24 @@ internal class DefaultNodeSetupRepository(transport: RepositoryTransport) : Node
                 if (mutation) ClientOutcome.UNKNOWN else ClientOutcome.NONE))
         }
     }
-    override suspend fun list(): ClientResult<List<SavedNode>> = decode(nodes.list(context(), empty)) { body ->
+    /**
+     * The saved nodes, as core stores them now; it returns at once. A built-in node that reads `key_changed` is probed
+     * once per process, in the background: core then adopts the key it ships for that node, or a rotation signed by the
+     * node's stored pinned key, and clears the warning. When the state changes [revisions] emits, and the caller reads
+     * again. Any other changed key stays warned and is only ever accepted through the matching operator key.
+     */
+    override suspend fun list(): ClientResult<List<SavedNode>> {
+        val first = read()
+        val pending = (first as? ClientResult.Ready)?.value?.filter { it.builtin && it.keyChanged && probed.add(it.id) }.orEmpty()
+        if (pending.isNotEmpty()) scope.launch {
+            // The probe's own answer is not used: the list read after it is the state core keeps.
+            pending.forEach { nodes.probe(context(), buildJsonObject { put("node_id", it.id) }) }
+            if (read() != first) changed.emit(Unit)
+        }
+        return first
+    }
+
+    private suspend fun read(): ClientResult<List<SavedNode>> = decode(nodes.list(context(), empty)) { body ->
         val rows = body["nodes"] as? JsonArray ?: throw IllegalArgumentException("missing nodes")
         require(rows.size <= 256)
         val default = (body["default_node_id"] as? JsonPrimitive)?.contentOrNull
@@ -49,11 +83,18 @@ internal class DefaultNodeSetupRepository(transport: RepositoryTransport) : Node
         }
     }
     override suspend fun confirm(candidate: DiscoveredNode, operatorKey: String): ClientResult<Unit> {
-        if (candidate.node.keyChanged) return ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.UNSUPPORTED_BY_CORE)
-        // The separately entered operator key is the SDK's atomic expected-key predicate.
-        if (operatorKey.isBlank() || operatorKey != candidate.node.publicKey) return invalid
+        // An entered operator key must equal the discovered key and pins as "operator"; without one the key the person was
+        // shown is the expected key and the node pins on first connection ("tofu"). Both are the SDK's atomic predicate.
+        // A changed key is only ever accepted through a matching operator key, never on first connection.
+        if (operatorKey.isNotBlank() && operatorKey != candidate.node.publicKey) return invalid
+        if (operatorKey.isBlank()) {
+            if (candidate.node.keyChanged) return ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.UNSUPPORTED_BY_CORE)
+            // First connection is https only; plain http needs the operator key.
+            if (!candidate.node.url.startsWith("https://")) return invalid
+        }
+        val source = if (operatorKey.isBlank()) "tofu" else "operator"
         return decode(nodes.confirm(context(true), buildJsonObject {
-            put("node_id", candidate.node.id); put("expected_public_key", operatorKey); put("pin_source", "operator")
+            put("node_id", candidate.node.id); put("expected_public_key", candidate.node.publicKey); put("pin_source", source)
         }), mutation = true) { body ->
             val confirmed = node(body)
             require(confirmed.id == candidate.node.id && confirmed.publicKey == candidate.node.publicKey && !confirmed.keyChanged)

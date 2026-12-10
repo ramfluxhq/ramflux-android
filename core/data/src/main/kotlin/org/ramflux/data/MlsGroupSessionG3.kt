@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sylvode LLC
+
+package org.ramflux.data
+
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/*
+ * Batch G3 flows on MlsGroupSession:
+ * - Banned members list (`group.bans.list`) + unban (`group.member.unban`)
+ * - Owner transfer (`group.owner.transfer` with persisted operation_id)
+ * - Dissolve (`group.dissolve` with persisted operation_id)
+ * - Join cancel (`group.join.cancel` with persisted operation_id)
+ * - Group avatar (`group.avatar.get/set/clear`)
+ * - Hosted agent group join/leave (`agent.group.join/leave`)
+ * - Group agent `/new` reset (`group.send {text: "/new", mentions: [agentAnchor]}`)
+ */
+
+/** Persisted operation ids in memory per `(account, scope, target)` so retries reuse the same id until terminal. */
+internal object MlsPendingOps {
+    private val ids = ConcurrentHashMap<String, String>()
+
+    fun idFor(account: String, scope: String, target: String): String =
+        ids.computeIfAbsent("$account\u0000$scope\u0000$target") { UUID.randomUUID().toString() }
+
+    fun clear(account: String, scope: String, target: String) {
+        ids.remove("$account\u0000$scope\u0000$target")
+    }
+
+    fun clearAccount(account: String) {
+        val prefix = "$account\u0000"
+        ids.keys.removeAll { it.startsWith(prefix) }
+    }
+}
+
+/** Cancels a pending outgoing join request (`group.join.cancel`) with a persisted operation_id. */
+suspend fun MlsGroupSession.cancelPendingJoin(account: String, requestId: String): ClientResult<MlsJoinCancel> {
+    val opId = MlsPendingOps.idFor(account, "join_cancel", requestId)
+    val result = repository.cancelJoin(account, requestId, opId)
+    if (result is ClientResult.Ready) {
+        if (result.value !is MlsJoinCancel.Pending) MlsPendingOps.clear(account, "join_cancel", requestId)
+        if (result.value is MlsJoinCancel.Cancelled || result.value is MlsJoinCancel.Joined || result.value is MlsJoinCancel.Refused) {
+            loadGroups(account)
+        }
+    }
+    return result
+}
+
+/** Reads a page of banned members directly from `group.bans.list` (admin/owner only). */
+suspend fun MlsGroupSession.loadBans(account: String, groupId: String, cursor: String? = null): ClientResult<MlsGroupPage<MlsBanEntry>> =
+    repository.bans(account, groupId, cursor)
+
+/** Unbans [anchor] from [groupId] (`group.member.unban`). */
+suspend fun MlsGroupSession.unbanMember(account: String, groupId: String, anchor: String): ClientResult<MlsUnbanResult> =
+    repository.unbanMember(account, groupId, anchor)
+
+private fun MlsGroupSession.isOwner(account: String, groupId: String): Boolean =
+    data.value.accounts[account]?.groups?.get(groupId)?.info?.group?.myRole == MlsGroupRole.OWNER
+
+private fun notOwnerFailure(): ClientResult.Failed =
+    ClientResult.Failed(ClientProblem(ClientFailureKind.AUTHORIZATION, 0, ClientOutcome.REFUSED, statusName = "not_owner"))
+
+/** Transfers group ownership to [toAnchor] (`group.owner.transfer`) with a persisted operation_id. */
+suspend fun MlsGroupSession.transferOwner(account: String, groupId: String, toAnchor: String): ClientResult<MlsOwnerTransferResult> {
+    if (!isOwner(account, groupId)) return notOwnerFailure()
+    val opId = MlsPendingOps.idFor(account, "owner_transfer", "$groupId:$toAnchor")
+    val result = repository.transferOwner(account, groupId, toAnchor, opId)
+    if (result is ClientResult.Ready) {
+        MlsPendingOps.clear(account, "owner_transfer", "$groupId:$toAnchor")
+        loadInfo(account, groupId)
+        loadMembers(account, groupId)
+    } else if (result is ClientResult.Failed) {
+        val code = result.problem.statusName ?: result.problem.check
+        if (code != "owner_device_unavailable" && code != "operation_pending" && code != "host_unreachable") {
+            MlsPendingOps.clear(account, "owner_transfer", "$groupId:$toAnchor")
+        }
+    }
+    return result
+}
+
+/** Dissolves [groupId] (`group.dissolve`, owner only) with a persisted operation_id. */
+suspend fun MlsGroupSession.dissolveGroup(account: String, groupId: String): ClientResult<MlsGroupCommit> {
+    if (!isOwner(account, groupId)) return notOwnerFailure()
+    val opId = MlsPendingOps.idFor(account, "dissolve", groupId)
+    val result = repository.dissolve(account, groupId, opId)
+    if (result is ClientResult.Ready) {
+        MlsPendingOps.clear(account, "dissolve", groupId)
+        loadInfo(account, groupId)
+    } else if (result is ClientResult.Failed) {
+        val code = result.problem.statusName ?: result.problem.check
+        if (code != "owner_device_unavailable" && code != "operation_pending" && code != "host_unreachable") {
+            MlsPendingOps.clear(account, "dissolve", groupId)
+        }
+    }
+    return result
+}
+
+/** Reads the account-local sanitized PNG path and metadata for [groupId]'s avatar (`group.avatar.get`). */
+suspend fun MlsGroupSession.loadAvatar(account: String, groupId: String): ClientResult<MlsGroupAvatarFile> =
+    repository.avatarGet(account, groupId)
+
+/** Sets [groupId]'s avatar from a finished `attachment.prepare.*` id (`kind: "group"`, `image/png`, 64..512 px, <= 40,960 B). */
+suspend fun MlsGroupSession.setAvatar(account: String, groupId: String, prepareId: String): ClientResult<MlsGroupAvatarSet> {
+    val result = repository.avatarSet(account, groupId, prepareId)
+    if (result is ClientResult.Ready) loadInfo(account, groupId)
+    return result
+}
+
+/** Clears [groupId]'s avatar (`group.avatar.clear`, admin/owner only). */
+suspend fun MlsGroupSession.clearAvatar(account: String, groupId: String): ClientResult<MlsGroupAvatarSet> {
+    val result = repository.avatarClear(account, groupId)
+    if (result is ClientResult.Ready) loadInfo(account, groupId)
+    return result
+}
+
+/** Joins a hosted agent to a group (`agent.group.join`, custodian owner only, persisted operation_id). */
+suspend fun MlsGroupSession.agentJoinGroup(account: String, agentId: String, invite: String): ClientResult<MlsAgentGroupResult> {
+    val opId = MlsPendingOps.idFor(account, "agent_join", agentId)
+    val result = repository.agentJoin(account, agentId, invite, opId)
+    if (result is ClientResult.Ready || (result is ClientResult.Failed && (result.problem.statusName ?: result.problem.check) != "operation_pending")) {
+        MlsPendingOps.clear(account, "agent_join", agentId)
+    }
+    return result
+}
+
+/** Removes a hosted agent from [groupId] (`agent.group.leave`, custodian owner only). */
+suspend fun MlsGroupSession.agentLeaveGroup(account: String, agentId: String, groupId: String): ClientResult<MlsAgentGroupResult> =
+    repository.agentLeave(account, agentId, groupId)
+
+/** Uploads a static square PNG (`64..512 px`, `<= 40,960` B) via `attachment.prepare.*` (`kind: "group"`) and calls `group.avatar.set`. */
+suspend fun MlsGroupSession.uploadAvatar(account: String, groupId: String, pngBytes: ByteArray): ClientResult<MlsGroupAvatarSet> {
+    val prepared = when (val res = repository.prepareGroupFile(account, groupId, "avatar.png", "image/png", pngBytes)) {
+        is ClientResult.Ready -> res.value
+        is ClientResult.Failed -> return res
+        is ClientResult.Unavailable -> return res
+    }
+    return setAvatar(account, groupId, prepared)
+}
+
+/** Uploads a group attachment via `attachment.prepare.*` (`kind: "group"`) and posts it via `group.send {prepares}`. */
+suspend fun MlsGroupSession.sendAttachment(
+    account: String,
+    groupId: String,
+    fileName: String,
+    mime: String,
+    bytes: ByteArray,
+    caption: String? = null,
+): ClientResult<MlsGroupSend> {
+    val prepared = when (val res = repository.prepareGroupFile(account, groupId, fileName, mime, bytes)) {
+        is ClientResult.Ready -> res.value
+        is ClientResult.Failed -> return res
+        is ClientResult.Unavailable -> return res
+    }
+    return repository.sendWithPrepares(account, groupId, listOf(prepared), text = caption)
+}
+
+/** Downloads a group attachment via `attachment.import.begin {group_id, post_id, index}`. */
+suspend fun MlsGroupSession.downloadAttachment(account: String, groupId: String, postId: String, index: Int): ClientResult<String> =
+    repository.importGroupAttachment(account, groupId, postId, index)
+
+/** Creates an invite link immediately and returns it (used for direct contact invites after group creation). */
+suspend fun MlsGroupSession.createInviteNow(
+    account: String,
+    groupId: String,
+    maxUses: Int,
+    ttlSecs: Long,
+): ClientResult<MlsGroupInvite> = repository.createInvite(account, groupId, maxUses, ttlSecs)
+
+/**
+ * Resets a hosted agent's shared group history:
+ * sends clean `text: "/new"` with structured `mentions: [agentAnchor]`.
+ * Callers MUST gate this to group owner, group admin, or agent custodian and show an explicit confirmation dialog first.
+ */
+suspend fun MlsGroupSession.resetGroupAgent(account: String, groupId: String, agentAnchor: String): ClientResult<MlsGroupSend> =
+    repository.send(account, groupId, "/new", replyTo = null, mentions = listOf(agentAnchor))

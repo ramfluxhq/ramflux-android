@@ -30,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
+import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
 
 /**
@@ -42,6 +43,8 @@ data class KitMenuEntry(val label: String, val icon: String, val danger: Boolean
 
 @Composable
 fun KitContextMenu(entries: List<KitMenuEntry>, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, tag: String? = null) {
+    // Not shown under the app-lock cover.
+    if (LocalAppLockCovered.current) return
     val theme = LocalRFTheme.current
     val shape = shapeOf(theme.radius_menu)
     Column(

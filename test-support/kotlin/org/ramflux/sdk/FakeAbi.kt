@@ -3,6 +3,7 @@
 
 package org.ramflux.sdk
 
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.serialization.json.*
 
 /** Stateful ABI oracle: ownership, bounded credit, cancellation, subscriptions and leases. */
@@ -16,10 +17,11 @@ class FakeAbi : NativeCore {
     private val leases = mutableMapOf<String, Long>()
     val handles: List<Long> get() = clients.keys.toList()
     val liveWriters: Int get() = leases.size
-    val submitted = mutableListOf<JsonObject>()
-    val released = mutableListOf<Long>()
-    val cancelled = mutableListOf<Long>()
-    val returnedBuffers = mutableListOf<ByteArray>()
+    // Records the client writes on its I/O threads and tests read on theirs: snapshot-safe for iteration while appended.
+    val submitted: MutableList<JsonObject> = CopyOnWriteArrayList()
+    val released: MutableList<Long> = CopyOnWriteArrayList()
+    val cancelled: MutableList<Long> = CopyOnWriteArrayList()
+    val returnedBuffers: MutableList<ByteArray> = CopyOnWriteArrayList()
     var cancelFailures = 0
     var releaseFailures = 0
     var submitReplyOom = false
@@ -33,6 +35,10 @@ class FakeAbi : NativeCore {
     var onOpened: (() -> Unit)? = null
     var onSubscription: ((Long, Long) -> Unit)? = null
     var completionBody = buildJsonObject { put("result", "ok") }
+    /** Optional per-method reply body; null falls back to [completionBody]. */
+    var bodyFor: ((String) -> JsonObject?)? = null
+    /** Optional whole completion frame per request, exactly as the C ABI would write it (error frames carry no `effects`). */
+    var frameFor: ((JsonObject) -> JsonObject?)? = null
 
     fun newClient(root: String = "/test/no_backup"): Long = open(buildJsonObject { put("data_root", root) }.toString().toByteArray()).handle
     fun client(core: Long) = clients.getValue(core)
@@ -82,6 +88,7 @@ class FakeAbi : NativeCore {
                 put("product_pin", ContactVerifyCas.PRODUCT_PIN)
             }
         } }))
+        put("events", JsonArray(emptyList()))
     }
     override fun negotiate() = out(0, buildJsonObject {
         put("abi_major", 2); put("abi_minor", 0); put("bus_protocol", "ramflux.local_bus.v1")
@@ -144,8 +151,10 @@ class FakeAbi : NativeCore {
         val account = frame["account_id"]?.jsonPrimitive?.contentOrNull
         submitted.add(frame)
         onSubmitted?.invoke(frame)
+        val framed = frameFor?.invoke(frame)?.toString()?.toByteArray()
         state.operations[id] = Operation(method, account,
-            if (deadline <= System.currentTimeMillis().toULong()) completion(method, account, 10)
+            if (framed != null) framed
+            else if (deadline <= System.currentTimeMillis().toULong()) completion(method, account, 10)
             else if (pendingRequests) null else completion(method, account, completionCode), !pendingRequests)
         if (method in setOf("subscription.open", "bus.subscribe")) {
             state.subscription = id
@@ -172,7 +181,7 @@ class FakeAbi : NativeCore {
         put("response", buildJsonObject {
             generation?.let { put("subscription_generation", it.toString()) }
             put("ok", code == 0); put("method", method); account?.let { put("account_id", it) }
-            put("body", completionBody)
+            put("body", bodyFor?.invoke(method) ?: completionBody)
         })
     }.toString().toByteArray()
     override fun operationPoll(core: Long, operation: Long): NativeReply {

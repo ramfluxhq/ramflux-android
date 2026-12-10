@@ -3,6 +3,11 @@
 
 package org.ramflux.data
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -152,6 +157,144 @@ class MessageHistoryDataTest {
             assertTrue(repo.send("", "c", "hello", "op") is ClientResult.Failed)
             assertEquals(count, abi.submitted.size)
         } finally { client.close() }
+    }
+
+    @Test fun asyncPendingSendAndStatusAreDualCompatibleAndSubscribed() = runTest(timeout = 5.seconds) {
+        assertTrue(DefaultMessageHistoryRepository.subscriptionTopics().contains(SendChanged.TOPIC))
+        var sendAttempts = 0
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "conversation.send" -> {
+                        sendAttempts++
+                        if (sendAttempts == 1) {
+                            Json.parseToJsonElement(
+                                """{"client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a","deliveries":[],""" +
+                                    """"delivery_state":"pending","message_id":null,"reason":"submitting"}""",
+                            ).jsonObject
+                        } else {
+                            Json.parseToJsonElement(
+                                """{"client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a","deliveries":[],""" +
+                                    """"delivery_state":"submitted","message_id":"n7TX9YtG"}""",
+                            ).jsonObject
+                        }
+                    }
+                    "conversation.send.status" -> {
+                        val op = frame["body"]?.jsonObject?.get("operation_id")?.jsonPrimitive?.content
+                        if (op == "op-failed") {
+                            Json.parseToJsonElement(
+                                """{"phase":"failed","delivered":false,"effects":"none","message_id":null,"cancelled":false,"attachments":[]}""",
+                            ).jsonObject
+                        } else {
+                            Json.parseToJsonElement(
+                                """{"phase":"completed","delivered":true,"effects":"submitted","message_id":"n7TX9YtG","cancelled":false,"attachments":[]}""",
+                            ).jsonObject
+                        }
+                    }
+                    else -> buildJsonObject {}
+                }
+            }
+        }
+        val client = open(abi, "/test/async-send")
+        try {
+            val repo = DefaultMessageHistoryRepository(SdkRepositoryTransport { client })
+            val pending = repo.send("a", "dm:OXhDd7a", "hello", "lat-a48e") as ClientResult.Ready
+            assertTrue(pending.value.pending)
+            assertNull(pending.value.messageId)
+            assertEquals("VT3bvEhz", pending.value.clientMessageId)
+            assertEquals("submitting", pending.value.reason)
+
+            // Retrying the same operation_id after a pending receipt is allowed (not stuck on stale pending cache).
+            val settled = repo.send("a", "dm:OXhDd7a", "hello", "lat-a48e") as ClientResult.Ready
+            assertFalse(settled.value.pending)
+            assertEquals("n7TX9YtG", settled.value.messageId)
+            assertEquals(2, sendAttempts)
+
+            val done = (repo.sendStatus("a", "lat-a48e") as ClientResult.Ready).value
+            assertEquals("completed", done.phase)
+            assertEquals(true, done.delivered)
+            assertEquals("n7TX9YtG", done.messageId)
+
+            val failed = (repo.sendStatus("a", "op-failed") as ClientResult.Ready).value
+            assertEquals("failed", failed.phase)
+            assertEquals(false, failed.delivered)
+            assertNull(failed.messageId)
+        } finally { client.close() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun repositoryUpdatesEmitsSendChangedAndResolvesEventBeforePendingReply() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                if (frame["method"]?.jsonPrimitive?.content == "conversation.send") {
+                    completionBody = Json.parseToJsonElement(
+                        """{"client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a","deliveries":[],""" +
+                            """"delivery_state":"pending","message_id":null,"reason":"submitting"}""",
+                    ).jsonObject
+                }
+            }
+        }
+        val subscribed = CompletableDeferred<Long>()
+        abi.onSubscription = { core, _ -> subscribed.complete(core) }
+        val client = open(abi, "/test/async-event-race")
+        val sendEntered = CompletableDeferred<Unit>()
+        val sendRelease = CompletableDeferred<Unit>()
+        val inner = SdkRepositoryTransport { client }
+        val transport = object : RepositoryTransport by inner {
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
+                val res = inner.executeSecret(request)
+                if (request.method == "conversation.send") {
+                    sendEntered.complete(Unit)
+                    sendRelease.await()
+                }
+                return res
+            }
+        }
+        try {
+            val repo = DefaultMessageHistoryRepository(transport)
+            val received = mutableListOf<ChatSignal>()
+            val eventObserved = CompletableDeferred<Unit>()
+            val collector = launch(UnconfinedTestDispatcher(testScheduler)) {
+                repo.updates("a").collect {
+                    if (it is ClientResult.Ready && it.value.sendChanged != null) {
+                        received += it.value
+                        eventObserved.complete(Unit)
+                    }
+                }
+            }
+            try {
+                val core = subscribed.await()
+                val sending = async(UnconfinedTestDispatcher(testScheduler)) {
+                    repo.send("a", "dm:OXhDd7a", "hello", "lat-a48e")
+                }
+                sendEntered.await()
+                val generation = client.subscriptionGeneration.value
+                val eventRaw = (
+                    """{"bus_protocol":"ramflux.local_bus.v1","frame_id":"f1","kind":"event","request_id":"",""" +
+                        """"account_id":"a","method":"conversation.send.changed","sdk_api":"stream","seq":55,"at":1796825096,""" +
+                        """"subscription_generation":"$generation",""" +
+                        """"body":{"operation_id":"lat-a48e","client_message_id":"VT3bvEhz","conversation_id":"dm:OXhDd7a",""" +
+                        """"delivery_state":"submitted","message_id":"n7TX9YtG",""" +
+                        """"deliveries":[{"target":"device-_","state":"submitted","message_id":"n7TX9YtG"},""" +
+                        """{"target":"tvNmi-8A","state":"submitted","message_id":"n7TX9YtG"}]}}"""
+                    ).toByteArray()
+                abi.enqueue(core, eventRaw)
+                eventObserved.await()
+                sendRelease.complete(Unit)
+                val result = sending.await() as ClientResult.Ready
+                assertFalse("event arriving before pending response resolves directly", result.value.pending)
+                assertEquals("n7TX9YtG", result.value.messageId)
+                val signal = received.single()
+                assertFalse(signal.refresh)
+                assertEquals(SendDeliveryState.SUBMITTED, signal.sendChanged?.deliveryState)
+                assertEquals("lat-a48e", signal.sendChanged?.operationId)
+                assertEquals("n7TX9YtG", signal.sendChanged?.messageId)
+            } finally {
+                collector.cancel()
+            }
+        } finally {
+            client.close()
+        }
     }
 
     private suspend fun open(abi: FakeAbi, root: String) =

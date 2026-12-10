@@ -89,7 +89,63 @@ class OnboardingViewModelTest {
         assertNull(vm.state.value.identity)
     }
 
-    @Test fun changedKeyAndForgedPageCannotAdvanceConfirmation() = runTest(timeout = 5.seconds) {
+    @Test fun aBuiltinNodeIsOfferedUntilSavedAndChecksItsOperatorPinLikeATypedKey() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup().apply { builtinNodes = listOf(BuiltinNode("https://node.example", "public-key", "Test node")) }
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.Refresh)
+        runCurrent()
+        assertEquals(listOf(BuiltinNodeItem("https://node.example", "Test node")), vm.state.value.builtinNodes)
+        vm.onAction(OnboardingAction.ChooseBuiltin("https://node.example"))
+        runCurrent()
+        assertEquals(OnboardingPage.CONFIRM, vm.state.value.page)
+        assertEquals("public-key", vm.state.value.operatorKey)
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        assertEquals("https://node.example", nodes.lastAddress)
+        assertEquals(OnboardingPage.IDENTITY, vm.state.value.page)
+        vm.onAction(OnboardingAction.Confirm)
+        runCurrent()
+        assertEquals("public-key", nodes.lastOperatorKey)
+        nodes.listing = ClientResult.Ready(listOf(FakeNodeSetup.candidate().node.copy(url = "https://node.example/")))
+        vm.onAction(OnboardingAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.builtinNodes.isEmpty())
+    }
+
+    @Test fun aBuiltinNodeWhosePinDoesNotMatchIsRefusedAsAKeyMismatch() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup().apply { builtinNodes = listOf(BuiltinNode("https://node.example", "other-key", "Test node")) }
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.ChooseBuiltin("https://node.example"))
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        assertEquals(OnboardingPage.ADDRESS, vm.state.value.page)
+        assertEquals(OperatorKeyIssue.MISMATCH, vm.state.value.operatorKeyIssue)
+        assertEquals(0, nodes.confirmations)
+    }
+
+    @Test fun changedKeyWithoutOperatorKeyCannotAdvanceConfirmation() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup().apply { discoverResult = { ClientResult.Ready(FakeNodeSetup.candidate(true)) } }
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.Address("node.example"))
+        vm.onAction(OnboardingAction.ReviewAddress)
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        assertEquals(OnboardingPage.IDENTITY_CHANGED, vm.state.value.page)
+        assertNull("the D-5.3 card is the only warning", vm.state.value.notice)
+        vm.onAction(OnboardingAction.Page(OnboardingPage.SAVED))
+        vm.onAction(OnboardingAction.Confirm)
+        runCurrent()
+        assertEquals(OnboardingPage.IDENTITY_CHANGED, vm.state.value.page)
+        assertEquals(0, nodes.confirmations)
+    }
+
+    @Test fun changedKeyIsTrustedOnlyThroughTheMatchingOperatorKey() = runTest(timeout = 5.seconds) {
         val nodes = FakeNodeSetup().apply { discoverResult = { ClientResult.Ready(FakeNodeSetup.candidate(true)) } }
         val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
         observe(vm)
@@ -100,11 +156,50 @@ class OnboardingViewModelTest {
         vm.onAction(OnboardingAction.ReviewAddress)
         vm.onAction(OnboardingAction.Discover)
         runCurrent()
-        vm.onAction(OnboardingAction.Page(OnboardingPage.SAVED))
+        assertEquals(OnboardingPage.IDENTITY_CHANGED, vm.state.value.page)
+        assertNull(vm.state.value.notice)
         vm.onAction(OnboardingAction.Confirm)
         runCurrent()
-        assertEquals(OnboardingPage.IDENTITY_CHANGED, vm.state.value.page)
-        assertEquals(0, nodes.confirmations)
+        assertEquals(1, nodes.confirmations)
+        assertEquals("public-key", nodes.lastOperatorKey)
+        assertEquals(OnboardingPage.SAVED, vm.state.value.page)
+    }
+
+    @Test fun anOperatorPinnedNodeIsTrustedFromTheReplyEvenWhenTheListIsNotLoaded() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup().apply {
+            listing = ClientResult.Ready(emptyList())
+            discoverResult = { ClientResult.Ready(FakeNodeSetup.candidate(pinSource = "operator")) }
+        }
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.Address("node.example"))
+        vm.onAction(OnboardingAction.ReviewAddress)
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        assertEquals(true, vm.state.value.identity?.alreadyTrusted)
+    }
+
+    @Test fun aTofuPinCanBeUpgradedByTheOperatorKeyButIsTrustedWithoutOne() = runTest(timeout = 5.seconds) {
+        val saved = FakeNodeSetup.candidate(pinSource = "tofu").node
+        val nodes = FakeNodeSetup().apply {
+            listing = ClientResult.Ready(listOf(saved))
+            discoverResult = { ClientResult.Ready(FakeNodeSetup.candidate(pinSource = "tofu")) }
+        }
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.Address("node.example"))
+        vm.onAction(OnboardingAction.ReviewAddress)
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        assertEquals(true, vm.state.value.identity?.alreadyTrusted)
+        vm.onAction(OnboardingAction.Page(OnboardingPage.ADDRESS))
+        vm.onAction(OnboardingAction.OperatorKey("public-key"))
+        vm.onAction(OnboardingAction.ReviewAddress)
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        assertEquals(false, vm.state.value.identity?.alreadyTrusted)
     }
 
     @Test fun uncertainSaveClearsCandidateAndRequiresReadBeforeAnotherConfirmation() = runTest(timeout = 5.seconds) {
@@ -142,9 +237,8 @@ class OnboardingViewModelTest {
         runCurrent()
         assertEquals(OnboardingNoticeKind.ERROR, vm.state.value.notice?.kind)
         val message = vm.state.value.notice?.message as UiText.Resource
-        assertEquals(R.string.ui_the_request_did_not_complete_code_value_name, message.id)
-        assertTrue(message.args.any { it is UiText.Number && it.value == 1L })
-        assertTrue(message.args.any { it is UiText.Data && it.value == "CustodySetupInvalid" })
+        assertEquals(org.ramflux.core.designsystem.R.string.failure_generic, message.id)
+        assertTrue(message.leaves().none { it is UiText.Number || it is UiText.Code })
     }
 
     @Test fun confirmWordMismatchShowsThePositionAndNotTheWord() = runTest(timeout = 5.seconds) {
@@ -178,9 +272,8 @@ class OnboardingViewModelTest {
         assertEquals(listOf("confirm.failed.5.CustodyConfirmationFailed.NONE"), traced)
         assertTrue(traced.none { it.contains("word_") || it.contains("passphrase_") })
         val message = vm.state.value.notice?.message as UiText.Resource
-        assertEquals(R.string.ui_the_request_did_not_complete_code_value_name_check, message.id)
-        assertTrue(message.args.any { it is UiText.Data && it.value == "word_8" })
-        assertTrue(message.args.none { it is UiText.Data && it.value == "alpha" })
+        assertEquals(org.ramflux.core.designsystem.R.string.failure_generic, message.id)
+        assertTrue(message.leaves().none { it is UiText.Code })
         assertNotEquals(OnboardingPage.CREATED, vm.state.value.page)
         assertTrue(words.all { it.isEmpty() })
         assertTrue(passphrase.isEmpty())
@@ -205,13 +298,64 @@ class OnboardingViewModelTest {
         vm.onAction(OnboardingAction.Page(OnboardingPage.PAIR))
         runCurrent()
         assertEquals(OnboardingPage.PAIR, vm.state.value.page)
-        assertEquals(OnboardingNoticeKind.UNAVAILABLE, vm.state.value.notice?.kind)
+        assertNull(vm.state.value.notice)
+        assertEquals(JoinPairingStep.FORM, vm.state.value.pairing.step)
         // Recovery lists the accounts on this phone instead of a setup refusal.
         vm.onAction(OnboardingAction.Page(OnboardingPage.RECOVER))
         runCurrent()
         assertEquals(OnboardingPage.RECOVER, vm.state.value.page)
         assertNull(vm.state.value.notice)
-        assertEquals(1, accounts.setups)
+        assertEquals(0, accounts.setups)
+    }
+
+    @Test fun joinPairingFlowComparesSasAndCompletesIntoAccount() = runTest(timeout = 5.seconds) {
+        val access = FakeAccountAccess()
+        val nodes = FakeNodeSetup().apply {
+            listing = ClientResult.Ready(listOf(SavedNode("node-1", "https://node.example", "key", true, false, true)))
+        }
+        val sasState = PairingState(
+            "op-1", 1u, PairingPhase.SAS_PENDING, 2_000_000_000L, "th-1",
+            listOf(0, 1, 2, 3, 4, 5, 63), "primary", "Owner iPhone", listOf("message"), 2_000_000_000L, null, null
+        )
+        val security = FakeOnboardingSecurity().apply {
+            joinResult = ClientResult.Ready(JoinedPairing("account-joined", sasState))
+            confirmResult = ClientResult.Ready(sasState.copy(phase = PairingPhase.MUTUALLY_CONFIRMED, emojiIndices = null))
+            statuses.addLast(ClientResult.Ready(sasState.copy(phase = PairingPhase.PREPARED, emojiIndices = null)))
+            statuses.addLast(ClientResult.Ready(sasState.copy(phase = PairingPhase.COMPLETED, emojiIndices = null, result = "Completed")))
+        }
+        val vm = OnboardingViewModel(access, nodes, FakeOnboardingSession(), security = security)
+        vm.pairingPollIntervalMs = 50L
+        observe(vm)
+        runCurrent()
+        val events = mutableListOf<OnboardingEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(OnboardingAction.Page(OnboardingPage.PAIR))
+        runCurrent()
+        val token = ErasableBuffer().apply { replace("""{"schema":"ramflux.pairing.InviteToken.v2","version":2}""".toCharArray()) }
+        val code = ErasableBuffer().apply { replace("258036".toCharArray()) }
+        vm.onAction(OnboardingAction.SubmitJoinPairing(token, code, "Pixel 9"))
+        runCurrent()
+        assertTrue(token.isEmpty() && code.isEmpty())
+        assertEquals(JoinPairingStep.COMPARE, vm.state.value.pairing.step)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 63), vm.state.value.pairing.emoji)
+        vm.onAction(OnboardingAction.ConfirmJoinSas(true))
+        runCurrent()
+        assertEquals(listOf(true), security.confirmedMatches)
+        assertEquals(JoinPairingStep.COMPLETING, vm.state.value.pairing.step)
+        assertTrue(vm.state.value.pairing.canCancel)
+        advanceTimeBy(60L)
+        runCurrent()
+        assertEquals(JoinPairingStep.COMPLETING, vm.state.value.pairing.step)
+        assertFalse(vm.state.value.pairing.canCancel)
+        vm.onAction(OnboardingAction.CancelJoinPairing)
+        runCurrent()
+        assertEquals(0, security.cancels)
+        advanceTimeBy(60L)
+        runCurrent()
+        assertEquals(JoinPairingStep.COMPLETED, vm.state.value.pairing.step)
+        vm.onAction(OnboardingAction.ContinueJoined)
+        runCurrent()
+        assertEquals(listOf(OnboardingEvent.AccountCreated("account-joined")), events)
     }
 
     @Test fun createDrawsThePhraseOnceAndLeavesItOutOfState() = runTest(timeout = 5.seconds) {
@@ -461,7 +605,7 @@ class OnboardingViewModelTest {
         assertFalse(vm.state.value.busy)
     }
 
-    @Test fun operatorKeyMustPrecedeDiscoveryAndCannotBeReplacedAfterIdentityIsShown() = runTest(timeout = 5.seconds) {
+    @Test fun withoutAKeyAnHttpsNodeIsShownForFirstConnectionAndAnEnteredKeyMustMatch() = runTest(timeout = 5.seconds) {
         val nodes = FakeNodeSetup()
         val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession())
         observe(vm)
@@ -471,9 +615,10 @@ class OnboardingViewModelTest {
         vm.onAction(OnboardingAction.ReviewAddress)
         vm.onAction(OnboardingAction.Discover)
         runCurrent()
-        assertEquals(0, nodes.discoveries)
-        assertNull(vm.state.value.identity)
-        assertEquals(OperatorKeyIssue.REQUIRED, vm.state.value.operatorKeyIssue)
+        // No operator key: the https node is shown for first-connection trust.
+        assertEquals(1, nodes.discoveries)
+        assertNotNull(vm.state.value.identity)
+        vm.onAction(OnboardingAction.Page(OnboardingPage.ADDRESS))
         vm.onAction(OnboardingAction.OperatorKey("wrong-key"))
         vm.onAction(OnboardingAction.ReviewAddress)
         vm.onAction(OnboardingAction.Discover)
@@ -540,9 +685,8 @@ class OnboardingViewModelTest {
         assertEquals(1, ceremony.confirmations)
         assertEquals(OnboardingNoticeKind.ERROR, vm.state.value.notice?.kind)
         val message = vm.state.value.notice?.message as UiText.Resource
-        assertEquals(R.string.ui_the_request_did_not_complete_code_value_name, message.id)
-        assertTrue(message.args.any { it is UiText.Number && it.value == 16L })
-        assertTrue(message.args.any { it is UiText.Data && it.value == "CustodyExpired" })
+        assertEquals(org.ramflux.core.designsystem.R.string.failure_generic, message.id)
+        assertTrue(message.leaves().none { it is UiText.Number || it is UiText.Code })
         assertFalse(vm.state.value.busy)
         assertTrue(words.all { it.isEmpty() })
         assertTrue(passphrase.isEmpty())
@@ -746,24 +890,45 @@ class OnboardingViewModelTest {
         return vm to accounts
     }
 
-    private fun refused(name: String, retry: Long? = null) =
-        ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = name, retryAfterSecs = retry))
+    private fun refused(name: String, retry: Long? = null, check: String? = null) = ClientResult.Failed(
+        ClientProblem(
+            ClientFailureKind.FAILED,
+            1,
+            ClientOutcome.NONE,
+            statusName = name,
+            check = check,
+            retryAfterSecs = retry
+        )
+    )
 
     @Test fun aWrongCodeIsNamedAndNotRetriedSilently() = runTest(timeout = 5.seconds) {
-        val (vm, accounts) = lockedVm(refused("ValidationFailed"))
+        val (vm, accounts) = lockedVm(refused("AuthFailed", check = "wrong_passphrase"))
         assertEquals(1, accounts.unlocks)
-        assertEquals(R.string.ui_code_wrong, (vm.state.value.notice?.message as UiText.Resource).id)
+        // The lock family's one wrong-code sentence, as on the cover.
+        assertEquals(R.string.app_lock_code_wrong, (vm.state.value.notice?.message as UiText.Resource).id)
         assertNull(vm.state.value.recoverAccountId)
+        // Retyping clears the wrong-code line, as on the cover.
+        vm.onAction(OnboardingAction.UnlockCodeEdited)
+        runCurrent()
+        assertNull(vm.state.value.notice)
     }
 
-    @Test fun anOfferedAccountTheSdkRefusesShowsTheReasonAndCanBeRemoved() = runTest(timeout = 5.seconds) {
+    @Test fun theRemovalNoticeNamesTheAccountOnlyWhileNoCoverIsUp() {
+        assertEquals("Phone", removalNoticeName("Phone", coverUp = false))
+        assertNull(removalNoticeName("Phone", coverUp = true))
+        assertNull(removalNoticeName(null, coverUp = false))
+        assertNull(removalNoticeName(" ", coverUp = false))
+    }
+
+    @Test fun aLockedAccountTheSdkRefusesShowsTheReasonAndCanBeRemoved() = runTest(timeout = 5.seconds) {
         val accounts = FakeAccountAccess().apply {
             listing = {
                 ClientResult.Ready(
-                    AccountCatalog(listOf(AccountSummary("a", "Phone", false, "locked", known = true, listed = false)), null)
+                    AccountCatalog(listOf(AccountSummary("a", "Phone", false, "restore_failed")), null)
                 )
             }
             unlockResult = refused("account_not_found")
+            labels = mapOf("a" to "Phone")
         }
         val vm = OnboardingViewModel(accounts, FakeNodeSetup(), FakeOnboardingSession(), FakeAccountCeremony())
         observe(vm)
@@ -771,29 +936,38 @@ class OnboardingViewModelTest {
         vm.onAction(OnboardingAction.SelectAccount("a"))
         runCurrent()
         assertEquals("the code page names the account", "a", vm.state.value.unlockAccountId)
-        assertTrue(vm.state.value.accounts.single().offered)
+        assertFalse(vm.state.value.accounts.single().unlocked)
         assertNull(vm.state.value.forgetAccountId)
         vm.onAction(OnboardingAction.SubmitUnlock(ErasableBuffer().also { it.replace("482915".toCharArray()) }))
         runCurrent()
-        assertEquals(R.string.ui_the_request_did_not_complete_code_value_name, (vm.state.value.notice?.message as UiText.Resource).id)
+        assertEquals(
+            org.ramflux.core.designsystem.R.string.failure_generic,
+            (vm.state.value.notice?.message as UiText.Resource).id
+        )
         assertEquals("a", vm.state.value.forgetAccountId)
         vm.onAction(OnboardingAction.ForgetAccount("a"))
         runCurrent()
         assertEquals(listOf("a"), accounts.forgotten)
+        assertEquals("the removal notice names the removed account", listOf<String?>("Phone"), accounts.announced)
         assertEquals(OnboardingPage.START, vm.state.value.page)
         assertNull(vm.state.value.forgetAccountId)
     }
 
-    @Test fun aWrongCodeOnAnOfferedAccountOffersNoRemoval() = runTest(timeout = 5.seconds) {
-        val (vm, _) = lockedVm(refused("ValidationFailed"))
+    @Test fun aWrongCodeOffersNoRemoval() = runTest(timeout = 5.seconds) {
+        val (vm, _) = lockedVm(refused("AuthFailed", check = "wrong_passphrase"))
         assertNull(vm.state.value.forgetAccountId)
     }
 
     @Test fun aRateLimitedCodeShowsTheWaitTheSdkReported() = runTest(timeout = 5.seconds) {
         val (vm, _) = lockedVm(refused("UnlockRetryLater", 60))
-        val message = vm.state.value.notice?.message as UiText.Quantity
-        assertEquals(R.plurals.ui_code_retry_later, message.id)
-        assertEquals(60uL, message.value)
+        // The wait is the cover's countdown: the status line counts the reported wait down and is announced once.
+        assertNull(vm.state.value.notice)
+        assertTrue(vm.state.value.unlockWaitSecs in 59L..60L)
+        assertEquals(1, vm.state.value.unlockWaitStarts)
+        // The wait is not a wrong code: editing the code keeps it.
+        vm.onAction(OnboardingAction.UnlockCodeEdited)
+        runCurrent()
+        assertTrue(vm.state.value.unlockWaitSecs > 0L)
     }
 
     @Test fun exhaustedAttemptsOfferPhraseRecoveryWhichNeedsTheAnchorPhraseAndCode() = runTest(timeout = 5.seconds) {
@@ -842,3 +1016,6 @@ private fun challengeBuffers(first: String, second: String, third: String): List
     listOf(first, second, third).forEachIndexed { index, text -> words[index].replace(text.toCharArray()) }
     return words
 }
+
+/** Every leaf argument of a message, descending into nested resources such as the shared failure detail. */
+private fun UiText.Resource.leaves(): List<UiText> = args.flatMap { if (it is UiText.Resource) it.leaves() else listOf(it) }

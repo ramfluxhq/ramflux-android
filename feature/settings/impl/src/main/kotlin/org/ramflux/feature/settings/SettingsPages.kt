@@ -3,21 +3,45 @@
 
 package org.ramflux.feature.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import java.util.Locale
+import org.ramflux.data.AccountCode
 import org.ramflux.data.AppLanguage
 import org.ramflux.data.ContactRequestPolicy
+import org.ramflux.data.PairingWireResult
+import org.ramflux.data.shortAccountId
 import org.ramflux.designsystem.*
 import org.ramflux.designsystem.kit.*
 import org.ramflux.feature.settings.impl.R
@@ -40,16 +64,115 @@ internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() ->
 internal fun LazyListScope.generalPage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
     // The board leaves a band of air under the header before the first group.
     item("top") { Spacer(Modifier.height(LocalRFTheme.current.gap.dp)) }
+    if (state.accountLabel != null) {
+        item("profile-avatar") {
+            val theme = LocalRFTheme.current
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(theme.surface_white)
+                    .padding(theme.gap.dp),
+                verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                ) {
+                    KitAccountAvatar(
+                        name = state.accountLabel,
+                        accountId = state.accountId,
+                        size = 56f,
+                        tag = "settings-own-avatar",
+                        imagePath = state.avatar.localPath
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp)) {
+                        Text(
+                            state.accountLabel.ifEmpty { stringResource(R.string.settings_account_name_fallback) },
+                            color = theme.text,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (state.avatar.working) {
+                            KitMeta(stringResource(R.string.settings_avatar_updating), tag = "settings-avatar-working")
+                        }
+                    }
+                }
+                state.avatar.problem?.let { problem ->
+                    KitTipBar(problem.render(), "circle-alert", Modifier.testTag("settings-avatar-problem"))
+                }
+                if (state.avatar.confirmRemove) {
+                    KitSecurityWarning(
+                        stringResource(R.string.settings_avatar_remove_confirm_title),
+                        stringResource(R.string.settings_avatar_remove_confirm_body),
+                        KitWarningTone.Warning
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                        KitButton(
+                            stringResource(R.string.settings_cancel),
+                            { onAction(SettingsAction.CancelRemoveAvatar) },
+                            Modifier.weight(1f),
+                            kind = KitButtonKind.Secondary,
+                            tag = "settings-avatar-remove-cancel"
+                        )
+                        KitButton(
+                            stringResource(R.string.settings_avatar_remove),
+                            { onAction(SettingsAction.ConfirmRemoveAvatar) },
+                            Modifier.weight(1f),
+                            kind = KitButtonKind.Destructive,
+                            enabled = !state.avatar.working,
+                            tag = "settings-avatar-remove-confirm"
+                        )
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                        KitButton(
+                            stringResource(R.string.settings_avatar_change),
+                            { onAction(SettingsAction.PickAvatar) },
+                            Modifier.weight(1f),
+                            kind = KitButtonKind.Secondary,
+                            enabled = !state.avatar.working,
+                            tag = "settings-avatar-change"
+                        )
+                        if (state.avatar.hasAvatar) {
+                            KitButton(
+                                stringResource(R.string.settings_avatar_remove),
+                                { onAction(SettingsAction.RequestRemoveAvatar) },
+                                Modifier.weight(1f),
+                                kind = KitButtonKind.Destructive,
+                                enabled = !state.avatar.working,
+                                tag = "settings-avatar-remove"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     item("group-account") {
         SettingsGroup(stringResource(R.string.settings_group_account)) {
             KitRow(
                 stringResource(R.string.settings_account_security),
                 { onAction(SettingsAction.Page(SettingsPage.ACCOUNT)) },
                 icon = "user-round",
-                value = state.accountLabel ?: stringResource(R.string.settings_account_needed_short),
+                // The open account's name, or the neutral "Account" when it has none, with its short id line.
+                value = state.accountLabel?.let { it.ifEmpty { stringResource(R.string.settings_account_name_fallback) } }
+                    ?: stringResource(R.string.settings_account_needed_short),
+                detail = state.accountShortId.takeIf { state.accountLabel != null },
+                detailMono = true,
                 enabled = state.accountLabel != null,
                 testTag = "account-security"
             )
+            // Glossary rule 3: a restored account whose networking is pending and whose device is not authorized.
+            if (state.networkingRecovery) {
+                KitRow(
+                    stringResource(R.string.settings_recover_networking),
+                    { onAction(SettingsAction.RecoverNetworking) },
+                    icon = "network",
+                    value = stringResource(R.string.settings_networking_pending),
+                    enabled = !state.confirmNetworkingRecovery,
+                    testTag = "recover-networking"
+                )
+            }
             KitRow(
                 stringResource(R.string.settings_devices_sync),
                 { onAction(SettingsAction.Page(SettingsPage.DEVICES)) },
@@ -58,6 +181,31 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                 divider = false,
                 testTag = "devices"
             )
+        }
+    }
+    if (state.networkingRecovery && state.confirmNetworkingRecovery) {
+        item("recover-networking-confirm") {
+            Column(
+                Modifier.testTag("recover-networking-confirm"),
+                verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)
+            ) {
+                KitSecurityWarning(
+                    stringResource(R.string.settings_recover_networking_confirm_title),
+                    stringResource(R.string.settings_recover_networking_confirm_body),
+                    KitWarningTone.Warning
+                )
+                KitButton(
+                    stringResource(R.string.settings_recover_networking_continue),
+                    { onAction(SettingsAction.ConfirmRecoverNetworking) },
+                    tag = "recover-networking-continue"
+                )
+                KitButton(
+                    stringResource(R.string.settings_cancel),
+                    { onAction(SettingsAction.DismissRecoverNetworking) },
+                    kind = KitButtonKind.Secondary,
+                    tag = "recover-networking-dismiss"
+                )
+            }
         }
     }
     item("group-data") {
@@ -107,8 +255,15 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                 stringResource(R.string.settings_permissions),
                 { onAction(SettingsAction.Permissions) },
                 icon = "sliders-horizontal",
-                divider = false,
                 testTag = "permissions"
+            )
+            KitRow(
+                stringResource(R.string.settings_delivery),
+                { onAction(SettingsAction.Delivery) },
+                icon = "bell",
+                value = stringResource(R.string.settings_delivery_help),
+                divider = false,
+                testTag = "delivery"
             )
         }
     }
@@ -138,16 +293,8 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                 { onAction(SettingsAction.Page(SettingsPage.PRIVACY)) },
                 icon = "shield",
                 value = stringResource(R.string.settings_privacy_help),
-                testTag = "privacy"
-            )
-            KitRow(
-                stringResource(R.string.settings_lock_account),
-                { onAction(SettingsAction.Lock) },
-                icon = "lock",
-                value = stringResource(R.string.settings_lock_account_help),
-                enabled = state.accountLabel != null && !state.loading,
                 divider = false,
-                testTag = "lock-account"
+                testTag = "privacy"
             )
         }
     }
@@ -157,21 +304,54 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
         ) { Text(stringResource(R.string.settings_code_changed), Modifier.testTag("code-changed")) }
     }
     if (state.codeChange.open || state.codeChange.working) item("code-form") { CodeChangeForm(state.codeChange, onAction) }
+    item("account-exit") {
+        SettingsGroup(stringResource(R.string.settings_account_exit)) {
+            KitRow(
+                stringResource(R.string.settings_sign_out),
+                { onAction(SettingsAction.AccountExit(SettingsAccountExit.SIGN_OUT)) },
+                icon = "user-minus",
+                value = stringResource(R.string.settings_sign_out_help),
+                enabled = state.accountLabel != null,
+                testTag = "sign-out"
+            )
+            KitRow(
+                stringResource(R.string.settings_remove_account),
+                { onAction(SettingsAction.AccountExit(SettingsAccountExit.REMOVE)) },
+                icon = "trash-2",
+                value = stringResource(R.string.settings_remove_account_help),
+                enabled = state.accountLabel != null,
+                divider = false,
+                testTag = "remove-account"
+            )
+        }
+    }
 }
 
 @Composable
 private fun CodeChangeForm(form: SettingsCodeChange, onAction: (SettingsAction) -> Unit) {
     val theme = LocalRFTheme.current
-    val next = form.currentDigits == 6
+    // The keypad types into the first unfinished field: current, then new, then the repeat.
+    val target = when {
+        form.currentDigits < 6 -> 0
+        form.nextDigits < 6 -> 1
+        else -> 2
+    }
     Column(Modifier.testTag("code-form"), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-        KitCodeField(stringResource(R.string.settings_code_current), form.currentDigits, focused = !next, tag = "code-current")
+        KitCodeField(stringResource(R.string.settings_code_current), form.currentDigits, focused = target == 0, tag = "code-current")
         KitCodeField(
             stringResource(R.string.settings_code_new),
             form.nextDigits,
-            focused = next,
+            focused = target == 1,
             error = form.problem?.render(),
             helper = stringResource(R.string.settings_code_new_help),
             tag = "code-new"
+        )
+        KitCodeField(
+            stringResource(R.string.settings_code_repeat),
+            form.repeatDigits,
+            focused = target == 2,
+            error = if (form.mismatch) stringResource(R.string.settings_code_mismatch) else null,
+            tag = "code-repeat"
         )
         // Digits go straight to the view model's erasable arrays: no text editor, IME or undo history holds them.
         for (row in KEYPAD) {
@@ -182,14 +362,14 @@ private fun CodeChangeForm(form: SettingsCodeChange, onAction: (SettingsAction) 
                             KEY_NONE -> Unit
                             KEY_DELETE -> KitButton(
                                 stringResource(R.string.settings_code_delete),
-                                { onAction(SettingsAction.CodeDigit(next, null)) },
+                                { onAction(codeKey(target, form, null)) },
                                 kind = KitButtonKind.Secondary,
                                 enabled = !form.working,
                                 tag = "code-delete"
                             )
                             else -> KitButton(
                                 key.toString(),
-                                { onAction(SettingsAction.CodeDigit(next, '0' + key)) },
+                                { onAction(codeKey(target, form, '0' + key)) },
                                 kind = KitButtonKind.Secondary,
                                 enabled = !form.working,
                                 tag = "code-key-$key"
@@ -202,7 +382,7 @@ private fun CodeChangeForm(form: SettingsCodeChange, onAction: (SettingsAction) 
         KitButton(
             stringResource(R.string.settings_code_submit),
             { onAction(SettingsAction.SubmitCodeChange) },
-            enabled = !form.working && form.currentDigits == 6 && form.nextDigits == 6,
+            enabled = !form.working && form.currentDigits == 6 && form.nextDigits == 6 && form.repeatDigits == 6 && !form.mismatch,
             tag = "code-submit"
         )
         KitButton(stringResource(R.string.settings_cancel), {
@@ -211,59 +391,485 @@ private fun CodeChangeForm(form: SettingsCodeChange, onAction: (SettingsAction) 
     }
 }
 
+/** The action for a keypad key: a digit goes to the target field; delete steps back to the new code from an empty repeat. */
+private fun codeKey(target: Int, form: SettingsCodeChange, digit: Char?): SettingsAction = when {
+    target == 2 && (digit != null || form.repeatDigits > 0) -> SettingsAction.RepeatDigit(digit)
+    target == 2 -> SettingsAction.CodeDigit(true, null)
+    else -> SettingsAction.CodeDigit(target == 1, digit)
+}
+
 internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
     val privacy = state.privacy
     item("privacy-policy") {
+        val theme = LocalRFTheme.current
+        val auto = privacy.policy == ContactRequestPolicy.AUTO_ACCEPT
         SettingsGroup(stringResource(R.string.settings_contact_requests)) {
-            for (policy in ContactRequestPolicy.entries) {
-                KitRow(
-                    stringResource(
-                        if (policy == ContactRequestPolicy.MANUAL) R.string.settings_requests_manual else R.string.settings_requests_auto
-                    ),
-                    { onAction(SettingsAction.RequestPolicy(policy)) },
-                    value = stringResource(
-                        if (policy == ContactRequestPolicy.MANUAL) {
-                            R.string.settings_requests_manual_help
-                        } else {
-                            R.string.settings_requests_auto_help
-                        }
-                    ),
-                    trailing = if (privacy.policy == policy) KitRowTrailing.Check else KitRowTrailing.None,
+            // One switch (D-15): off means every request is reviewed.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_requests_auto_switch))
+                    Text(
+                        stringResource(if (auto) R.string.settings_requests_auto_help else R.string.settings_requests_manual_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.secondary
+                    )
+                }
+                KitSwitch(
+                    checked = auto,
+                    onChecked = {
+                        onAction(
+                            SettingsAction.RequestPolicy(if (it) ContactRequestPolicy.AUTO_ACCEPT else ContactRequestPolicy.MANUAL)
+                        )
+                    },
                     enabled = !privacy.loading && privacy.policy != null,
-                    divider = policy != ContactRequestPolicy.entries.last(),
-                    testTag = "policy:" + policy.wire
+                    label = stringResource(R.string.settings_requests_auto_switch),
+                    tag = "policy:auto",
+                    stateKnown = privacy.policy != null
                 )
             }
         }
     }
     privacy.problem?.let { problem -> item("privacy-error") { Text(problem.render()) } }
-    item("open-account") {
-        SettingsGroup(stringResource(R.string.settings_open_account_mode)) {
+    item("app-lock-entry") {
+        SettingsGroup(stringResource(R.string.settings_app_lock)) {
             KitRow(
-                stringResource(R.string.settings_open_account_mode),
-                {
-                },
-                value = stringResource(
-                    R.string.settings_blocked_by_sdk
-                ),
-                locked = true,
-                trailing = KitRowTrailing.None,
-                testTag = "open-account"
+                stringResource(R.string.settings_app_lock),
+                { onAction(SettingsAction.Page(SettingsPage.APP_LOCK)) },
+                value = stringResource(if (state.appLock.enabled) R.string.settings_app_lock_on else R.string.settings_app_lock_off),
+                divider = false,
+                testTag = "app-lock"
             )
+        }
+    }
+    item("open-account") {
+        val theme = LocalRFTheme.current
+        val reachOpen = privacy.reach?.mode == org.ramflux.data.AccountReachMode.OPEN
+        SettingsGroup(stringResource(R.string.settings_open_account_mode)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_open_reach_switch))
+                    Text(
+                        stringResource(
+                            if (reachOpen) {
+                                R.string.settings_open_reach_on_help
+                            } else {
+                                R.string.settings_open_reach_off_help
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.secondary
+                    )
+                }
+                KitSwitch(
+                    checked = reachOpen,
+                    onChecked = { onAction(SettingsAction.AccountReach(it)) },
+                    enabled = !privacy.reachLoading && privacy.reach != null,
+                    label = stringResource(R.string.settings_open_reach_switch),
+                    tag = "open-account",
+                    stateKnown = privacy.reach != null
+                )
+            }
+            privacy.reachProblem?.let { problem ->
+                Text(
+                    problem.render(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.danger,
+                    modifier = Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                )
+            }
+            // The directory's answer for this account (`username.status`), or its typed refusal; the page claims or changes it.
             KitRow(
                 stringResource(R.string.settings_username),
-                {
-                },
-                value = stringResource(
-                    R.string.settings_blocked_by_sdk
-                ),
-                locked = true,
-                trailing = KitRowTrailing.None,
+                { onAction(SettingsAction.Page(SettingsPage.USERNAME)) },
+                value = state.username?.render(),
+                enabled = state.accountLabel != null,
                 divider = false,
                 testTag = "username"
             )
         }
     }
+    item("call-privacy") {
+        val theme = LocalRFTheme.current
+        val alwaysRelay = privacy.callAlwaysRelay == true
+        SettingsGroup(stringResource(R.string.settings_calls_privacy)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_call_always_relay_switch))
+                    Text(
+                        stringResource(R.string.settings_call_always_relay_help),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.secondary
+                    )
+                }
+                KitSwitch(
+                    checked = alwaysRelay,
+                    onChecked = { onAction(SettingsAction.CallAlwaysRelay(it)) },
+                    enabled = !privacy.callAlwaysRelayLoading && privacy.callAlwaysRelay != null,
+                    label = stringResource(R.string.settings_call_always_relay_switch),
+                    tag = "call-always-relay",
+                    stateKnown = privacy.callAlwaysRelay != null
+                )
+            }
+            privacy.callAlwaysRelayProblem?.let { problem ->
+                Text(
+                    problem.render(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.danger,
+                    modifier = Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The username page: the state the directory reports for this account, then the claim or change form. The recovery phrase
+ * is typed into a masked field and handed to the view model as characters; it is never kept in state.
+ */
+internal fun LazyListScope.usernamePage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
+    val form = state.usernameClaim
+    item("username-state") {
+        val claimed = (state.username as? UiText.Resource)?.id == R.string.settings_username_value
+        val rendered = state.username?.render()
+        var copied by remember(rendered) { mutableStateOf(false) }
+        val context = LocalContext.current
+        SettingsGroup(stringResource(R.string.settings_username_title)) {
+            KitRow(
+                stringResource(R.string.settings_username),
+                {},
+                value = if (copied) stringResource(R.string.settings_copied) else rendered,
+                locked = true,
+                trailing = KitRowTrailing.None,
+                trailingContent = if (claimed && rendered != null) {
+                    {
+                        KitIconButton(
+                            icon = if (copied) "check" else "copy",
+                            label = stringResource(if (copied) R.string.settings_copied else R.string.settings_copy),
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("", rendered))
+                                copied = true
+                            },
+                            tag = "username-copy"
+                        )
+                    }
+                } else {
+                    null
+                },
+                divider = false,
+                testTag = "username-state"
+            )
+        }
+    }
+    item("username-actions", contentType = "body") {
+        val theme = LocalRFTheme.current
+        Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            form.outcome?.let { Text(it.render(), color = theme.secondary) }
+            if (form.step == SettingsUsernameStep.CLOSED) {
+                KitButton(
+                    stringResource(R.string.settings_username_claim),
+                    { onAction(SettingsAction.OpenUsernameClaim) },
+                    Modifier.fillMaxWidth(),
+                    enabled = state.accountLabel != null && !form.working,
+                    tag = "username-claim"
+                )
+            }
+        }
+    }
+    if (form.step == SettingsUsernameStep.NAME) {
+        item("username-name", contentType = "body") {
+            val theme = LocalRFTheme.current
+            Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                KitTextField(
+                    form.name,
+                    { onAction(SettingsAction.UsernameName(it)) },
+                    label = stringResource(R.string.settings_username_name_label),
+                    placeholder = stringResource(R.string.settings_username_name_placeholder),
+                    error = form.problem?.render(),
+                    helper = stringResource(R.string.settings_username_name_help),
+                    enabled = !form.working,
+                    tag = "username-name",
+                    imeAction = ImeAction.Done,
+                    onImeAction = { if (!form.working) onAction(SettingsAction.UsernameNext) }
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        KitButton(stringResource(R.string.settings_username_next), {
+                            onAction(SettingsAction.UsernameNext)
+                        }, Modifier.fillMaxWidth(), tag = "username-next")
+                    }
+                    Box(Modifier.weight(1f)) {
+                        KitButton(
+                            stringResource(R.string.settings_username_cancel),
+                            { onAction(SettingsAction.CancelUsername) },
+                            Modifier.fillMaxWidth(),
+                            kind = KitButtonKind.Secondary,
+                            tag = "username-cancel"
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (form.step == SettingsUsernameStep.PHRASE) item("username-phrase", contentType = "body") { UsernamePhraseForm(form, onAction) }
+}
+
+/** The recovery-phrase step of the claim. The typed text lives only in this composable until it is handed over as characters. */
+@Composable
+private fun UsernamePhraseForm(form: SettingsUsernameClaim, onAction: (SettingsAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    var phrase by remember { mutableStateOf("") }
+    Column(
+        Modifier.padding(horizontal = theme.gap.dp).testTag("username-phrase-form"),
+        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+    ) {
+        Text(stringResource(R.string.settings_username_phrase_title))
+        KitTextField(
+            phrase,
+            { phrase = it },
+            label = stringResource(R.string.settings_username_phrase_label),
+            error = form.problem?.render(),
+            helper = stringResource(R.string.settings_username_phrase_help),
+            enabled = !form.working,
+            tag = "username-phrase",
+            secure = true
+        )
+        if (form.working) Text(stringResource(R.string.settings_username_publishing), color = theme.secondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            Box(Modifier.weight(1f)) {
+                KitButton(
+                    stringResource(R.string.settings_username_confirm),
+                    {
+                        val chars = phrase.toCharArray()
+                        phrase = ""
+                        onAction(SettingsAction.ClaimUsername(chars))
+                    },
+                    Modifier.fillMaxWidth(),
+                    enabled = phrase.isNotBlank() && !form.working,
+                    tag = "username-confirm"
+                )
+            }
+            Box(Modifier.weight(1f)) {
+                KitButton(
+                    stringResource(R.string.settings_username_cancel),
+                    {
+                        phrase = ""
+                        onAction(SettingsAction.CancelUsername)
+                    },
+                    Modifier.fillMaxWidth(),
+                    kind = KitButtonKind.Secondary,
+                    enabled = !form.working,
+                    tag = "username-cancel-phrase"
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The app lock page. The switch and the timeouts wait for the first read and stay off while the SDK reports the lock
+ * unavailable on this device; the biometric row is shown disabled until the core offers presence unlock.
+ */
+internal fun LazyListScope.appLockPage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
+    val lock = state.appLock
+    val usable = lock.loaded && !lock.loading && lock.unavailable == null && !lock.reauthOpen
+    // Turning the lock on needs no code; turning it off is a weakening, so it waits out a throttle.
+    val switchUsable = usable && (!lock.enabled || lock.waitSecs == 0L)
+    item("app-lock-switch") {
+        val theme = LocalRFTheme.current
+        SettingsGroup(stringResource(R.string.settings_app_lock_title)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(stringResource(R.string.settings_app_lock_switch), Modifier.weight(1f))
+                KitSwitch(
+                    checked = lock.enabled,
+                    onChecked = { onAction(SettingsAction.SetAppLock(it)) },
+                    enabled = switchUsable,
+                    label = stringResource(R.string.settings_app_lock_switch),
+                    tag = "app-lock-switch",
+                    stateKnown = lock.loaded
+                )
+            }
+        }
+    }
+    item("app-lock-timeouts") {
+        SettingsGroup(stringResource(R.string.settings_app_lock_timeout)) {
+            APP_LOCK_TIMEOUTS.forEachIndexed { index, timeout ->
+                KitRow(
+                    stringResource(appLockTimeoutLabel(timeout)),
+                    { onAction(SettingsAction.AppLockTimeout(timeout)) },
+                    trailing = if (lock.timeoutMs == timeout) KitRowTrailing.Check else KitRowTrailing.None,
+                    // A longer timeout weakens the lock: it waits out a throttle. A shorter one needs no code.
+                    enabled = usable && lock.enabled && (timeout <= lock.timeoutMs || lock.waitSecs == 0L),
+                    divider = index != APP_LOCK_TIMEOUTS.lastIndex,
+                    testTag = "app-lock-timeout:$timeout"
+                )
+            }
+        }
+    }
+    item("app-lock-now") {
+        SettingsGroup(stringResource(R.string.settings_lock_now)) {
+            KitRow(
+                stringResource(R.string.settings_lock_now),
+                { onAction(SettingsAction.Lock) },
+                icon = "lock",
+                value = stringResource(R.string.settings_lock_account_help),
+                // The one lock entry: it needs the app lock on, so the two lock concepts are not shown side by side.
+                enabled = usable && lock.enabled && state.accountLabel != null,
+                divider = false,
+                testTag = "lock-account"
+            )
+        }
+    }
+    item("app-lock-biometric") {
+        SettingsGroup(stringResource(R.string.settings_app_lock_biometric_group)) {
+            KitRow(
+                stringResource(R.string.settings_app_lock_biometric),
+                {},
+                value = stringResource(R.string.settings_app_lock_not_available),
+                enabled = false,
+                trailing = KitRowTrailing.None,
+                divider = false,
+                testTag = "app-lock-biometric"
+            )
+        }
+    }
+    item("app-lock-explain") {
+        Text(stringResource(R.string.settings_app_lock_explain), style = MaterialTheme.typography.bodyMedium)
+    }
+    lock.unavailable?.let { message -> item("app-lock-unavailable") { Text(message.render()) } }
+    lock.problem?.let { message -> item("app-lock-error") { Text(message.render()) } }
+    if (lock.wrongCode) {
+        item("app-lock-wrong-code") {
+            Text(stringResource(R.string.settings_app_lock_wrong_code), Modifier.testTag("app-lock-wrong-code"))
+        }
+    }
+    if (lock.notChanged) {
+        item("app-lock-not-changed") {
+            Text(stringResource(R.string.settings_app_lock_not_changed), Modifier.testTag("app-lock-not-changed"))
+        }
+    }
+    if (lock.waitSecs > 0L) {
+        item("app-lock-wait") {
+            val wait = stringResource(
+                R.string.settings_app_lock_countdown,
+                (lock.waitSecs / 60).toString().padStart(2, '0'),
+                (lock.waitSecs % 60).toString().padStart(2, '0')
+            )
+            Text(stringResource(R.string.settings_app_lock_wait, wait), Modifier.testTag("app-lock-wait"))
+        }
+    }
+    if (lock.exhausted) {
+        item("app-lock-exhausted") {
+            Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
+                Text(stringResource(R.string.settings_app_lock_exhausted), Modifier.testTag("app-lock-exhausted"))
+                KitButton(
+                    stringResource(R.string.settings_app_lock_restore),
+                    { onAction(SettingsAction.RecoverAccount) },
+                    Modifier.fillMaxWidth(),
+                    tag = "app-lock-restore"
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Whether the account-code sheet is marked secure. The app provides `false` only in the realrun build (test-only,
+ * never shipped) because UI automation cannot read a secure window; every other build keeps it secure.
+ */
+val LocalAppLockReauthSecure = staticCompositionLocalOf { true }
+
+/**
+ * The account-code sheet for a change that weakens the lock. It is its own window, so screenshots and recordings of it
+ * are refused; the digits go straight to the view model, and cancelling or dismissing it refuses the request.
+ */
+@Composable
+internal fun AppLockReauthSheet(lock: SettingsAppLock, onAction: (SettingsAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    val secure = LocalAppLockReauthSecure.current
+    // Under the app-lock cover the sheet is removed and the request refused (CancelReauth), as a dismissal does.
+    CoverAwareDialog(
+        onDismissRequest = { onAction(SettingsAction.CancelReauth) },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = true,
+            securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.SecureOff
+        )
+    ) {
+        Column(
+            // A Dialog is its own window: test tags reach the accessibility tree as ids only when set here too.
+            Modifier.semantics { testTagsAsResourceId = true }.testTag("app-lock-reauth").padding(theme.gap.dp),
+            verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        ) {
+            Text(stringResource(R.string.settings_app_lock_reauth_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(
+                    if (lock.reauthTurnOff) R.string.settings_app_lock_reauth_off else R.string.settings_app_lock_reauth_longer
+                ),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            KitCodeField(
+                stringResource(R.string.settings_app_lock_code_label),
+                lock.reauthDigits,
+                focused = true,
+                tag = "app-lock-code"
+            )
+            for (row in KEYPAD) {
+                Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                    for (key in row) {
+                        Box(Modifier.weight(1f)) {
+                            when (key) {
+                                KEY_NONE -> Unit
+                                KEY_DELETE -> KitButton(
+                                    stringResource(R.string.settings_code_delete),
+                                    { onAction(SettingsAction.ReauthDigit(null)) },
+                                    kind = KitButtonKind.Secondary,
+                                    tag = "app-lock-code-delete"
+                                )
+                                else -> KitButton(
+                                    key.toString(),
+                                    { onAction(SettingsAction.ReauthDigit('0' + key)) },
+                                    kind = KitButtonKind.Secondary,
+                                    tag = "app-lock-code-key-$key"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            KitButton(
+                stringResource(R.string.settings_app_lock_confirm),
+                { onAction(SettingsAction.SubmitReauth) },
+                enabled = lock.reauthDigits == AccountCode.DIGITS,
+                tag = "app-lock-confirm"
+            )
+            KitButton(
+                stringResource(R.string.settings_cancel),
+                { onAction(SettingsAction.CancelReauth) },
+                kind = KitButtonKind.Secondary,
+                tag = "app-lock-cancel"
+            )
+        }
+    }
+}
+
+private fun appLockTimeoutLabel(timeoutMs: Long): Int = when (timeoutMs) {
+    0L -> R.string.settings_app_lock_immediately
+    60_000L -> R.string.settings_app_lock_1min
+    300_000L -> R.string.settings_app_lock_5min
+    900_000L -> R.string.settings_app_lock_15min
+    else -> R.string.settings_app_lock_1h
 }
 
 internal fun LazyListScope.pairingPage(
@@ -291,14 +897,14 @@ internal fun LazyListScope.pairingPage(
             }
         }
         PairingStep.STARTING, PairingStep.WORKING -> item("pairing-working") {
-            KitEmpty("loader", stringResource(R.string.settings_pairing_working), "")
+            KitEmpty("loader-circle", stringResource(R.string.settings_pairing_working), "")
         }
         PairingStep.INVITED -> item("pairing-invitation") { Invitation(pairing, onAction, drawInvitation, drawInvitationQr) }
         PairingStep.COMPARE -> item("pairing-compare") {
             Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
                 Text(stringResource(R.string.settings_pairing_compare))
                 LtrCode(pairing.emoji.joinToString(SPACE) { sasGlyph(it) }, size = 28f, centered = true, tag = "pairing-emoji")
-                LtrCode(pairing.emoji.joinToString(SPACE) { it.toString() }, centered = true, tag = "pairing-emoji-index")
+                LtrCode(pairing.emoji.joinToString(SPACE) { (it + 1).toString() }, centered = true, tag = "pairing-emoji-index")
                 KitButton(
                     stringResource(R.string.settings_pairing_match),
                     { onAction(SettingsAction.ComparePairing(true)) },
@@ -332,17 +938,20 @@ internal fun LazyListScope.pairingPage(
                         stringResource(R.string.settings_pairing_confirm_body),
                         KitWarningTone.Danger
                     )
+                    // Approving grants authority: initial and screen-reader focus start on Cancel, which reads first.
+                    val cancelFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
+                    KitButton(stringResource(R.string.settings_pairing_decline), {
+                        onAction(SettingsAction.DeclinePairing)
+                    }, Modifier.focusRequester(cancelFocus), kind = KitButtonKind.Secondary, tag = "pairing-decline")
                     KitButton(stringResource(R.string.settings_pairing_approve), {
                         onAction(SettingsAction.ConfirmApprovePairing)
                     }, tag = "pairing-confirm-approve")
-                    KitButton(stringResource(R.string.settings_pairing_decline), {
-                        onAction(SettingsAction.DeclinePairing)
-                    }, kind = KitButtonKind.Secondary, tag = "pairing-decline")
                 }
             }
         }
     }
-    if (pairing.step !in setOf(PairingStep.IDLE, PairingStep.ENDED, PairingStep.STARTING)) {
+    if (pairing.canCancel && pairing.step !in setOf(PairingStep.IDLE, PairingStep.ENDED, PairingStep.STARTING)) {
         item("pairing-cancel") {
             KitButton(stringResource(R.string.settings_pairing_cancel), {
                 onAction(SettingsAction.CancelPairing)
@@ -396,8 +1005,19 @@ private fun Invitation(
 
 @Composable
 private fun PairingEnded(end: PairingEnd, result: String?) {
+    val mapped = when (result) {
+        PairingWireResult.SAS_MISMATCH -> R.string.settings_pairing_sas_mismatch
+        PairingWireResult.PRIMARY_REQUIRED -> R.string.settings_pairing_primary_required
+        PairingWireResult.BUSY -> R.string.settings_pairing_busy
+        PairingWireResult.HEAD_CHANGED -> R.string.settings_pairing_head_changed
+        PairingWireResult.WRONG_CONTEXT -> R.string.settings_pairing_wrong_context
+        PairingWireResult.UPDATE_REQUIRED -> R.string.settings_pairing_update_required
+        PairingWireResult.VAULT_UNAVAILABLE -> R.string.settings_pairing_vault_unavailable
+        PairingWireResult.NOT_FOUND -> R.string.settings_pairing_not_offered
+        else -> null
+    }
     val text = stringResource(
-        when (end) {
+        mapped ?: when (end) {
             PairingEnd.COMPLETED -> R.string.settings_pairing_completed
             PairingEnd.CANCELLED -> R.string.settings_pairing_cancelled
             PairingEnd.EXPIRED -> R.string.settings_pairing_expired
@@ -407,7 +1027,6 @@ private fun PairingEnded(end: PairingEnd, result: String?) {
     )
     Column(Modifier.testTag("pairing-ended")) {
         Text(text)
-        if (end != PairingEnd.COMPLETED) result?.let { LtrCode(it, tag = "pairing-result") }
     }
 }
 
@@ -489,24 +1108,68 @@ private const val KEY_NONE = -1
 private const val KEY_DELETE = -2
 private val KEYPAD = listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(KEY_NONE, 0, KEY_DELETE))
 
-/** The SDK's short-authentication-string table (`ramflux-crypto` `custody/pairing/sas.rs`), by index, as code points. */
-private val SAS_CODE_POINTS = intArrayOf(
-    0x1F436, 0x1F431, 0x1F981, 0x1F434, 0x1F984, 0x1F437, 0x1F418, 0x1F430,
-    0x1F43C, 0x1F413, 0x1F427, 0x1F422, 0x1F41F, 0x1F419, 0x1F98B, 0x1F337,
-    0x1F333, 0x1F335, 0x1F344, 0x1F30F, 0x1F319, 0x2601, 0x1F525, 0x1F34C,
-    0x1F34E, 0x1F353, 0x1F33D, 0x1F355, 0x1F382, 0x2764, 0x1F600, 0x1F916,
-    0x1F3A9, 0x1F453, 0x1F527, 0x1F385, 0x1F44D, 0x2602, 0x231B, 0x23F0,
-    0x1F381, 0x1F4A1, 0x1F4D5, 0x270F, 0x1F4CE, 0x2702, 0x1F512, 0x1F511,
-    0x1F528, 0x260E, 0x1F3C1, 0x1F682, 0x1F6B2, 0x2708, 0x1F680, 0x1F3C6,
-    0x26BD, 0x1F3B8, 0x1F3BA, 0x1F514, 0x2693, 0x1F3A7, 0x1F4C1, 0x1F4CC
-)
+/** The glyph of SAS index [index]; delegates to the shared designsystem SAS table. */
+internal fun sasGlyph(index: Int): String = org.ramflux.designsystem.kit.sasGlyph(index)
 
-/** Entries the SDK table writes with the emoji presentation selector (U+FE0F). */
-private val SAS_PRESENTATION = setOf(21, 29, 37, 43, 45, 49, 53)
-
-/** The glyph of SAS index [index]; an out-of-range index shows its number instead of a guess. */
-internal fun sasGlyph(index: Int): String {
-    val point = SAS_CODE_POINTS.getOrNull(index) ?: return index.toString()
-    val glyph = String(Character.toChars(point))
-    return if (index in SAS_PRESENTATION) glyph + Char(0xFE0F) else glyph
+/**
+ * The confirmation of "Sign out" and "Remove from this device", the lock page's dialog ([KitAccountDialog]): the title, the
+ * account (avatar, name or "Account", short id), the consequence, and for the removal the "I understand" box that enables
+ * Remove. Both erase this account's data on this phone (sign-out erases its drafts, queued messages and cached media before
+ * it closes the account), so both confirm with the destructive style. Focus starts on Cancel. The account is the one fixed
+ * when the confirmation opened, never the account of a later read.
+ */
+@Composable
+internal fun AccountExitDialog(state: SettingsState, onAction: (SettingsAction) -> Unit) {
+    val exit = state.confirmExit ?: return
+    val theme = LocalRFTheme.current
+    val signOut = exit == SettingsAccountExit.SIGN_OUT
+    val known = state.exitAccountName?.takeIf { it.isNotBlank() }
+    KitAccountDialog(
+        title = stringResource(if (signOut) R.string.settings_sign_out_title else R.string.settings_remove_account_confirm_title),
+        confirmLabel = stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_confirm),
+        cancelLabel = stringResource(R.string.settings_cancel),
+        onConfirm = { onAction(SettingsAction.ConfirmAccountExit) },
+        onDismiss = { onAction(SettingsAction.CancelAccountExit) },
+        confirmEnabled = signOut || state.exitUnderstood,
+        tag = "exit-dialog",
+        confirmTag = "confirm-exit",
+        cancelTag = "cancel-exit"
+    ) {
+        KitAccountIdentity(
+            known ?: stringResource(R.string.settings_account_name_fallback),
+            known,
+            state.exitAccountId,
+            state.exitAccountId?.let(::shortAccountId),
+            nameTag = if (signOut) "sign-out-dialog-name" else "remove-dialog-name",
+            large = false
+        )
+        Text(
+            stringResource(if (signOut) R.string.settings_sign_out_confirm_body else R.string.settings_remove_dialog_body),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        if (!signOut) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = MIN_TOUCH.dp)
+                    .toggleable(
+                        value = state.exitUnderstood,
+                        role = Role.Checkbox,
+                        onValueChange = { onAction(SettingsAction.ExitUnderstood(it)) }
+                    )
+                    .testTag("remove-understand"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = state.exitUnderstood, onCheckedChange = null)
+                Text(
+                    stringResource(R.string.settings_remove_understand),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(start = theme.gap.dp)
+                )
+            }
+        }
+    }
 }
+
+/** The acknowledgement row's least height: a 48 dp touch target. */
+private const val MIN_TOUCH = 48

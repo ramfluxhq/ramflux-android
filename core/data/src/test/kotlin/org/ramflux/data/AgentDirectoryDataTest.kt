@@ -64,6 +64,11 @@ class AgentDirectoryDataTest {
                 "agent.watch" -> buildJsonObject {
                     put("page", buildJsonObject { put("records", buildJsonArray { add(record("anchor-1", "Renamed")) }); put("journalCursor", "8") })
                 }
+                "agent.turn.stop" -> buildJsonObject {
+                    put("stopped", true)
+                    put("conversation_id", body.getValue("conversation_id").jsonPrimitive.content)
+                    body["turn_id"]?.let { put("turn_id", it) }
+                }
                 "agent.get" -> buildJsonObject { put("record", record(body.getValue("agent_anchor").jsonPrimitive.content)) }
                 "agent.persona.edit" -> buildJsonObject {
                     put("record", record(body.getValue("agent_anchor").jsonPrimitive.content, body.getValue("persona").jsonObject.getValue("name").jsonPrimitive.content))
@@ -72,6 +77,17 @@ class AgentDirectoryDataTest {
                 "agent.operation.get" -> buildJsonObject {
                     put("custody", buildJsonObject {
                         put("requestId", "request-1"); put("state", "authorization_pending"); put("agentAnchor", "new-anchor"); put("expiresAt", "2000000000")
+                        put("requestHash", "hash-1")
+                        put("requestJson", Base64.getEncoder().encodeToString("""{"display_name":"${pending ?: ""}","request_id":"request-1"}""".toByteArray()))
+                    })
+                }
+                "agent.creation.decide" -> buildJsonObject {
+                    val approved = body.getValue("approved").jsonPrimitive.boolean
+                    put("custody", buildJsonObject {
+                        put("requestId", body.getValue("request_id").jsonPrimitive.content)
+                        put("state", if (approved) "authorized" else "refused")
+                        put("agentAnchor", "new-anchor")
+                        put("requestHash", body.getValue("request_hash").jsonPrimitive.content)
                         put("requestJson", Base64.getEncoder().encodeToString("""{"display_name":"${pending ?: ""}","request_id":"request-1"}""".toByteArray()))
                     })
                 }
@@ -142,7 +158,20 @@ class AgentDirectoryDataTest {
             val waiting = (repo.pendingCreation("account") as ClientResult.Ready).value
             assertEquals("request-1", waiting?.requestId)
             assertEquals("Planner", waiting?.name)
+            assertEquals("hash-1", waiting?.requestHash)
             assertEquals("", oracle.abi.submitted.last()["body"]?.jsonObject?.get("operation_id")?.jsonPrimitive?.content)
+            val approved = (repo.decideCreation("account", "request-1", "hash-1", approved = true) as ClientResult.Ready).value
+            assertEquals("authorized", approved.state)
+            assertEquals("hash-1", approved.requestHash)
+            val decideCall = oracle.abi.submitted.last()
+            assertEquals("agent.creation.decide", decideCall["method"]?.jsonPrimitive?.content)
+            assertEquals("request-1", decideCall["body"]?.jsonObject?.get("request_id")?.jsonPrimitive?.content)
+            assertEquals("hash-1", decideCall["body"]?.jsonObject?.get("request_hash")?.jsonPrimitive?.content)
+            assertEquals(true, decideCall["body"]?.jsonObject?.get("approved")?.jsonPrimitive?.boolean)
+            val declined = (repo.decideCreation("account", "request-1", "hash-1", approved = false) as ClientResult.Ready).value
+            assertEquals("refused", declined.state)
+            assertTrue(repo.decideCreation("account", "", "hash-1", approved = true) is ClientResult.Failed)
+            assertTrue(repo.decideCreation("account", "request-1", "", approved = true) is ClientResult.Failed)
             assertEquals("dm:agent", (repo.conversation("account", "anchor-3") as ClientResult.Ready).value)
             assertNull((repo.conversation("account", "anchor-9") as ClientResult.Ready).value)
             oracle.refuse = "creation_request_unknown"
@@ -162,6 +191,25 @@ class AgentDirectoryDataTest {
             // A malformed anchor or the account's own root addresses no conversation.
             assertNull((repo.conversation("account", "anchor-3") as ClientResult.Ready).value)
             assertNull((repo.conversation("account", DirectConversationsTest.A) as ClientResult.Ready).value)
+        } finally { client.close() }
+    }
+
+    @Test fun stopTurnCallsAgentTurnStopAndHonoursRefusals() = runTest(timeout = 5.seconds) {
+        val oracle = Oracle()
+        val client = (CoreClient.open(oracle, "/test/agent-stop", "a".repeat(64), StandardTestDispatcher(testScheduler)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAgentDirectoryRepository(SdkRepositoryTransport { client })
+            val stopped = repo.stopTurn("account", "anchor-1", "dm:conversation", "turn-42")
+            assertEquals(true, (stopped as ClientResult.Ready).value)
+            val sent = oracle.abi.submitted.last()
+            assertEquals("agent.turn.stop", sent["method"]?.jsonPrimitive?.content)
+            assertEquals("anchor-1", sent["body"]?.jsonObject?.get("agent_account_id")?.jsonPrimitive?.content)
+            assertEquals("dm:conversation", sent["body"]?.jsonObject?.get("conversation_id")?.jsonPrimitive?.content)
+            assertEquals("turn-42", sent["body"]?.jsonObject?.get("turn_id")?.jsonPrimitive?.content)
+            oracle.refuse = "agent_turn_stop_refused"
+            val refused = repo.stopTurn("account", "anchor-1", "dm:conversation")
+            assertTrue(refused is ClientResult.Failed)
+            assertEquals("agent_turn_stop_refused", (refused as ClientResult.Failed).problem.statusName)
         } finally { client.close() }
     }
 }

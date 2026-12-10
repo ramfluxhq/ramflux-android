@@ -20,6 +20,24 @@ class SecretBytes private constructor(private var bytes: ByteArray?) : Closeable
     companion object {
         /** Ownership transfers: the caller must not retain or mutate the array afterwards. */
         fun take(bytes: ByteArray): SecretBytes = SecretBytes(bytes)
+
+        /** The UTF-8 bytes of [value]. [value] is erased before return; the encoder buffer is erased too. */
+        fun utf8Of(value: CharArray): SecretBytes {
+            val encoded = java.nio.ByteBuffer.allocate(value.size * 4)
+            try {
+                val result = Charsets.UTF_8.newEncoder()
+                    .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .encode(CharBuffer.wrap(value), encoded, true)
+                // A lone surrogate is malformed input: refuse it as an argument error, never as an IOException.
+                require(!result.isError) { "phrase is not well-formed UTF-16" }
+                require(!result.isOverflow)
+                encoded.flip()
+                return take(ByteArray(encoded.remaining()).also { encoded.get(it) })
+            } finally {
+                encoded.array().fill(0)
+                value.fill('\u0000')
+            }
+        }
     }
 }
 
@@ -81,6 +99,53 @@ class SecretFields internal constructor() : Closeable {
         if (fields++ > 0) put(44)
         writeChars(name.toCharArray()); put(58)
         (if (value) "true" else "false").forEach { put(it.code) }
+    }
+    fun publicNull(name: String) {
+        if (fields++ > 0) put(44)
+        writeChars(name.toCharArray()); put(58)
+        "null".forEach { put(it.code) }
+    }
+    /** Embeds a validated JSON object from owned UTF-8 bytes without creating an immutable String. Consumes [raw]. */
+    fun rawJsonObject(name: String, raw: SecretBytes) {
+        raw.useOnce { bytes ->
+            var start = 0
+            var end = bytes.size
+            while (start < end && isAsciiWhitespace(bytes[start])) start++
+            while (end > start && isAsciiWhitespace(bytes[end - 1])) end--
+            require(end > start) { "empty json object" }
+            val trimmed = bytes.copyOfRange(start, end)
+            try {
+                val root = ByteJson(trimmed).parse()
+                require(root.kind == 123) { "expected json object" }
+                if (fields++ > 0) put(44)
+                writeChars(name.toCharArray())
+                put(58)
+                require(position + trimmed.size <= output.size)
+                trimmed.copyInto(output, position)
+                position += trimmed.size
+            } finally {
+                trimmed.fill(0)
+            }
+        }
+    }
+    private fun isAsciiWhitespace(b: Byte): Boolean = b == 32.toByte() || b == 9.toByte() || b == 10.toByte() || b == 13.toByte()
+    fun publicObject(name: String, block: SecretFields.() -> Unit) {
+        val nested = SecretFields()
+        try {
+            nested.block()
+            val encoded = nested.finish()
+            try {
+                if (fields++ > 0) put(44)
+                writeChars(name.toCharArray()); put(58)
+                require(position + encoded.size <= output.size)
+                encoded.copyInto(output, position)
+                position += encoded.size
+            } finally {
+                encoded.fill(0)
+            }
+        } finally {
+            nested.close()
+        }
     }
     private fun writeChars(value: CharArray) {
         put(34)

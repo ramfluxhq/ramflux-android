@@ -29,9 +29,8 @@ class AndroidMediaStager(context: Context, private val media: MediaRepository) :
                 VideoOutcome.TooLarge -> StageResult.Refused(StageRefusal.VIDEO_TOO_LARGE)
                 VideoOutcome.Failed -> StageResult.Refused(StageRefusal.UNREADABLE)
             }
-            // An animation over the cap is sent as a file, byte for byte, as the design asks.
-            MediaNormalizer.animated(resolver, parsed) ->
-                MediaNormalizer.animatedCopy(resolver, parsed, outbox) ?: MediaNormalizer.file(resolver, parsed, outbox)
+            // Animations are cleaned of their metadata at any size; one that cannot be cleaned is refused, never sent as is.
+            MediaNormalizer.animated(resolver, parsed) -> return MediaNormalizer.animatedCopy(resolver, parsed, outbox)
             else -> MediaNormalizer.image(resolver, parsed, outbox)
         }
         return staged?.let { StageResult.Staged(it) } ?: StageResult.Refused(StageRefusal.UNREADABLE)

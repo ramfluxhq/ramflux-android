@@ -24,17 +24,15 @@ Account creation runs the SDK's connection-local creation ceremony (begin, recov
 phrase, word challenge, confirm with the six-digit account code) through
 `AccountCeremonyRepository`. The account code is entered through the Kit code field
 backed by an erasable buffer; unlock and lock go through `AccountAccessRepository`,
-and the SDK's named refusals (wrong code, wait with its `retry_after_secs`, attempts
+and the SDK's named refusals (wrong code, wait with its `retry_after_ms`, attempts
 exhausted, missing device unlock secret) map to `AccountCodeRefusal`. Phrase recovery
 (`account.recover.*`) works for an account whose data is on this installation;
-the SDK's `account.list` reports only open accounts, so `KnownAccountRegistry` keeps the accounts created,
-recovered, restored or unlocked on this device (id, display name, node origin, creation time; nothing secret)
-in `noBackupFilesDir/known-accounts.json`. `AccountAccessRepository.list` names the SDK's rows from it and adds
-its other entries as locked offers (`listed = false`); unlock and the account list offer them by name and ask
-only for the six-digit code. The SDK stays the authority: an offer it refuses for a reason other than the code
-shows the typed reason and can be removed (`forget`), which removes only the offer; the SDK
-refuses it without local account data, so a new installation needs a data restore or
-pairing first. Pairing (`AccountAccessRepository.setup(PAIR)`) still returns typed
+the SDK's `account.list` reports every account on this device, open or locked, with its display name, so
+unlock and the account list offer locked accounts by name and ask only for the six-digit code; the app keeps no
+list of its own. An account the SDK refuses to open for a reason other than the code shows the typed reason and
+can be removed with its local data (`removeLocal`, `account.remove_local`). Settings also signs the account out
+(`signOut`, `account.sign_out`); both erase the host's account-scoped stores (drafts, outbox, media) first.
+A new installation needs a data restore or pairing first. Pairing (`AccountAccessRepository.setup(PAIR)`) still returns typed
 custody-provider unavailable; no credential ceremony is simulated. Each
 subsequent feature integrates through its public API and repository contract.
 
@@ -80,8 +78,7 @@ approval implementation is installed by the shell.
   the inset and owners receive zero.
 - **Routes from the chat.** The chat's header and menu reach the group details
   (`GroupDetailRoute`, group chats only), the direct-conversation details (drawn over the chat by the chat
-  feature, direct chats only: the contact, mute through `conversation.mute`, the contact's safety number and
-  verification state, media and files, and this conversation's storage with clearing), a one-to-one call (`CallRoute`, direct
+  feature, direct chats only: the contact, mute through `conversation.mute`, the encryption section (the conversation's state and the peer's devices from `conversation.security`, and the contact's `identity_state` with "Review" for a changed identity), media and files, and this conversation's storage with clearing), a one-to-one call (`CallRoute`, direct
   chats only), the camera explanation (`PermissionsRoute(CAMERA_PHOTO)`), the
   conversation gallery (a sheet inside the chat) and media storage
   (`MediaStorageRoute`, also linked from Settings). The call history is a More
@@ -145,10 +142,14 @@ the shared event hub to `conversation.changed`, `message.received` and the inbou
 contact-request topics (never `*`): changed rows are upserted in place, removed rows
 dropped, the message-requests row recounted, and `resync_required` reloads the
 window. The SDK directory row has no message preview; rows show the conversation
-kind. A direct row has no SDK title: `DirectConversationTitles` names it from the row's direct-route recipient
-(then its participants) against one `contact.list` read per page, reused for a minute and re-read on a miss at
-most every five seconds, off the main thread. Without a matching contact the title is a short identifier
-(`titleIsIdentifier`) drawn left-to-right isolated (`Bidi.ltr`); the raw `dm:` id is never shown. Local search and an uninstalled chat feature return typed unavailable.
+kind. A direct row is titled with the SDK's name of the peer (`peer_display_name`, CHAT-ACTIONS-01); only when
+the SDK has none does the contact name serve. `PeerDirectory` keeps one `contact.list` read per page (reused for a
+minute, re-read on a miss at most every five seconds, off the main thread) for what the SDK rows name only by key:
+the SDK-verified AI marker (`verified_classification` = `ai_agent`) of direct peers, group members and the authors
+of group messages, and the names of the last two. An agent is shown exactly like a person plus that marker.
+Without any name the title is a short identifier (`titleIsIdentifier`) drawn left-to-right isolated
+(`Bidi.ltr`); the raw `dm:` id is never shown. Group service rows (member added or removed, name changed, ...)
+are centred lines worded from their action, never bubbles. Local search and an uninstalled chat feature return typed unavailable.
 
 Chat installs a public account/conversation route and renders on the Kit: chat
 header, bubbles, date chips, unread divider, message actions and `KitComposer`.
@@ -169,30 +170,33 @@ Contacts (people, strangers area, sent requests, blocked) read through windowed 
 `contact.list` and `contact.requests.list` are unpaged in the pinned SDK, so the data layer
 wraps them in `SnapshotPager`: a read without a cursor takes one SDK snapshot, filters it by the
 query off the main thread and serves offset cursors into it; the reply itself is bounded by the
-1 MiB frame. While visible the screen follows `contact.changed`, `safety.changed` and the request
+1 MiB frame. While visible the screen follows `contact.changed` and the request
 topics through the shared event hub (never `*`) and reloads the affected window. Remove
-(`contact.remove`, scope `me` as the reference CLI), block and unblock a contact by link id, and
-mark a safety number verified (`contact.verify` with the SDK's compare-and-set stamp from the last
-`contact.safety_number` read, kept in the data layer and sent verbatim) all require the host
-confirmation and bind the reply to the target. Reply, report and scan have no SDK method and are
-not offered. Settings, "My contact card", shows this account's signed card from `contact.card.export`
+(`contact.remove`, scope `me` as the reference CLI), block and unblock a contact by link id all
+require the host confirmation and bind the reply to the target. Reply and report have no SDK method
+and are not offered. There are no safety numbers: a contact's identity is `contact.verification.status`'s
+`identity_state` (`verified`, `tofu`, `changed`). A changed identity is surfaced by the
+`contact.identity_changed` event (banner, list badge, timeline line) and accepted only by the explicit "Accept new
+identity" tap of the identity change sheet (`contact.trust.accept_change` with the `new_anchor` the sheet showed;
+never automatic, never followed by an automatic resend). `conversation.send` answers a pending change with
+`identity_change_pending`, shown as a prompt above the composer with the draft kept. Until the core pin carries these
+methods the data layer maps their refusal to the typed unavailable state. Settings, "My contact card", shows this account's signed card from `contact.card.export`
 (`ramflux-card:v3:` text through `LtrCode`, the `ramflux://contact/v3/` link as a `KitQrCode` when it fits, and
 share as text). The card names the home node and its key fingerprint, so a peer that adds the phone by the card
 pins that node; one that adds it by principal lookup alone has no home node pinned and cannot deliver media
 (`authority_unavailable`).
 
-Groups (list, invitations, roster, invite picker and group requests) read through windowed pages
-(`GroupDirectoryRepository.groupPage` / `memberPage` / `invitationPage` / `requestPage`, and the contacts'
-`contactPage` for the picker), each into its own bounded `PageWindow` of six 100-row pages. `group.list`,
-`group.members` and both request lists are unpaged in the pinned SDK, so the data layer wraps them in
-`SnapshotPager` as for contacts. The group header (name, epoch, own role) comes from a separate
-`group.members` read of which only the own roster row and the member count are kept. While visible the
-screen follows `group.changed` and `conversation.changed` (never `*`); an event revokes the management
-controls and any open review until the header has been read again. Rename, add an accepted contact, change
-a role and remove a member need the host confirmation and are re-validated against a fresh read in the data
-layer. Ownership transfer needs a creator certificate that a phone cannot produce and the SDK has no leave
-method; both rows explain this instead of acting. One unpaged reply is bounded by the
-1 MiB frame, about 2,490 roster rows with real-width ids; see "Reply size limits" in [bridge](bridge.md).
+Groups (list, roster and group requests) read through windowed pages
+(`GroupDirectoryRepository.groupPage` / `memberPage` / `requestPage`), each into its own bounded `PageWindow` of
+six 100-row pages. All groups are MLS groups: `group.list`, `group.members` and `group.requests.list` are paged by
+the SDK, and the data layer follows their cursors into one snapshot served by `SnapshotPager`. The group header
+(name, log head, member count, own role) comes from `group.info` and the own roster row. While visible the screen
+follows `group.event` and `conversation.changed` (never `*`); an event revokes the management controls and any
+open review until the header has been read again. Change a role, remove a member and leave need the host
+confirmation and are re-validated against a fresh read in the data layer; a `rate_limited` leave is shown as
+leaving. Rename, add a member and invitations show "Not available in this build" until batch GROUP-MLS-UI brings
+the MLS settings, invite-link and join flows. A group chat reads `group.history` of the group id and sends text with
+`group.send`; group attachments, edit, reply, reactions, forward and delete wait for GROUP-MLS-UI. One SDK page is bounded by the 1 MiB frame; see "Reply size limits" in [bridge](bridge.md).
 
 Agents read `agent.list` (eight records per page: one agent reply is serialized into at most 8 KiB by the
 SDK) into a bounded `PageWindow` of twelve pages. `agent.list` pages forward only, so the data layer remembers
@@ -202,8 +206,10 @@ a refresh (resume, retry, after an own change) asks `agent.watch` for the record
 journal cursor and reloads only when something changed. The phone edits the persona (`agent.persona.edit`)
 and deletes an active agent (`agent.delete`), both with `confirmed` after the host confirmation; the delete
 review says that the agent's keys on the desktop and its node record are not removed. Creation stays on the
-desktop. A creation waiting for this device (`agent.operation.get` with an empty id) is shown read only:
-`agent.creation.decide` needs the plan hash, which the C ABI does not return. The access policy is read only:
+desktop. A creation waiting for this device (`agent.operation.get` with an empty id) reads
+`requestHash` from `AgentCustodyStatus` and offers Approve and Decline actions wired to
+`agent.creation.decide` after host confirmation, refreshing the pending request and agent list on
+completion. The access policy is read only:
 `agent.access.set` needs a base identity the read result does not carry. "Message" opens the direct conversation
 with the agent through `DirectConversations` (below).
 
@@ -235,7 +241,7 @@ A production manifest may declare a `<service>` only when `scripts/os-service-al
 class, foreground service type and the permissions it brings; `scripts/check-os-permissions.py` enforces this for
 every `src/main` manifest and the merged debug manifest (`scripts/test-os-permissions.py` holds its tests). A
 `uses-permission` marked `tools:node="remove"` removes a library permission from the merged manifest and is not
-counted as a declaration, so such removals (Media3's network-state and wake-lock permissions in `:core:media`)
+counted as a declaration, so such a removal (Media3's wake-lock permission in `:core:media`)
 live in `src/main`.
 
 Declared today: `org.ramflux.feature.chat.MediaTransferService` (`dataSync`, not exported, with

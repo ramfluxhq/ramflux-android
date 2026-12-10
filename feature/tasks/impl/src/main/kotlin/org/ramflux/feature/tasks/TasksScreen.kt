@@ -27,9 +27,7 @@ fun TasksScreen(state: TasksState, onAction: (TasksAction) -> Unit, modifier: Mo
                 KitPageHeader(
                     stringResource(R.string.tasks_title),
                     subtitle = subtitle,
-                    onBack = { onAction(TasksAction.Back) },
-                    actionLabel = stringResource(R.string.tasks_refresh),
-                    onAction = { if (!state.loading && !state.busy) onAction(TasksAction.Refresh) }
+                    onBack = { onAction(TasksAction.Back) }
                 )
                 if (subtitle != null) Text(subtitle, color = theme.secondary)
                 LazyColumn(
@@ -38,7 +36,7 @@ fun TasksScreen(state: TasksState, onAction: (TasksAction) -> Unit, modifier: Mo
                 ) {
                     if (state.loading || state.busy) {
                         item("loading") {
-                            KitEmpty("loader", stringResource(R.string.tasks_loading), "")
+                            KitEmpty("loader-circle", stringResource(R.string.tasks_loading), "")
                         }
                     }
                     if (!state.fresh) item("stale", contentType = "notice") { Text(stringResource(R.string.tasks_stale)) }
@@ -49,7 +47,7 @@ fun TasksScreen(state: TasksState, onAction: (TasksAction) -> Unit, modifier: Mo
                     if (state.unavailable) {
                         item("unavailable") {
                             KitEmpty(
-                                "inbox",
+                                "clipboard-list",
                                 stringResource(R.string.tasks_unavailable),
                                 stringResource(R.string.tasks_unavailable_detail)
                             )

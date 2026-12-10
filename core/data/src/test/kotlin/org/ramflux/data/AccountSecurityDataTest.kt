@@ -100,4 +100,71 @@ class AccountSecurityDataTest {
             assertEquals("740395", rotate["body"]!!.jsonObject["new_passphrase"]?.jsonPrimitive?.content)
         } finally { client.close() }
     }
+
+    @Test fun joinPairingSendsCanonicalJoinBodyAndWipesSecrets() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply { completionBody = result(update("sas_pending", "null")) }
+        val client = (CoreClient.open(abi, "/test/pair-join", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAccountSecurityRepository(SdkRepositoryTransport { client })
+            val badToken = "not-json".toCharArray()
+            val badCode = "258036".toCharArray()
+            assertTrue(repo.joinPairing(badToken, badCode, "Pixel 9") is ClientResult.Failed)
+            assertTrue(badToken.all { it == '\u0000' } && badCode.all { it == '\u0000' })
+            assertEquals(0, abi.submitted.size)
+
+            val token = """  {"schema":"ramflux.pairing.InviteToken.v2","version":2}  """.toCharArray()
+            val code = "258036".toCharArray()
+            val joined = (repo.joinPairing(token, code, "Pixel 9") as ClientResult.Ready).value
+            assertTrue(token.all { it == '\u0000' } && code.all { it == '\u0000' })
+            assertTrue(joined.accountId.startsWith("account-"))
+            assertEquals(PairingPhase.SAS_PENDING, joined.state.phase)
+            val sent = abi.submitted.single()
+            assertEquals("device.pair.join", sent["method"]?.jsonPrimitive?.content)
+            assertEquals(joined.accountId, sent["account_id"]?.jsonPrimitive?.content)
+            val body = sent["body"]!!.jsonObject
+            assertEquals("ramflux.pairing.Join.v2", body["schema"]?.jsonPrimitive?.content)
+            assertEquals(2, body["version"]?.jsonPrimitive?.int)
+            assertEquals("Pixel 9", body["display_name"]?.jsonPrimitive?.content)
+            assertEquals("ramflux.pairing.InviteToken.v2", body["token"]?.jsonObject?.get("schema")?.jsonPrimitive?.content)
+
+            val linkJson = """{"schema":"ramflux.pairing.InviteToken.v2","version":2}"""
+            val linkEncoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(linkJson.toByteArray())
+            val linkToken = "  ramflux-pair-v2:$linkEncoded  ".toCharArray()
+            val linkCode = "258036".toCharArray()
+            val linkJoined = (repo.joinPairing(linkToken, linkCode, "Pixel 9") as ClientResult.Ready).value
+            assertTrue(linkToken.all { it == '\u0000' } && linkCode.all { it == '\u0000' })
+            assertEquals(PairingPhase.SAS_PENDING, linkJoined.state.phase)
+            val linkBody = abi.submitted.last()["body"]!!.jsonObject
+            assertEquals("ramflux.pairing.InviteToken.v2", linkBody["token"]?.jsonObject?.get("schema")?.jsonPrimitive?.content)
+        } finally { client.close() }
+    }
+
+    @Test fun joinPairingRecoversOutcomeUnknownByPollingPairStatus() = runTest(timeout = 5.seconds) {
+        val delegate = FakeAbi()
+        val abi = object : NativeCore by delegate {
+            override fun operationPoll(core: Long, operation: Long): NativeReply {
+                val method = delegate.submitted.last()["method"]?.jsonPrimitive?.content
+                return if (method == "device.pair.join") {
+                    NativeReply(0, """{"state":"completed","code":10,"effect":"unknown","response":null}""".toByteArray(), 0)
+                } else {
+                    delegate.completionBody = result(update("sas_pending", "null"))
+                    delegate.operationPoll(core, operation)
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/pair-join-recover", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAccountSecurityRepository(SdkRepositoryTransport { client }, joinRecoveryDelayMs = 0L)
+            val invite = """{"schema":"ramflux.pairing.InviteToken.v2","version":2,"invitation":{"body":{"request_id":"op"}}}"""
+            val token = invite.toCharArray()
+            val code = "258036".toCharArray()
+            val recovered = (repo.joinPairing(token, code, "Pixel 9") as ClientResult.Ready).value
+            assertTrue(token.all { it == '\u0000' } && code.all { it == '\u0000' })
+            assertEquals(PairingPhase.SAS_PENDING, recovered.state.phase)
+            assertEquals("device.pair.join", delegate.submitted[0]["method"]?.jsonPrimitive?.content)
+            assertEquals("device.pair.status", delegate.submitted[1]["method"]?.jsonPrimitive?.content)
+            assertEquals("op", delegate.submitted[1]["body"]!!.jsonObject["operation_id"]?.jsonPrimitive?.content)
+            assertEquals(1, delegate.submitted[1]["body"]!!.jsonObject["generation"]?.jsonPrimitive?.int)
+        } finally { client.close() }
+    }
 }

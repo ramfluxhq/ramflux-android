@@ -34,7 +34,9 @@ def validate(root):
     provider = root / 'core/designsystem/src/main/kotlin/org/ramflux/designsystem/AppLanguageProvider.kt'
     if provider.exists() and not re.search(r'enableSplit\s*=\s*false', (root / 'app/build.gradle.kts').read_text()):
         raise ValueError('Runtime language switching requires all locale resources in the application bundle')
-    modules = [root / 'app', root / 'core/designsystem', *[p for p in sorted((root / 'feature').glob('*/impl')) if (p / 'build.gradle.kts').exists()]]
+    push = [root / 'push' / name for name in ('api', 'impl', 'international/compat', 'international/fcm')]
+    modules = [root / 'app', root / 'core/designsystem', *[p for p in sorted((root / 'feature').glob('*/impl')) if (p / 'build.gradle.kts').exists()],
+               *[p for p in push if (p / 'build.gradle.kts').exists()]]
     default = default_locale(root)
     locales = set().union(*(resource_locales(module / 'src/main/res') for module in modules))
     validate_theme_names(root, default, locales)
@@ -84,10 +86,10 @@ def check_source(root, source):
         if not quoted.startswith('"'):
             continue
         value = quoted[1:-1]
-        if not value or re.fullmatch(r'[a-z0-9_:/.$-]+|S\d+', value):
-            continue  # Stable ids, token/schema names and empty text, never human labels.
+        if not value or re.fullmatch(r'[a-z0-9_:/.$-]+|S\d+|[a-z][a-z0-9_]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+', value):
+            continue  # Stable ids, token/schema names, dotted class names (vendor screens) and empty text, never human labels.
         prefix = text[max(0, match.start() - 80):match.start()]
-        if re.search(r'(?:CancellationException|@SuppressLint)\(\s*$', prefix) or value.endswith('(<redacted>)'):
+        if re.search(r'(?:CancellationException|@Suppress(?:Lint)?)\(\s*$', prefix) or value.endswith('(<redacted>)'):
             continue  # Non-user diagnostics have no UI rendering path.
         raise ValueError(f'Hard-coded host text: {source.relative_to(root)}:{text.count(chr(10), 0, match.start()) + 1}: {quoted}')
     if re.search(r'\bColor\(0x|#[0-9a-fA-F]{6}\b|(?<![\w.])\d+(?:\.\d+)?\.(?:dp|sp)\b', text):

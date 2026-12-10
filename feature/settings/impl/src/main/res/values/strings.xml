@@ -5,7 +5,6 @@
     <string name="settings_appearance">Appearance</string>
     <string name="settings_devices">Devices</string>
     <string name="settings_back">Back</string>
-    <string name="settings_refresh">Refresh</string>
     <string name="settings_system">Follow system</string>
     <string name="settings_appearance_help">Choose a theme for this device. Changes apply immediately.</string>
     <string name="settings_account">Account</string>
@@ -19,7 +18,6 @@
     <string name="settings_sdk_missing">This operation is not available in this version.</string>
     <string name="settings_custody_missing">Secure account access is required on this device.</string>
     <string name="settings_error">Unable to continue</string>
-    <string name="settings_read_failed">The request did not complete (code %1$s).</string>
     <string name="settings_unknown_outcome">The outcome is unknown. Refresh the current state before another request.</string>
     <string name="settings_account_changed">The active account changed. Refresh to read its current state.</string>
     <string name="settings_closed">Private data is closed. Account details are hidden.</string>
@@ -42,14 +40,15 @@
     <string name="settings_last_run">Last run</string>
     <string name="settings_theme_missing">The selected theme is unavailable. Choose another theme.</string>
     <string name="settings_language">Language</string>
-    <string name="settings_language_help">Applies to host labels on this device. Peer names and message text stay unchanged.</string>
+    <string name="settings_language_help">Changes the app language on this device only.</string>
     <string name="settings_apply_language">Apply language</string>
     <string name="settings_permissions">Permissions</string>
     <string name="settings_permissions_help">Live system status and permission settings</string>
+    <string name="settings_delivery">Message delivery</string>
+    <string name="settings_delivery_help">Phone settings that decide whether messages and calls arrive</string>
     <string name="settings_about">About</string>
     <string name="settings_version">Version %1$s (build %2$d)</string>
     <!-- Settings row that locks the account on this phone. -->
-    <string name="settings_lock_account">Lock account</string>
     <!-- Explains what locking does; the account code is six digits. -->
     <string name="settings_lock_account_help">Closes your account data on this phone. Your six-digit account code opens it again.</string>
     <!-- Title of the confirmation before another device is revoked. -->
@@ -60,6 +59,11 @@
     <string name="settings_revoke_confirm">Revoke device</string>
     <!-- Button that closes the revoke confirmation without revoking. -->
     <string name="settings_cancel">Cancel</string>
+    <string name="settings_recover_networking">Recover networking</string>
+    <string name="settings_networking_pending">Networking pending</string>
+    <string name="settings_recover_networking_confirm_title">Recover networking?</string>
+    <string name="settings_recover_networking_confirm_body">You will enter the account\'s recovery phrase. Recovery gives this phone new keys for the account and may sign out the account\'s other devices.</string>
+    <string name="settings_recover_networking_continue">Continue</string>
     <!-- Section title on the settings page: account and device rows. -->
     <string name="settings_group_account">Account and devices</string>
     <!-- Settings row and page title: account and security. -->
@@ -108,12 +112,12 @@
     <string name="settings_code_current">Current account code</string>
     <!-- Label of the new account code slots. -->
     <string name="settings_code_new">New account code</string>
-    <!-- Help under the new code: the SDK refuses easy codes. -->
+    <!-- Help under the new code: the service refuses easy codes. -->
     <string name="settings_code_new_help">Six digits, not all the same and not a straight run.</string>
     <!-- Keypad key that deletes the last digit. -->
     <string name="settings_code_delete">Delete</string>
     <!-- Button that changes the account code. -->
-    <string name="settings_code_submit">Change code</string>
+    <string name="settings_code_submit">Change account code</string>
     <!-- Refusal: the code must have six digits. -->
     <string name="settings_code_not_six">Enter all six digits.</string>
     <!-- Refusal: the new code is too easy. -->
@@ -125,11 +129,9 @@
     <!-- Section title: who can send contact requests. -->
     <string name="settings_contact_requests">Contact requests</string>
     <!-- Contact request policy: review each request. -->
-    <string name="settings_requests_manual">Review each request</string>
     <!-- Help for the manual policy. -->
-    <string name="settings_requests_manual_help">New contacts wait for your answer.</string>
+    <string name="settings_requests_manual_help">You review each request.</string>
     <!-- Contact request policy: accept automatically. -->
-    <string name="settings_requests_auto">Accept automatically</string>
     <!-- Help for the auto-accept policy. -->
     <string name="settings_requests_auto_help">Requests that pass your safety rules are accepted.</string>
     <!-- Section and row: open account (reachable by anyone). -->
@@ -137,7 +139,7 @@
     <!-- Row: the account's @username. -->
     <string name="settings_username">@username</string>
     <!-- Value of a row whose feature the core does not offer yet. -->
-    <string name="settings_blocked_by_sdk">Not available yet: the core does not offer it</string>
+    <string name="settings_blocked_by_sdk">Not available yet.</string>
     <!-- Row and page title: link a new device to this account. -->
     <string name="settings_pairing_title">Link a new device</string>
     <!-- Value under the link-device row. -->
@@ -194,7 +196,7 @@
     <string name="settings_pairing_expired">The invitation expired.</string>
     <!-- Pairing was rejected. -->
     <string name="settings_pairing_rejected">Pairing was declined.</string>
-    <!-- Pairing failed; the SDK code follows. -->
+    <!-- Pairing failed; the service code follows. -->
     <string name="settings_pairing_failed">Pairing stopped.</string>
     <!-- Language row value: the language is planned, not translated. -->
     <string name="settings_language_untranslated">Translation in progress</string>
@@ -206,9 +208,9 @@
     <string name="settings_my_card_help">Let a contact add you and reach your node</string>
     <!-- Explanation on the my-contact-card page. -->
     <string name="settings_my_card_explanation">A contact who adds you with this card also learns your node, so messages and media they send reach you. It expires in seven days; open it again for a fresh one.</string>
-    <!-- Shown while the SDK signs the contact card. -->
+    <!-- Shown while the service signs the contact card. -->
     <string name="settings_my_card_loading">Preparing your contact card…</string>
-    <!-- Shown when the SDK refused to export the contact card. -->
+    <!-- Shown when the service refused to export the contact card. -->
     <string name="settings_my_card_failed">Your contact card could not be prepared. The account may still be connecting to its node.</string>
     <!-- Button that asks for the contact card again. -->
     <string name="settings_my_card_retry">Try again</string>
@@ -218,4 +220,115 @@
     <string name="settings_my_card_too_long">This card is too long for a QR code. Share it as text.</string>
     <!-- Button that shares the card text with another app. -->
     <string name="settings_my_card_share">Share contact card</string>
+    <!-- Settings group with the ways the account leaves this phone (sign-out, removal). -->
+    <string name="settings_account_exit">Leave this phone</string>
+    <!-- Settings row that signs the account out on this phone. -->
+    <string name="settings_sign_out">Sign out</string>
+    <!-- Explains signing out: drafts and cached media are erased, the account data stays and the six-digit code opens it again. -->
+    <string name="settings_sign_out_help">Closes the account and erases drafts and cached media. Your six-digit account code opens it again.</string>
+    <!-- Title of the confirmation before signing out. -->
+    <string name="settings_sign_out_title">Sign out of this account on this device?</string>
+    <!-- Consequence of signing out. -->
+    <string name="settings_sign_out_confirm_body">Unsent drafts, queued messages and cached media of this account are erased from this phone. The account stays on this phone and opens again with its account code.</string>
+    <!-- Settings row that removes the account and its data from this phone. -->
+    <string name="settings_remove_account">Remove from this device</string>
+    <!-- Explains removal: local data only, nothing on the node. -->
+    <string name="settings_remove_account_help">Deletes the account\'s keys and data on this phone. Your other devices and the node keep it.</string>
+    <!-- Title of the confirmation before removal. -->
+    <string name="settings_remove_account_confirm_title">Remove this account from this device?</string>
+    <!-- The claimed username; %1$s is the name without the at sign. -->
+    <string name="settings_username_value">@%1$s</string>
+    <string name="settings_username_none">No username claimed</string>
+    <!-- %1$s is the directory's typed refusal code, shown as it is. -->
+    <string name="settings_username_unavailable">Usernames are not available on this node right now.</string>
+    <string name="settings_username_title">Username</string>
+    <string name="settings_username_claim">Claim or change username</string>
+    <string name="settings_username_name_label">Username</string>
+    <string name="settings_username_name_placeholder">@name</string>
+    <string name="settings_username_name_help">Others can add you by this name once it is published.</string>
+    <string name="settings_username_next">Next</string>
+    <string name="settings_username_cancel">Cancel</string>
+    <string name="settings_username_phrase_title">Confirm with your recovery phrase</string>
+    <string name="settings_username_phrase_label">Recovery phrase</string>
+    <string name="settings_username_phrase_help">The phrase authorizes this change. It is not stored on this phone.</string>
+    <string name="settings_username_confirm">Confirm</string>
+    <string name="settings_username_publishing">Publishing…</string>
+    <string name="settings_username_empty">Enter a username.</string>
+    <string name="settings_username_unchanged">The username is already set to this name.</string>
+    <string name="settings_username_committed">Username published.</string>
+    <string name="settings_username_pending">Still publishing. Refresh this page in a moment.</string>
+    <string name="settings_username_aborted">Not published: %1$s</string>
+    <string name="settings_username_aborted_plain">Not published.</string>
+    <string name="settings_username_invalid">This username is not valid.</string>
+    <string name="settings_username_taken">This username is taken.</string>
+    <string name="settings_username_phrase_mismatch">Recovery phrase does not match this account</string>
+    <string name="settings_username_retry">Try again in %1$s s</string>
+    <string name="settings_username_directory_unreachable">Username service unreachable; messaging still works</string>
+    <string name="settings_app_lock">App lock</string>
+    <string name="settings_app_lock_on">On</string>
+    <string name="settings_app_lock_off">Off</string>
+    <string name="settings_app_lock_title">App lock</string>
+    <string name="settings_app_lock_switch">Lock after time away</string>
+    <string name="settings_app_lock_timeout">Lock after</string>
+    <string name="settings_app_lock_immediately">Immediately</string>
+    <string name="settings_app_lock_1min">1 minute</string>
+    <string name="settings_app_lock_5min">5 minutes</string>
+    <string name="settings_app_lock_15min">15 minutes</string>
+    <string name="settings_app_lock_1h">1 hour</string>
+    <string name="settings_app_lock_biometric_group">Biometrics</string>
+    <string name="settings_app_lock_biometric">Unlock with biometrics</string>
+    <string name="settings_app_lock_not_available">Not available yet</string>
+    <string name="settings_app_lock_explain">When on, Ramflux asks for your account code after the chosen time away.</string>
+    <string name="settings_app_lock_unavailable">App lock is unavailable on this device</string>
+    <string name="settings_app_lock_reauth_title">Confirm with your account code</string>
+    <string name="settings_app_lock_reauth_off">Enter your account code to turn off app lock.</string>
+    <string name="settings_app_lock_reauth_longer">Enter your account code to lock less often.</string>
+    <string name="settings_app_lock_code_label">Account code</string>
+    <string name="settings_app_lock_confirm">Confirm</string>
+    <string name="settings_app_lock_wrong_code">That code is not right. Check it and try again.</string>
+    <string name="settings_app_lock_countdown">%1$s:%2$s</string>
+    <string name="settings_app_lock_wait">Too many wrong account codes. Try again in %1$s.</string>
+    <string name="settings_app_lock_exhausted">Too many wrong account codes. Restore the account with its recovery phrase.</string>
+    <string name="settings_app_lock_restore">Recover with recovery phrase</string>
+    <string name="settings_app_lock_not_changed">App lock was not changed. The change needs your account code.</string>
+    <string name="settings_app_lock_busy">Another app lock change is in progress.</string>
+    <string name="settings_code_repeat">Repeat new account code</string>
+    <string name="settings_code_mismatch">The codes do not match.</string>
+    <string name="settings_lock_now">Lock now</string>
+    <string name="settings_requests_auto_switch">Accept contact requests automatically</string>
+    <string name="settings_remove_understand">I understand</string>
+    <string name="settings_remove_dialog_body">Local history that is not in a backup is lost. This cannot be undone. You can restore the account later from a backup and its recovery phrase.</string>
+    <!-- Button of the removal confirmation; the same word as the lock page's confirmation. -->
+    <string name="settings_remove_confirm">Remove</string>
+    <!-- Shown in the removal confirmation when the account's name is not known (never the id). -->
+    <string name="settings_account_name_fallback">Account</string>
+    <string name="settings_avatar_change">Change photo</string>
+    <string name="settings_avatar_remove">Remove photo</string>
+    <string name="settings_avatar_updating">Updating photo…</string>
+    <string name="settings_avatar_remove_confirm_title">Remove profile photo?</string>
+    <string name="settings_avatar_remove_confirm_body">Your contacts will see your initials instead of a photo.</string>
+    <string name="settings_avatar_conflict">Your photo changed on another device. Please try again.</string>
+    <string name="settings_avatar_rate_limited">You can update your photo at most twice per minute. Try again shortly.</string>
+    <string name="settings_avatar_too_large">Photo could not fit within 40 KB. Choose a simpler image.</string>
+    <string name="settings_avatar_invalid">This photo could not be used. Choose a PNG or JPEG image.</string>
+    <string name="settings_avatar_writer_unavailable">Profile photo changes must be made from your primary device.</string>
+    <string name="settings_pairing_busy">Ramflux is busy. Try again in a moment.</string>
+    <string name="settings_pairing_primary_required">New devices are linked from your primary device.</string>
+    <string name="settings_pairing_sas_mismatch">These devices didn\'t match, so nothing was linked.</string>
+    <string name="settings_pairing_head_changed">Your devices changed while linking. Start again.</string>
+    <string name="settings_pairing_wrong_context">Something changed while linking. Start again.</string>
+    <string name="settings_pairing_update_required">One of the devices needs an update before it can link.</string>
+    <string name="settings_pairing_vault_unavailable">This device\'s secure storage isn\'t available. Unlock the device and try again.</string>
+    <string name="settings_pairing_not_offered">Your server doesn\'t offer device linking yet.</string>
+    <string name="settings_open_reach_switch">Allow messages from anyone with my username</string>
+    <string name="settings_open_reach_off_help">Only accepted contacts can start a conversation with you.</string>
+    <string name="settings_open_reach_on_help">Anyone who knows your username can send you a message request.</string>
+    <string name="settings_open_reach_conflict">Settings were updated on another device. Please review and try again.</string>
+    <string name="settings_open_reach_primary_only">Messaging reach can only be changed on your primary device.</string>
+    <string name="settings_calls_privacy">Calls</string>
+    <string name="settings_call_always_relay_switch">Always relay calls</string>
+    <string name="settings_call_always_relay_help">Route voice and video calls through your node\'s relay server to hide your IP address and help on VPNs or restrictive networks. Applies to the next call.</string>
+    <string name="settings_username_auth_required">The username directory could not verify this request. Try again.</string>
+    <string name="settings_copy">Copy</string>
+    <string name="settings_copied">Copied</string>
 </resources>

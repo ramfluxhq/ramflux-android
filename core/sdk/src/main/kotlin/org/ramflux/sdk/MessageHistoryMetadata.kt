@@ -29,6 +29,10 @@ data class MessageHistoryEntry(
     val placeholder: Boolean = false,
     val service: Boolean = false,
     val attachments: List<TimelineAttachment> = emptyList(),
+    /** The author's account anchor (root commitment), for naming the author of a group message. */
+    val senderRoot: String? = null,
+    /** A service row's action without its `SERVICE_` prefix, lower case (`member_added`, ...); null otherwise. */
+    val serviceAction: String? = null,
 ) : TimelineMetadata {
     override fun toString() = "MessageHistoryEntry(<redacted>)"
 }
@@ -46,6 +50,13 @@ data class TimelineAttachment(
     val size: Long,
     val thumbnail: TimelineThumbnail?,
     val expiresAt: Long?,
+    /** Pixel size of the sent picture or video, when the sender declared it (both or neither). */
+    val width: Int? = null,
+    val height: Int? = null,
+    /** Video length in milliseconds, when the sender declared it. */
+    val durationMs: Long? = null,
+    /** True for an animated image, false for a still one; absent for video and files. */
+    val animated: Boolean? = null,
 ) {
     override fun toString() = "TimelineAttachment(<redacted>)"
 }
@@ -58,20 +69,81 @@ data class CallHistoryEntry(
     override val id: String,
     override val conversationId: String,
     override val createdAt: Long?,
+    val own: Boolean = false,
 ) : TimelineMetadata {
     override fun toString() = "CallHistoryEntry(<redacted>)"
 }
 /** One peer typing indicator. `active` is false when the protobuf flag is omitted or the deadline has passed. */
+/**
+ * One step of the PRX history erase of [conversationId] for one PRX target ([agentId]; null when PRX could not name the
+ * targets). [state] is `in_progress`, `completed` or `failed_final`; [attempt] runs from 1 to 8.
+ */
+data class HistoryErase(val conversationId: String, val agentId: String?, val attempt: Int, val state: String) {
+    override fun toString() = "HistoryErase(<redacted>)"
+
+    companion object {
+        const val TOPIC = "prx.history.erase.changed"
+        const val IN_PROGRESS = "in_progress"
+        const val COMPLETED = "completed"
+        const val FAILED_FINAL = "failed_final"
+        val STATES = setOf(IN_PROGRESS, COMPLETED, FAILED_FINAL)
+    }
+}
+
+/** One target delivery row inside a `conversation.send.changed` event body. */
+data class SendChangedDelivery(
+    val target: String?,
+    val state: String,
+    val messageId: String? = null,
+    val errorCode: String? = null,
+) {
+    override fun toString() = "SendChangedDelivery(<redacted>)"
+}
+
+/** One async send lifecycle event (`conversation.send.changed`). */
+data class SendChanged(
+    val operationId: String,
+    val clientMessageId: String?,
+    val conversationId: String,
+    val deliveryState: String,
+    val messageId: String?,
+    val reason: String?,
+    val errorCode: String?,
+    val partial: Boolean = false,
+    val deliveries: List<SendChangedDelivery> = emptyList(),
+) {
+    override fun toString() = "SendChanged(<redacted>)"
+
+    companion object {
+        const val TOPIC = "conversation.send.changed"
+        const val PENDING = "pending"
+        const val SUBMITTED = "submitted"
+        const val FAILED = "failed"
+        const val LOCAL = "local"
+        val STATES = setOf(PENDING, SUBMITTED, FAILED, LOCAL)
+    }
+}
+
+/** What one event frame tells the chat; all fields are null for every other event. */
+data class EventSignal(
+    val typing: PeerTyping? = null,
+    val erase: HistoryErase? = null,
+    val sendChanged: SendChanged? = null,
+)
+
 data class PeerTyping(val conversationId: String, val active: Boolean, val expiresAtMs: Long) {
     override fun toString() = "PeerTyping(<redacted>)"
 }
 
 data class MessageDelivery(
     val conversationId: String,
-    val messageId: String,
+    val messageId: String?,
     val targetMessageId: String?,
     val state: String,
     val partial: Boolean,
+    val clientMessageId: String? = null,
+    val reason: String? = null,
+    val errorCode: String? = null,
 ) {
     override fun toString() = "MessageDelivery(<redacted>)"
 }
@@ -80,10 +152,15 @@ object MessageHistoryMetadataReader {
     private const val SCHEMA = "ramflux.message.read_model.v1"
     private val HIDDEN = setOf("edit", "reaction", "receipt", "delete", "typing", "control", "surface", "task", "self_sync")
     private val RECEIPT_STATES = setOf("sent", "delivered", "read")
+    private val DELIVERY_STATES = setOf("submitted", "failed", "local", "pending")
+    private const val MAX_DELIVERIES = 512
     private const val MAX_MS = 253_402_300_799_000L
     private const val MAX_SECONDS = 253_402_300_799L
     private const val MAX_CURSOR = 8192
     const val MAX_ATTACHMENTS = 16
+    private const val MAX_DIMENSION = 32_768L
+    /** A declared length beyond a day is not a real clip; the chip is hidden instead of drawing a giant clock. */
+    private const val MAX_DURATION_MS = 24L * 60 * 60 * 1000
 
     /** Generation-1 read model only. An unknown kind is a placeholder and never fails the page. */
     fun read(reply: SecretReply): CoreResult<List<TimelineMetadata>> = when (val page = page(reply)) {
@@ -122,13 +199,28 @@ object MessageHistoryMetadataReader {
             val fields = DisplayFields(raw)
             val conversationId = requireNotNull(fields.text(fields.root, "conversation_id", true))
             require(conversationId == conversation)
-            val messageId = requireNotNull(fields.text(fields.root, "message_id", true))
-            val targeted = fields.text(fields.root, "target_message_id") ?: messageId
-            if (target != null) require(targeted == target)
             val state = requireNotNull(fields.text(fields.root, "delivery_state", true))
-            require(state == "submitted" || state == "failed" || state == "local")
-            val targetId = fields.text(fields.root, "target_message_id")
-            CoreResult.Success(MessageDelivery(conversationId, messageId, targetId, state, partial(fields)))
+            require(state in DELIVERY_STATES)
+            val messageId = fields.text(fields.root, "message_id")?.takeIf { it.isNotEmpty() }
+            if (state == "submitted" || state == "local") requireNotNull(messageId)
+            val targetId = fields.text(fields.root, "target_message_id")?.takeIf { it.isNotEmpty() }
+            val targeted = targetId ?: messageId
+            if (target != null) require(targeted == target)
+            val clientMessageId = boundedText(fields, fields.root, "client_message_id")
+            val reason = boundedText(fields, fields.root, "reason")
+            val errorCode = boundedText(fields, fields.root, "error_code")
+            CoreResult.Success(
+                MessageDelivery(
+                    conversationId = conversationId,
+                    messageId = messageId,
+                    targetMessageId = targetId,
+                    state = state,
+                    partial = partial(fields, fields.root),
+                    clientMessageId = clientMessageId,
+                    reason = reason,
+                    errorCode = errorCode,
+                ),
+            )
         }
     } catch (_: Exception) {
         CoreResult.Failure(CoreError.InvalidResponse())
@@ -137,19 +229,76 @@ object MessageHistoryMetadataReader {
     }
 
     /** Null when the frame is not a typing indicator for one conversation. Never fails the subscription. */
-    fun peerTyping(reply: SecretReply, nowMs: Long): PeerTyping? = try {
+    fun peerTyping(reply: SecretReply, nowMs: Long): PeerTyping? = signal(reply, nowMs).typing
+
+    /** Null when the frame is not a `conversation.send.changed` event. Never fails the subscription. */
+    fun sendChanged(reply: SecretReply): SendChanged? = signal(reply, 0L).sendChanged
+
+    /** Reads one event frame once: typing, PRX history erase (`prx.history.erase.changed`), or send change (`conversation.send.changed`). */
+    fun signal(reply: SecretReply, nowMs: Long): EventSignal = try {
         reply.useOnce { raw ->
             val fields = DisplayFields(raw)
-            val typing = findTyping(fields, fields.root, 0) ?: return@useOnce null
-            val conversation = conversationOf(fields) ?: return@useOnce null
+            when (fields.text(fields.root, "method")) {
+                HistoryErase.TOPIC -> return@useOnce EventSignal(erase = historyErase(fields))
+                SendChanged.TOPIC -> return@useOnce EventSignal(sendChanged = sendChanged(fields))
+            }
+            val typing = findTyping(fields, fields.root, 0) ?: return@useOnce EventSignal()
+            val conversation = conversationOf(fields) ?: return@useOnce EventSignal()
             val expiresAtMs = expiresMillis(fields, typing)
             val active = fields.optionalBoolean(typing, "active") == true && expiresAtMs > nowMs
-            PeerTyping(conversation, active, expiresAtMs)
+            EventSignal(typing = PeerTyping(conversation, active, expiresAtMs))
         }
     } catch (_: Exception) {
-        null
+        EventSignal()
     } finally {
         reply.close()
+    }
+
+    /** Reads a `conversation.send.changed` event body; malformed frames return null without failing the subscription. */
+    private fun sendChanged(fields: DisplayFields): SendChanged? {
+        val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 } ?: return null
+        val operationId = boundedText(fields, body, "operation_id") ?: return null
+        val conversationId = boundedText(fields, body, "conversation_id") ?: return null
+        val deliveryState = fields.text(body, "delivery_state")?.takeIf { it in SendChanged.STATES } ?: return null
+        val clientMessageId = boundedText(fields, body, "client_message_id")
+        val messageId = boundedText(fields, body, "message_id")
+        val reason = boundedText(fields, body, "reason")
+        val errorCode = boundedText(fields, body, "error_code")
+        val deliveriesNode = fields.field(body, "deliveries")?.takeIf { it.kind == 91 }
+        val deliveries = deliveriesNode?.children?.take(MAX_DELIVERIES)?.mapNotNull { entry ->
+            if (entry.kind != 123) return@mapNotNull null
+            val state = fields.text(entry, "state")?.takeIf { it.isNotEmpty() && it.length <= 64 } ?: return@mapNotNull null
+            SendChangedDelivery(
+                target = boundedText(fields, entry, "target"),
+                state = state,
+                messageId = boundedText(fields, entry, "message_id"),
+                errorCode = boundedText(fields, entry, "error_code"),
+            )
+        }.orEmpty()
+        return SendChanged(
+            operationId = operationId,
+            clientMessageId = clientMessageId,
+            conversationId = conversationId,
+            deliveryState = deliveryState,
+            messageId = messageId,
+            reason = reason,
+            errorCode = errorCode,
+            partial = partial(fields, body),
+            deliveries = deliveries,
+        )
+    }
+
+    private fun boundedText(fields: DisplayFields, node: ByteJson.Node, key: String): String? =
+        fields.text(node, key)?.takeIf { it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= 256 }
+
+    /** `{conversation_id, agent_id|null, attempt 1..8, state}`; anything else is not an erase step. */
+    private fun historyErase(fields: DisplayFields): HistoryErase? {
+        val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 } ?: return null
+        val conversation = fields.text(body, "conversation_id")?.takeIf { it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= 256 } ?: return null
+        val agent = fields.text(body, "agent_id")?.takeIf { it.isNotEmpty() && it.length <= 256 }
+        val attempt = fields.optionalUnsigned(body, "attempt")?.takeIf { it in 1..8 } ?: return null
+        val state = fields.text(body, "state")?.takeIf { it in HistoryErase.STATES } ?: return null
+        return HistoryErase(conversation, agent, attempt.toInt(), state)
     }
 
     private fun rowOf(
@@ -165,7 +314,7 @@ object MessageHistoryMetadataReader {
         val erasure = fields.field(row, "erasure")?.takeIf { it.kind == 123 }
         val state = fields.text(row, "state")
         if (state == "tombstone" || erasure != null) return deleted(id, conversation, own, createdAt)
-        if (kind == "call") return CallHistoryEntry(id, conversation, createdAt)
+        if (kind == "call") return CallHistoryEntry(id, conversation, createdAt, own)
         val sequence = fields.field(row, "device_sequence")
         val sequenceOk = sequence == null || sequence.kind == 110 ||
             (sequence.kind == 34 && fields.text(row, "device_sequence")?.matches(Regex("\\d{20}")) == true)
@@ -182,13 +331,16 @@ object MessageHistoryMetadataReader {
             }
         }
         val shown = resolved?.takeUnless { it.toByteArray(Charsets.UTF_8).size > 65536 }
-        val usable = shown != null
+        val action = if (kind == "service") serviceAction(fields, row) else null
+        // A service row needs no text: the client words it from its action (member added, name changed, ...).
+        val usable = shown != null || action != null
         return MessageHistoryEntry(
             id, conversation, if (usable) sender(fields, row) else null, own, deleted = false,
             shown, createdAt, revision, edited,
             reactions(fields, row), if (own) receipts(fields, row) else emptyList(),
             replyTo = replyTo(fields, row), placeholder = !usable, service = kind == "service",
-            attachments = attachments(fields, row),
+            attachments = attachments(fields, row), senderRoot = if (usable) senderRoot(fields, row) else null,
+            serviceAction = action,
         )
     }
 
@@ -214,7 +366,20 @@ object MessageHistoryMetadataReader {
             val expires = manifest?.let { numberOf(fields, it, "expiresAt", "expires_at") }?.takeIf { it > 0 }
             val thumbnail = (fields.field(item, "inlineThumbnail") ?: fields.field(item, "inline_thumbnail"))
                 ?.takeIf { it.kind == 123 }?.let { thumbnail(fields, it) }
-            TimelineAttachment(index, mime, name, size, thumbnail, expires)
+            // Declared metadata is untrusted layout input: out-of-range values drop the field, never the item.
+            val width = numberOf(fields, item, "width")?.takeIf { it in 1..MAX_DIMENSION }?.toInt()
+            val height = numberOf(fields, item, "height")?.takeIf { it in 1..MAX_DIMENSION }?.toInt()
+            val sized = width != null && height != null
+            val duration = numberOf(fields, item, "durationMs", "duration_ms")?.takeIf { it in 1..MAX_DURATION_MS }
+            val animated = try {
+                fields.optionalBoolean(item, "animated")
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+            TimelineAttachment(
+                index, mime, name, size, thumbnail, expires,
+                width.takeIf { sized }, height.takeIf { sized }, duration, animated,
+            )
         }
     }
 
@@ -308,6 +473,29 @@ object MessageHistoryMetadataReader {
     private fun placeholder(id: String, conversation: String, own: Boolean, createdAt: Long?, service: Boolean) =
         MessageHistoryEntry(id, conversation, null, own, false, null, createdAt, placeholder = true, service = service)
 
+    private fun senderRoot(fields: DisplayFields, row: ByteJson.Node): String? {
+        val author = fields.field(row, "author")?.takeIf { it.kind == 123 } ?: return null
+        return fields.text(author, "account_anchor")?.takeIf { it.length in 1..128 }
+    }
+
+    /** `content.service.action` as the SDK serializes the enum: its name, or its number. Unknown actions read `other`. */
+    private fun serviceAction(fields: DisplayFields, row: ByteJson.Node): String? = try {
+        val service = fields.field(row, "content")?.takeIf { it.kind == 123 }?.let { fields.field(it, "service") }?.takeIf { it.kind == 123 }
+        val node = service?.let { fields.field(it, "action") }
+        val name = when (node?.kind) {
+            34 -> fields.text(service, "action")?.removePrefix("SERVICE_")?.lowercase()
+            110, null -> null
+            else -> SERVICE_ACTIONS[fields.optionalUnsigned(service, "action")?.toInt()]
+        }
+        name?.takeIf { it in SERVICE_ACTIONS.values } ?: if (service != null) "other" else null
+    } catch (_: Exception) {
+        "other"
+    }
+
+    private val SERVICE_ACTIONS = mapOf(
+        1 to "member_added", 2 to "member_removed", 3 to "name_changed", 5 to "key_changed", 6 to "pin_added", 7 to "pin_removed"
+    )
+
     private fun sender(fields: DisplayFields, row: ByteJson.Node): String? {
         val author = fields.field(row, "author")?.takeIf { it.kind == 123 } ?: return null
         val device = fields.text(author, "device_id")?.takeIf { it.isNotEmpty() }
@@ -339,8 +527,8 @@ object MessageHistoryMetadataReader {
         }
     }
 
-    private fun partial(fields: DisplayFields): Boolean {
-        val node = fields.field(fields.root, "deliveries") ?: return false
+    private fun partial(fields: DisplayFields, parent: ByteJson.Node): Boolean {
+        val node = fields.field(parent, "deliveries") ?: return false
         if (node.kind != 91) return false
         var submitted = false
         var failed = false

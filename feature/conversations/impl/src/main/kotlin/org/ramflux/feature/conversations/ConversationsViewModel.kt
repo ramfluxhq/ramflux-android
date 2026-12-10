@@ -15,6 +15,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.ramflux.data.*
 import org.ramflux.designsystem.UiText
+import org.ramflux.designsystem.UntrustedKind
+import org.ramflux.designsystem.failureSentence
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.conversations.impl.R
 
@@ -22,7 +24,9 @@ import org.ramflux.feature.conversations.impl.R
 class ConversationsViewModel @Inject constructor(
     private val directory: ConversationDirectoryRepository,
     private val accounts: AccountAccessRepository,
-    private val session: ClientSessionRepository
+    private val session: ClientSessionRepository,
+    private val identity: ContactIdentityRepository = UnavailableContactIdentity,
+    private val avatars: AvatarRepository = NoOpAvatarRepository
 ) : ViewModel() {
     private val local = MutableStateFlow(ConversationsState())
     private val channel = Channel<ConversationsEvent>(Channel.BUFFERED)
@@ -31,6 +35,8 @@ class ConversationsViewModel @Inject constructor(
         if (status.phase == ClientPhase.OPEN) value else ConversationsState(problem = uiText(R.string.ui_private_data_is_closed))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), ConversationsState())
     private var request: Job? = null
+    private var opening: Job? = null
+    private var avatarJob: Job? = null
     private var cursor: String? = null
     private var ticket = 0L
 
@@ -44,6 +50,7 @@ class ConversationsViewModel @Inject constructor(
     private val lifecycle = viewModelScope.launch {
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             request?.cancel()
+            avatarJob?.cancel()
             stopWatch()
             ticket++
             cursor = null
@@ -70,7 +77,8 @@ class ConversationsViewModel @Inject constructor(
                 visible = action.visible
                 if (visible) local.value.accountId?.takeIf { local.value.loaded }?.let(::startWatch) else stopWatch()
             }
-            is ConversationsAction.Open -> if (request?.isActive != true && local.value.rows.any { it.id == action.id }) open(action.id)
+            // A list refresh still running is retired by opening a row; only another open in flight blocks a tap.
+            is ConversationsAction.Open -> if (opening?.isActive != true && local.value.rows.any { it.id == action.id }) open(action.id)
         }
     }
 
@@ -141,23 +149,18 @@ class ConversationsViewModel @Inject constructor(
                         }
                         current(expected, generation)
                         cursor = next
-                        val search = if (more) null else directory.searchAvailability()
                         val requests = if (more) previous.requests else directory.pendingRequests(selected.id).countOrNull()
                         current(expected, generation)
                         val fresh = ConversationsState(
                             accountId = selected.id, accountLabel = selected.label ?: selected.id,
                             rows = rows, loaded = true, hasMore = cursor != null, autoLoad = added > 0, requests = requests,
-                            searchAvailable = previous.searchAvailable,
+                            changedPeers = previous.changedPeers,
+                            avatarPaths = previous.avatarPaths,
                             unavailable = if (more) previous.unavailable else null,
                             unavailableReason = if (more) previous.unavailableReason else null
                         )
-                        val unsearchable = fresh.copy(searchAvailable = false)
-                        local.value = when (search) {
-                            null -> fresh
-                            is ClientResult.Ready -> fresh.copy(searchAvailable = true)
-                            is ClientResult.Failed -> search.notice(unsearchable, uiText(R.string.ui_search_availability))
-                            is ClientResult.Unavailable -> search.notice(unsearchable, uiText(R.string.ui_local_search))
-                        }
+                        local.value = fresh
+                        loadAvatars(selected.id, rows)
                         if (visible) startWatch(selected.id)
                     }
                     is ClientResult.Failed -> local.update { result.notice(it, uiText(R.string.ui_conversations)) }
@@ -168,6 +171,25 @@ class ConversationsViewModel @Inject constructor(
             }
         }
     }
+    private fun loadAvatars(account: String, rows: List<ConversationItem>) {
+        val peers = rows.asSequence().filter { !it.group }.mapNotNull { it.peer }.distinct().toList()
+        if (peers.isEmpty()) return
+        avatarJob?.cancel()
+        avatarJob = viewModelScope.launch {
+            val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
+            for (peer in peers) {
+                val res = avatars.getContact(account, peer, includeBytes = true)
+                if (res is ClientResult.Ready) {
+                    val path = res.value.localPath
+                    if (path != null) loaded[peer] = path else loaded.remove(peer)
+                }
+            }
+            if (local.value.accountId == account) {
+                local.update { it.copy(avatarPaths = loaded.toPersistentMap()) }
+            }
+        }
+    }
+
     private fun open(id: String) {
         val accountId = local.value.accountId ?: return
         val expected = ++ticket
@@ -192,6 +214,7 @@ class ConversationsViewModel @Inject constructor(
                 if (expected == ticket) local.update { it.copy(loading = false) }
             }
         }
+        opening = request
     }
 
     /** One shared subscription per visible list; cancelled when the list leaves the screen. */
@@ -201,6 +224,15 @@ class ConversationsViewModel @Inject constructor(
         watchedAccount = account
         val generation = session.status.value.generation
         watch = viewModelScope.launch {
+            // The signals are only collected so the repository learns of changes; the badge reads its changed set.
+            launch { identity.changes(account).collect { } }
+            launch {
+                identity.changed(account).collect { peers ->
+                    if (session.status.value.generation == generation && local.value.accountId == account) {
+                        local.update { it.copy(changedPeers = peers.toPersistentSet()) }
+                    }
+                }
+            }
             directory.changes(account).collect { result ->
                 if (session.status.value.generation != generation || local.value.accountId != account) return@collect
                 val change = (result as? ClientResult.Ready)?.value ?: return@collect
@@ -242,14 +274,21 @@ class ConversationsViewModel @Inject constructor(
         ConversationItem(
             row.id,
             row.title,
-            uiText(if (row.archived) R.string.ui_archived else R.string.ui_conversation),
+            // The last message, or nothing: no placeholder word. An archived row without a preview says so.
+            when (val preview = row.preview) {
+                is ConversationPreview.Text -> UiText.Untrusted(preview.text, UntrustedKind.Excerpt)
+                ConversationPreview.Attachment -> uiText(R.string.ui_attachment)
+                ConversationPreview.None -> if (row.archived) uiText(R.string.ui_archived) else UiText.Empty
+            },
             row.unread.toString(),
             row.isUnread,
-            row.lastActivity.displayTime(),
+            row.lastActivity.rowTime(),
             muted = row.muted,
             group = row.group,
             groupId = row.groupId,
-            identifier = row.titleIsIdentifier
+            identifier = row.titleIsIdentifier,
+            ai = row.ai,
+            peer = row.peer
         )
     }.toPersistentList()
 
@@ -261,7 +300,7 @@ class ConversationsViewModel @Inject constructor(
     }
 }
 private fun ClientResult.Failed.notice(state: ConversationsState, subject: UiText) = state.copy(
-    problem = uiText(R.string.ui_value_could_not_be_read_code_value, subject, UiText.Number(problem.code.toLong())),
+    problem = failureSentence(problem.code, problem.statusName, problem.check),
     problemKind = problem.kind,
     unavailable = null,
     unavailableReason = null
@@ -277,4 +316,4 @@ private fun ClientResult.Unavailable.notice(state: ConversationsState, subject: 
     problemKind = null
 )
 private fun ClientResult<Int>.countOrNull(): Int? = (this as? ClientResult.Ready)?.value
-private fun Long?.displayTime(): UiText = if (this == null) UiText.Empty else UiText.DateTime(this)
+private fun Long?.rowTime(): UiText = if (this == null) UiText.Empty else UiText.RelativeTime(this)

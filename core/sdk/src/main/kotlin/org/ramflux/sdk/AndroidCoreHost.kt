@@ -15,24 +15,29 @@ import org.ramflux.sdk.vault.HostCustodyBridge
 sealed interface HostState {
     data object Stopped : HostState
     class Running(val client: CoreClient) : HostState
+    /** Backgrounded: files closed and networking stopped, unlocked accounts kept in memory (C-ABI-SUSPEND-01). */
+    class Suspended(val client: CoreClient) : HostState
     data class Failed(val error: CoreError, val shutdownPending: Boolean = false) : HostState
 }
 
-/** Application lifecycle owner: one supervisor, no service or socket, no store held in background. */
-class AndroidCoreHost internal constructor(private val native: NativeCore, private val dataRoot: String, private val expectedDescriptorFingerprint: String) {
+/**
+ * Application lifecycle owner: one supervisor, no service or socket. In the background the client is suspended (no
+ * file or network held, accounts stay unlocked in memory) and resumed on return without the account code; a new
+ * process opens with the device-bound custody key, so it asks for no code either.
+ */
+class AndroidCoreHost internal constructor(private val native: NativeCore, private val dataRoot: String, private val expectedDescriptorFingerprint: String, private val openConfig: CoreOpenConfig = CoreOpenConfig()) {
     private val transitions = Mutex()
-    private var retiring: CoreClient? = null
     private val mutableState = MutableStateFlow<HostState>(HostState.Stopped)
     val state: StateFlow<HostState> = mutableState.asStateFlow()
 
     companion object {
-        suspend fun create(context: android.content.Context, expectedDescriptorFingerprint: String): CoreResult<AndroidCoreHost> =
+        suspend fun create(context: android.content.Context, expectedDescriptorFingerprint: String, openConfig: CoreOpenConfig = CoreOpenConfig()): CoreResult<AndroidCoreHost> =
             withContext(kotlinx.coroutines.Dispatchers.IO) { when (val root = AndroidStorage.noBackupRoot(context)) {
                 is CoreResult.Failure -> root
                 is CoreResult.Success -> try {
                     val native = JniCore.load()
                     HostCustodyBridge.install(context.applicationContext)
-                    CoreResult.Success(AndroidCoreHost(native, root.value.absolutePath, expectedDescriptorFingerprint))
+                    CoreResult.Success(AndroidCoreHost(native, root.value.absolutePath, expectedDescriptorFingerprint, openConfig))
                 } catch (_: LinkageError) { CoreResult.Failure(CoreError.UnsupportedVersion(Effect.NONE)) }
             } }
     }
@@ -41,18 +46,17 @@ class AndroidCoreHost internal constructor(private val native: NativeCore, priva
         transitions.withLock {
             val current = mutableState.value
             if (current is HostState.Running) return@withLock CoreResult.Success(current.client)
-            retiring?.let { previous ->
-                when (val stopped = previous.close()) {
-                    is CoreResult.Success -> retiring = null
-                    is CoreResult.Failure -> {
-                        if (stopped.error.code in setOf(10, 24)) return@withLock stopped
-                        val released = previous.releaseFailedClose()
-                        if (released is CoreResult.Failure) return@withLock released
-                        retiring = null
+            if (current is HostState.Suspended) {
+                return@withLock when (val resumed = current.client.resume()) {
+                    is CoreResult.Success -> {
+                        mutableState.value = HostState.Running(current.client)
+                        CoreResult.Success(current.client)
                     }
+                    // A data-root conflict leaves the client suspended; the next foreground tries again.
+                    is CoreResult.Failure -> resumed
                 }
             }
-            when (val result = CoreClient.open(native, dataRoot, expectedDescriptorFingerprint)) {
+            when (val result = CoreClient.open(native, dataRoot, expectedDescriptorFingerprint, openConfig = openConfig)) {
                 is CoreResult.Success -> {
                     mutableState.value = HostState.Running(result.value)
                     result
@@ -66,18 +70,19 @@ class AndroidCoreHost internal constructor(private val native: NativeCore, priva
         }
     }
 
-    /** Releasing the writer is a completed transition, never a fire-and-forget callback. */
+    /** Background: suspending is a completed transition (files closed when it returns), never a fire-and-forget callback. */
     suspend fun background(): CoreResult<kotlinx.serialization.json.JsonObject> = withContext(NonCancellable) {
         transitions.withLock {
             val current = mutableState.value
             if (current !is HostState.Running) return@withLock CoreResult.Success(kotlinx.serialization.json.JsonObject(emptyMap()))
-            val result = current.client.close()
-            if (result is CoreResult.Failure) retiring = current.client
-            mutableState.value = when (result) {
-                is CoreResult.Success -> HostState.Stopped
-                is CoreResult.Failure -> HostState.Failed(result.error, shutdownPending = true)
+            // A failed suspend can leave the client partly suspended (its calls refused as suspended, the event pump
+            // paused). Unless it closed, it is treated as suspended so the next foreground resumes it; resuming a
+            // client that is not suspended does nothing.
+            current.client.suspend().also {
+                if (it is CoreResult.Success || (it as CoreResult.Failure).error !is CoreError.Closed) {
+                    mutableState.value = HostState.Suspended(current.client)
+                }
             }
-            result
         }
     }
 }

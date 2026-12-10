@@ -69,7 +69,7 @@ class CallSessionViewModelTest {
         val calls = FakeCalls()
         val vm = CallSessionViewModel(calls, FakeCallSession(), RefusingCallMediaEngine())
         observe(vm)
-        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = false))
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
         runCurrent()
         assertEquals(CallStage.INCOMING, vm.state.value.stage)
         vm.onAction(CallSessionAction.Answer)
@@ -84,6 +84,26 @@ class CallSessionViewModelTest {
         other.onAction(CallSessionAction.Decline)
         runCurrent()
         assertEquals(CallStage.ENDED, other.state.value.stage)
+    }
+
+    @Test fun answeringIncomingCallWithoutMicrophoneRequestsPermissionThenAnswers() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val events = mutableListOf<CallSessionEvent>()
+        val vm = CallSessionViewModel(calls, FakeCallSession(), RefusingCallMediaEngine())
+        observe(vm)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = false))
+        runCurrent()
+        assertEquals(CallStage.INCOMING, vm.state.value.stage)
+        vm.onAction(CallSessionAction.Answer)
+        runCurrent()
+        assertTrue("must not answer before microphone permission is granted", calls.answers.isEmpty())
+        assertTrue(CallSessionEvent.Permission in events)
+        // Returning from permission flow with grant completes the pending answer automatically.
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        assertEquals(1, calls.answers.size)
+        assertEquals(CallStage.CONNECTING, vm.state.value.stage)
     }
 
     @Test fun offlineFailureAndALostSessionAreTheirOwnStates() = runTest(timeout = 5.seconds) {
@@ -107,5 +127,211 @@ class CallSessionViewModelTest {
         session.status.value = ClientSnapshot(ClientPhase.CLOSED, 2)
         runCurrent()
         assertEquals(CallStage.CONNECTION_LOST, vm.state.value.stage)
+    }
+
+    @Test fun answeredElsewhereDismissesIncomingCallWithoutError() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val events = mutableListOf<CallSessionEvent>()
+        val vm = CallSessionViewModel(calls, FakeCallSession(), RefusingCallMediaEngine())
+        observe(vm)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        assertEquals(CallStage.INCOMING, vm.state.value.stage)
+        val answeredElsewhere = callRecord(sequence = 9u, phase = CallPhase.ENDED).copy(endReason = "answered_elsewhere")
+        calls.reading = { ClientResult.Ready(listOf(answeredElsewhere)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(CallStage.ENDED, vm.state.value.stage)
+        assertEquals(null, vm.state.value.problem)
+        assertTrue(CallSessionEvent.Close in events)
+    }
+
+    @Test fun muteAndSpeakerToggleForwardToMediaEngineWhenInCall() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        var lastMuted: Boolean? = null
+        var lastSpeaker: Boolean? = null
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) {
+                lastMuted = muted
+            }
+            override fun setSpeaker(on: Boolean) {
+                lastSpeaker = on
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        val active = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(direction = CallDirection.OUTGOING)
+        calls.reading = { ClientResult.Ready(listOf(active)) }
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        assertEquals(CallStage.IN_CALL, vm.state.value.stage)
+        assertFalse(vm.state.value.mediaUnavailable)
+        vm.onAction(CallSessionAction.ToggleMute)
+        runCurrent()
+        assertTrue(vm.state.value.muted)
+        assertEquals(true, lastMuted)
+        vm.onAction(CallSessionAction.ToggleSpeaker)
+        runCurrent()
+        assertTrue(vm.state.value.speaker)
+        assertEquals(true, lastSpeaker)
+    }
+
+    @Test fun peerVideoEnabledNeverActivatesLocalCamera() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val localVideoCalls = mutableListOf<Boolean>()
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun setLocalVideo(enabled: Boolean): Boolean {
+                localVideoCalls.add(enabled)
+                return enabled
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        val activeAudio = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
+            direction = CallDirection.OUTGOING,
+            videoNegotiated = true,
+            localVideoEnabled = false,
+            peerVideoEnabled = false
+        )
+        calls.reading = { ClientResult.Ready(listOf(activeAudio)) }
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true, cameraGranted = true))
+        runCurrent()
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertFalse(vm.state.value.peerVideoEnabled)
+        assertTrue(localVideoCalls.isEmpty())
+
+        // Peer turns on video: remote video updates, but local camera MUST remain OFF!
+        val peerOn = activeAudio.copy(sequence = 9u, peerVideoEnabled = true)
+        calls.reading = { ClientResult.Ready(listOf(peerOn)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertTrue(vm.state.value.peerVideoEnabled)
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertTrue(localVideoCalls.isEmpty())
+        assertTrue(calls.videoToggles.isEmpty())
+    }
+
+    @Test fun outgoingVideoCallOpensCameraOnlyAfterActiveAndAppLockReleasesIt() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val localVideoCalls = mutableListOf<Boolean>()
+        var switchCount = 0
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun setLocalVideo(enabled: Boolean): Boolean {
+                localVideoCalls.add(enabled)
+                return enabled
+            }
+            override fun switchCamera() {
+                switchCount++
+            }
+            override fun stop() = Unit
+        }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        vm.onAction(
+            CallSessionAction.Load(
+                accountId = "a",
+                conversationId = "conversation",
+                callId = null,
+                microphoneGranted = true,
+                cameraGranted = true,
+                videoRequested = true
+            )
+        )
+        runCurrent()
+        assertEquals(listOf(true), calls.inviteVideos)
+        assertEquals(CallStage.OUTGOING, vm.state.value.stage)
+        // Camera must NOT open while ringing!
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertTrue(localVideoCalls.isEmpty())
+
+        // Call becomes active -> local camera activates because caller explicitly placed a video call.
+        val active = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
+            direction = CallDirection.OUTGOING,
+            videoNegotiated = true
+        )
+        calls.reading = { ClientResult.Ready(listOf(active)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertTrue(vm.state.value.localVideoEnabled)
+        assertEquals(listOf(true), localVideoCalls)
+        assertEquals(listOf("call" to true), calls.videoToggles)
+
+        // Front/back camera switch works while local camera is on.
+        vm.onAction(CallSessionAction.SwitchCamera)
+        runCurrent()
+        assertEquals(1, switchCount)
+
+        // App lock immediately turns off local camera.
+        vm.onAction(CallSessionAction.AppLocked)
+        runCurrent()
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertEquals(listOf(true, false), localVideoCalls)
+    }
+
+    @Test fun incomingVideoCallAudioOnlyAnswerKeepsCameraOffAndDeniedPermissionStaysAudioOnly() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val incomingVideo = callRecord(sequence = 7u, phase = CallPhase.INCOMING_RINGING).copy(videoNegotiated = true)
+        calls.reading = { ClientResult.Ready(listOf(incomingVideo)) }
+        val localVideoCalls = mutableListOf<Boolean>()
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun setLocalVideo(enabled: Boolean): Boolean {
+                localVideoCalls.add(enabled)
+                return enabled
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true, cameraGranted = false))
+        runCurrent()
+        assertTrue(vm.state.value.videoNegotiated)
+
+        // Answer with video without camera permission -> does not open camera, sets denied notice.
+        vm.onAction(CallSessionAction.AnswerWithVideo)
+        runCurrent()
+        assertTrue(vm.state.value.cameraPermissionDenied)
+        assertTrue(calls.answers.isEmpty())
+        assertTrue(localVideoCalls.isEmpty())
+
+        // Answer audio only -> answers with video = false and keeps camera OFF.
+        vm.onAction(CallSessionAction.Answer)
+        runCurrent()
+        assertEquals(listOf(false), calls.answerVideos)
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertTrue(localVideoCalls.isEmpty())
+    }
+
+    @Test fun relayUnavailableRendersLocalizedNoticeOnEndedCall() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val ended = callRecord(sequence = 9u, phase = CallPhase.ENDED).copy(
+            failure = "relay_unavailable",
+            endReason = "relay_unavailable"
+        )
+        calls.reading = { ClientResult.Ready(listOf(ended)) }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), RefusingCallMediaEngine())
+        observe(vm)
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        assertEquals(CallStage.ENDED, vm.state.value.stage)
+        assertEquals(
+            org.ramflux.designsystem.uiText(org.ramflux.feature.calls.impl.R.string.calls_relay_unavailable),
+            vm.state.value.endNotice
+        )
     }
 }

@@ -39,9 +39,7 @@ fun AgentsScreen(state: AgentsState, onAction: (AgentsAction) -> Unit, modifier:
                     KitPageHeader(
                         title,
                         subtitle = state.account,
-                        onBack = { onAction(AgentsAction.Back) },
-                        actionLabel = stringResource(R.string.agents_retry),
-                        onAction = { if (!state.loading && !state.busy) onAction(AgentsAction.Refresh) }
+                        onBack = { onAction(AgentsAction.Back) }
                     )
                 }
                 LazyColumn(
@@ -116,14 +114,18 @@ private fun LazyListScope.list(state: AgentsState, onAction: (AgentsAction) -> U
                     status = pending.state.render(),
                     title = pending.name?.let { uiText(R.string.agents_pending_named, UiText.Untrusted(it)).render() }
                         ?: stringResource(R.string.agents_pending_title),
-                    scopeLabel = stringResource(R.string.agents_pending_scope),
-                    scopeDetail = stringResource(R.string.agents_pending_blocked),
-                    decline = "",
-                    approve = "",
-                    onDecline = {},
-                    onApprove = {},
+                    scopeLabel = stringResource(
+                        if (pending.canDecide) R.string.agents_pending_scope_ready else R.string.agents_pending_scope
+                    ),
+                    scopeDetail = stringResource(
+                        if (pending.canDecide) R.string.agents_pending_detail else R.string.agents_pending_blocked
+                    ),
+                    decline = stringResource(R.string.agents_pending_decline),
+                    approve = stringResource(R.string.agents_pending_approve),
+                    onDecline = { onAction(AgentsAction.DeclinePending) },
+                    onApprove = { onAction(AgentsAction.ApprovePending) },
                     result = pending.expiry?.let { uiText(R.string.agents_pending_expires, it).render() },
-                    actions = false,
+                    actions = pending.canDecide && !state.busy,
                     tag = "agents-pending"
                 )
             }

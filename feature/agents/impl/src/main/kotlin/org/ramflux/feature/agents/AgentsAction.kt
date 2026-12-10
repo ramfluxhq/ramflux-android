@@ -18,6 +18,8 @@ sealed interface AgentsAction {
     data object Save : AgentsAction
     data object Delete : AgentsAction
     data object Message : AgentsAction
+    data object ApprovePending : AgentsAction
+    data object DeclinePending : AgentsAction
     data object Confirm : AgentsAction
     data object Deny : AgentsAction
 }

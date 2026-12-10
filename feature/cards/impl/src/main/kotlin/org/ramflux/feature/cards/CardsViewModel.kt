@@ -10,12 +10,13 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import org.ramflux.data.*
-import org.ramflux.designsystem.UiText
+import org.ramflux.data.cards.CardSessionRepository
+import org.ramflux.designsystem.failureSentence
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.cards.impl.R
 @HiltViewModel
 class CardsViewModel @Inject constructor(
-    private val cards: CardHostAvailabilityRepository,
+    private val cards: CardSessionRepository,
     private val session: ClientSessionRepository
 ) : ViewModel() {
     private val local = MutableStateFlow(CardsState())
@@ -86,7 +87,9 @@ class CardsViewModel @Inject constructor(
                     )
                     is ClientResult.Failed -> CardsState(
                         canCheck = true, unavailable = null,
-                        problem = uiText(R.string.cards_error_code, UiText.Number(result.problem.code.toLong()))
+                        problem = failureSentence(
+                            result.problem.code, result.problem.statusName, result.problem.check
+                        )
                     )
                     // Cards render in their conversations; this screen opens no content of its own.
                     is ClientResult.Ready -> CardsState(canCheck = true, unavailable = null, inConversations = true)

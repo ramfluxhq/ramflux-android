@@ -42,9 +42,15 @@ class FakeAccountAccess : AccountAccessRepository {
     var networking: (Int) -> ClientResult<Boolean> = { unavailable() }
     override suspend fun networkingLive(id: String): ClientResult<Boolean> = networking(++networkingReads)
     val forgotten = mutableListOf<String>()
-    override suspend fun forget(id: String): ClientResult<Unit> {
+    override suspend fun removeLocal(id: String): ClientResult<Unit> {
         forgotten += id
         return ClientResult.Ready(Unit)
+    }
+    var labels: Map<String, String> = emptyMap()
+    override fun knownLabel(id: String): String? = labels[id]
+    val announced = mutableListOf<String?>()
+    override fun announceRemoved(name: String?) {
+        announced += name
     }
     override suspend fun setup(action: AccountSetupAction): ClientResult<Unit> {
         setups++
@@ -52,7 +58,53 @@ class FakeAccountAccess : AccountAccessRepository {
     }
     private fun unavailable() = ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.CUSTODY_PROVIDER_REQUIRED)
 }
+
+class FakeOnboardingSecurity : AccountSecurityRepository {
+    var joinResult: ClientResult<JoinedPairing> = ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    val statuses = ArrayDeque<ClientResult<PairingState>>()
+    var confirmResult: ClientResult<PairingState>? = null
+    var cancelResult: ClientResult<PairingState>? = null
+    val joinedTokens = mutableListOf<String>()
+    val confirmedMatches = mutableListOf<Boolean>()
+    var cancels = 0
+
+    override suspend fun joinPairing(token: CharArray, code: CharArray, displayName: String): ClientResult<JoinedPairing> {
+        joinedTokens.add(String(token))
+        token.fill('\u0000')
+        code.fill('\u0000')
+        return joinResult
+    }
+    override suspend fun pairingStatus(account: String, operationId: String, generation: ULong): ClientResult<PairingState> =
+        statuses.removeFirstOrNull() ?: ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = PairingWireResult.NOT_FOUND)
+        )
+    override suspend fun confirmPairing(account: String, state: PairingState, match: Boolean): ClientResult<PairingState> {
+        confirmedMatches.add(match)
+        val next = if (match) PairingPhase.MUTUALLY_CONFIRMED else PairingPhase.CANCELLED
+        return confirmResult ?: ClientResult.Ready(state.copy(phase = next))
+    }
+    override suspend fun cancelPairing(account: String, operationId: String, generation: ULong): ClientResult<PairingState> {
+        cancels++
+        return cancelResult ?: ClientResult.Ready(
+            PairingState(operationId, generation, PairingPhase.CANCELLED, 0L, null, null, null, null, emptyList(), 0L, null, "Cancelled")
+        )
+    }
+    override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long) =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun approvePairing(account: String, state: PairingState, approved: Boolean) =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun requestPolicy(account: String) =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun setRequestPolicy(account: String, policy: ContactRequestPolicy) =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun changeAccountCode(account: String, current: CharArray, next: CharArray): ClientResult<Unit> {
+        current.fill('\u0000')
+        next.fill('\u0000')
+        return ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    }
+}
 class FakeNodeSetup : NodeSetupRepository {
+    override var builtinNodes: List<BuiltinNode> = emptyList()
     var reads = 0
     var discoveries = 0
     var lastAddress: String? = null
@@ -70,10 +122,12 @@ class FakeNodeSetup : NodeSetupRepository {
         lastAddress = address
         return discoverResult()
     }
+    var lastOperatorKey: String? = null
     override suspend fun confirm(candidate: DiscoveredNode, operatorKey: String): ClientResult<Unit> {
         confirmations++
         lastConfirmed = candidate
-        return if (candidate.node.keyChanged) {
+        lastOperatorKey = operatorKey
+        return if (candidate.node.keyChanged && operatorKey.isBlank()) {
             ClientResult.Unavailable(
                 ClientFeature.ONBOARDING,
                 UnavailableReason.UNSUPPORTED_BY_CORE
@@ -92,8 +146,8 @@ class FakeNodeSetup : NodeSetupRepository {
         is ClientResult.Unavailable -> result
     }
     companion object {
-        fun candidate(changed: Boolean = false) =
-            DiscoveredNode(SavedNode("node", "https://node.example", "public-key", false, changed, true), "a".repeat(64))
+        fun candidate(changed: Boolean = false, pinSource: String? = null) =
+            DiscoveredNode(SavedNode("node", "https://node.example", "public-key", false, changed, true, pinSource), "a".repeat(64))
     }
 }
 class FakeAccountCeremony : AccountCeremonyRepository {

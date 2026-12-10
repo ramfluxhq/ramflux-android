@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
-internal fun kitStyle(
+fun kitStyle(
     size: Float,
     weight: FontWeight,
     color: Color,
@@ -91,7 +91,7 @@ internal fun agentGlyph(size: Float): Float = when (size) {
 }
 
 @Composable
-internal fun KitIcon(name: String, size: Float, tint: Color, modifier: Modifier = Modifier, description: String? = null) {
+fun KitIcon(name: String, size: Float, tint: Color, modifier: Modifier = Modifier, description: String? = null) {
     val id = KitIcons.ids[name]
     if (id == null) {
         Box(modifier.size(dp(size)))
@@ -101,7 +101,7 @@ internal fun KitIcon(name: String, size: Float, tint: Color, modifier: Modifier 
 }
 
 @Composable
-internal fun KitSpinner(size: Float, tint: Color, modifier: Modifier = Modifier) {
+fun KitSpinner(size: Float, tint: Color, modifier: Modifier = Modifier) {
     val angle by rememberInfiniteTransition(label = "kit-spin").animateFloat(
         initialValue = 0f,
         targetValue = RfMetrics.fullTurn,
@@ -138,6 +138,8 @@ internal fun HitBox(
     modifier: Modifier = Modifier,
     role: Role = Role.Button,
     label: String = "",
+    // Applied to the node that carries the tag, so a test reads the state from the tagged node itself.
+    inner: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides dp(RfMetrics.hit)) {
@@ -158,7 +160,7 @@ internal fun HitBox(
                 .kitTag(tag?.let { "$it-hit" }),
             contentAlignment = Alignment.Center
         ) {
-            Box(if (tag == null) Modifier else Modifier.testTag(tag), content = content)
+            Box(inner.then(if (tag == null) Modifier else Modifier.testTag(tag)), content = content)
         }
     }
 }
@@ -191,4 +193,4 @@ internal fun ChipSurface(
     )
 }
 
-internal fun shapeOf(radius: Float): Shape = androidx.compose.foundation.shape.RoundedCornerShape(dp(radius))
+fun shapeOf(radius: Float): Shape = androidx.compose.foundation.shape.RoundedCornerShape(dp(radius))

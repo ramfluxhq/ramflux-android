@@ -9,7 +9,6 @@
     <!-- Title and button for editing an agent's name and responsibility -->
     <string name="agents_edit">Edit profile</string>
     <!-- Header action that reads the agents again -->
-    <string name="agents_retry">Refresh</string>
     <!-- Button that repeats a failed read -->
     <string name="agents_try_again">Try again</string>
     <!-- Shown while an agent action runs -->
@@ -25,13 +24,12 @@
     <!-- Shown when the active account changed during a read -->
     <string name="agents_account_changed">The active account changed. Open Agents again.</string>
     <!-- Generic failure; %1$s is a numeric error code -->
-    <string name="agents_read_failure">Unable to read agents (code %1$s).</string>
     <!-- Outcome of a change is unknown -->
     <string name="agents_unknown">The outcome is unknown. Refresh before trying again.</string>
     <!-- Empty state title of the agent directory (board MOB-D20) -->
     <string name="agents_empty_title">No agents yet</string>
     <!-- Empty state body of the agent directory (board MOB-D20) -->
-    <string name="agents_empty_body">Agents you create sync to this phone. You can view and use them here.</string>
+    <string name="agents_empty_body">Agents you create on the desktop appear here.</string>
     <!-- Tip that agents are created on the desktop -->
     <string name="agents_create_on_desktop">Create agents on your desktop</string>
     <!-- Placeholder of the agent filter field -->
@@ -128,4 +126,16 @@
     <string name="agents_pending_expires">Expires %1$s</string>
     <!-- Access value: a list of chosen people; %1$s is how many -->
     <plurals name="agents_access_allowlist"><item quantity="one">%1$s chosen person</item><item quantity="other">%1$s chosen people</item></plurals>
+    <string name="agents_field_not_accepted">%1$s was not accepted.</string>
+    <string name="agents_value_rejected">PRX rejected one of the values.</string>
+    <string name="agents_field_avatar">Avatar</string>
+    <string name="agents_field_instructions">Instructions</string>
+    <string name="agents_pending_scope_ready">Approval requested</string>
+    <string name="agents_pending_detail">Allow your desktop to register and host this agent under your account.</string>
+    <string name="agents_pending_approve">Approve</string>
+    <string name="agents_pending_decline">Decline</string>
+    <string name="agents_pending_approve_explanation">Your desktop will finish creating this agent under your account.</string>
+    <string name="agents_pending_decline_explanation">This creation request will be refused and no agent will be created.</string>
+    <string name="agents_pending_approved">Agent creation approved.</string>
+    <string name="agents_pending_declined">Agent creation declined.</string>
 </resources>

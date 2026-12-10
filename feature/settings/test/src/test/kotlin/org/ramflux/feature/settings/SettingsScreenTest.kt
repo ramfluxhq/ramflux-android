@@ -20,6 +20,26 @@ import org.robolectric.annotation.Config
 class SettingsScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    /** Settings' remove confirmation starts with focus on Cancel, in touch mode as with a keyboard. */
+    @Test fun theRemoveConfirmationStartsWithFocusOnCancelInTouchMode() {
+        var mode: androidx.compose.ui.input.InputMode? = null
+        val state = SettingsState(
+            page = SettingsPage.ACCOUNT,
+            accountLabel = "Work",
+            confirmExit = SettingsAccountExit.REMOVE,
+            exitAccountId = "account-AbCdEfGhIjKlMnOp",
+            exitAccountName = "Work"
+        )
+        compose.setContent {
+            mode = androidx.compose.ui.platform.LocalInputModeManager.current.inputMode
+            RamfluxTheme { SettingsScreen(state, {}) }
+        }
+        // The confirmation is a dialog window: it opens with focus on Cancel without scrolling anything.
+        compose.waitForIdle()
+        assertEquals(androidx.compose.ui.input.InputMode.Touch, mode)
+        compose.onNodeWithTag("cancel-exit").assertIsFocused()
+    }
+
     @Test fun invitationShowsTheQrCodeWithATextAlternative() {
         var state by mutableStateOf(
             SettingsState(
@@ -88,6 +108,27 @@ class SettingsScreenTest {
             assertEquals(listOf(SettingsAction.OpenAccount, SettingsAction.OpenAccount), actions)
             assertEquals(0, devices.reads)
             assertEquals(0, status.reads)
+        }
+    }
+
+    /** Glossary rule 3: the Recover networking row shows only when offered, and opens a confirmation before anything starts. */
+    @Test fun recoverNetworkingRowShowsOnlyWhenOfferedAndConfirmsFirst() {
+        val actions = mutableListOf<SettingsAction>()
+        var state by mutableStateOf(SettingsState(accountLabel = "Work"))
+        compose.setContent { RamfluxTheme { SettingsScreen(state, { actions.add(it) }) } }
+        compose.onNodeWithTag("recover-networking").assertDoesNotExist()
+        state = state.copy(networkingRecovery = true)
+        compose.onNodeWithTag("recover-networking").performClick()
+        compose.runOnIdle { assertEquals(listOf<SettingsAction>(SettingsAction.RecoverNetworking), actions) }
+        state = state.copy(confirmNetworkingRecovery = true)
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("recover-networking-confirm")
+        compose.onNodeWithTag("recover-networking-continue").performClick()
+        compose.onNodeWithTag("recover-networking-dismiss").performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(SettingsAction.RecoverNetworking, SettingsAction.ConfirmRecoverNetworking, SettingsAction.DismissRecoverNetworking),
+                actions
+            )
         }
     }
 

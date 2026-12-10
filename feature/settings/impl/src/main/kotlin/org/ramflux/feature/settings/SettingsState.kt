@@ -4,11 +4,24 @@
 package org.ramflux.feature.settings
 import androidx.compose.runtime.Immutable
 import kotlinx.collections.immutable.*
+import org.ramflux.data.AccountReachState
 import org.ramflux.data.AppLanguage
 import org.ramflux.data.ContactRequestPolicy
 import org.ramflux.designsystem.*
 
-enum class SettingsPage { GENERAL, ACCOUNT, PRIVACY, DEVICES, PAIRING, APPEARANCE, LANGUAGE, DIAGNOSTICS }
+enum class SettingsPage { GENERAL, ACCOUNT, PRIVACY, APP_LOCK, DEVICES, PAIRING, APPEARANCE, LANGUAGE, DIAGNOSTICS, USERNAME }
+
+/** Where the username claim form stands: closed, the name step, or the recovery-phrase step. */
+enum class SettingsUsernameStep { CLOSED, NAME, PHRASE }
+
+/** The claim or change form. The recovery phrase is never held here: the view model takes it as typed. */
+@Immutable data class SettingsUsernameClaim(
+    val step: SettingsUsernameStep = SettingsUsernameStep.CLOSED,
+    val name: String = "",
+    val working: Boolean = false,
+    val problem: UiText? = null,
+    val outcome: UiText? = null
+)
 
 /** Where linking a new device stands on this phone (the inviting side). */
 enum class PairingStep { IDLE, STARTING, INVITED, COMPARE, REVIEW, WORKING, ENDED }
@@ -37,23 +50,64 @@ enum class PairingEnd { COMPLETED, CANCELLED, EXPIRED, REJECTED, FAILED }
     val leaseExpiresAt: Long? = null,
     /** The approval waits for the host confirmation. */
     val confirmApprove: Boolean = false,
+    /** False once the ceremony enters its finishing phases where cancelling is hidden. */
+    val canCancel: Boolean = true,
     val ended: PairingEnd? = null,
     val result: String? = null,
     val problem: UiText? = null
 )
 
-/** The contact request policy; [open] and [username] are the beta's open-account rows, blocked by the SDK. */
+/** Contact request policy, open-account messaging reach, and 1:1 call relay policy (`call.settings.get` / `set`). */
 @Immutable data class SettingsPrivacy(
     val policy: ContactRequestPolicy? = null,
     val loading: Boolean = false,
-    val problem: UiText? = null
+    val problem: UiText? = null,
+    val reach: AccountReachState? = null,
+    val reachLoading: Boolean = false,
+    val reachProblem: UiText? = null,
+    val callAlwaysRelay: Boolean? = null,
+    val callAlwaysRelayLoading: Boolean = false,
+    val callAlwaysRelayProblem: UiText? = null
 )
+
+/**
+ * The app lock of the active account. [enabled] and [timeoutMs] are what the SDK last reported; [unavailable] disables
+ * the page when the SDK cannot enforce the lock on this device, [problem] shows a refused change inline.
+ */
+@Immutable data class SettingsAppLock(
+    val loaded: Boolean = false,
+    val loading: Boolean = false,
+    val enabled: Boolean = false,
+    val timeoutMs: Long = APP_LOCK_TIMEOUTS.first(),
+    val unavailable: UiText? = null,
+    val problem: UiText? = null,
+    /** The account-code sheet is on screen: a change that weakens the lock is waiting for the code. */
+    val reauthOpen: Boolean = false,
+    /** Digits typed into the sheet (the digits themselves stay in the view model). */
+    val reauthDigits: Int = 0,
+    /** The sheet is asking for a turn-off (true) or for a longer timeout (false). */
+    val reauthTurnOff: Boolean = false,
+    /** The last code was refused as wrong (`wrong_passphrase`). */
+    val wrongCode: Boolean = false,
+    /** The change was not confirmed in time, so core left the lock as it was. */
+    val notChanged: Boolean = false,
+    /** Seconds left of the code throttle core reported; weakening waits for it, and no sheet opens meanwhile. */
+    val waitSecs: Long = 0L,
+    /** Too many wrong codes: only recovery from the recovery phrase opens the account now. */
+    val exhausted: Boolean = false
+)
+
+/** The timeouts the app lock page offers, in milliseconds: zero is "immediately". */
+val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_600_000L)
 
 /** The account-code change form; digits stay in the view model, the state only counts them. */
 @Immutable data class SettingsCodeChange(
     val open: Boolean = false,
     val currentDigits: Int = 0,
     val nextDigits: Int = 0,
+    /** Digits typed into "Repeat new account code"; [mismatch] is set when all six differ from the new code. */
+    val repeatDigits: Int = 0,
+    val mismatch: Boolean = false,
     val working: Boolean = false,
     val done: Boolean = false,
     val problem: UiText? = null
@@ -61,13 +115,29 @@ enum class PairingEnd { COMPLETED, CANCELLED, EXPIRED, REJECTED, FAILED }
 
 @Immutable data class SettingsThemeChoice(val id: String, val label: UiText)
 
-@Immutable data class SettingsDevice(val id: String, val local: Boolean)
+/** One linked device; [label] is the name the account gave it, shown in place of the id when present. */
+@Immutable data class SettingsDevice(val id: String, val local: Boolean, val label: String? = null)
 
 @Immutable data class SettingsStatus(val sessions: UiText, val sync: UiText, val node: UiText, val lastRun: UiText)
 
+@Immutable data class SettingsAvatar(
+    val localPath: String? = null,
+    val hasAvatar: Boolean = false,
+    val working: Boolean = false,
+    val confirmRemove: Boolean = false,
+    val problem: UiText? = null
+)
+
 @Immutable data class SettingsState(
     val page: SettingsPage = SettingsPage.GENERAL,
+    val accountId: String? = null,
     val accountLabel: String? = null,
+    val avatar: SettingsAvatar = SettingsAvatar(),
+    /** The open account's short id line (never the full id), shown under its name; null while no account is open. */
+    val accountShortId: String? = null,
+    /** This account's username, or why the directory cannot say (`username.status`); null until read. */
+    val username: UiText? = null,
+    val usernameClaim: SettingsUsernameClaim = SettingsUsernameClaim(),
     val accountRequired: Boolean = false,
     val loading: Boolean = false,
     val selectedTheme: String? = null,
@@ -86,11 +156,29 @@ enum class PairingEnd { COMPLETED, CANCELLED, EXPIRED, REJECTED, FAILED }
     val deviceProblem: UiText? = null,
     /** The device whose revocation waits for confirmation. */
     val confirmRevoke: String? = null,
+    /** Sign-out or removal of the active account, waiting for confirmation. */
+    val confirmExit: SettingsAccountExit? = null,
+    /** The account the open confirmation acts on, fixed when it opened (id for the short id line, name as shown then). */
+    val exitAccountId: String? = null,
+    val exitAccountName: String? = null,
+    /** The "I understand" box of the removal confirmation; it resets whenever the confirmation closes. */
+    val exitUnderstood: Boolean = false,
     val status: SettingsStatus? = null,
+    /**
+     * The active account is a restored account whose networking is pending and whose `account.status` reports
+     * `local_device_authorized == false`: Settings offers networking recovery.
+     */
+    val networkingRecovery: Boolean = false,
+    /** The networking recovery waits for the person to confirm that other devices may be signed out. */
+    val confirmNetworkingRecovery: Boolean = false,
     val pairing: SettingsPairing = SettingsPairing(),
     val privacy: SettingsPrivacy = SettingsPrivacy(),
+    val appLock: SettingsAppLock = SettingsAppLock(),
     val codeChange: SettingsCodeChange = SettingsCodeChange(),
     val statusProblem: UiText? = null,
     val problem: UiText? = null,
     val unavailable: UiText? = null
 )
+
+/** How the active account leaves this phone: signed out (its data stays, the code opens it again) or removed with its data. */
+enum class SettingsAccountExit { SIGN_OUT, REMOVE }

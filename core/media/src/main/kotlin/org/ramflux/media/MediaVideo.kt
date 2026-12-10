@@ -49,7 +49,7 @@ data class VideoProbe(val width: Int, val height: Int, val rotation: Int, val du
     val longEdge: Int get() = max(width, height)
 }
 
-/** What happened to one picked video (owner decision 9: 1,280 px, 10 minutes, 200 MB). */
+/** What happened to one picked video (1,280 px, 10 minutes, 200 MB). */
 sealed interface VideoOutcome {
     data class Staged(val media: StagedMedia) : VideoOutcome
     data object TooLong : VideoOutcome
@@ -60,8 +60,8 @@ sealed interface VideoOutcome {
 /**
  * On-device video (media design 4.3, 5.4): Media3 Transformer writes MP4 with H.264 and AAC, the long
  * edge at most [MAX_EDGE] and about [BITRATE] bit/s, with every container metadata entry dropped
- * (location, creation tags). One transcode at a time. Poster frames and durations are derived from the
- * file on this device; the message cannot carry them yet (requests R1, R2).
+ * (location, creation tags). One transcode at a time. Size, length and a poster thumbnail of the transcoded file
+ * travel with the message; received videos derive their poster from the decrypted file.
  */
 @OptIn(UnstableApi::class)
 object MediaVideo {
@@ -108,7 +108,21 @@ object MediaVideo {
                 }
                 else -> {
                     val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(now)
-                    VideoOutcome.Staged(StagedMedia(output, "VID_$stamp.mp4", MimeTypes.VIDEO_MP4))
+                    // Size, length and poster come from the transcoded file, the bytes that leave the device.
+                    val sent = withContext(Dispatchers.IO) { probe(output) }
+                    val shown = sent?.let { if (it.rotation % 180 == 0) it.width to it.height else it.height to it.width }
+                    val thumbnail = withContext(Dispatchers.IO) { posterThumbnail(output) }
+                    VideoOutcome.Staged(
+                        StagedMedia(
+                            output,
+                            "VID_$stamp.mp4",
+                            MimeTypes.VIDEO_MP4,
+                            shown?.first,
+                            shown?.second,
+                            sent?.durationMs?.takeIf { it > 0 },
+                            thumbnail = thumbnail
+                        )
+                    )
                 }
             }
         }
@@ -122,8 +136,10 @@ object MediaVideo {
                 val encoders = DefaultEncoderFactory.Builder(context.applicationContext)
                     .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(BITRATE).build())
                     .build()
-                // No container metadata survives: location, XMP and creation tags of the source are removed.
+                // No container metadata survives: location, XMP and creation tags of the source are removed. The index
+                // (moov) is written before the samples where the reserved space allows, so range playback starts at once.
                 val muxer = InAppMp4Muxer.Factory { entries: MutableSet<Metadata.Entry> -> entries.clear() }
+                    .setAttemptStreamableOutputEnabled(true)
                 val transformer = Transformer.Builder(context.applicationContext)
                     .setVideoMimeType(MimeTypes.VIDEO_H264)
                     .setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -159,6 +175,22 @@ object MediaVideo {
                 }
             }
         }
+
+    /** The thumbnail of a transcoded video: the frame at [POSTER_US], scaled and encoded by [MediaThumbnails]. */
+    private fun posterThumbnail(file: File): org.ramflux.data.MediaThumbnail? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.path)
+            val frame = retriever.getFrameAtTime(POSTER_US, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            MediaThumbnails.of(frame).also { frame.recycle() }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private const val POSTER_US = 500_000L
 
     /** A poster frame of a decrypted local video at [targetPx] on the long edge, cached with the images. */
     suspend fun poster(file: File, targetPx: Int): ImageBitmap? {

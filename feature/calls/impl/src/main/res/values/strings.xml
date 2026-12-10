@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="calls_history">Call history</string>
-    <string name="calls_call">Voice call signaling</string>
+    <string name="calls_call">Call</string>
     <string name="calls_back">Back</string>
-    <string name="calls_refresh">Refresh</string>
-    <string name="calls_loading">Reading call signaling…</string>
+    <string name="calls_loading">Loading calls…</string>
     <string name="calls_error">Unable to read calls</string>
     <string name="calls_unavailable_title">Unavailable on this device</string>
     <string name="calls_closed">Private account data is closed.</string>
@@ -12,13 +11,13 @@
     <string name="calls_account_help">Call records belong to the active account.</string>
     <string name="calls_account_action">Set up or select account</string>
     <string name="calls_empty">No call records</string>
-    <string name="calls_empty_help">Refresh to read the latest signaling history.</string>
+    <string name="calls_empty_help">Refresh to load your latest call history.</string>
     <string name="calls_no_audio">Audio is not connected on this device.</string>
-    <string name="calls_stale">Last confirmed state; refresh before signaling.</string>
+    <string name="calls_stale">Last confirmed state; refresh to update.</string>
     <string name="calls_mute">Mute</string>
     <string name="calls_speaker">Speaker</string>
     <string name="calls_share">Share</string>
-    <string name="calls_details">Signaling details</string>
+    <string name="calls_details">Call details</string>
     <string name="calls_answered_at">Answered: %1$s</string>
     <string name="calls_ended_at">Ended: %1$s</string>
     <string name="calls_sequence">Sequence: %1$s</string>
@@ -28,26 +27,24 @@
     <string name="calls_hangup">End call</string>
     <string name="calls_start">Start call</string>
     <string name="calls_audio_unavailable">Starting, answering and audio controls are not available on this device yet. You can view call history or end an existing call.</string>
-    <string name="calls_unavailable">Call signaling is unavailable in this account context.</string>
+    <string name="calls_unavailable">Calls are unavailable in this account.</string>
     <string name="calls_account_changed">The active account changed. Reopen calls.</string>
     <string name="calls_pending">Outcome unresolved for operation %1$s. Refresh to read authoritative call state.</string>
     <string name="calls_invalid">Invalid call records were returned.</string>
-    <string name="calls_unknown_outcome">Outcome unknown (code %1$s). Refresh before another signal.</string>
-    <string name="calls_error_code">Call operation failed (code %1$s).</string>
     <string name="calls_incoming">Incoming</string>
     <string name="calls_outgoing">Outgoing</string>
     <string name="calls_unknown">State unavailable</string>
     <string name="calls_incoming_ringing">Incoming call</string>
     <string name="calls_outgoing_ringing">Outgoing call</string>
-    <string name="calls_connecting">Connecting signaling</string>
-    <string name="calls_active">Active signaling</string>
+    <string name="calls_connecting">Connecting</string>
+    <string name="calls_active">In call</string>
     <string name="calls_ended">Ended</string>
     <string name="calls_authority_unavailable">Identity authority is unavailable.</string>
     <string name="calls_authority_refused">Identity authority refused this call.</string>
-    <string name="calls_relay_unavailable">Relay unavailable.</string>
+    <string name="calls_relay_unavailable">Call relay is unavailable. Try again later or turn off Always relay calls in Privacy settings.</string>
     <string name="calls_lease_expired">Media lease expired.</string>
     <string name="calls_restarted">Call ended after the account service restarted.</string>
-    <string name="calls_signaling_unavailable">Signaling transport unavailable.</string>
+    <string name="calls_signaling_unavailable">Call connection unavailable.</string>
     <string name="calls_missed">Missed call</string>
     <string name="calls_declined">Declined</string>
     <string name="calls_unknown_reason">Reason unavailable</string>
@@ -100,11 +97,24 @@
     <!-- Shown when calls are not available on this device. -->
     <string name="call_unavailable">Calls are not available here.</string>
     <!-- Call failure with a numeric code; %1$s is the code. -->
-    <string name="call_failed_code">The call failed (code %1$s).</string>
-    <!-- Call failure with the SDK reason name; %1$s is the reason, shown as received. -->
-    <string name="call_failed_reason">The call failed: %1$s</string>
+    <!-- Call failure with the service reason name; %1$s is the reason, shown as received. -->
+    <string name="call_failed_reason">The call failed.</string>
     <!-- Name of the app in the phone's system call screens. -->
     <string name="call_system_label">Ramflux</string>
     <!-- Ongoing notification while a call carries audio; names no person. -->
     <string name="call_ongoing">Call in progress</string>
+    <string name="calls_unknown_outcome">The result is not known yet. Check before trying again.</string>
+    <string name="call_answer_video">Accept with video</string>
+    <string name="call_answer_audio_only">Accept audio only</string>
+    <string name="call_camera_on">Turn camera on</string>
+    <string name="call_camera_off">Turn camera off</string>
+    <string name="call_allow_camera">Allow camera</string>
+    <string name="call_camera_permission_denied">Camera permission is off. Staying on audio only.</string>
+    <string name="call_end_confirm_title">End call?</string>
+    <string name="call_end_confirm_body">This will end your current call.</string>
+    <string name="call_decline_confirm_body">Decline this incoming call?</string>
+    <string name="call_stay_in_call">Stay in call</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_speaker_on">Speaker on</string>
+    <string name="call_speaker_off">Speaker off</string>
 </resources>

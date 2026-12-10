@@ -16,11 +16,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -28,10 +30,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.ramflux.data.MediaAttachment
+import org.ramflux.designsystem.LocalRFDark
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitTipBar
+import org.ramflux.designsystem.rememberAppLockCheckedResult
 import org.ramflux.designsystem.render
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.chat.impl.R
@@ -54,15 +58,19 @@ fun ChatNavigation(
     rooted: Boolean = false,
     onDetails: (() -> Unit)? = null,
     onCall: (() -> Unit)? = null,
+    onVideoCall: (() -> Unit)? = null,
     onCameraPermission: (() -> Unit)? = null,
     onStorage: (() -> Unit)? = null,
+    onJoinGroupLink: ((String) -> Unit)? = null,
     bottomInset: WindowInsets = WindowInsets(0)
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val back by rememberUpdatedState(onBack)
     val details by rememberUpdatedState(onDetails)
     val call by rememberUpdatedState(onCall)
+    val videoCall by rememberUpdatedState(onVideoCall)
     val openStorage by rememberUpdatedState(onStorage)
+    val joinGroupLink by rememberUpdatedState(onJoinGroupLink)
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -77,23 +85,38 @@ fun ChatNavigation(
     // The system photo picker needs no storage permission; documents come through the document picker.
     // Up to 16 photos and videos become one message (the SDK's attachment limit per message).
     val pickMany = ActivityResultContracts.PickMultipleVisualMedia(MediaAttachment.MAX_PER_MESSAGE)
-    val photos = rememberLauncherForActivityResult(pickMany) { uris ->
-        if (uris.isNotEmpty()) vm.onAction(ChatAction.Picked(uris.map { it.toString() }, PickSource.PHOTO))
-    }
-    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.onAction(ChatAction.Picked(listOf(uri.toString()), PickSource.FILE))
-    }
+    // A pick that comes back into a locked account is refused (rememberAppLockCheckedResult); a capture is discarded.
+    val photos = rememberLauncherForActivityResult(
+        pickMany,
+        rememberAppLockCheckedResult { uris: List<android.net.Uri> ->
+            if (uris.isNotEmpty()) vm.onAction(ChatAction.Picked(uris.map { it.toString() }, PickSource.PHOTO))
+        }
+    )
+    val documents = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+        rememberAppLockCheckedResult { uri: android.net.Uri? ->
+            if (uri != null) vm.onAction(ChatAction.Picked(listOf(uri.toString()), PickSource.FILE))
+        }
+    )
     // The capture target survives the camera activity and process death; it is a cache path, not content.
     var capture by rememberSaveable { mutableStateOf<String?>(null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val target = capture
-        capture = null
-        if (saved && target != null) {
-            vm.onAction(ChatAction.Picked(listOf(target), PickSource.CAMERA))
-        } else {
-            scope.launch { ChatFileHandover.discardCapture(context) }
+    val camera = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture(),
+        rememberAppLockCheckedResult(
+            onRefused = {
+                capture = null
+                scope.launch { ChatFileHandover.discardCapture(context) }
+            }
+        ) { saved: Boolean ->
+            val target = capture
+            capture = null
+            if (saved && target != null) {
+                vm.onAction(ChatAction.Picked(listOf(target), PickSource.CAMERA))
+            } else {
+                scope.launch { ChatFileHandover.discardCapture(context) }
+            }
         }
-    }
+    )
     val cameraPermission by rememberUpdatedState(onCameraPermission)
     val hasCamera = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
     fun cameraGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -127,6 +150,10 @@ fun ChatNavigation(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ChatAction.Refresh) }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.onAction(ChatAction.Pause) }
     LaunchedEffect(vm, accountId, conversationId, groupId) { vm.onAction(ChatAction.Load(accountId, conversationId, groupId, title)) }
+    // Agent cards draw in the app's locale and theme; a change is sent to the card runtime (present).
+    val cardLocale = LocalConfiguration.current.locales[0].toLanguageTag()
+    val cardDark = LocalRFDark.current
+    LaunchedEffect(vm, cardLocale, cardDark) { vm.onAction(ChatAction.CardAppearance(cardLocale, cardDark)) }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
@@ -140,8 +167,26 @@ fun ChatNavigation(
                 ChatEvent.Sent -> vm.onAction(ChatAction.Refresh)
                 ChatEvent.Details -> details?.invoke() ?: run { if (groupId == null) directDetails = true }
                 ChatEvent.Call -> call?.invoke()
+                ChatEvent.VideoCall -> videoCall?.invoke()
                 ChatEvent.Storage -> openStorage?.invoke()
+                // W: the MLS group chat opens the invite panel and group info through the groups routes; the direct chat never sends these.
+                ChatEvent.MlsInvite, ChatEvent.MlsAlerts -> Unit
+                is ChatEvent.JoinGroupLink -> joinGroupLink?.invoke(event.link)
+                ChatEvent.HistoryErased -> HistoryEraseNotification.post(context)
                 is ChatEvent.Copy -> clipboard.setText(AnnotatedString(event.text))
+                is ChatEvent.OpenUrl -> runCatching {
+                    // Only web links leave the app; any other scheme in a card link is dropped.
+                    val uri = event.url.toUri()
+                    if (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) {
+                        // In the browser's own task, so it never sits above the app-lock cover in this one.
+                        context.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                uri
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
             }
         }
     }
@@ -153,6 +198,7 @@ fun ChatNavigation(
             rooted,
             showDetails = onDetails != null || groupId == null,
             showCall = onCall != null,
+            showVideoCall = onVideoCall != null,
             showCamera = hasCamera && (onCameraPermission != null || cameraGranted()),
             bottomInset = bottomInset,
             showStorage = onStorage != null
@@ -165,6 +211,11 @@ fun ChatNavigation(
                     directDetails = false
                     detailsVm.close()
                     vm.onAction(ChatAction.OpenGallery)
+                },
+                onReview = {
+                    directDetails = false
+                    detailsVm.close()
+                    vm.onAction(ChatAction.ReviewIdentity)
                 },
                 onClose = {
                     directDetails = false

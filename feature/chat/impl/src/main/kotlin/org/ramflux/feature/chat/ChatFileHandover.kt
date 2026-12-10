@@ -79,6 +79,15 @@ internal object ChatFileHandover {
         }
     }
 
+    /**
+     * Removes the transient hand-over and capture copies (sign-out, account removal). They are not kept per account, so
+     * every copy goes; the next hand-over makes a new one.
+     */
+    suspend fun purge(context: Context) = withContext(Dispatchers.IO) {
+        File(context.cacheDir, FOLDER).deleteRecursively()
+        File(context.cacheDir, CAPTURE).deleteRecursively()
+    }
+
     /** Removes a capture the camera did not complete. */
     suspend fun discardCapture(context: Context) = withContext(Dispatchers.IO) { File(context.cacheDir, CAPTURE).deleteRecursively() }
 

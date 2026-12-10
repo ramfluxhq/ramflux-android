@@ -20,8 +20,64 @@ data class ClientProblem(
     val check: String? = null,
     /** A wait the SDK reported before the same request may be tried again (seconds). */
     val retryAfterSecs: Long? = null,
+    /** A number a typed refusal carries: `max_bytes` of `too_large`, `retry_at` (unix ms) of `paced`. */
+    val detail: Long? = null,
+    /** Account-code attempts left before exhaustion, as a wrong-code refusal reports them; null when not reported. */
+    val codeAttemptsLeft: Long? = null,
+    /**
+     * The refusal's field or cause text (`field`, `cause` and `message` of the error frame), at most 1024 characters. It only selects a known
+     * field label (for example an agent profile field PRX refused) and is never shown.
+     */
+    val cause: String? = null,
+    /** Whether the SDK marked this refusal as retryable (`details.retryable`). */
+    val retryable: Boolean = false,
+) {
+    override fun toString() = "ClientProblem(kind=$kind, code=$code, outcome=$outcome, reason=$reason, statusName=$statusName, " +
+        "check=$check, retryAfterSecs=$retryAfterSecs, retryable=$retryable, codeAttemptsLeft=$codeAttemptsLeft, cause=${if (cause == null) "null" else "<redacted>"})"
+}
+/**
+ * [suspended] is true while the app is in the background: the open client has released its files and network but
+ * keeps its unlocked accounts, so [phase] stays OPEN and [generation] is unchanged; screens keep their state.
+ */
+data class ClientSnapshot(
+    val phase: ClientPhase = ClientPhase.CLOSED,
+    val generation: Long = 0,
+    val problem: ClientProblem? = null,
+    val suspended: Boolean = false,
+    /** Read after every open and resume; UNKNOWN until then, and whenever the read fails. Only meaningful while OPEN. */
+    val appLock: AppLockPhase = AppLockPhase.UNKNOWN,
+    /** Whether the account has the app lock switched on; notifications stay generic while it is on. */
+    val appLockEnabled: Boolean = false,
+    /** The account the cover unlocks while LOCKED (never the active account: a locked account is not active). */
+    val appLockAccount: String? = null,
+    /**
+     * While LOCKED: the lock is the only account's own lock page at the root of the app, not a
+     * cover over the window; no account is open, and the page offers "Add another account".
+     */
+    val appLockPage: Boolean = false,
+    /** Set when an open session failed (resume or suspend) while the lock was on, engaged or unread: the cover stays up. */
+    val lockHeld: Boolean = false,
+    /** While [appLock] is OPEN: the account the window shows, read with the lock. Media work opens only for it. */
+    val shownAccount: String? = null,
 )
-data class ClientSnapshot(val phase: ClientPhase = ClientPhase.CLOSED, val generation: Long = 0, val problem: ClientProblem? = null)
+/**
+ * Whether the app-lock cover is up: the session is open and its lock is on or its state is unread, or the session failed
+ * after the lock was on, engaged or unread (a failed resume or suspend must not drop the cover). The only account's lock
+ * page ([appLockPageShown]) is a root page, not a cover.
+ */
+fun ClientSnapshot.appLockCovers(): Boolean =
+    (phase == ClientPhase.OPEN && appLock != AppLockPhase.OPEN && !appLockPageShown()) ||
+        ((phase == ClientPhase.FAILED || phase == ClientPhase.OPENING) && lockHeld)
+
+/** Whether the only account's own lock page shows at the root of the app. */
+fun ClientSnapshot.appLockPageShown(): Boolean = phase == ClientPhase.OPEN && appLock == AppLockPhase.LOCKED && appLockPage
+
+/**
+ * Whether the window must refuse capture right now, readable synchronously from a lifecycle callback: the lock was
+ * read as on, or the session is open and its state is not read yet.
+ */
+fun ClientSnapshot.appLockGuarded(): Boolean = appLockEnabled || appLockCovers()
+
 enum class UnavailableReason { FEATURE_NOT_INSTALLED, UNSUPPORTED_BY_CORE, CUSTODY_PROVIDER_REQUIRED }
 sealed interface ClientResult<out T> {
     data class Ready<T>(val value: T) : ClientResult<T>
@@ -35,4 +91,10 @@ interface ClientSessionRepository {
     suspend fun foreground()
     suspend fun background()
     suspend fun availability(feature: ClientFeature): ClientResult<Unit>
+
+    /** Reads the app lock again, for example after the account code opened it. Serialized with foreground and background. */
+    suspend fun recheckAppLock() {}
+
+    /** The screen went off or the device locked: an open, running client arms the app-lock deadlines (`device_locked`). */
+    suspend fun deviceLocked() {}
 }

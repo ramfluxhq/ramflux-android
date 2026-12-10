@@ -14,7 +14,7 @@ internal class DefaultDeviceDirectoryRepository(transport: RepositoryTransport) 
             is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
             is CoreResult.Success -> when (val decoded = SettingsMetadataReader.devices(result.value)) {
                 is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
-                is CoreResult.Success -> ClientResult.Ready(decoded.value.map { DeviceSummary(it.id, it.local, it.epoch) })
+                is CoreResult.Success -> ClientResult.Ready(decoded.value.map { DeviceSummary(it.id, it.local, it.epoch, it.label) })
             }
         }
     }

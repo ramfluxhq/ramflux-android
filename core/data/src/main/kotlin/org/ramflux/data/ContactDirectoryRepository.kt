@@ -6,20 +6,20 @@ package org.ramflux.data
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
-data class ContactSummary(val id: String, val principal: String, val name: String?, val verified: Boolean, val root: String? = null) {
+/** [ai] is the SDK-verified AI marker: an agent is shown exactly like a person plus this marker. */
+data class ContactSummary(val id: String, val principal: String, val name: String?, val verified: Boolean, val root: String? = null, val ai: Boolean = false) {
     override fun toString() = "ContactSummary(<redacted>)"
 }
 enum class RequestDirection { INBOUND, OUTBOUND }
 enum class ContactRequestStatus { PENDING, ACCEPTED, DECLINED, BLOCKED, EXPIRED, UNKNOWN }
-data class ContactRequestSummary(val id: String, val principal: String, val name: String?, val direction: RequestDirection, val status: ContactRequestStatus, val note: String?, val messageCount: ULong, val expiresAt: Long, val root: String? = null) {
+data class ContactRequestSummary(val id: String, val principal: String, val name: String?, val direction: RequestDirection, val status: ContactRequestStatus, val note: String?, val messageCount: ULong, val expiresAt: Long, val root: String? = null, val ai: Boolean = false) {
     override fun toString() = "ContactRequestSummary(<redacted>)"
 }
 /**
  * ACCEPT, DECLINE and BLOCK decide an inbound request (target: request id). REMOVE, BLOCK_CONTACT and UNBLOCK
- * act on a contact link (target: link id). VERIFY marks a safety number verified (target: identity root) with the
- * stamp read by the last [ContactDirectoryRepository.safety] for that root.
+ * act on a contact link (target: link id).
  */
-enum class ContactOperation { ADD, ACCEPT, DECLINE, BLOCK, REPORT, REPLY, VERIFY, SCAN, BATCH_DECLINE, REMOVE, BLOCK_CONTACT, UNBLOCK }
+enum class ContactOperation { ADD, ACCEPT, DECLINE, BLOCK, REPORT, REPLY, BATCH_DECLINE, REMOVE, BLOCK_CONTACT, UNBLOCK }
 
 /** Which contact links a page lists. */
 enum class ContactListScope { ACCEPTED, BLOCKED }
@@ -28,12 +28,11 @@ enum class ContactListScope { ACCEPTED, BLOCKED }
 enum class ContactRequestScope { STRANGERS, SENT }
 
 /** One live change from the shared event subscription: reload the loaded window of that kind. */
-enum class ContactChange { CONTACTS, REQUESTS, SAFETY, RELOAD }
+enum class ContactChange { CONTACTS, REQUESTS, RELOAD }
 interface ContactDirectoryRepository {
     /** Unpaged; for small pickers only. Lists read [contactPage]. */
     suspend fun contacts(account: String): ClientResult<List<ContactSummary>>
     suspend fun requests(account: String): ClientResult<List<ContactRequestSummary>>
-    suspend fun safety(account: String, root: String): ClientResult<ContactSafety>
 
     /**
      * A window page of contacts filtered by [query] (name or principal, case-insensitive). A null cursor starts a
@@ -57,6 +56,18 @@ interface ContactDirectoryRepository {
     suspend fun ownCard(account: String): ClientResult<OwnContactCard> =
         ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
+    /** `username.resolve` for `@name`: what the directory publishes for it. A refusal names its typed code (`not_found`, ...). */
+    suspend fun resolveUsername(account: String, name: String): ClientResult<org.ramflux.sdk.UsernameMatch> =
+        ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `conversation.start` for an open `@name`: sends an unsolicited message and returns the conversation id if reported. */
+    suspend fun startOpenConversation(account: String, name: String, text: String): ClientResult<String?> =
+        ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** `contact.requests.reply`: replies to an inbound contact request or open-message thread without accepting. */
+    suspend fun replyContactRequest(account: String, requestId: String, text: String): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
     /** Live changes for [account]; collect while a contacts screen is visible. */
     fun changes(account: String): Flow<ClientResult<ContactChange>> = emptyFlow()
     suspend fun submit(command: ContactCommand, confirmed: Boolean): ClientResult<Unit>
@@ -73,14 +84,8 @@ data class ContactAttempt(val operationId: String, val operation: ContactOperati
     override fun toString() = "ContactAttempt(<redacted>)"
 }
 
-enum class SafetyState { UNVERIFIED, VERIFIED, CHANGED, BLOCKED_BY_POLICY, UNKNOWN }
-
-/** [verifiable] is true when the SDK offered a compare-and-set stamp, so VERIFY can be submitted. */
 /** A signed contact card: `ramflux-card:v3:...` text and the `ramflux://contact/v3/...` link (public). */
 data class OwnContactCard(val text: String, val link: String) {
     override fun toString() = "OwnContactCard(<redacted>)"
 }
 
-data class ContactSafety(val number: String, val fingerprint: String, val state: SafetyState = SafetyState.UNVERIFIED, val verifiable: Boolean = false) {
-    override fun toString() = "ContactSafety(<redacted>)"
-}

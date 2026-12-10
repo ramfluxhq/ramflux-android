@@ -2,9 +2,41 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.chat
+
+import kotlinx.serialization.json.JsonObject
+import org.ramflux.data.cards.CardEvent
+import org.ramflux.data.cards.CardSlotOutcome
+import org.ramflux.data.cards.CardStamp
 sealed interface ChatAction {
+    /** A host event for the control at [key] of agent card [ref] (`input`, `activate`, `select_tab`, modal events). */
+    data class CardInteract(val ref: String, val key: String, val event: CardEvent, val seen: CardStamp) : ChatAction
+
+    /** The answer to a card's link or approval slot. [url] is the link the sheet showed; null for approvals. */
+    data class CardAnswer(
+        val ref: String,
+        val slotId: String,
+        val requestId: String,
+        val token: JsonObject,
+        val outcome: CardSlotOutcome,
+        val url: String?
+    ) : ChatAction {
+        override fun toString() = "CardAnswer(<redacted>)"
+    }
+
+    /** First tap on a suspended card: resume it. */
+    data class CardShow(val ref: String) : ChatAction
+
+    /** Out of sync: re-read the card from the latest surface. */
+    data class CardResync(val ref: String) : ChatAction
+
+    /** The app locale and theme the cards draw with; changes are sent to the card runtime. */
+    data class CardAppearance(val locale: String, val dark: Boolean) : ChatAction
+
     data class Load(val accountId: String, val conversationId: String, val groupId: String? = null, val title: String? = null) : ChatAction
     data object Refresh : ChatAction
+
+    /** An MLS group window that lost its newest rows loads the newest page again. */
+    data object JumpToNewest : ChatAction
     data class Draft(val text: String) : ChatAction
     data object Send : ChatAction
     data object Back : ChatAction
@@ -16,8 +48,21 @@ sealed interface ChatAction {
     /** Adds [token], one grapheme the SDK accepts, to the selected message. */
     data class React(val token: String) : ChatAction
     data object Copy : ChatAction
+
+    /** Asks to delete the selected message from this person's own devices; nothing is deleted until [ConfirmDelete]. */
     data object DeleteForMe : ChatAction
+
+    /** Asks to delete the selected message for everyone; nothing is deleted until [ConfirmDelete]. */
     data object DeleteForEveryone : ChatAction
+
+    /** Erases the agent's history again after PRX gave up (re-issues the delete for everyone that started it). */
+    data object RetryErase : ChatAction
+
+    /** The person confirmed the delete that was asked. */
+    data object ConfirmDelete : ChatAction
+
+    /** The person declined the delete that was asked. */
+    data object DismissDelete : ChatAction
     data object CancelComposer : ChatAction
 
     /** The timeline reached its oldest loaded row. */
@@ -29,14 +74,41 @@ sealed interface ChatAction {
     /** Sends a failed or queued local message again. */
     data class Retry(val id: String) : ChatAction
 
-    /** Drops a failed local message. */
+    /** Drops a failed local message whose request never left this device. */
     data class Discard(val id: String) : ChatAction
+
+    /** Hands a ready attachment to another app (after the confirmation), when this device cannot show it. */
+    data class OpenElsewhere(val key: String) : ChatAction
+
+    /** Asks to delete for everyone a local media send whose request may have left (it opens the confirmation). */
+    data class DeleteSend(val id: String) : ChatAction
+
+    /** Asks to remove an undecided delete for everyone from this phone only (it opens the confirmation). */
+    data class RemoveFromPhone(val id: String) : ChatAction
+    data object ConfirmRemove : ChatAction
+    data object DismissRemove : ChatAction
     data object Details : ChatAction
     data object Call : ChatAction
+    data object VideoCall : ChatAction
 
     /** Downloads, opens or views the attachment with [key] depending on its state. */
     data class OpenAttachment(val key: String) : ChatAction
     data object CloseViewer : ChatAction
+
+    /** Pauses the upload or download of the attachment with [key] (a local send pauses as a whole). */
+    data class PauseTransfer(val key: String) : ChatAction
+
+    /** Resumes a paused upload or download from where it stopped. */
+    data class ResumeTransfer(val key: String) : ChatAction
+
+    /** Cancels the transfer; a send that already reached the SDK asks to delete it for everyone first. */
+    data class CancelTransfer(val key: String) : ChatAction
+
+    /** The person confirmed deleting the cancelled send for everyone. */
+    data object ConfirmCancelSend : ChatAction
+
+    /** The person kept the send after all. */
+    data object DismissCancelSend : ChatAction
     data class SaveAttachment(val key: String) : ChatAction
     data class ShareAttachment(val key: String) : ChatAction
 
@@ -72,18 +144,59 @@ sealed interface ChatAction {
     data class GalleryTab(val tab: org.ramflux.feature.chat.GalleryTab) : ChatAction
     data object CloseGallery : ChatAction
 
-    /** The person changed input [pointer] of card [ref]. */
-    data class CardInput(val ref: String, val pointer: String, val value: CardValue) : ChatAction
-
-    /** The person pressed button [button] of card [ref]; the action binds the version and hash shown. */
-    data class CardPress(val ref: String, val button: String) : ChatAction
-
     /** Opens the media storage screen of this account. */
     data object Storage : ChatAction
 
     /** Shows the next ([delta] 1) or previous (-1) picture or video of the message in the viewer. */
     data class ViewerStep(val delta: Int) : ChatAction
 
+    /** "Review" on the identity banner or the composer prompt: opens the identity change sheet. */
+    data object ReviewIdentity : ChatAction
+
+    /** The explicit "Accept new identity" tap of the sheet; the only way a changed identity is accepted. */
+    data object AcceptIdentity : ChatAction
+
+    /** "Not now" in the sheet. */
+    data object LaterIdentity : ChatAction
+
     /** The screen left the foreground; the draft is sealed to storage now. */
     data object Pause : ChatAction
+
+    /** MLS group chat: dismissal of the "Delete for everyone" confirmation (confirmation shares [ConfirmDelete]). */
+    data object CancelDelete : ChatAction
+
+    /**
+     * MLS group chat (M3). Skip opens the dialog; only [MlsConfirmSkip] calls `group.catch_up{skip: true}`. [MlsHideBanner] hides
+     * a hideable banner for the session. [MlsShowUndecryptable] scrolls to the placeholder row (older pages load by the M2
+     * paging path). [MlsUndo] opens the void confirmation for the row (or the log position `head_commit_rejected` names).
+     */
+    data object MlsSkip : ChatAction
+    data object MlsConfirmSkip : ChatAction
+    data object MlsCancelSkip : ChatAction
+    data class MlsHideBanner(val code: String) : ChatAction
+    data object MlsShowUndecryptable : ChatAction
+    data class MlsUndo(val rowId: String) : ChatAction
+    data object MlsConfirmUndo : ChatAction
+    data object MlsCancelUndo : ChatAction
+    data object MlsOpenInvite : ChatAction
+    data object MlsOpenAlerts : ChatAction
+
+    /** Reset a hosted agent's shared group history (`/new`) — owner/admin/agent-owner only, confirmed first. */
+    data class MlsResetAgent(val anchor: String, val name: String) : ChatAction
+    data object MlsConfirmResetAgent : ChatAction
+    data object MlsCancelResetAgent : ChatAction
+
+    /** DM Join card: taps "Join group" on a `ramflux://group/join?l=...` message (verbatim link, never logged). */
+    data class JoinGroupFromLink(val link: String) : ChatAction
+
+    /** Asks the agent host to stop a running reply turn (`agent.turn.stop`) in this DM or group. */
+    data class StopAgentTurn(val agentAnchor: String? = null, val turnId: String? = null) : ChatAction
+
+    /** MLS group chat: the mention picker over the loaded members. */
+    data object MentionOpen : ChatAction
+    data object MentionMore : ChatAction
+    data object MentionClose : ChatAction
+    data class MentionPick(val anchor: String) : ChatAction {
+        override fun toString() = "MentionPick(<redacted>)"
+    }
 }

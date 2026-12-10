@@ -12,7 +12,8 @@ internal class DefaultConversationDirectoryRepository(
     private val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(transport)
 ) : ConversationDirectoryRepository {
     private val source = DefaultConversationsRepository(transport)
-    private val titles = DirectConversationTitles(contacts)
+    private val groups = DefaultGroupsRepository(transport)
+    private val directory = PeerDirectory(contacts)
     override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> {
         if (account.isBlank() || account.length > 4096 || (cursor?.length ?: 0) > 8192) {
             return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
@@ -24,13 +25,53 @@ internal class DefaultConversationDirectoryRepository(
                 is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
                 is CoreResult.Success -> {
                     val visible = decoded.value.rows.filterNot { it.hidden }
-                    // Direct rows without an SDK title are named from contacts in one lookup per page.
-                    val wanted = visible.filter { it.untitledDirect() }.flatMapTo(HashSet()) { it.peerKeys() }
-                    val names = titles.names(account, wanted)
-                    ClientResult.Ready(ConversationPage(visible.map { it.summary(names) }, decoded.value.nextCursor))
+                    // Names come from the SDK; the AI marker of direct peers from one contact lookup per page.
+                    val wanted = visible.filter { it.isDirect() }.flatMapTo(HashSet()) { it.directPeerKeys() }
+                    val peers = directory.peers(account, wanted)
+                    val dmRows = visible.map { it.summary(peers) }
+                    val merged = if (cursor == null) mergeMlsGroups(account, dmRows) else dmRows
+                    ClientResult.Ready(ConversationPage(merged, decoded.value.nextCursor))
                 }
             }
         }
+    }
+
+    /**
+     * Merges MLS groups (`group.list`) into the first page of the conversation list, sorted by `last_activity_at` desc.
+     * MLS groups do not appear in `conversation.directory` (A4). A failed/unavailable group read leaves DM rows intact.
+     */
+    private suspend fun mergeMlsGroups(account: String, dmRows: List<ConversationSummary>): List<ConversationSummary> {
+        val reply = groups.list(RepositoryContext(account), buildJsonObject { put("limit", MLS_GROUP_LIMIT) }) as? CoreResult.Success
+            ?: return dmRows
+        val page = (MlsGroupMetadataReader.list(reply.value) as? CoreResult.Success)?.value ?: return dmRows
+        if (page.groups.isEmpty()) return dmRows
+        val existing = dmRows.mapTo(HashSet()) { it.id }
+        val groupRows = page.groups.filterNot { it.groupId in existing }.map { g ->
+            ConversationSummary(
+                id = g.groupId,
+                title = g.name.ifBlank { g.groupId },
+                unread = g.unread.toULong(),
+                archived = false,
+                isUnread = g.unread > 0L,
+                lastActivity = g.lastActivityAt,
+                muted = g.push == MlsPush.NONE,
+                group = true,
+                groupId = g.groupId,
+                preview = g.groupPreview(),
+                unreadMentions = g.unreadMentions,
+                dissolved = g.state == "dissolved",
+            )
+        }
+        return (dmRows + groupRows).sortedWith(compareByDescending<ConversationSummary> { it.lastActivity ?: Long.MIN_VALUE }.thenBy { it.id })
+    }
+
+    private fun MlsGroupInfoMetadata.groupPreview(): ConversationPreview {
+        val last = lastPost ?: return ConversationPreview.None
+        if (last.kind == MlsPostKind.ATTACHMENT) return ConversationPreview.Attachment
+        val snippet = last.snippet?.takeIf { it.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(it) }
+            ?: return ConversationPreview.None
+        val author = last.author?.display?.takeIf { it.isNotBlank() }
+        return ConversationPreview.Text(if (author != null) "$author: $snippet" else snippet)
     }
 
     override suspend fun pendingRequests(account: String): ClientResult<Int> = when (val listed = contacts.requests(account)) {
@@ -67,23 +108,27 @@ internal class DefaultConversationDirectoryRepository(
         if (row.hidden) return ConversationChange.Remove(row.id)
         synchronized(pendingPeers) {
             pendingPeers.remove(row.id)
-            if (row.untitledDirect()) pendingPeers[row.id] = row.peerKeys()
+            if (row.isDirect()) pendingPeers[row.id] = row.directPeerKeys()
         }
-        return ConversationChange.Upsert(row.summary(emptyMap()), row.title != null)
+        return ConversationChange.Upsert(row.summary(emptyMap()), row.title != null || row.peerName != null)
     }
 
-    /** Peer keys of the untitled direct rows of recent events, read by [named]; bounded. */
+    /** Peer keys of the direct rows of recent events, read by [named]; bounded. */
     private val pendingPeers = object : LinkedHashMap<String, List<String>>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?) = size > 64
     }
 
-    /** An untitled direct row from an event takes its contact name; without one the window keeps its title. */
+    /** A direct row from an event takes its peer's AI marker (and, without an SDK name, the contact name). */
     private suspend fun named(account: String, change: ConversationChange): ConversationChange {
         val pending = change as? ConversationChange.Upsert ?: return change
         val keys = synchronized(pendingPeers) { pendingPeers[pending.row.id] } ?: return change
-        val names = titles.names(account, keys.toSet())
-        val name = keys.firstNotNullOfOrNull { names[it] } ?: return change
-        return ConversationChange.Upsert(pending.row.copy(title = name, titleIsIdentifier = false), titled = true)
+        val peers = directory.peers(account, keys.toSet())
+        val peer = keys.firstNotNullOfOrNull { peers[it] } ?: return change
+        val name = peer.name?.takeIf { pending.row.titleIsIdentifier }
+        return ConversationChange.Upsert(
+            pending.row.copy(title = name ?: pending.row.title, titleIsIdentifier = pending.row.titleIsIdentifier && name == null, ai = peer.ai),
+            titled = pending.titled || name != null
+        )
     }
 
     override suspend fun searchAvailability(): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
@@ -91,27 +136,35 @@ internal class DefaultConversationDirectoryRepository(
         if (account.isNotBlank() && conversation.isNotBlank()) ClientResult.Ready(Unit)
         else ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
 
-    private fun ConversationDirectoryEntry.untitledDirect() = title.isNullOrBlank() && kind != "group" && groupId == null
-
-    private fun ConversationDirectoryEntry.peerKeys() = DirectConversationTitles.peers(peer, participants)
-
-    private fun ConversationDirectoryEntry.summary(names: Map<String, String>): ConversationSummary {
+    /** The SDK's title, else its name of the direct peer; a contact name only when the SDK has none; else a short id. */
+    private fun ConversationDirectoryEntry.summary(peers: Map<String, Peer>): ConversationSummary {
         val group = kind == "group"
-        val sdkTitle = title?.takeIf { it.isNotBlank() }
-        val named = if (sdkTitle == null && untitledDirect()) peerKeys().firstNotNullOfOrNull { names[it] } else null
+        val known = directPeerKeys().firstNotNullOfOrNull { peers[it] }
+        val sdkTitle = title?.takeIf { it.isNotBlank() } ?: peerName.takeIf { isDirect() }
+        val named = if (sdkTitle == null) known?.name else null
         val identifier = sdkTitle == null && named == null && !group
-        val shown = sdkTitle ?: named ?: if (identifier) DirectConversationTitles.shortIdentifier(peer, id) else id
+        val shown = sdkTitle ?: named ?: if (identifier) PeerDirectory.shortIdentifier(peer, id) else id
         return ConversationSummary(
             id, shown, unread, archived, isUnread, lastActivity, muted, group, groupId.takeIf { group },
-            titleIsIdentifier = identifier
+            titleIsIdentifier = identifier, ai = known?.ai == true, peer = peer.takeIf { isDirect() },
+            preview = preview()
         )
+    }
+
+    /** Text rows show their text, attachment rows say so; system, unsupported, invite-link and empty rows have no preview line. */
+    private fun ConversationDirectoryEntry.preview(): ConversationPreview = when (previewKind) {
+        "text" -> previewText?.takeIf { it.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(it) }
+            ?.let { ConversationPreview.Text(it) } ?: ConversationPreview.None
+        "attachment" -> ConversationPreview.Attachment
+        else -> ConversationPreview.None
     }
 
     companion object {
         const val PAGE = 100
+        private const val MLS_GROUP_LIMIT = 200
 
-        /** Journal topics of the pinned SDK (`bus/journal/project.rs`): rows, new messages and inbound requests. */
+        /** Journal topics of the pinned SDK (`bus/journal/project.rs`): rows, new messages, MLS group events and inbound requests. */
         private val REQUEST_TOPICS = setOf("contact.requested", "contact.accepted", "contact.declined", "contact.blocked", "contact.request.expired")
-        val TOPICS = listOf("conversation.changed", "message.received") + REQUEST_TOPICS
+        val TOPICS = listOf("conversation.changed", "message.received", "group.event") + REQUEST_TOPICS
     }
 }

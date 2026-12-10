@@ -20,6 +20,23 @@ class FakeSettingsAccounts : AccountAccessRepository {
         locked += id
         return ClientResult.Ready(Unit)
     }
+    val removed = mutableListOf<String>()
+    override suspend fun removeLocal(id: String): ClientResult<Unit> {
+        removed += id
+        return ClientResult.Ready(Unit)
+    }
+    val announced = mutableListOf<String?>()
+    override fun announceRemoved(name: String?) {
+        announced += name
+    }
+
+    /** `account.status` of a restored account: networking pending and this device not authorized. */
+    var recovery: ClientResult<Boolean> = ClientResult.Ready(false)
+    val recoveryReads = mutableListOf<String>()
+    override suspend fun networkingRecoveryNeeded(id: String): ClientResult<Boolean> {
+        recoveryReads += id
+        return recovery
+    }
 }
 class FakeDeviceDirectory : DeviceDirectoryRepository {
     var reads = 0
@@ -66,6 +83,10 @@ class FakeSettingsSession : ClientSessionRepository {
         status.value = status.value.copy(phase = ClientPhase.CLOSED)
     }
     override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
+    var rechecks = 0
+    override suspend fun recheckAppLock() {
+        rechecks++
+    }
 }
 
 /**
@@ -89,8 +110,17 @@ class FakeAccountSecurity : AccountSecurityRepository {
     val statuses = ArrayDeque<ClientResult<PairingState>>()
     var step: ClientResult<PairingState>? = null
     var policy: ClientResult<ContactRequestPolicy> = ClientResult.Ready(ContactRequestPolicy.MANUAL)
+    var callAlwaysRelay: ClientResult<Boolean> = ClientResult.Ready(false)
+    var setCallAlwaysRelayResult: ClientResult<Boolean>? = null
     var code: ClientResult<Unit> = ClientResult.Ready(Unit)
     val codes = mutableListOf<Pair<String, String>>()
+    var appLock: ClientResult<AppLockStatus> = ClientResult.Ready(AppLockStatus(true, 0L, AppLockState.UNLOCKED))
+    var lockApp: ClientResult<Unit> = ClientResult.Ready(Unit)
+    override suspend fun appLockState(account: String) = appLock
+    override suspend fun lockApp(account: String): ClientResult<Unit> {
+        calls += "lock-app:$account"
+        return lockApp
+    }
     override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long): ClientResult<PairingInvitation> {
         calls += "begin"
         return begin ?: ClientResult.Unavailable(ClientFeature.SETTINGS)
@@ -116,6 +146,14 @@ class FakeAccountSecurity : AccountSecurityRepository {
         calls += "policy:${policy.wire}"
         this.policy = ClientResult.Ready(policy)
         return this.policy
+    }
+    override suspend fun callAlwaysRelay(account: String) = callAlwaysRelay.also { calls += "call-always-relay" }
+    override suspend fun setCallAlwaysRelay(account: String, alwaysRelay: Boolean): ClientResult<Boolean> {
+        calls += "call-always-relay:$alwaysRelay"
+        val forced = setCallAlwaysRelayResult
+        if (forced != null) return forced
+        this.callAlwaysRelay = ClientResult.Ready(alwaysRelay)
+        return this.callAlwaysRelay
     }
     override suspend fun changeAccountCode(account: String, current: CharArray, next: CharArray): ClientResult<Unit> {
         codes += String(current) to String(next)

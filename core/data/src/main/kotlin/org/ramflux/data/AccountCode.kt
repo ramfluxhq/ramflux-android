@@ -50,23 +50,39 @@ enum class AccountCodeRefusal {
     DEVICE_UNLOCK_UNAVAILABLE,
 
     /** `AccountCodeRequired`: the account was locked; it opens with its code. */
-    CODE_REQUIRED
+    CODE_REQUIRED,
+
+    /** `reauth_required`: a change that weakens the app lock was not confirmed with the code; nothing changed. */
+    REAUTH_REQUIRED,
+
+    /** Another attended app-lock change is already running in this client; nothing was sent to the core. */
+    APP_LOCK_CHANGE_BUSY,
+
+    /** `CustodyConfirmationFailed` on a recovery: the phrase is not this account's; no counter changed. */
+    RECOVERY_PHRASE_MISMATCH,
+
+    /** `CustodyExpired` on a recovery: the ceremony ran out; start again. */
+    RECOVERY_EXPIRED
 }
 
 /**
- * The typed account-code refusal of a failure, or null for other failures. [unlock] marks an
- * `account.unlock` reply, where the SDK reports a code that does not open the data key as
- * `ValidationFailed` ("wrong passphrase or damaged local key").
+ * The typed account-code refusal of a failure, or null for other failures. A wrong code is named only by the typed
+ * `wrong_passphrase` reason; a status such as `AuthFailed` or `ValidationFailed` is never read as a wrong code.
  */
-fun ClientProblem.accountCodeRefusal(unlock: Boolean = false): AccountCodeRefusal? = when (statusName) {
+fun ClientProblem.accountCodeRefusal(): AccountCodeRefusal? = when (statusName) {
     "not_six_digits" -> AccountCodeRefusal.NOT_SIX_DIGITS
     "trivial_code" -> AccountCodeRefusal.TRIVIAL_CODE
     "UnlockRetryLater" -> AccountCodeRefusal.RETRY_LATER
     "UnlockAttemptsExhausted" -> AccountCodeRefusal.ATTEMPTS_EXHAUSTED
     "DeviceUnlockUnavailable" -> AccountCodeRefusal.DEVICE_UNLOCK_UNAVAILABLE
     "AccountCodeRequired" -> AccountCodeRefusal.CODE_REQUIRED
-    "ValidationFailed" -> if (unlock) AccountCodeRefusal.WRONG_CODE else null
+    "app_lock_change_busy" -> AccountCodeRefusal.APP_LOCK_CHANGE_BUSY
+    // A recovery phrase mismatch has no reason code; a creation word mismatch carries `word_N` and stays untyped here.
+    "CustodyConfirmationFailed" -> if (check == null) AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH else null
+    "CustodyExpired" -> AccountCodeRefusal.RECOVERY_EXPIRED
     else -> when (check) {
+        "wrong_passphrase" -> AccountCodeRefusal.WRONG_CODE
+        "reauth_required" -> AccountCodeRefusal.REAUTH_REQUIRED
         "unlock_retry_later" -> AccountCodeRefusal.RETRY_LATER
         "unlock_attempts_exhausted" -> AccountCodeRefusal.ATTEMPTS_EXHAUSTED
         "device_unlock_unavailable" -> AccountCodeRefusal.DEVICE_UNLOCK_UNAVAILABLE

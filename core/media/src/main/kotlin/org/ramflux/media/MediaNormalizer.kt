@@ -15,6 +15,8 @@ import java.util.Locale
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.ramflux.data.StageRefusal
+import org.ramflux.data.StageResult
 import org.ramflux.data.StagedMedia
 
 /**
@@ -27,8 +29,9 @@ object MediaNormalizer {
     const val JPEG_QUALITY = 82
     const val MAX_FILE_BYTES = 2L * 1024 * 1024 * 1024
 
-    /** GIF and animated WebP keep their bytes up to this size (media design 4.2); larger ones go as files. */
+    /** Animated images go as animations up to this size; larger ones go as files, cleaned the same way. */
     const val MAX_ANIMATED_BYTES = 15L * 1024 * 1024
+    private const val SNIFF_BYTES = 16
 
     /**
      * True when the source is an animated GIF or WebP within the pixel cap. Only the header is decoded:
@@ -51,26 +54,65 @@ object MediaNormalizer {
     }
 
     /**
-     * Copies an animated image byte for byte under [MAX_ANIMATED_BYTES]. GIF comment and application
-     * blocks are not rewritten yet (design 4.2 gap); the original name is replaced.
+     * Stages an animated image cleaned of its metadata, file to file at any size ([MediaSanitizer]): every frame keeps its
+     * bytes, location, profiles, comments and other blocks go. The name is always `IMG_<stamp>`, never the provider's.
+     * Up to [MAX_ANIMATED_BYTES] it goes as an animation with its size and first-frame thumbnail; above that the cleaned
+     * file goes as a file. An image that cannot be cleaned is never sent as it is.
      */
-    suspend fun animatedCopy(resolver: ContentResolver, uri: Uri, outbox: File): StagedMedia? = withContext(Dispatchers.IO) {
-        val mime = resolver.getType(uri) ?: return@withContext null
-        val extension = if (mime == "image/gif") ".gif" else ".webp"
-        outbox.mkdirs()
-        val file = File.createTempFile("stage", extension, outbox)
-        try {
-            val copied = resolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } } ?: -1L
-            if (copied <= 0 || copied > MAX_ANIMATED_BYTES) {
-                file.delete()
-                return@withContext null
+    suspend fun animatedCopy(resolver: ContentResolver, uri: Uri, outbox: File, now: Date = Date()): StageResult =
+        withContext(Dispatchers.IO) {
+            outbox.mkdirs()
+            val target = File(outbox, "stage-" + java.util.UUID.randomUUID().toString())
+            try {
+                val format = resolver.openInputStream(uri)?.use { raw ->
+                    val input = java.io.BufferedInputStream(raw, SNIFF_BYTES)
+                    input.mark(SNIFF_BYTES)
+                    val head = ByteArray(SNIFF_BYTES)
+                    val read = input.read(head)
+                    input.reset()
+                    val found = if (read > 0) MediaSanitizer.format(head.copyOf(read)) else null
+                    found?.takeIf { MediaSanitizer.strip(input, it, target) }
+                } ?: return@withContext StageResult.Refused(StageRefusal.METADATA_NOT_REMOVED)
+                val size = target.length()
+                if (size <= 0 || size > MAX_FILE_BYTES) {
+                    target.delete()
+                    return@withContext StageResult.Refused(StageRefusal.UNREADABLE)
+                }
+                val (extension, mime) = when (format) {
+                    MediaSanitizer.Format.GIF -> ".gif" to "image/gif"
+                    MediaSanitizer.Format.PNG -> ".png" to "image/png"
+                    MediaSanitizer.Format.WEBP -> ".webp" to "image/webp"
+                }
+                val name = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(now) + extension
+                if (size > MAX_ANIMATED_BYTES) return@withContext StageResult.Staged(StagedMedia(target, name, mime))
+                val first = firstFrame(target)
+                StageResult.Staged(StagedMedia(target, name, mime, first?.first, first?.second, animated = true, thumbnail = first?.third))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                target.delete()
+                throw cancelled
+            } catch (_: Exception) {
+                target.delete()
+                StageResult.Refused(StageRefusal.METADATA_NOT_REMOVED)
             }
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
-            StagedMedia(file, "IMG_$stamp$extension", mime)
-        } catch (_: Exception) {
-            file.delete()
-            null
         }
+
+    /** The picture size of an animation and a thumbnail of its first frame, decoded from the staged copy. */
+    private fun firstFrame(file: File): Triple<Int, Int, org.ramflux.data.MediaThumbnail?>? = try {
+        var size: Pair<Int, Int>? = null
+        val frame = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            val width = info.size.width
+            val height = info.size.height
+            require(width > 0 && height > 0 && width.toLong() * height <= MediaImages.MAX_PIXELS)
+            size = width to height
+            val scale = MediaThumbnails.EDGE.toFloat() / max(width, height)
+            if (scale < 1f) decoder.setTargetSize(max(1, (width * scale).toInt()), max(1, (height * scale).toInt()))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val thumbnail = MediaThumbnails.of(frame)
+        frame.recycle()
+        size?.let { Triple(it.first, it.second, thumbnail) }
+    } catch (_: Exception) {
+        null
     }
 
     private class HeaderRead : RuntimeException()
@@ -95,8 +137,12 @@ object MediaNormalizer {
             file.outputStream().use { out ->
                 check(bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out))
             }
+            // Size and thumbnail are those of the pixels that leave the device, made before the bitmap is released.
+            val thumbnail = MediaThumbnails.of(bitmap)
+            val width = bitmap.width
+            val height = bitmap.height
             bitmap.recycle()
-            StagedMedia(file, name, if (png) "image/png" else "image/jpeg")
+            StagedMedia(file, name, if (png) "image/png" else "image/jpeg", width, height, animated = false, thumbnail = thumbnail)
         } catch (_: Exception) {
             null
         }

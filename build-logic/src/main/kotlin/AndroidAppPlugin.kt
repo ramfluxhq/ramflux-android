@@ -10,6 +10,8 @@ import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.getByType
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
+import java.io.File
+import java.util.Properties
 
 class AndroidAppPlugin : Plugin<Project> {
     override fun apply(target: Project) = with(target) {
@@ -25,15 +27,60 @@ class AndroidAppPlugin : Plugin<Project> {
             buildFeatures.buildConfig = true
             val descriptor = JsonSlurper().parse(rootProject.file("sdk-contract/descriptor.json")) as Map<*, *>
             defaultConfig.buildConfigField("String", "MESSAGE_DESCRIPTOR", "\"${descriptor["blake3"]}\"")
+            // The username directory trust pin is provisioned by the build, never learned at run time (c-abi-v2.md,
+            // "Phone provisioning"). Defaults to the public vd2 directory pin; all four Gradle properties together override it.
+            val defaultPin = listOf(
+                "https://central-rf.sylvode.org:59484",
+                "central-rf.sylvode.org",
+                "pYz74XngVfs3Tnq1NWz1czykQrY_W5xikG10vPawcBw",
+                "1"
+            )
+            val overrides = listOf("url", "id", "publicKey", "generation").map { providers.gradleProperty("ramflux.usernameDirectory.$it").orNull.orEmpty() }
+            check(overrides.all { it.isEmpty() } || overrides.none { it.isEmpty() }) { "set all of ramflux.usernameDirectory.url, .id, .publicKey and .generation, or none" }
+            val pin = if (overrides.all { it.isEmpty() }) defaultPin else overrides
+            check(pin[3].toLongOrNull()?.let { it > 0 } == true) { "ramflux.usernameDirectory.generation must be a positive integer" }
+            listOf("URL", "ID", "KEY").forEachIndexed { i, name -> defaultConfig.buildConfigField("String", "USERNAME_DIRECTORY_$name", "\"${pin[i]}\"") }
+            defaultConfig.buildConfigField("long", "USERNAME_DIRECTORY_GENERATION", "${pin[3]}L")
+            defaultConfig.buildConfigField("boolean", "REALRUN", "false")
             compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
-            buildTypes.getByName("release") { isMinifyEnabled = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")) }
-            buildTypes.getByName("debug").isPseudoLocalesEnabled = true
+            // Optional external release signing properties (`-Pramflux.signing.propertiesFile=/abs/path`).
+            // When unset or missing, release signingConfig stays unchanged so CI and open-source builds remain unaffected.
+            val releaseSigning = providers.gradleProperty("ramflux.signing.propertiesFile")
+                .orNull
+                ?.takeIf { it.isNotBlank() }
+                ?.let { rootProject.file(it) }
+                ?.takeIf { it.isFile }
+                ?.let { propsFile ->
+                    val props = Properties().apply { propsFile.inputStream().use(::load) }
+                    fun required(key: String): String =
+                        requireNotNull(props.getProperty(key)?.takeIf { it.isNotBlank() }) {
+                            "ramflux.signing.propertiesFile is missing required property: $key"
+                        }
+                    val storePath = required("storeFile")
+                    val keystoreFile = File(storePath).let { if (it.isAbsolute) it else propsFile.parentFile.resolve(it) }
+                    require(keystoreFile.isFile) { "ramflux.signing.propertiesFile storeFile does not exist" }
+                    signingConfigs.maybeCreate("release").apply {
+                        storeFile = keystoreFile
+                        storePassword = required("storePassword")
+                        keyAlias = required("keyAlias")
+                        keyPassword = required("keyPassword")
+                    }
+                }
+            buildTypes.getByName("release") {
+                isMinifyEnabled = true
+                proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+                if (releaseSigning != null) signingConfig = releaseSigning
+            }
+            // Debug installs beside the release app under its own application id (and so its own Keystore keys,
+            // notification channels and push registration); `realrun` below replaces the suffix.
+            buildTypes.getByName("debug") { isPseudoLocalesEnabled = true; applicationIdSuffix = ".dev" }
             // Opt-in real runs (scripts/realrun.sh): the debug build under its own application id and
             // launcher label, so it installs beside another build of the app on a shared device.
             buildTypes.create("realrun") {
                 initWith(buildTypes.getByName("debug"))
                 applicationIdSuffix = ".realrun"
                 matchingFallbacks += "debug"
+                buildConfigField("boolean", "REALRUN", "true")
             }
             if (providers.gradleProperty("ramflux.realrun").orNull == "true") testBuildType = "realrun"
             packaging.jniLibs.useLegacyPackaging = false

@@ -9,12 +9,15 @@ import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.CoreUpdate
 import org.ramflux.sdk.SecretRequest
 import org.ramflux.sdk.SecretReply
+import org.ramflux.sdk.SecretBytes
+import org.ramflux.sdk.UsernamePrepared
 import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.AndroidCoreHost
 import org.ramflux.sdk.HostState
 import org.ramflux.sdk.CoreError
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
 import org.ramflux.sdk.SubscriptionFilter
 import kotlinx.coroutines.flow.Flow
 
@@ -30,6 +33,63 @@ interface RepositoryTransport {
     suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply>
     fun updates(filter: SubscriptionFilter): Flow<CoreUpdate>
     suspend fun resetEvents(generation: ULong): CoreResult<JsonObject> = CoreResult.Failure(CoreError.Closed())
+
+    /**
+     * Runs [body] with the attended account-code callback of [account] registered (see `CoreClient.withAttendedCode`). The default has
+     * no callback, so the core answers `reauth_required` and nothing changes.
+     */
+    suspend fun <T> withAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T = body()
+
+    /**
+     * Runs [body] with the event subscription not attended for an account other than [account] (null: any account), see
+     * `EventHub.unattended`. The default has no subscription and runs the body.
+     */
+    suspend fun <T> unattended(account: String?, body: suspend () -> T): T = body()
+
+    /**
+     * Account ids whose event subscription the core closed for good (the account locked, or a permission check failed),
+     * see `EventHub.terminations`. The default has no subscription and never emits.
+     */
+    fun subscriptionTerminations(): Flow<String> = emptyFlow()
+
+    /** [account] was unlocked: a subscription the core closed for good on its lock opens afresh (`EventHub.resubscribeAfterUnlock`). */
+    fun resubscribeAfterUnlock(account: String) = Unit
+
+    /** Username prepare and authorize (see `CoreClient.prepareUsernameChange`); the default refuses and erases both inputs. */
+    suspend fun prepareUsernameChange(request: SecretRequest, change: JsonObject, phrase: SecretBytes): CoreResult<UsernamePrepared> {
+        request.body.close()
+        phrase.close()
+        return CoreResult.Failure(CoreError.Closed(), request.operationId)
+    }
+
+    /** True when the open core negotiated the card runtime (`card_runtime`); false without a client. */
+    fun cardRuntimeAvailable(): Boolean = false
+
+    /** Real-time SPSC PCM capture (960 samples, 48 kHz mono s16 native-endian). Lock-free. */
+    fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int = 1
+
+    /** Real-time SPSC PCM render (960 samples, 48 kHz mono s16 native-endian). Lock-free. */
+    fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int = 1
+
+    /** Submit one H.264 AVCC access unit (<= 48,000 B) into the live in-process video engine. */
+    fun videoSubmit(
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int = 1
+
+    /** Take one complete H.264 AVCC access unit out of the live engine. */
+    fun videoTake(account: ByteArray, callId: ByteArray, metaOut: LongArray, auOut: ByteArray): Int = 1
+
+    /** Read video bitrate target and keyframe request/ack revisions. */
+    fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int = 1
 }
 
 /** Resolve the current host generation for every call and every new collection. */
@@ -52,11 +112,67 @@ class SdkRepositoryTransport internal constructor(private val currentClient: () 
         }
         return client.executeSecret(request)
     }
+    override suspend fun <T> unattended(account: String?, body: suspend () -> T): T =
+        currentClient()?.events?.unattended(account, body) ?: body()
+
+    /** The terminations of the client open when collection starts; a new client is collected again by the caller. */
+    override fun subscriptionTerminations(): Flow<String> = flow {
+        val client = currentClient() ?: return@flow
+        emitAll(client.events.terminations)
+    }
+
+    override fun resubscribeAfterUnlock(account: String) {
+        currentClient()?.events?.resubscribeAfterUnlock(account)
+    }
+
+    override suspend fun prepareUsernameChange(request: SecretRequest, change: JsonObject, phrase: SecretBytes): CoreResult<UsernamePrepared> {
+        val client = currentClient()
+        if (client == null) {
+            request.body.close()
+            phrase.close()
+            org.ramflux.sdk.sdkDebugEvent("sdk.no_client method=${request.method}")
+            return CoreResult.Failure(CoreError.Closed(), request.operationId)
+        }
+        return client.prepareUsernameChange(request, change, phrase)
+    }
+    override suspend fun <T> withAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T {
+        val client = currentClient() ?: return body()
+        return client.withAttendedCode(account, answer, body)
+    }
     override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = flow {
         val client = currentClient()
         if (client == null) emit(CoreUpdate.Failure(CoreError.Closed()))
         else emitAll(client.events.subscribe(filter))
     }
+
+    override fun cardRuntimeAvailable(): Boolean = currentClient()?.capabilities?.cardRuntime != null
+
+    override fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
+        currentClient()?.mediaCapture(mediaToken, ioGeneration, pcm, samples) ?: 26
+
+    override fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
+        currentClient()?.mediaRender(mediaToken, ioGeneration, pcm, samples) ?: 26
+
+    override fun videoSubmit(
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int = currentClient()?.videoSubmit(
+        account, callId, frameId, ptsUs, trackRevision, configRevision, rotation, flags, au, auLen
+    ) ?: 26
+
+    override fun videoTake(account: ByteArray, callId: ByteArray, metaOut: LongArray, auOut: ByteArray): Int =
+        currentClient()?.videoTake(account, callId, metaOut, auOut) ?: 26
+
+    override fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int =
+        currentClient()?.videoStatus(account, callId, statusOut) ?: 26
 
     /** The shared event hub resets the native queue itself before it reports a resync. */
     override suspend fun resetEvents(generation: ULong): CoreResult<JsonObject> =

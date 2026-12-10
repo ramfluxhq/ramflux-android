@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,8 +18,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import org.ramflux.data.ContactOperation
+import org.ramflux.data.IdentityReviewError
+import org.ramflux.data.IdentityState
 import org.ramflux.designsystem.*
 import org.ramflux.designsystem.kit.*
 import org.ramflux.feature.contacts.impl.R
@@ -27,7 +32,10 @@ fun ContactsScreen(state: ContactsState, onAction: (ContactsAction) -> Unit, mod
     val theme = LocalRFTheme.current
     val subtitle = state.accountLabel?.takeIf { it.isNotEmpty() && state.page == ContactsPage.LIST }
     Scaffold(modifier = modifier, contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets), contentAlignment = Alignment.TopCenter) {
+        Box(
+            Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
             Column(Modifier.fillMaxSize()) {
                 KitPageHeader(
                     stringResource(
@@ -35,81 +43,135 @@ fun ContactsScreen(state: ContactsState, onAction: (ContactsAction) -> Unit, mod
                             ContactsPage.LIST -> R.string.contacts_title
                             ContactsPage.DETAIL -> R.string.contacts_profile
                             ContactsPage.ADD -> R.string.contacts_add
-                            ContactsPage.SAFETY -> R.string.contacts_safety_title
                             ContactsPage.DECLINE -> R.string.contacts_decline
                             ContactsPage.BATCH -> R.string.contacts_batch
                         }
                     ),
                     subtitle = subtitle,
-                    onBack = { onAction(ContactsAction.Back) },
-                    actionLabel = if (state.page == ContactsPage.LIST) stringResource(R.string.contacts_refresh) else null,
-                    onAction = if (state.page == ContactsPage.LIST) ({ if (!state.loading) onAction(ContactsAction.Refresh) }) else null
+                    onBack = { onAction(ContactsAction.Back) }
                 )
                 if (state.page == ContactsPage.LIST) Tabs(state, onAction)
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = theme.gap.dp)) {
-                    notices(state, onAction)
-                    when (state.page) {
-                        ContactsPage.LIST -> list(state, onAction)
-                        ContactsPage.DETAIL -> state.selected?.let { profile(it, onAction) }
-                        ContactsPage.SAFETY -> state.selected?.let { safety(it, state, onAction) }
-                        ContactsPage.DECLINE -> state.selected?.let { row ->
-                            identity(row)
-                            item("decline", contentType = "body") {
+                KitPullRefresh(
+                    enabled = state.page == ContactsPage.LIST,
+                    refreshing = state.loading,
+                    onRefresh = { onAction(ContactsAction.Refresh) },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = theme.gap.dp)) {
+                        notices(state, onAction)
+                        when (state.page) {
+                            ContactsPage.LIST -> list(state, onAction)
+                            ContactsPage.DETAIL -> state.selected?.let {
+                                profile(it, state.identity, state.avatarPaths[it.principal], onAction)
+                            }
+                            ContactsPage.DECLINE -> state.selected?.let { row ->
+                                identity(row, state.avatarPaths[row.principal])
+                                item("decline", contentType = "body") {
+                                    Column(
+                                        Modifier.padding(horizontal = theme.gap.dp),
+                                        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                                    ) {
+                                        Text(stringResource(R.string.contacts_decline_explanation), color = theme.secondary)
+                                        KitButton(
+                                            stringResource(R.string.contacts_decline),
+                                            {
+                                                onAction(ContactsAction.Operate(ContactOperation.DECLINE))
+                                            },
+                                            Modifier.fillMaxWidth(),
+                                            KitButtonKind.Secondary,
+                                            enabled = !state.loading,
+                                            tag = "contacts-decline"
+                                        )
+                                        KitButton(
+                                            stringResource(R.string.contacts_block),
+                                            {
+                                                onAction(ContactsAction.Operate(ContactOperation.BLOCK))
+                                            },
+                                            Modifier.fillMaxWidth(),
+                                            KitButtonKind.Destructive,
+                                            enabled = !state.loading,
+                                            tag = "contacts-block"
+                                        )
+                                    }
+                                }
+                            }
+                            ContactsPage.ADD -> item("add", contentType = "body") {
                                 Column(
                                     Modifier.padding(horizontal = theme.gap.dp),
                                     verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                                 ) {
-                                    Text(stringResource(R.string.contacts_decline_explanation), color = theme.secondary)
-                                    KitButton(stringResource(R.string.contacts_decline), {
-                                        onAction(ContactsAction.Operate(ContactOperation.DECLINE))
-                                    }, Modifier.fillMaxWidth(), KitButtonKind.Secondary, enabled = !state.loading, tag = "contacts-decline")
-                                    KitButton(stringResource(R.string.contacts_block), {
-                                        onAction(ContactsAction.Operate(ContactOperation.BLOCK))
-                                    }, Modifier.fillMaxWidth(), KitButtonKind.Destructive, enabled = !state.loading, tag = "contacts-block")
+                                    OutlinedTextField(
+                                        state.address,
+                                        onValueChange = { onAction(ContactsAction.Address(it)) },
+                                        label = { Text(stringResource(R.string.contacts_address)) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        enabled = !state.submitting,
+                                        maxLines = 3,
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(
+                                            onSearch = {
+                                                if (!state.loading && state.address.isNotBlank()) {
+                                                    onAction(ContactsAction.Operate(ContactOperation.ADD))
+                                                }
+                                            }
+                                        )
+                                    )
+                                    Text(stringResource(R.string.contacts_add_explanation), color = theme.secondary)
+                                    // An @name is looked up first; its card then sends the request (the approval sheet still confirms it).
+                                    state.visibleUsername()?.let {
+                                        UsernameLookupCard(
+                                            it,
+                                            openMessage = state.openMessage,
+                                            enabled = !state.loading,
+                                            onAction = onAction
+                                        )
+                                    }
+                                    if (state.visibleUsername() !is UsernameLookup.Found) {
+                                        KitButton(
+                                            stringResource(
+                                                if (state.usernameNeedsLookup()) {
+                                                    R.string.contacts_find_username
+                                                } else {
+                                                    R.string.contacts_send_request
+                                                }
+                                            ),
+                                            {
+                                                onAction(ContactsAction.Operate(ContactOperation.ADD))
+                                            },
+                                            Modifier.fillMaxWidth(),
+                                            enabled = !state.loading && state.address.isNotBlank(),
+                                            tag = "contacts-send"
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        ContactsPage.ADD -> item("add", contentType = "body") {
-                            Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                                OutlinedTextField(
-                                    state.address,
-                                    onValueChange = { onAction(ContactsAction.Address(it)) },
-                                    label = { Text(stringResource(R.string.contacts_address)) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    maxLines = 3
-                                )
-                                Text(stringResource(R.string.contacts_add_explanation), color = theme.secondary)
-                                KitButton(stringResource(R.string.contacts_send_request), {
-                                    onAction(ContactsAction.Operate(ContactOperation.ADD))
-                                }, Modifier.fillMaxWidth(), enabled = !state.loading && state.address.isNotBlank(), tag = "contacts-send")
-                            }
-                        }
-                        ContactsPage.BATCH -> {
-                            item("batch-instructions", contentType = "body") {
-                                Text(stringResource(R.string.contacts_batch_explanation), Modifier.padding(horizontal = theme.gap.dp))
-                            }
-                            items(state.rows, key = { "select:" + it.id }, contentType = { "select" }) { row ->
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp).semantics(mergeDescendants = true) {}
-                                        .toggleable(
-                                            row.id in state.selectedIds,
-                                            role = Role.Checkbox,
-                                            onValueChange = { onAction(ContactsAction.Toggle(row.id)) }
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Checkbox(row.id in state.selectedIds, onCheckedChange = null)
-                                    UntrustedText(row.label, kind = UntrustedKind.Name)
+                            ContactsPage.BATCH -> {
+                                item("batch-instructions", contentType = "body") {
+                                    Text(stringResource(R.string.contacts_batch_explanation), Modifier.padding(horizontal = theme.gap.dp))
                                 }
-                            }
-                            item("batch-action", contentType = "body") {
-                                KitButton(
-                                    stringResource(R.string.contacts_decline_selected),
-                                    { onAction(ContactsAction.Operate(ContactOperation.BATCH_DECLINE)) },
-                                    Modifier.fillMaxWidth().padding(theme.gap.dp),
-                                    KitButtonKind.Secondary,
-                                    enabled = !state.loading && state.selectedIds.isNotEmpty()
-                                )
+                                items(state.rows, key = { "select:" + it.id }, contentType = { "select" }) { row ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp).semantics(mergeDescendants = true) {}
+                                            .toggleable(
+                                                row.id in state.selectedIds,
+                                                role = Role.Checkbox,
+                                                onValueChange = { onAction(ContactsAction.Toggle(row.id)) }
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(row.id in state.selectedIds, onCheckedChange = null)
+                                        UntrustedText(row.label, kind = UntrustedKind.Name)
+                                    }
+                                }
+                                item("batch-action", contentType = "body") {
+                                    KitButton(
+                                        stringResource(R.string.contacts_decline_selected),
+                                        { onAction(ContactsAction.Operate(ContactOperation.BATCH_DECLINE)) },
+                                        Modifier.fillMaxWidth().padding(theme.gap.dp),
+                                        KitButtonKind.Secondary,
+                                        enabled = !state.loading && state.selectedIds.isNotEmpty()
+                                    )
+                                }
                             }
                         }
                     }
@@ -119,6 +181,23 @@ fun ContactsScreen(state: ContactsState, onAction: (ContactsAction) -> Unit, mod
         }
     }
     state.approval?.let { approval -> Confirmation(approval, onAction) }
+    state.review?.let { sheet ->
+        KitIdentityChangeSheet(
+            name = state.selected?.takeIf { it.root == sheet.contact }?.label ?: sheet.username.orEmpty(),
+            username = sheet.username,
+            ai = sheet.aiFlag,
+            accepting = sheet.accepting,
+            waiting = sheet.newAnchor == null,
+            notice = when (sheet.error) {
+                IdentityReviewError.ALREADY_HANDLED -> KitIdentityNotice.AlreadyHandled
+                IdentityReviewError.CHANGED_AGAIN -> KitIdentityNotice.ChangedAgain
+                IdentityReviewError.FAILED -> KitIdentityNotice.Failed
+                null -> null
+            },
+            onAccept = { onAction(ContactsAction.AcceptIdentity) },
+            onLater = { onAction(ContactsAction.LaterIdentity) }
+        )
+    }
 }
 
 @Composable
@@ -152,13 +231,13 @@ private fun LazyListScope.notices(state: ContactsState, onAction: (ContactsActio
     items(state.uncertain.size, key = { "uncertain:$it" }, contentType = { "notice" }) { index -> Notice(state.uncertain[index].render()) }
     state.unavailable?.let { message ->
         item("unavailable", contentType = "notice") {
-            KitEmpty("inbox", stringResource(R.string.contacts_unavailable), message.render(), tag = "contacts-unavailable")
+            KitEmpty("users", stringResource(R.string.contacts_unavailable), message.render(), tag = "contacts-unavailable")
         }
     }
     if (state.accountRequired) {
         item("account", contentType = "notice") {
             KitEmpty(
-                "inbox",
+                "users",
                 stringResource(R.string.contacts_account_required),
                 stringResource(R.string.contacts_account_explanation),
                 action = stringResource(R.string.contacts_account_action),
@@ -213,7 +292,7 @@ private fun LazyListScope.list(state: ContactsState, onAction: (ContactsAction) 
     if (state.loaded && state.rows.isEmpty() && state.problem == null) {
         item("empty", contentType = "notice") {
             KitEmpty(
-                "inbox",
+                "users",
                 stringResource(
                     when {
                         state.query.isNotBlank() -> R.string.contacts_no_matches
@@ -247,9 +326,10 @@ private fun LazyListScope.list(state: ContactsState, onAction: (ContactsAction) 
             row.label,
             { onAction(ContactsAction.Select(row.id)) },
             value = row.status.render(),
-            leading = { KitAvatar(row.label.take(1), AVATAR, KitAvatarKind.Person) },
+            leading = { KitAvatar(row.label.take(1), AVATAR, KitAvatarKind.Person, imagePath = state.avatarPaths[row.principal]) },
             peer = true,
-            testTag = row.id
+            testTag = row.id,
+            ai = row.ai
         )
     }
     if (state.hasMore) {
@@ -268,16 +348,19 @@ private fun LazyListScope.list(state: ContactsState, onAction: (ContactsAction) 
     }
 }
 
-private fun LazyListScope.identity(row: PersonItem) {
+private fun LazyListScope.identity(row: PersonItem, avatarPath: String? = null) {
     item("identity", contentType = "identity") {
         val theme = LocalRFTheme.current
         Row(
             Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = theme.gap.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            KitAvatar(row.label.take(1), PROFILE_AVATAR, KitAvatarKind.Person)
+            KitAvatar(row.label.take(1), PROFILE_AVATAR, KitAvatarKind.Person, imagePath = avatarPath)
             Column(Modifier.padding(start = theme.gap.dp).weight(1f)) {
-                UntrustedText(row.label, kind = UntrustedKind.Name, modifier = Modifier.testTag(row.id))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp / 2)) {
+                    UntrustedText(row.label, kind = UntrustedKind.Name, modifier = Modifier.testTag(row.id))
+                    if (row.ai) KitAiMarker()
+                }
                 Text(row.status.render(), color = theme.secondary)
             }
         }
@@ -285,8 +368,13 @@ private fun LazyListScope.identity(row: PersonItem) {
 }
 
 /** MOB-F03 (profile half), F05/F06 (stranger), F13–F17 (stranger actions), sent and blocked variants. */
-private fun LazyListScope.profile(row: PersonItem, onAction: (ContactsAction) -> Unit) {
-    identity(row)
+private fun LazyListScope.profile(
+    row: PersonItem,
+    identity: ContactIdentityItem?,
+    avatarPath: String?,
+    onAction: (ContactsAction) -> Unit
+) {
+    identity(row, avatarPath)
     item("details", contentType = "body") {
         val theme = LocalRFTheme.current
         Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp / 2)) {
@@ -301,17 +389,6 @@ private fun LazyListScope.profile(row: PersonItem, onAction: (ContactsAction) ->
                     testTag = "contacts-message"
                 )
             }
-            if (!row.request && !row.blocked) {
-                KitRow(
-                    stringResource(R.string.contacts_safety),
-                    { onAction(ContactsAction.Page(ContactsPage.SAFETY)) },
-                    value = stringResource(
-                        if (row.verified) R.string.contacts_safety_state_verified else R.string.contacts_safety_state_unverified
-                    ),
-                    icon = "shield-check",
-                    testTag = "contacts-open-safety"
-                )
-            }
             when {
                 row.inbound -> Notice(stringResource(R.string.contacts_stranger_explanation))
                 row.request -> Notice(stringResource(R.string.contacts_sent_explanation))
@@ -319,40 +396,45 @@ private fun LazyListScope.profile(row: PersonItem, onAction: (ContactsAction) ->
             }
         }
     }
+    if (!row.request && !row.blocked) encryption(row, identity, onAction)
 }
 
-/** MOB-F03 (safety half) and F09–F12: state, number, and the verify decision. */
-private fun LazyListScope.safety(row: PersonItem, state: ContactsState, onAction: (ContactsAction) -> Unit) {
-    identity(row)
-    item("safety", contentType = "body") {
+/**
+ * The encryption section of the profile (derived design D-M1-2): a check for a verified identity, a neutral line for a first
+ * sighting, and a warning row with "Review" while the identity has changed. There is nothing to compare and nothing to mark.
+ */
+private fun LazyListScope.encryption(row: PersonItem, identity: ContactIdentityItem?, onAction: (ContactsAction) -> Unit) {
+    item("encryption", contentType = "body") {
         val theme = LocalRFTheme.current
-        Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-            val safety = state.safety
-            if (safety == null) {
-                if (state.loading) KitSkeletonRow(0)
-                return@Column
-            }
-            Surface(color = theme.surface, shape = MaterialTheme.shapes.medium) {
-                Column(Modifier.fillMaxWidth().padding(theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stringResource(R.string.contacts_verification_state))
-                        Text(safety.state.render(), color = theme.secondary, modifier = Modifier.testTag("contacts-safety-state"))
-                    }
-                    HorizontalDivider()
-                    Text(stringResource(R.string.contacts_safety))
-                    // Left to right in groups of five in every locale; the fingerprint is a typed code argument,
-                    // isolated inside the translated sentence.
-                    LtrCode(safety.number, groupSize = SAFETY_GROUP, tag = "contacts-safety-number")
-                    Text(uiText(R.string.contacts_fingerprint, UiText.Code(safety.fingerprint)).render(), color = theme.secondary)
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp).testTag("security-section"),
+            verticalArrangement = Arrangement.spacedBy(theme.gap.dp / 2)
+        ) {
+            KitMeta(stringResource(R.string.security_section_title), Modifier.fillMaxWidth())
+            when (identity?.state) {
+                IdentityState.VERIFIED -> KitRow(
+                    stringResource(R.string.identity_state_verified),
+                    {},
+                    icon = "shield-check",
+                    trailing = KitRowTrailing.None,
+                    testTag = "contacts-identity-verified"
+                )
+                IdentityState.CHANGED -> {
+                    KitSecurityWarning(
+                        stringResource(R.string.identity_state_changed),
+                        uiText(R.string.identity_changed_banner, UiText.Data(row.label)).render(),
+                        KitWarningTone.Warning,
+                        tag = "contacts-identity-changed"
+                    )
+                    KitButton(
+                        stringResource(R.string.identity_changed_review),
+                        { onAction(ContactsAction.ReviewIdentity) },
+                        Modifier.fillMaxWidth(),
+                        tag = "identity-review"
+                    )
                 }
+                else -> KitMeta(stringResource(R.string.identity_state_tofu), Modifier.fillMaxWidth().testTag("contacts-identity-tofu"))
             }
-            Text(stringResource(R.string.contacts_safety_compare_title))
-            KitSecurityWarning(
-                stringResource(R.string.contacts_safety_changed_title),
-                stringResource(R.string.contacts_safety_explanation),
-                KitWarningTone.Warning
-            )
-            if (!safety.verified && !safety.verifiable) Notice(stringResource(R.string.contacts_safety_binding_unavailable))
         }
     }
 }
@@ -374,21 +456,6 @@ private fun Footer(state: ContactsState, onAction: (ContactsAction) -> Unit) {
             }
         }
         row == null -> Unit
-        state.page == ContactsPage.SAFETY && state.safety?.verified == false -> Row(
-            modifier,
-            horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
-        ) {
-            KitButton(stringResource(R.string.contacts_not_now), {
-                onAction(ContactsAction.Back)
-            }, Modifier.weight(1f), KitButtonKind.Secondary, tag = "contacts-not-now")
-            KitButton(
-                stringResource(R.string.contacts_numbers_match),
-                { onAction(ContactsAction.Operate(ContactOperation.VERIFY)) },
-                Modifier.weight(1f),
-                enabled = !state.loading && state.safety.verifiable,
-                tag = "contacts-verify"
-            )
-        }
         state.page != ContactsPage.DETAIL -> Unit
         row.inbound -> Row(modifier, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
             KitButton(stringResource(R.string.contacts_decline), {
@@ -421,7 +488,9 @@ private fun Confirmation(approval: ContactApproval, onAction: (ContactsAction) -
             Text(stringResource(R.string.contacts_confirm), color = theme.text)
             Text(approval.operation.render())
             approval.explanation?.let { Text(it.render(), color = theme.secondary) }
-            Text(stringResource(R.string.contacts_confirm_account, approval.account))
+            if (approval.account.isNotBlank()) {
+                Text(stringResource(R.string.contacts_confirm_account, approval.account))
+            }
             LazyColumn(Modifier.heightIn(max = (theme.gap * 20).dp)) {
                 items(approval.targets.size, key = { it }) { index -> UntrustedText(approval.targets[index], kind = UntrustedKind.Name) }
             }
@@ -437,7 +506,47 @@ private fun Confirmation(approval: ContactApproval, onAction: (ContactsAction) -
     }
 }
 
-private const val SAFETY_GROUP = 5
 private const val SKELETON_ROWS = 5
 private const val AVATAR = 40f
 private const val PROFILE_AVATAR = 56f
+
+/** The directory's answer for an `@name`: the name it found with its published details, or the typed refusal. */
+@Composable
+private fun UsernameLookupCard(lookup: UsernameLookup, openMessage: String, enabled: Boolean, onAction: (ContactsAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    when (lookup) {
+        is UsernameLookup.Found -> Column(
+            Modifier.fillMaxWidth().testTag("contacts-username-found"),
+            verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        ) {
+            Text(stringResource(R.string.contacts_username_found, lookup.name))
+            lookup.displayName?.let { Text(it) }
+            lookup.bio?.let { Text(it, color = theme.secondary) }
+            if (lookup.reachOpen) {
+                OutlinedTextField(
+                    value = openMessage,
+                    onValueChange = { onAction(ContactsAction.OpenMessage(it)) },
+                    label = { Text(stringResource(R.string.contacts_open_message_placeholder)) },
+                    modifier = Modifier.fillMaxWidth().testTag("contacts-open-message-input"),
+                    enabled = enabled,
+                    maxLines = 3
+                )
+                KitButton(
+                    stringResource(R.string.contacts_send_message),
+                    { onAction(ContactsAction.SendOpenMessage) },
+                    Modifier.fillMaxWidth(),
+                    enabled = enabled && openMessage.isNotBlank(),
+                    tag = "contacts-username-message"
+                )
+            }
+            KitButton(stringResource(R.string.contacts_send_request), {
+                onAction(ContactsAction.Operate(ContactOperation.ADD))
+            }, Modifier.fillMaxWidth(), enabled = enabled, tag = "contacts-username-send")
+        }
+        is UsernameLookup.Failed -> Text(
+            lookup.message.render(),
+            color = theme.danger,
+            modifier = Modifier.testTag("contacts-username-failed")
+        )
+    }
+}

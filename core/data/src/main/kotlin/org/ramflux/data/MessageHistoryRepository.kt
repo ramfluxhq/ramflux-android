@@ -5,6 +5,7 @@ package org.ramflux.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import org.ramflux.sdk.HistoryErase
 
 sealed interface TimelineSummary { val id: String; val createdAt: Long? }
 data class MessageReaction(val token: String, val count: Int) {
@@ -29,10 +30,20 @@ data class MessageSummary(
     val service: Boolean = false,
     /** The `content.message.media[]` references, addressed as (message id, index). */
     val attachments: List<MediaAttachment> = emptyList(),
+    /** The author's contact name (group messages from known people); [sender] stays the device. */
+    val senderName: String? = null,
+    /** The author is an SDK-verified AI agent. */
+    val senderAi: Boolean = false,
+    /** A service row's action (`member_added`, `member_removed`, `name_changed`, ..., `other`). */
+    val serviceAction: String? = null,
 ) : TimelineSummary {
     override fun toString() = "MessageSummary(<redacted>)"
 }
-data class CallSummary(override val id: String, override val createdAt: Long?) : TimelineSummary {
+data class CallSummary(
+    override val id: String,
+    override val createdAt: Long?,
+    val own: Boolean = false,
+) : TimelineSummary {
     override fun toString() = "CallSummary(<redacted>)"
 }
 /**
@@ -48,20 +59,86 @@ data class ConversationHeader(
     val groupId: String? = null,
     val unread: Long = 0,
     val peer: String? = null,
-    val muted: Boolean = false
+    val muted: Boolean = false,
+    /** The direct peer is an SDK-verified AI agent. */
+    val ai: Boolean = false
 ) {
     override fun toString() = "ConversationHeader(<redacted>)"
 }
-data class SendReceipt(val messageId: String) {
+data class SendReceipt(
+    val messageId: String?,
+    val pending: Boolean = false,
+    val clientMessageId: String? = null,
+    val reason: String? = null,
+) {
     override fun toString() = "SendReceipt(<redacted>)"
 }
 data class PeerTyping(val conversationId: String, val active: Boolean, val expiresAtMs: Long) {
     override fun toString() = "PeerTyping(<redacted>)"
 }
+/** The state of one PRX history erase step (`prx.history.erase.changed`). */
+enum class HistoryEraseState {
+    IN_PROGRESS, COMPLETED, FAILED_FINAL;
+
+    companion object {
+        fun of(wire: String) = when (wire) {
+            HistoryErase.COMPLETED -> COMPLETED
+            HistoryErase.FAILED_FINAL -> FAILED_FINAL
+            else -> IN_PROGRESS
+        }
+    }
+}
+
+/** One PRX history erase step of [conversationId] for the PRX target [agentId] (null when PRX named none). */
+data class HistoryEraseStep(val conversationId: String, val agentId: String?, val attempt: Int, val state: HistoryEraseState) {
+    override fun toString() = "HistoryEraseStep(<redacted>)"
+}
+
+/** Delivery state carried by `conversation.send.changed`. */
+enum class SendDeliveryState {
+    PENDING, SUBMITTED, FAILED, LOCAL;
+
+    companion object {
+        fun of(wire: String): SendDeliveryState = when (wire) {
+            org.ramflux.sdk.SendChanged.SUBMITTED -> SUBMITTED
+            org.ramflux.sdk.SendChanged.FAILED -> FAILED
+            org.ramflux.sdk.SendChanged.LOCAL -> LOCAL
+            else -> PENDING
+        }
+    }
+}
+
+/** One async send lifecycle update (`conversation.send.changed`). */
+data class SendChangedSignal(
+    val operationId: String,
+    val clientMessageId: String? = null,
+    val conversationId: String,
+    val deliveryState: SendDeliveryState,
+    val messageId: String? = null,
+    val reason: String? = null,
+    val errorCode: String? = null,
+    val partial: Boolean = false,
+) {
+    /** True when the async failure is explicitly retryable under the same `operation_id`. */
+    val retryableSameKey: Boolean get() = errorCode == SendRefusals.NETWORKING_PENDING
+
+    /** Converts an async failure code into a typed [ClientProblem] for UI and block handling. */
+    fun failureProblem(): ClientProblem = when (errorCode) {
+        SendBlock.IDENTITY_CHANGE_PENDING ->
+            ClientProblem(ClientFailureKind.FAILED, 4, ClientOutcome.REFUSED, statusName = errorCode, check = errorCode)
+        else ->
+            ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.NONE, statusName = errorCode, check = errorCode)
+    }
+
+    override fun toString() = "SendChangedSignal(<redacted>)"
+}
+
 data class ChatSignal(
     val refresh: Boolean,
     val peerTyping: PeerTyping? = null,
     val resubscribe: Boolean = false,
+    val erase: HistoryEraseStep? = null,
+    val sendChanged: SendChangedSignal? = null,
 )
 enum class MessageDeleteScope { LOCAL, EVERYONE }
 
@@ -169,6 +246,41 @@ interface MessageHistoryRepository {
     /** Titles of [conversations] from the directory, in one pass over its pages; unknown ids are absent. */
     suspend fun conversationTitles(account: String, conversations: Set<String>): ClientResult<Map<String, String>> =
         ClientResult.Ready(emptyMap())
+
+    /** Lists unfinished prepare-backed sends (`conversation.send.pending`). */
+    suspend fun pendingSends(account: String, cursor: String? = null, limit: Int = 64): ClientResult<PendingSendPage> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Reads the status of one send operation without replaying it (`conversation.send.status`). */
+    suspend fun sendStatus(account: String, operationId: String): ClientResult<SendStatusSummary> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
 }
+
+/** One unfinished send from `conversation.send.pending` (without plaintext body). */
+data class PendingSendSummary(
+    val operationId: String,
+    val clientMessageId: String,
+    val phase: String,
+    val drainPaused: Boolean,
+    val live: Boolean,
+    val expiresAt: Long,
+    val conversationId: String,
+    val prepareIds: List<String>,
+) {
+    override fun toString() = "PendingSendSummary(<redacted>)"
+}
+
+/** One page of unfinished sends from `conversation.send.pending`. */
+data class PendingSendPage(val sends: List<PendingSendSummary>, val nextCursor: String?)
+
+/** Outcome of one send operation from `conversation.send.status`. */
+data class SendStatusSummary(
+    val phase: String,
+    val delivered: Boolean?,
+    val effects: String?,
+    val cancelled: Boolean,
+    val messageId: String?,
+    val errorCode: String? = null,
+)
 
 private fun unavailable(): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)

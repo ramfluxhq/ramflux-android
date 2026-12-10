@@ -4,37 +4,59 @@
 package org.ramflux.feature.calls
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitIconButton
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitTipBar
@@ -42,7 +64,13 @@ import org.ramflux.designsystem.kit.UntrustedText
 import org.ramflux.designsystem.render
 import org.ramflux.feature.calls.impl.R
 
-/** The call destination. [onMicrophonePermission] opens the permissions feature's microphone flow. */
+/** First-party windowless video surface view for Compose interop under the app-lock window policy. */
+class CallVideoTextureView(context: Context) : TextureView(context)
+
+/**
+ * The call destination. [onMicrophonePermission] and [onCameraPermission] open the permissions
+ * feature's microphone/camera flows.
+ */
 @Composable
 fun CallSessionNavigation(
     accountId: String,
@@ -51,57 +79,204 @@ fun CallSessionNavigation(
     onClose: () -> Unit,
     onMicrophonePermission: () -> Unit,
     modifier: Modifier = Modifier,
+    video: Boolean = false,
+    onCameraPermission: (() -> Unit)? = null,
     vm: CallSessionViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val close by rememberUpdatedState(onClose)
-    val permission by rememberUpdatedState(onMicrophonePermission)
+    val micPermission by rememberUpdatedState(onMicrophonePermission)
+    val camPermission by rememberUpdatedState(onCameraPermission)
     val context = LocalContext.current
-    fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    val appLockCovered = LocalAppLockCovered.current
+    fun micGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    fun camGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     LaunchedEffect(
         vm,
         accountId,
         conversationId,
-        callId
-    ) { vm.onAction(CallSessionAction.Load(accountId, conversationId, callId, granted())) }
-    // Coming back from the permission flow re-reads the grant.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(CallSessionAction.Load(accountId, conversationId, callId, granted())) }
+        callId,
+        video
+    ) { vm.onAction(CallSessionAction.Load(accountId, conversationId, callId, micGranted(), camGranted(), video)) }
+    // Coming back from the permission flow re-reads both grants.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.onAction(CallSessionAction.Load(accountId, conversationId, callId, micGranted(), camGranted(), video))
+    }
+    // Immediately release local camera and hardware encoder when the app-lock cover rises.
+    LaunchedEffect(appLockCovered) {
+        if (appLockCovered) vm.onAction(CallSessionAction.AppLocked)
+    }
     LaunchedEffect(vm) {
         vm.events.collect {
             when (it) {
-                CallSessionEvent.Permission -> permission()
+                CallSessionEvent.Permission -> micPermission()
+                CallSessionEvent.CameraPermission -> camPermission?.invoke()
                 CallSessionEvent.Close -> close()
             }
         }
     }
-    BackHandler { vm.onAction(CallSessionAction.Close) }
-    CallSessionScreen(state, vm::onAction, modifier)
-}
-
-@Composable
-fun CallSessionScreen(state: CallSessionState, onAction: (CallSessionAction) -> Unit, modifier: Modifier = Modifier) {
-    val theme = LocalRFTheme.current
-    Column(
-        modifier.fillMaxSize().background(theme.bg).padding(theme.gap.dp).testTag("call-session"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
-    ) {
-        Spacer(Modifier.weight(1f))
-        val peer = state.peer
-        KitAvatar(peer.firstOrNull()?.uppercase() ?: "", AVATAR, KitAvatarKind.Person)
-        if (peer.isNotBlank()) UntrustedText(peer, kind = UntrustedKind.Name)
-        KitMeta(stringResource(stageText(state.stage)), centered = true, tag = "call-stage")
-        if (state.mediaUnavailable) {
-            KitTipBar(stringResource(R.string.call_media_unavailable), "mic-off", Modifier.testTag("call-media-unavailable"))
+    val activeCall = state.stage in ACTIVE_CALL_STAGES
+    var confirmEnd by remember { mutableStateOf(false) }
+    LaunchedEffect(activeCall) {
+        if (!activeCall) confirmEnd = false
+    }
+    BackHandler {
+        if (activeCall) {
+            confirmEnd = true
+        } else {
+            vm.onAction(CallSessionAction.Close)
         }
-        state.problem?.let { KitTipBar(it.render(), "circle-alert") }
-        Spacer(Modifier.weight(1f))
-        Controls(state, onAction)
+    }
+    CallSessionScreen(
+        state = state,
+        onAction = vm::onAction,
+        modifier = modifier,
+        onRemoteSurface = vm::bindRemoteVideoSurface,
+        onLocalPreviewSurface = vm::bindLocalPreviewSurface
+    )
+    if (confirmEnd && activeCall) {
+        val incoming = state.stage == CallStage.INCOMING
+        KitConfirmDialog(
+            title = stringResource(R.string.call_end_confirm_title),
+            body = stringResource(if (incoming) R.string.call_decline_confirm_body else R.string.call_end_confirm_body),
+            confirm = stringResource(if (incoming) R.string.call_decline else R.string.call_hang_up),
+            dismiss = stringResource(R.string.call_stay_in_call),
+            onConfirm = {
+                confirmEnd = false
+                vm.onAction(if (incoming) CallSessionAction.Decline else CallSessionAction.HangUp)
+            },
+            onDismiss = { confirmEnd = false },
+            tag = "call-end-confirm",
+            destructive = true
+        )
     }
 }
 
 @Composable
-private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> Unit) {
+fun CallSessionScreen(
+    state: CallSessionState,
+    onAction: (CallSessionAction) -> Unit,
+    modifier: Modifier = Modifier,
+    onRemoteSurface: (Surface?) -> Unit = {},
+    onLocalPreviewSurface: (Surface?) -> Unit = {}
+) {
+    val theme = LocalRFTheme.current
+    val showRemoteVideo = state.stage == CallStage.IN_CALL && state.peerVideoEnabled && !state.mediaUnavailable
+    val showLocalPip = state.stage == CallStage.IN_CALL && state.localVideoEnabled && !state.mediaUnavailable
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(theme.bg)
+            .testTag("call-session")
+    ) {
+        if (showRemoteVideo) {
+            CallVideoSurface(
+                rotationQuarterTurns = state.remoteRotation,
+                onSurfaceChanged = onRemoteSurface,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("call-remote-video")
+            )
+        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(theme.gap.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        ) {
+            Spacer(Modifier.weight(1f))
+            if (!showRemoteVideo) {
+                val peer = state.peer
+                KitAvatar(peer.firstOrNull()?.uppercase() ?: "", AVATAR, KitAvatarKind.Person, imagePath = state.avatarPath)
+                if (peer.isNotBlank()) UntrustedText(peer, kind = UntrustedKind.Name)
+                KitMeta(stringResource(stageText(state.stage)), centered = true, tag = "call-stage")
+            }
+            state.endNotice?.let { KitMeta(it.render(), centered = true, tag = "call-end-reason") }
+            if (state.mediaUnavailable) {
+                KitTipBar(stringResource(R.string.call_media_unavailable), "mic-off", Modifier.testTag("call-media-unavailable"))
+            }
+            if (state.cameraPermissionDenied) {
+                KitTipBar(
+                    stringResource(R.string.call_camera_permission_denied),
+                    "camera-off",
+                    Modifier.testTag("call-camera-denied")
+                )
+                KitButton(
+                    stringResource(R.string.call_allow_camera),
+                    { onAction(CallSessionAction.OpenCameraPermission) },
+                    kind = KitButtonKind.Secondary,
+                    tag = "call-camera-settings"
+                )
+            }
+            state.problem?.let { KitTipBar(it.render(), "circle-alert") }
+            Spacer(Modifier.weight(1f))
+            Controls(state, onAction, overVideo = showRemoteVideo)
+        }
+        if (showLocalPip) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(theme.gap.dp)
+                    .width(PIP_WIDTH_DP.dp)
+                    .height(PIP_HEIGHT_DP.dp)
+                    .clip(RoundedCornerShape(PIP_RADIUS_DP.dp))
+                    .border(PIP_BORDER_DP.dp, theme.line, RoundedCornerShape(PIP_RADIUS_DP.dp))
+                    .testTag("call-local-pip")
+            ) {
+                CallVideoSurface(
+                    rotationQuarterTurns = 0,
+                    onSurfaceChanged = onLocalPreviewSurface,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CallVideoSurface(rotationQuarterTurns: Int, onSurfaceChanged: (Surface?) -> Unit, modifier: Modifier = Modifier) {
+    val callback by rememberUpdatedState(onSurfaceChanged)
+    val holder = remember { arrayOfNulls<Surface>(1) }
+    DisposableEffect(Unit) {
+        onDispose {
+            callback(null)
+            holder[0]?.release()
+            holder[0] = null
+        }
+    }
+    AndroidView(
+        factory = { context ->
+            CallVideoTextureView(context).apply {
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                        holder[0]?.release()
+                        val surface = Surface(texture)
+                        holder[0] = surface
+                        callback(surface)
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+
+                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                        callback(null)
+                        holder[0]?.release()
+                        holder[0] = null
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                }
+            }
+        },
+        modifier = modifier.graphicsLayer {
+            rotationZ = ((rotationQuarterTurns and 3) * 90).toFloat()
+        }
+    )
+}
+
+@Composable
+private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> Unit, overVideo: Boolean = false) {
     val theme = LocalRFTheme.current
     val wide = Modifier.fillMaxWidth()
     when (state.stage) {
@@ -111,30 +286,105 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
             wide,
             tag = "call-permission"
         )
-        CallStage.INCOMING -> Row(wide, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-            KitButton(
-                stringResource(R.string.call_decline),
-                { onAction(CallSessionAction.Decline) },
-                Modifier.weight(1f),
-                kind = KitButtonKind.Destructive,
-                enabled = !state.busy,
-                tag = "call-decline"
-            )
-            KitButton(
-                stringResource(R.string.call_answer),
-                { onAction(CallSessionAction.Answer) },
-                Modifier.weight(1f),
-                enabled = !state.busy,
-                tag = "call-answer"
-            )
+        CallStage.INCOMING -> if (state.videoNegotiated) {
+            Column(wide, verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                KitButton(
+                    stringResource(R.string.call_answer_video),
+                    { onAction(CallSessionAction.AnswerWithVideo) },
+                    wide,
+                    enabled = !state.busy,
+                    tag = "call-answer-video"
+                )
+                Row(wide, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                    KitButton(
+                        stringResource(R.string.call_decline),
+                        { onAction(CallSessionAction.Decline) },
+                        Modifier.weight(1f),
+                        kind = KitButtonKind.Destructive,
+                        enabled = !state.busy,
+                        tag = "call-decline"
+                    )
+                    KitButton(
+                        stringResource(R.string.call_answer_audio_only),
+                        { onAction(CallSessionAction.Answer) },
+                        Modifier.weight(1f),
+                        kind = KitButtonKind.Secondary,
+                        enabled = !state.busy,
+                        tag = "call-answer"
+                    )
+                }
+            }
+        } else {
+            Row(wide, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                KitButton(
+                    stringResource(R.string.call_decline),
+                    { onAction(CallSessionAction.Decline) },
+                    Modifier.weight(1f),
+                    kind = KitButtonKind.Destructive,
+                    enabled = !state.busy,
+                    tag = "call-decline"
+                )
+                KitButton(
+                    stringResource(R.string.call_answer),
+                    { onAction(CallSessionAction.Answer) },
+                    Modifier.weight(1f),
+                    enabled = !state.busy,
+                    tag = "call-answer"
+                )
+            }
         }
         CallStage.OUTGOING, CallStage.CONNECTING, CallStage.IN_CALL -> {
-            // Mute, speaker and camera need the media engine; with the refusing engine they stay off.
             val media = !state.mediaUnavailable && state.stage == CallStage.IN_CALL
-            Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                KitIconButton("mic-off", stringResource(R.string.call_mute), {}, enabled = media, tag = "call-mute")
-                KitIconButton("volume-2", stringResource(R.string.call_speaker), {}, enabled = media, tag = "call-speaker")
-                KitIconButton("switch-camera", stringResource(R.string.call_camera), {}, enabled = media, tag = "call-camera")
+            val iconTint = if (overVideo) Color.White else null
+            Row(
+                modifier = if (overVideo) {
+                    Modifier
+                        .clip(RoundedCornerShape(theme.radius_xl.dp))
+                        .background(Color.Black.copy(alpha = VIDEO_CONTROLS_SCRIM_ALPHA))
+                        .padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                        .testTag("call-video-controls-scrim")
+                } else {
+                    Modifier
+                },
+                horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+            ) {
+                CallToggleButton(
+                    icon = if (state.muted) "mic-off" else "mic",
+                    label = stringResource(if (state.muted) R.string.call_unmute else R.string.call_mute),
+                    active = state.muted,
+                    enabled = media,
+                    tag = "call-mute",
+                    overVideo = overVideo,
+                    onClick = { onAction(CallSessionAction.ToggleMute) }
+                )
+                CallToggleButton(
+                    icon = "volume-2",
+                    label = stringResource(if (state.speaker) R.string.call_speaker_off else R.string.call_speaker_on),
+                    active = state.speaker,
+                    enabled = media,
+                    tag = "call-speaker",
+                    overVideo = overVideo,
+                    onClick = { onAction(CallSessionAction.ToggleSpeaker) }
+                )
+                CallToggleButton(
+                    icon = if (state.localVideoEnabled) "video" else "video-off",
+                    label = stringResource(if (state.localVideoEnabled) R.string.call_camera_off else R.string.call_camera_on),
+                    active = state.localVideoEnabled,
+                    enabled = media,
+                    tag = "call-camera",
+                    overVideo = overVideo,
+                    onClick = { onAction(CallSessionAction.ToggleCamera) }
+                )
+                if (state.localVideoEnabled && media) {
+                    KitIconButton(
+                        "switch-camera",
+                        stringResource(R.string.call_camera),
+                        { onAction(CallSessionAction.SwitchCamera) },
+                        enabled = true,
+                        tag = "call-switch-camera",
+                        tint = iconTint
+                    )
+                }
             }
             KitButton(
                 stringResource(R.string.call_hang_up),
@@ -178,4 +428,35 @@ private fun stageText(stage: CallStage) = when (stage) {
     CallStage.ENDED -> R.string.call_stage_ended
 }
 
+@Composable
+private fun CallToggleButton(
+    icon: String,
+    label: String,
+    active: Boolean,
+    enabled: Boolean,
+    tag: String,
+    overVideo: Boolean = false,
+    onClick: () -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val highlight = active && enabled
+    val accent = if (overVideo) Color.White else theme.primary
+    Box(
+        Modifier
+            .clip(CircleShape)
+            .background(if (highlight) accent.copy(alpha = TOGGLE_BG_ALPHA) else Color.Transparent)
+            .then(if (highlight) Modifier.border(TOGGLE_BORDER_DP.dp, accent, CircleShape) else Modifier)
+            .semantics { selected = active }
+    ) {
+        KitIconButton(icon, label, onClick, enabled = enabled, tag = tag, tint = if (overVideo) Color.White else null)
+    }
+}
+
 private const val AVATAR = 96f
+private const val PIP_WIDTH_DP = 112
+private const val PIP_HEIGHT_DP = 156
+private const val PIP_RADIUS_DP = 12
+private const val PIP_BORDER_DP = 1
+private const val TOGGLE_BG_ALPHA = 0.16f
+private const val TOGGLE_BORDER_DP = 1.5f
+private const val VIDEO_CONTROLS_SCRIM_ALPHA = 0.55f

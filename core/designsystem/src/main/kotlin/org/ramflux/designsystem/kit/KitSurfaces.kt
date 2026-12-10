@@ -22,9 +22,39 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
 
 enum class KitWarningTone { Warning, Danger }
+
+/** The drag handle at the top of a bottom sheet or confirmation panel. */
+@Composable
+fun KitSheetHandle(modifier: Modifier = Modifier) {
+    val theme = LocalRFTheme.current
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(dp(RfMetrics.grabberWidth), dp(RfMetrics.grabberHeight)).clip(shapeOf(RfMetrics.grabberRadius))
+                .background(theme.line_strong)
+        )
+    }
+}
+
+/**
+ * The title of a sheet, dialog or confirmation: the kit's sheet title token (mobile body size, semibold, main text colour). Every
+ * confirmation uses it, so the question it asks is the most prominent text on it.
+ */
+@Composable
+fun KitSheetTitle(text: String, modifier: Modifier = Modifier, tag: String? = null) {
+    val theme = LocalRFTheme.current
+    KitText(text, modifier.kitTag(tag), style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle))
+}
+
+/** The supporting text under [KitSheetTitle]: body size in the secondary colour. */
+@Composable
+fun KitSheetBody(text: String, modifier: Modifier = Modifier, tag: String? = null, tone: Color? = null) {
+    val theme = LocalRFTheme.current
+    KitText(text, modifier.kitTag(tag), style = kitStyle(theme.size_body, FontWeight.Normal, tone ?: theme.secondary, RfMetrics.lineBody))
+}
 
 @Composable
 fun KitSheet(
@@ -36,6 +66,8 @@ fun KitSheet(
     showClose: Boolean = true,
     tag: String? = null
 ) {
+    // Not shown under the app-lock cover.
+    if (LocalAppLockCovered.current) return
     val theme = LocalRFTheme.current
     val shape = RoundedCornerShape(topStart = dp(theme.radius_sheet), topEnd = dp(theme.radius_sheet))
     Column(
@@ -54,13 +86,8 @@ fun KitSheet(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.sheetGap))
     ) {
-        Box(
-            Modifier.size(
-                dp(RfMetrics.grabberWidth),
-                dp(RfMetrics.grabberHeight)
-            ).clip(shapeOf(RfMetrics.grabberRadius)).background(theme.line_strong)
-        )
-        KitText(title, style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle))
+        KitSheetHandle()
+        KitSheetTitle(title)
         KitText(body, style = kitStyle(theme.size_body, FontWeight.Normal, theme.text, RfMetrics.lineBody))
         if (showClose) KitButton(closeLabel, onClose, kind = KitButtonKind.Secondary)
     }
@@ -93,11 +120,12 @@ fun KitTipBar(
             style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.text, RfMetrics.lineSecondary)
         )
         if (!action.isNullOrEmpty() && onAction != null) {
-            KitText(
-                action,
-                modifier = Modifier.clickableNoRipple(true, onAction),
-                style = kitStyle(theme.size_secondary, FontWeight.SemiBold, theme.text, RfMetrics.lineSecondary)
-            )
+            HitOverlap(onAction, label = action) {
+                KitText(
+                    action,
+                    style = kitStyle(theme.size_secondary, FontWeight.SemiBold, theme.text, RfMetrics.lineSecondary)
+                )
+            }
         }
     }
 }
@@ -200,8 +228,23 @@ fun KitApprovalCard(
         }
         if (actions) {
             Row(horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))) {
-                Box(Modifier.weight(1f)) { KitButton(decline, onDecline, kind = KitButtonKind.Secondary, size = KitButtonSize.Compact) }
-                Box(Modifier.weight(1f)) { KitButton(approve, onApprove, size = KitButtonSize.Compact) }
+                Box(Modifier.weight(1f)) {
+                    KitButton(
+                        decline,
+                        onDecline,
+                        kind = KitButtonKind.Secondary,
+                        size = KitButtonSize.Compact,
+                        tag = tag?.let { "$it-decline" }
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    KitButton(
+                        approve,
+                        onApprove,
+                        size = KitButtonSize.Compact,
+                        tag = tag?.let { "$it-approve" }
+                    )
+                }
             }
         }
     }

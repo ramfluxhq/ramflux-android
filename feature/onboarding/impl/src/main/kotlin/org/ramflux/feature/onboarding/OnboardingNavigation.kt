@@ -19,22 +19,35 @@ fun OnboardingNavigation(
     onRestoreBackup: () -> Unit = {},
     openCreate: Boolean = false,
     unlockId: String = "",
+    recoverId: String = "",
+    /** The welcome page opens with the setup choices shown. */
+    openAdd: Boolean = false,
+    openConnection: Boolean = false,
+    /**
+     * False when this flow is the root page of the app (the account list): back on its first
+     * page is then the system's, which leaves the app, instead of [onBack].
+     */
+    handleRootBack: Boolean = true,
     vm: OnboardingViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(openCreate, unlockId) {
-        if (openCreate || unlockId.isNotEmpty()) vm.requestEntry(openCreate, unlockId)
+    LaunchedEffect(openCreate, unlockId, openConnection) {
+        if (openCreate || unlockId.isNotEmpty() || openConnection) vm.requestEntry(openCreate, unlockId, openConnection)
     }
-    BackHandler { vm.onAction(OnboardingAction.Back) }
+    LaunchedEffect(recoverId) {
+        if (recoverId.isNotEmpty()) vm.requestRecovery(recoverId)
+    }
+    BackHandler(enabled = handleRootBack || state.page != OnboardingPage.START) { vm.onAction(OnboardingAction.Back) }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
                 OnboardingEvent.Back -> onBack()
+                is OnboardingEvent.RecoveryRefused -> Unit
                 is OnboardingEvent.AccountSelected -> onAccountSelected(event.id)
                 is OnboardingEvent.AccountCreated -> onAccountCreated(event.id)
                 OnboardingEvent.RestoreBackup -> onRestoreBackup()
             }
         }
     }
-    OnboardingScreen(state, vm::onAction, drawPhrase = vm::drawPhrase, modifier = modifier)
+    OnboardingScreen(state, vm::onAction, drawPhrase = vm::drawPhrase, modifier = modifier, openAdd = openAdd)
 }

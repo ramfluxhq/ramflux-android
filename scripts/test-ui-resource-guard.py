@@ -42,7 +42,7 @@ class ResourceGuardTest(unittest.TestCase):
             source.write_text('fun Screen() { Text("hello") }')
             with self.assertRaisesRegex(ValueError, 'Hard-coded'):
                 guard.validate(root)
-            source.write_text('fun Screen() { Text(peerData) }')
+            source.write_text('@Suppress("DEPRECATION")\nfun Screen() { Text(peerData) }')
             guard.validate(root)
             files[1].write_text('<resources />')
             with self.assertRaisesRegex(ValueError, 'Locale key mismatch'):

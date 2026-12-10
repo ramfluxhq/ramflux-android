@@ -23,10 +23,6 @@ object ContactCompletionMetadataReader {
         if (blocked != null) require(fields.boolean(fields.root, "blocked") == blocked)
     }
 
-    /** `contact.verify` answers with the recorded state; only `verified` confirms the mark. */
-    fun verified(reply: SecretReply): CoreResult<Unit> = consume(reply) { fields ->
-        require(fields.text(fields.root, "verification_state", true) == "verified")
-    }
     private fun consume(reply: SecretReply, block: (DisplayFields) -> Unit): CoreResult<Unit> = try {
         reply.useOnce { block(DisplayFields(it)); CoreResult.Success(Unit) }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }

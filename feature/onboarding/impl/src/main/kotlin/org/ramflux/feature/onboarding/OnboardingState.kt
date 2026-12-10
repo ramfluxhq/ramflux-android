@@ -35,33 +35,65 @@ enum class OnboardingPage(val board: String, val title: UiText) {
     RECOVER("S25", uiText(R.string.ui_recover_an_account))
 }
 
-/** [offered]: in this device's account list but not opened by the SDK (only the code can tell whether it opens). */
 @Immutable data class AccountItem(
     val id: String,
+    /** The display name, or empty when it is not known; screens show "Account" then, never the id. */
     val label: String,
     val subtitle: UiText,
-    val unlocked: Boolean,
-    val offered: Boolean = false
+    val unlocked: Boolean
 )
+
+/** A node this build suggests ([label] comes from the checked-in node file). */
+@Immutable data class BuiltinNodeItem(val address: String, val label: String)
 
 @Immutable data class NodeItem(val id: String, val url: String, val keyChanged: Boolean, val isDefault: Boolean, val enabled: Boolean)
 
-@Immutable data class IdentityFacts(val id: String, val url: String, val fingerprint: String, val keyChanged: Boolean)
-enum class OperatorKeyIssue { REQUIRED, MISMATCH }
+@Immutable data class IdentityFacts(
+    val id: String,
+    val url: String,
+    val fingerprint: String,
+    val keyChanged: Boolean,
+    val alreadyTrusted: Boolean = false
+)
+enum class OperatorKeyIssue { MISMATCH }
 enum class OnboardingNoticeKind { ERROR, UNAVAILABLE, UNKNOWN_OUTCOME }
 
-@Immutable data class OnboardingNotice(val message: UiText, val kind: OnboardingNoticeKind = OnboardingNoticeKind.ERROR)
+/**
+ * [clearsOnEdit]: the notice answers the code just typed (a wrong or incomplete code) and ends when the code is edited.
+ * [accountId]: the notice is about that account (a refused recovery); the recovery chooser draws it under that account's row.
+ */
+@Immutable data class OnboardingNotice(
+    val message: UiText,
+    val kind: OnboardingNoticeKind = OnboardingNoticeKind.ERROR,
+    val clearsOnEdit: Boolean = false,
+    val accountId: String? = null
+)
 
-/** A started phrase recovery: the anchor the user compares before entering the phrase. */
+/** A started phrase recovery: the account and its anchor (shown only inside the collapsed Details). */
 @Immutable data class RecoveryFacts(val accountId: String, val anchor: String)
 
 /** Networking of a newly created account: pending right after creation, live once its node session works. */
 enum class CreatedNetworking { CONNECTING, LIVE, NOT_CONFIRMED }
 
+/** Steps of joining an existing account from this device (`device.pair.join`). */
+enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDED }
+
+@Immutable data class JoinPairingState(
+    val step: JoinPairingStep = JoinPairingStep.FORM,
+    val accountId: String? = null,
+    val peerName: String? = null,
+    val emoji: ImmutableList<Int> = persistentListOf(),
+    val phase: UiText? = null,
+    val result: UiText? = null,
+    val canCancel: Boolean = true
+)
+
 @Immutable data class OnboardingState(
     val page: OnboardingPage = OnboardingPage.START,
     val accounts: ImmutableList<AccountItem> = persistentListOf(),
     val nodes: ImmutableList<NodeItem> = persistentListOf(),
+    /** Built-in nodes not saved yet, offered on the connection page. */
+    val builtinNodes: ImmutableList<BuiltinNodeItem> = persistentListOf(),
     val accountsLoaded: Boolean = false,
     val nodesLoaded: Boolean = false,
     val address: String = "",
@@ -84,6 +116,14 @@ enum class CreatedNetworking { CONNECTING, LIVE, NOT_CONFIRMED }
     val recoverAccountId: String? = null,
     /** The account the code page unlocks, shown there by name. */
     val unlockAccountId: String? = null,
-    /** Set when the SDK refused an offered account for a reason other than the code; it can then be removed. */
-    val forgetAccountId: String? = null
+    /** The code page was opened from a row of "Your accounts": it offers "Back to accounts". */
+    val unlockFromList: Boolean = false,
+    /** Set when the SDK refused to open a locked account for a reason other than the code; it can then be removed. */
+    val forgetAccountId: String? = null,
+    /** The throttle wait of the code page, counted down each second; the code field and Unlock are disabled meanwhile. */
+    val unlockWaitSecs: Long = 0L,
+    /** Counts the waits of the code page that started: a wait is announced once, when it starts. */
+    val unlockWaitStarts: Int = 0,
+    /** Active `device.pair.join` onboarding ceremony state. */
+    val pairing: JoinPairingState = JoinPairingState()
 )

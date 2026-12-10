@@ -22,21 +22,27 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.SurroundingText
 import android.view.inputmethod.TextAttribute
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.withClip
+import org.ramflux.designsystem.LocalInAppLockCover
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.kit.KitOutlinedField
+import org.ramflux.designsystem.markAsAppLockCoverView
+import org.ramflux.feature.onboarding.impl.R
 
 /** Owned secret text. [replace], [splice], [removeOutside], and [clear] wipe the previous array. */
 class ErasableBuffer {
@@ -109,7 +115,11 @@ class ErasableBuffer {
     }
 }
 
-/** Secret field. Keystrokes live in [buffer], and leaving the composition wipes that buffer. */
+/**
+ * Secret field. Keystrokes live in [buffer], and leaving the composition wipes that buffer. The label sits above an outlined
+ * box (the kit's outlined field); with [showToggle] the box carries a trailing Show / Hide action: the entry is masked by
+ * default (when [password]) and reveals only while shown.
+ */
 @Composable
 fun ErasableSecretField(
     buffer: ErasableBuffer,
@@ -118,11 +128,18 @@ fun ErasableSecretField(
     enabled: Boolean,
     password: Boolean,
     limit: Int,
+    showToggle: Boolean = false,
+    asciiKeyboard: Boolean = !password,
+    /** While shown (unmasked) the entry wraps over several lines, at least three, instead of running past the field's edge. */
+    wrapShown: Boolean = false,
     onEdited: () -> Unit
 ) {
     val theme = LocalRFTheme.current
+    var shown by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     val edited by rememberUpdatedState(onEdited)
     val viewRef = remember { arrayOfNulls<ErasableSecretView>(1) }
+    val inCover = LocalInAppLockCover.current
     DisposableEffect(buffer) {
         buffer.onCleared = {
             viewRef[0]?.forgetImeState()
@@ -134,25 +151,42 @@ fun ErasableSecretField(
             buffer.clear()
         }
     }
-    Text(label)
-    // The field is left to right in every locale (see ErasableSecretView), including its host.
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        AndroidView(
-            factory = { context ->
-                ErasableSecretView(context).apply {
-                    tag = fieldTag
-                    viewRef[0] = this
-                }
-            },
-            update = { view ->
-                view.isEnabled = enabled
-                view.bind(buffer, password, limit, label) { edited() }
-                view.applyStyle(theme.text.toArgb(), theme.line.toArgb(), theme.size_body, theme.gap)
-            },
-            modifier = Modifier.fillMaxWidth().testTag(fieldTag)
-        )
+    KitOutlinedField(
+        label,
+        focused = focused,
+        enabled = enabled,
+        trailingLabel = if (showToggle) stringResource(if (shown) R.string.ui_hide else R.string.ui_show) else null,
+        onTrailing = { shown = !shown },
+        trailingTag = fieldTag + "-show"
+    ) {
+        // The field is left to right in every locale (see ErasableSecretView), including its host.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            AndroidView(
+                factory = { context ->
+                    ErasableSecretView(context).apply {
+                        tag = fieldTag
+                        viewRef[0] = this
+                        setOnFocusChangeListener { _, hasFocus -> focused = hasFocus }
+                        if (inCover) markAsAppLockCoverView()
+                    }
+                },
+                update = { view ->
+                    view.isEnabled = enabled
+                    view.bind(buffer, password && !shown, limit, label, asciiKeyboard = asciiKeyboard, wrapShown = wrapShown) { edited() }
+                    // A disabled field cannot keep or take focus (the view refuses focus while disabled).
+                    if (!enabled && view.isFocused) view.clearFocus()
+                    // The outlined box is the field's frame: the view draws no rule of its own, and its padding is the kit
+                    // field's 12 dp inset.
+                    view.applyStyle(theme.text.toArgb(), theme.line.toArgb(), theme.size_body, theme.gap * FIELD_INSET, rule = false)
+                },
+                modifier = Modifier.weight(1f).testTag(fieldTag)
+            )
+        }
     }
 }
+
+/** The kit field's text inset (12 dp) as a share of the theme gap (16 dp). */
+private const val FIELD_INSET = 0.75f
 
 /**
  * Secret entry that does not use [android.widget.TextView]. The platform text editor keeps an undo
@@ -162,6 +196,7 @@ class ErasableSecretView(context: Context) : View(context) {
     private var secret: ErasableBuffer? = null
     private var mask = true
     private var digits = false
+    private var ascii = false
     private var limit = 0
     private var onEdited: (() -> Unit)? = null
     private var selStart = 0
@@ -169,11 +204,20 @@ class ErasableSecretView(context: Context) : View(context) {
     private var compStart = -1
     private var compEnd = -1
     private var pendingAccent = 0
+    private var drawRule = true
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fontMetrics = Paint.FontMetrics()
     private val maskStep = charArrayOf(MASK_GLYPH)
     private var maskGlyphs = CharArray(0)
+    private var wrapShown = false
+
+    /**
+     * Where each drawn line starts in the owned characters while a shown entry wraps; the last used slot is the entry's end.
+     * Only offsets are kept: the lines are drawn straight from the owned array, never copied into a String or another array.
+     */
+    private var lineStarts = IntArray(MIN_WRAP_LINES + 1)
+    private var lineCount = 1
 
     init {
         isFocusable = true
@@ -203,6 +247,8 @@ class ErasableSecretView(context: Context) : View(context) {
         maxChars: Int,
         description: String,
         digitsOnly: Boolean = false,
+        asciiKeyboard: Boolean = !maskInput,
+        wrapShown: Boolean = false,
         edited: () -> Unit
     ) {
         if (secret !== next) {
@@ -213,8 +259,15 @@ class ErasableSecretView(context: Context) : View(context) {
             compEnd = -1
             pendingAccent = 0
         }
+        val relayout = mask != maskInput || this.wrapShown != wrapShown
         mask = maskInput
+        this.wrapShown = wrapShown
+        if (relayout) {
+            requestLayout()
+            invalidate()
+        }
         digits = digitsOnly
+        ascii = asciiKeyboard
         limit = maxChars.coerceAtLeast(0)
         prepareMaskGlyphs()
         contentDescription = description
@@ -224,7 +277,8 @@ class ErasableSecretView(context: Context) : View(context) {
         setAutofillHints()
     }
 
-    fun applyStyle(textColor: Int, lineColor: Int, sizeSp: Float, gapDp: Float) {
+    fun applyStyle(textColor: Int, lineColor: Int, sizeSp: Float, gapDp: Float, rule: Boolean = true) {
+        drawRule = rule
         textPaint.color = textColor
         textPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, resources.displayMetrics)
         linePaint.color = lineColor
@@ -243,7 +297,7 @@ class ErasableSecretView(context: Context) : View(context) {
         compStart = -1
         compEnd = -1
         pendingAccent = 0
-        invalidate()
+        contentChanged()
     }
 
     override fun getAutofillType(): Int = AUTOFILL_TYPE_NONE
@@ -269,9 +323,9 @@ class ErasableSecretView(context: Context) : View(context) {
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!isEnabled) return null
         outAttrs.inputType = if (digits) DIGITS_INPUT_TYPE else SECRET_INPUT_TYPE
-        // Recovery words are Latin: ask for an ASCII-capable keyboard. A masked passphrase may use any
-        // script, so it only keeps the privacy flags.
-        outAttrs.imeOptions = if (mask) SECRET_IME_OPTIONS else SECRET_IME_OPTIONS or EditorInfo.IME_FLAG_FORCE_ASCII
+        // Recovery words are Latin: ask for an ASCII-capable keyboard, whether they are masked or shown. A passphrase
+        // that may use any script only keeps the privacy flags.
+        outAttrs.imeOptions = if (ascii) SECRET_IME_OPTIONS or EditorInfo.IME_FLAG_FORCE_ASCII else SECRET_IME_OPTIONS
         outAttrs.initialSelStart = selStart
         outAttrs.initialSelEnd = selEnd
         outAttrs.initialCapsMode = 0
@@ -280,7 +334,14 @@ class ErasableSecretView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val desired = minimumHeight.coerceAtLeast(suggestedMinimumHeight)
+        val single = minimumHeight.coerceAtLeast(suggestedMinimumHeight)
+        val desired = if (wraps()) {
+            layoutLines(width - paddingLeft - paddingRight)
+            val lines = lineCount.coerceAtLeast(MIN_WRAP_LINES)
+            (paddingTop + paddingBottom + lineHeight() * lines).toInt().coerceAtLeast(single)
+        } else {
+            single
+        }
         val height = when (MeasureSpec.getMode(heightMeasureSpec)) {
             MeasureSpec.EXACTLY -> MeasureSpec.getSize(heightMeasureSpec)
             MeasureSpec.AT_MOST -> desired.coerceAtMost(MeasureSpec.getSize(heightMeasureSpec))
@@ -294,21 +355,30 @@ class ErasableSecretView(context: Context) : View(context) {
         if (digits) return
         val owned = secret?.owned() ?: return
         val baseline = textBaseline()
-        if (owned.isNotEmpty()) {
-            if (mask) {
-                val count = owned.size.coerceAtMost(maskGlyphs.size)
-                if (count > 0) {
-                    canvas.drawText(maskGlyphs, 0, count, paddingLeft.toFloat(), baseline, textPaint)
-                }
-            } else {
-                canvas.drawText(owned, 0, owned.size, paddingLeft.toFloat(), baseline, textPaint)
-            }
-        }
+        // The view's own size, read outside the clip block (whose receiver, the canvas, also has a width and height).
+        val inner = (width - paddingRight).toFloat()
         val rule = (height - paddingBottom).toFloat()
-        canvas.drawLine(paddingLeft.toFloat(), rule, (width - paddingRight).toFloat(), rule, linePaint)
-        if (isFocused) {
-            val caret = caretX(owned)
-            canvas.drawLine(caret, paddingTop.toFloat(), caret, rule, textPaint)
+        // A long entry ends at the view's inner edge: it never runs under the field's trailing Show / Hide.
+        canvas.withClip(0f, 0f, inner, height.toFloat()) {
+            if (wraps()) {
+                drawWrapped(canvas, owned)
+                return@withClip
+            }
+            if (owned.isNotEmpty()) {
+                if (mask) {
+                    val count = owned.size.coerceAtMost(maskGlyphs.size)
+                    if (count > 0) {
+                        canvas.drawText(maskGlyphs, 0, count, paddingLeft.toFloat(), baseline, textPaint)
+                    }
+                } else {
+                    canvas.drawText(owned, 0, owned.size, paddingLeft.toFloat(), baseline, textPaint)
+                }
+            }
+            if (drawRule) canvas.drawLine(paddingLeft.toFloat(), rule, inner, rule, linePaint)
+            if (isFocused) {
+                val caret = caretX(owned)
+                canvas.drawLine(caret, paddingTop.toFloat(), caret, rule, textPaint)
+            }
         }
     }
 
@@ -391,7 +461,7 @@ class ErasableSecretView(context: Context) : View(context) {
             compEnd = -1
         }
         if (taken > 0 || to > from) onEdited?.invoke()
-        invalidate()
+        contentChanged()
     }
 
     private fun deleteAround(beforeLength: Int, afterLength: Int, codePoints: Boolean) {
@@ -412,7 +482,7 @@ class ErasableSecretView(context: Context) : View(context) {
         compStart = -1
         compEnd = -1
         if (changed) onEdited?.invoke()
-        invalidate()
+        contentChanged()
     }
 
     private fun moveSelection(start: Int, end: Int) {
@@ -537,7 +607,7 @@ class ErasableSecretView(context: Context) : View(context) {
         compStart = -1
         compEnd = -1
         if (taken > 0 || to > from) onEdited?.invoke()
-        invalidate()
+        contentChanged()
     }
 
     private fun deleteSelectionOr(before: Int, after: Int) {
@@ -556,7 +626,7 @@ class ErasableSecretView(context: Context) : View(context) {
         selStart = from.coerceIn(0, newSize)
         selEnd = selStart
         if (changed) onEdited?.invoke()
-        invalidate()
+        contentChanged()
         val moreBefore = (before - 1).coerceAtLeast(0)
         val moreAfter = (after - 1).coerceAtLeast(0)
         if (moreBefore > 0 || moreAfter > 0) deleteAround(moreBefore, moreAfter, codePoints = true)
@@ -570,6 +640,80 @@ class ErasableSecretView(context: Context) : View(context) {
         next.fill(MASK_GLYPH)
         maskGlyphs = next
         previous.fill('\u0000')
+    }
+
+    /** A shown entry of a field that wraps: masked entries and the digit mode stay on one line. */
+    private fun wraps(): Boolean = wrapShown && !mask && !digits
+
+    private fun lineHeight(): Float {
+        textPaint.getFontMetrics(fontMetrics)
+        return fontMetrics.descent - fontMetrics.ascent + fontMetrics.leading
+    }
+
+    /** Called after the entry changed: redraws, and lays out again when the entry wraps (its line count may change). */
+    private fun contentChanged() {
+        if (wraps()) requestLayout()
+        invalidate()
+    }
+
+    /**
+     * Breaks the owned characters into lines of at most [available] pixels, at a space where one is in the line, else at the
+     * last character that fits. [Paint.breakText] measures the owned array in place; only the start offsets are stored.
+     */
+    private fun layoutLines(available: Int) {
+        val owned = secret?.owned() ?: CharArray(0)
+        lineCount = 0
+        var start = 0
+        if (available <= 0 || owned.isEmpty()) {
+            storeLineStart(0, 0)
+            storeLineStart(1, owned.size)
+            lineCount = 1
+            return
+        }
+        while (start < owned.size) {
+            storeLineStart(lineCount, start)
+            var take = textPaint.breakText(owned, start, owned.size - start, available.toFloat(), null).coerceAtLeast(1)
+            if (start + take < owned.size) {
+                var space = start + take - 1
+                while (space > start && owned[space] != ' ') space--
+                if (owned[space] == ' ' && space > start) take = space - start + 1
+                // Never split a surrogate pair across two lines.
+                val end = start + take
+                if (end < owned.size && owned[end].isLowSurrogate() && take > 1) take--
+            }
+            start += take
+            lineCount++
+        }
+        storeLineStart(lineCount, owned.size)
+    }
+
+    private fun storeLineStart(index: Int, offset: Int) {
+        if (index >= lineStarts.size) lineStarts = lineStarts.copyOf(maxOf(index + 1, lineStarts.size * 2))
+        lineStarts[index] = offset
+    }
+
+    /** Draws the wrapped lines from the owned array and the caret on the line that holds it. */
+    private fun drawWrapped(canvas: Canvas, owned: CharArray) {
+        layoutLines(width - paddingLeft - paddingRight)
+        textPaint.getFontMetrics(fontMetrics)
+        val step = lineHeight()
+        val left = paddingLeft.toFloat()
+        var caretLine = lineCount - 1
+        val cursor = selStart.coerceIn(0, owned.size)
+        for (line in 0 until lineCount) {
+            val from = lineStarts[line]
+            val to = lineStarts[line + 1]
+            val top = paddingTop + step * line
+            val baseline = top - fontMetrics.ascent
+            if (to > from) canvas.drawText(owned, from, to - from, left, baseline, textPaint)
+            if (cursor in from until to) caretLine = line
+        }
+        if (isFocused) {
+            val from = lineStarts[caretLine]
+            val x = left + if (cursor > from) textPaint.measureText(owned, from, cursor - from) else 0f
+            val top = paddingTop + step * caretLine
+            canvas.drawLine(x, top, x, top + step, textPaint)
+        }
     }
 
     private fun textBaseline(): Float {
@@ -717,6 +861,9 @@ class ErasableSecretView(context: Context) : View(context) {
             "android.widget." + "edit_text".split('_').joinToString("") { part -> part.replaceFirstChar(Char::uppercaseChar) }
         const val SECRET_INPUT_TYPE =
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+
+        /** The fewest lines a shown, wrapping entry takes (it grows with the entry). */
+        const val MIN_WRAP_LINES = 3
         const val DIGITS_INPUT_TYPE = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
         const val SECRET_IME_OPTIONS = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
     }

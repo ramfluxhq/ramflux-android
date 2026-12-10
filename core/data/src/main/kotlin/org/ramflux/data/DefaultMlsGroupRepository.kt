@@ -1,0 +1,694 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sylvode LLC
+
+package org.ramflux.data
+
+import java.util.UUID
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.ramflux.sdk.CoreError
+import org.ramflux.sdk.CoreResult
+import org.ramflux.sdk.CoreUpdate
+import org.ramflux.sdk.MlsGroupMetadataReader
+import org.ramflux.sdk.SdkMethodPolicy
+import org.ramflux.sdk.SecretBody
+import org.ramflux.sdk.SecretReply
+import org.ramflux.sdk.SubscriptionFilter
+
+/**
+ * The native MLS groups repository wired to Core `a690777a446d` through [DefaultGroupsRepository] and [DefaultAgentsRepository].
+ * Local reads (`group.list/info/members/history/invite.list/join.pending`) work offline; mutating calls carry a frame
+ * `operation_id`, and the seven op/deadline methods (`group.join`, `group.join.cancel`, `group.requests.decline`,
+ * `group.role.set`, `group.owner.transfer`, `group.dissolve`, `agent.group.join`) carry `deadline_ms = now + 30 s`.
+ * Strict bodies (`group.join`, `group.join.cancel`, `group.requests.decline`) never send extra keys.
+ */
+internal class DefaultMlsGroupRepository(
+    private val transport: RepositoryTransport,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val newOpId: () -> String = { UUID.randomUUID().toString() },
+) : MlsGroupRepository {
+    private val groups = DefaultGroupsRepository(transport)
+    private val agents = DefaultAgentsRepository(transport)
+    private val attachments = DefaultAttachmentsRepository(transport)
+
+    /** Read from the pinned method table, so the leave text follows the core this build links, not a build flag. */
+    override val ownerTransfer: Boolean = ownerTransferInCore()
+
+    override suspend fun list(account: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroup>> {
+        if (!valid(account)) return invalid()
+        val body = buildJsonObject {
+            put("limit", LIST_LIMIT)
+            cursor?.let { putCursor(it) }
+        }
+        return runDecoded(groups.list(RepositoryContext(account), body), MlsGroupMetadataReader::list) { page ->
+            MlsGroupPage(page.groups.map(MlsGroupMapping::group), page.cursor)
+        }
+    }
+
+    override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = buildJsonObject { put("group_id", groupId) }
+        return runDecoded(groups.info(RepositoryContext(account), body), MlsGroupMetadataReader::info, MlsGroupMapping::group)
+    }
+
+    override suspend fun create(account: String, name: String, approval: Boolean): ClientResult<MlsGroupCreated> {
+        if (!valid(account) || name.isBlank()) return invalid()
+        val body = SecretBody.fields {
+            chars("name", name.toCharArray())
+            publicUnsigned("tier", DEFAULT_TIER)
+            publicFlag("approval", approval)
+        }
+        return runDecoded(groups.create(mutatingContext(account), body), MlsGroupMetadataReader::created) {
+            MlsGroupCreated(it.groupId, MlsGroupMapping.invite(it.invite))
+        }
+    }
+
+    override suspend fun createInvite(account: String, groupId: String, maxUses: Int, ttlSecs: Long): ClientResult<MlsGroupInvite> {
+        if (!valid(account) || !valid(groupId) || maxUses <= 0 || ttlSecs <= 0L) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicUnsigned("max_uses", maxUses.toULong())
+            publicUnsigned("ttl_s", ttlSecs.toULong())
+        }
+        return runDecoded(groups.inviteCreate(mutatingContext(account), body), MlsGroupMetadataReader::invite, MlsGroupMapping::invite)
+    }
+
+    override suspend fun invites(account: String, groupId: String): ClientResult<List<MlsGroupInvite>> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = buildJsonObject { put("group_id", groupId) }
+        return runDecoded(groups.inviteList(RepositoryContext(account), body), MlsGroupMetadataReader::invites) { list ->
+            list.map(MlsGroupMapping::invite)
+        }
+    }
+
+    override suspend fun revokeInvite(account: String, groupId: String, inviteId: String): ClientResult<Unit> {
+        if (!valid(account) || !valid(groupId) || !valid(inviteId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("invite_id", inviteId)
+        }
+        return runDecoded(groups.inviteRevoke(mutatingContext(account), body), MlsGroupMetadataReader::state) { Unit }
+    }
+
+    override suspend fun join(account: String, link: String): ClientResult<MlsGroupJoin> {
+        if (!valid(account) || link.isBlank()) return invalid()
+        // Strict body: group.join accepts only `link` (no extra keys).
+        val body = SecretBody.fields { chars("link", link.toCharArray()) }
+        return runDecoded(groups.join(deadlineContext(account), body), MlsGroupMetadataReader::join, MlsGroupMapping::join)
+    }
+
+    override suspend fun pendingJoins(account: String): ClientResult<List<MlsGroupPending>> {
+        if (!valid(account)) return invalid()
+        return runDecoded(groups.joinPending(RepositoryContext(account), buildJsonObject {}), MlsGroupMetadataReader::pending) { list ->
+            list.map(MlsGroupMapping::pending)
+        }
+    }
+
+    override suspend fun cancelJoin(account: String, requestId: String, operationId: String): ClientResult<MlsJoinCancel> {
+        if (!valid(account) || !valid(requestId) || !valid(operationId)) return invalid()
+        // Strict body: group.join.cancel accepts only `request_id` (no extra keys).
+        val body = SecretBody.fields { publicText("request_id", requestId) }
+        return runDecoded(
+            groups.joinCancel(deadlineContext(account, operationId), body),
+            MlsGroupMetadataReader::joinCancelled,
+            MlsGroupMapping::joinCancel,
+        )
+    }
+
+    override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = buildJsonObject {
+            put("group_id", groupId)
+            put("limit", MEMBERS_LIMIT)
+            cursor?.let { putCursor(it) }
+        }
+        return runDecoded(groups.members(RepositoryContext(account), body), MlsGroupMetadataReader::members) { page ->
+            MlsGroupPage(page.rows.map(MlsGroupMapping::member), page.cursor)
+        }
+    }
+
+    override suspend fun history(
+        account: String,
+        groupId: String,
+        afterLogSeq: Long?,
+        beforeLogSeq: Long?,
+        limit: Int,
+    ): ClientResult<MlsGroupHistory> {
+        if (!valid(account) || !valid(groupId) || limit <= 0) return invalid()
+        val body = buildJsonObject {
+            put("group_id", groupId)
+            afterLogSeq?.let { put("after_log_seq", it) }
+            beforeLogSeq?.let { put("before_log_seq", it) }
+            put("limit", limit)
+        }
+        return runDecoded(groups.history(RepositoryContext(account), body), MlsGroupMetadataReader::history, MlsGroupMapping::history)
+    }
+
+    override suspend fun send(
+        account: String,
+        groupId: String,
+        text: String,
+        replyTo: String?,
+        mentions: List<String>,
+    ): ClientResult<MlsGroupSend> {
+        if (!valid(account) || !valid(groupId) || text.isEmpty() || mentions.size > MAX_MENTIONS) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            chars("text", text.toCharArray())
+            replyTo?.takeIf { it.isNotEmpty() }?.let { publicText("reply_to", it) }
+            if (mentions.isNotEmpty()) charArrays("mentions", mentions.map { it.toCharArray() }.toTypedArray())
+        }
+        return runDecoded(groups.send(mutatingContext(account), body), MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
+    }
+
+    override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = buildJsonObject { put("group_id", groupId) }
+        return runDecoded(groups.refresh(RepositoryContext(account), body), MlsGroupMetadataReader::refreshed) { Unit }
+    }
+
+    override suspend fun refreshAll(account: String): ClientResult<Unit> {
+        if (!valid(account)) return invalid()
+        return runDecoded(groups.refresh(RepositoryContext(account), buildJsonObject {}), MlsGroupMetadataReader::refreshed) { Unit }
+    }
+
+    override suspend fun markRead(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupRead> {
+        if (!valid(account) || !valid(groupId) || logSeq < 0L) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicUnsigned("log_seq", logSeq.toULong())
+        }
+        return runDecoded(groups.mark_read(RepositoryContext(account), body), MlsGroupMetadataReader::marked, MlsGroupMapping::read)
+    }
+
+    override suspend fun delete(account: String, groupId: String, postId: String): ClientResult<MlsGroupSend> {
+        if (!valid(account) || !valid(groupId) || !valid(postId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("post_id", postId)
+        }
+        return runDecoded(groups.messageDelete(mutatingContext(account), body), MlsGroupMetadataReader::deleted, MlsGroupMapping::sent)
+    }
+
+    override suspend fun editPost(
+        account: String,
+        groupId: String,
+        postId: String,
+        text: String,
+        expectedRevision: Long,
+    ): ClientResult<MlsGroupEdit> {
+        if (!valid(account) || !valid(groupId) || !valid(postId) || text.isEmpty() || expectedRevision < 1L) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("post_id", postId)
+            chars("text", text.toCharArray())
+            publicUnsigned("expected_revision", expectedRevision.toULong())
+        }
+        return runDecoded(groups.messageEdit(mutatingContext(account), body), MlsGroupMetadataReader::edited, MlsGroupMapping::edit)
+    }
+
+    override suspend fun reactPost(
+        account: String,
+        groupId: String,
+        postId: String,
+        token: String,
+        remove: Boolean,
+    ): ClientResult<MlsGroupReact> {
+        if (!valid(account) || !valid(groupId) || !valid(postId) || token.isEmpty() || token.toByteArray(Charsets.UTF_8).size > 64) {
+            return invalid()
+        }
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("post_id", postId)
+            publicText("token", token)
+            if (remove) publicFlag("remove", true)
+        }
+        return runDecoded(groups.messageReact(mutatingContext(account), body), MlsGroupMetadataReader::reacted, MlsGroupMapping::react)
+    }
+
+    override suspend fun leave(account: String, groupId: String): ClientResult<Unit> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = SecretBody.fields { publicText("group_id", groupId) }
+        return runDecoded(groups.leave(mutatingContext(account), body), MlsGroupMetadataReader::left) { ok ->
+            if (!ok) throw IllegalArgumentException("leave state")
+        }
+    }
+
+    override suspend fun requests(account: String, groupId: String, cursor: String?, limit: Int): ClientResult<MlsGroupPage<MlsJoinRequest>> {
+        if (!valid(account) || !valid(groupId) || limit <= 0) return invalid()
+        val body = buildJsonObject {
+            put("group_id", groupId)
+            put("limit", limit)
+            cursor?.let { putCursor(it) }
+        }
+        return runDecoded(groups.requestsList(RepositoryContext(account), body), MlsGroupMetadataReader::requests) { page ->
+            MlsGroupPage(page.rows.map(MlsGroupMapping::request), page.cursor)
+        }
+    }
+
+    override suspend fun approveRequest(account: String, groupId: String, requestId: String): ClientResult<MlsGroupCommit> {
+        if (!valid(account) || !valid(groupId) || !valid(requestId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("request_id", requestId)
+        }
+        return runDecoded(groups.requestsApprove(mutatingContext(account), body), MlsGroupMetadataReader::approved) { res ->
+            if (!res.committed && !res.pending) throw IllegalArgumentException("approve state")
+            MlsGroupCommit(res.logSeq ?: 0L, pending = res.pending)
+        }
+    }
+
+    override suspend fun declineRequest(account: String, groupId: String, requestId: String): ClientResult<Unit> {
+        if (!valid(account) || !valid(groupId) || !valid(requestId)) return invalid()
+        // Strict body: group.requests.decline accepts only `group_id` + `request_id`.
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("request_id", requestId)
+        }
+        return runDecoded(groups.requestsDecline(deadlineContext(account), body), MlsGroupMetadataReader::declined) { ok ->
+            if (!ok) throw IllegalArgumentException("decline state")
+        }
+    }
+
+    override suspend fun setRole(account: String, groupId: String, anchor: String, role: MlsGroupRole): ClientResult<MlsGroupCommit> {
+        val wireRole = when (role) {
+            MlsGroupRole.ADMIN -> "admin"
+            MlsGroupRole.MEMBER -> "member"
+            else -> return invalid()
+        }
+        if (!valid(account) || !valid(groupId) || !valid(anchor)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("anchor", anchor)
+            publicText("role", wireRole)
+        }
+        return runDecoded(groups.roleSet(deadlineContext(account), body), MlsGroupMetadataReader::committed) { res ->
+            if (!res.committed) throw IllegalArgumentException("role state")
+            MlsGroupCommit(res.logSeq ?: 0L)
+        }
+    }
+
+    override suspend fun removeMember(account: String, groupId: String, anchor: String): ClientResult<MlsGroupCommit> {
+        if (!valid(account) || !valid(groupId) || !valid(anchor)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("anchor", anchor)
+        }
+        return runDecoded(groups.memberRemove(mutatingContext(account), body), MlsGroupMetadataReader::committed) { res ->
+            if (!res.committed) throw IllegalArgumentException("remove state")
+            MlsGroupCommit(res.logSeq ?: 0L)
+        }
+    }
+
+    override suspend fun banMember(account: String, groupId: String, anchor: String): ClientResult<MlsGroupCommit> {
+        if (!valid(account) || !valid(groupId) || !valid(anchor)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("anchor", anchor)
+        }
+        return runDecoded(groups.memberBan(mutatingContext(account), body), MlsGroupMetadataReader::committed) { res ->
+            if (!res.committed) throw IllegalArgumentException("ban state")
+            MlsGroupCommit(res.logSeq ?: 0L)
+        }
+    }
+
+    override suspend fun unbanMember(account: String, groupId: String, anchor: String): ClientResult<MlsUnbanResult> {
+        if (!valid(account) || !valid(groupId) || !valid(anchor)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("anchor", anchor)
+        }
+        return runDecoded(groups.memberUnban(mutatingContext(account), body), MlsGroupMetadataReader::unbanned, MlsGroupMapping::unban)
+    }
+
+    override suspend fun bans(account: String, groupId: String, cursor: String?, limit: Int): ClientResult<MlsGroupPage<MlsBanEntry>> {
+        if (!valid(account) || !valid(groupId) || limit <= 0) return invalid()
+        val body = buildJsonObject {
+            put("group_id", groupId)
+            put("limit", limit)
+            cursor?.let { putCursor(it) }
+        }
+        return runDecoded(groups.bansList(RepositoryContext(account), body), MlsGroupMetadataReader::bans) { page ->
+            MlsGroupPage(page.rows.map(MlsGroupMapping::ban), page.cursor)
+        }
+    }
+
+    override suspend fun transferOwner(
+        account: String,
+        groupId: String,
+        toAnchor: String,
+        operationId: String,
+    ): ClientResult<MlsOwnerTransferResult> {
+        if (!valid(account) || !valid(groupId) || !valid(toAnchor) || !valid(operationId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("to", toAnchor)
+        }
+        return runDecoded(
+            groups.ownerTransfer(deadlineContext(account, operationId), body),
+            MlsGroupMetadataReader::ownerTransferred,
+            MlsGroupMapping::ownerTransfer,
+        )
+    }
+
+    override suspend fun dissolve(account: String, groupId: String, operationId: String): ClientResult<MlsGroupCommit> {
+        if (!valid(account) || !valid(groupId) || !valid(operationId)) return invalid()
+        val body = SecretBody.fields { publicText("group_id", groupId) }
+        return runDecoded(groups.dissolve(deadlineContext(account, operationId), body), MlsGroupMetadataReader::dissolved) { res ->
+            if (!res.dissolved) throw IllegalArgumentException("dissolve state")
+            MlsGroupCommit(res.logSeq ?: 0L)
+        }
+    }
+
+    override suspend fun setName(account: String, groupId: String, name: String): ClientResult<MlsGroupCommit> {
+        if (!valid(account) || !valid(groupId) || name.isBlank()) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            chars("name", name.toCharArray())
+        }
+        return runDecoded(groups.settingsSet(mutatingContext(account), body), MlsGroupMetadataReader::applied) { res ->
+            if (!res.committed) throw IllegalArgumentException("settings state")
+            MlsGroupCommit(res.logSeq ?: 0L)
+        }
+    }
+
+    override suspend fun setApproval(account: String, groupId: String, approval: Boolean): ClientResult<MlsGroupCommit> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicFlag("approval", approval)
+        }
+        return runDecoded(groups.settingsSet(mutatingContext(account), body), MlsGroupMetadataReader::applied) { res ->
+            if (!res.committed) throw IllegalArgumentException("settings state")
+            MlsGroupCommit(res.logSeq ?: 0L)
+        }
+    }
+
+    override suspend fun setPush(account: String, groupId: String, push: MlsGroupPush): ClientResult<MlsGroupPush> {
+        val wirePush = when (push) {
+            MlsGroupPush.MENTIONS_REPLIES -> "mentions_replies"
+            MlsGroupPush.ALL -> "all"
+            MlsGroupPush.NONE -> "none"
+            MlsGroupPush.UNKNOWN -> return invalid()
+        }
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("push", wirePush)
+        }
+        return runDecoded(groups.settingsSet(RepositoryContext(account), body), MlsGroupMetadataReader::applied) { res ->
+            if (!res.committed) throw IllegalArgumentException("push state")
+            push
+        }
+    }
+
+    override suspend fun skipCatchUp(account: String, groupId: String): ClientResult<MlsCatchUpResult> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicFlag("skip", true)
+        }
+        return runDecoded(groups.catch_up(mutatingContext(account), body), MlsGroupMetadataReader::catchUp) { res ->
+            if (res.state == org.ramflux.sdk.MlsCatchUpState.REJOINING) MlsCatchUpResult.Rejoining
+            else MlsCatchUpResult.Running(res.done, res.total)
+        }
+    }
+
+    override suspend fun voidCommit(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupCommit> {
+        if (!valid(account) || !valid(groupId) || logSeq < 0L) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicUnsigned("log_seq", logSeq.toULong())
+        }
+        return runDecoded(groups.void(mutatingContext(account), body), MlsGroupMetadataReader::voided) { res ->
+            if (!res.voided) throw IllegalArgumentException("void state")
+            MlsGroupCommit(logSeq)
+        }
+    }
+
+    override suspend fun avatarGet(account: String, groupId: String): ClientResult<MlsGroupAvatarFile> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = buildJsonObject { put("group_id", groupId) }
+        return runDecoded(groups.avatarGet(RepositoryContext(account), body), MlsGroupMetadataReader::avatarGet, MlsGroupMapping::avatarFile)
+    }
+
+    override suspend fun avatarSet(account: String, groupId: String, prepareId: String): ClientResult<MlsGroupAvatarSet> {
+        if (!valid(account) || !valid(groupId) || !valid(prepareId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("image", prepareId)
+        }
+        return runDecoded(groups.avatarSet(mutatingContext(account), body), MlsGroupMetadataReader::avatarSet) { res ->
+            if (!res.applied) throw IllegalArgumentException("avatar set state")
+            MlsGroupMapping.avatarSet(res)
+        }
+    }
+
+    override suspend fun avatarClear(account: String, groupId: String): ClientResult<MlsGroupAvatarSet> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val body = SecretBody.fields { publicText("group_id", groupId) }
+        return runDecoded(groups.avatarClear(mutatingContext(account), body), MlsGroupMetadataReader::avatarSet) { res ->
+            if (!res.applied) throw IllegalArgumentException("avatar clear state")
+            MlsGroupMapping.avatarSet(res)
+        }
+    }
+
+    override suspend fun agentJoin(
+        account: String,
+        agentId: String,
+        invite: String,
+        operationId: String,
+    ): ClientResult<MlsAgentGroupResult> {
+        if (!valid(account) || !valid(agentId) || invite.isBlank() || !valid(operationId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("agent_id", agentId)
+            chars("invite", invite.toCharArray())
+        }
+        return runDecoded(
+            agents.agentGroupJoin(deadlineContext(account, operationId), body),
+            MlsGroupMetadataReader::agentGroup,
+            MlsGroupMapping::agentGroup,
+        )
+    }
+
+    override suspend fun agentLeave(account: String, agentId: String, groupId: String): ClientResult<MlsAgentGroupResult> {
+        if (!valid(account) || !valid(agentId) || !valid(groupId)) return invalid()
+        val body = SecretBody.fields {
+            publicText("agent_id", agentId)
+            publicText("group_id", groupId)
+        }
+        return runDecoded(
+            agents.agentGroupLeave(mutatingContext(account), body),
+            MlsGroupMetadataReader::agentGroup,
+            MlsGroupMapping::agentGroup,
+        )
+    }
+
+    override suspend fun prepareGroupFile(
+        account: String,
+        groupId: String,
+        fileName: String,
+        mime: String,
+        bytes: ByteArray,
+    ): ClientResult<String> {
+        if (!valid(account) || !valid(groupId) || fileName.isBlank() || mime.isBlank() || bytes.isEmpty()) return invalid()
+        val opId = newOpId()
+        val beginBody = SecretBody.fields {
+            publicText("operation_id", opId)
+            publicText("kind", "group")
+            publicText("group_id", groupId)
+            publicText("file_name", fileName)
+            publicText("mime", mime)
+        }
+        val prepareId = when (val res = attachments.prepareBegin(RepositoryContext(account, opId), beginBody)) {
+            is CoreResult.Failure -> return failed(res)
+            is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.prepareId(res.value)) {
+                is CoreResult.Failure -> return failed(decoded)
+                is CoreResult.Success -> decoded.value
+            }
+        }
+        var offset = 0
+        while (offset < bytes.size) {
+            val end = minOf(offset + CHUNK_BYTES, bytes.size)
+            val slice = bytes.copyOfRange(offset, end)
+            val b64 = java.util.Base64.getEncoder().encodeToString(slice)
+            val chunkBody = SecretBody.fields {
+                publicText("prepare_id", prepareId)
+                publicText("data_b64", b64)
+            }
+            when (val res = attachments.prepareChunk(RepositoryContext(account), chunkBody)) {
+                is CoreResult.Failure -> return failed(res)
+                is CoreResult.Success -> res.value.close()
+            }
+            offset = end
+        }
+        val finishBody = SecretBody.fields { publicText("prepare_id", prepareId) }
+        return when (val res = attachments.prepareFinish(RepositoryContext(account), finishBody)) {
+            is CoreResult.Failure -> failed(res)
+            is CoreResult.Success -> {
+                res.value.close()
+                ClientResult.Ready(prepareId)
+            }
+        }
+    }
+
+    override suspend fun sendWithPrepares(
+        account: String,
+        groupId: String,
+        prepareIds: List<String>,
+        text: String?,
+        replyTo: String?,
+        mentions: List<String>,
+    ): ClientResult<MlsGroupSend> {
+        if (!valid(account) || !valid(groupId) || prepareIds.isEmpty() || prepareIds.size > MAX_ATTACHMENTS || mentions.size > MAX_MENTIONS) {
+            return invalid()
+        }
+        val json = buildJsonObject {
+            put("group_id", groupId)
+            text?.takeIf { it.isNotEmpty() }?.let { put("text", it) }
+            put("prepares", buildJsonArray { prepareIds.forEach { id -> add(buildJsonObject { put("prepare_id", id) }) } })
+            replyTo?.takeIf { it.isNotEmpty() }?.let { put("reply_to", it) }
+            if (mentions.isNotEmpty()) put("mentions", buildJsonArray { mentions.forEach { add(it) } })
+        }
+        val body = SecretBody.takeJson(json.toString().toByteArray(Charsets.UTF_8))
+        return runDecoded(groups.send(mutatingContext(account), body), MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
+    }
+
+    override suspend fun importGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+    ): ClientResult<String> {
+        if (!valid(account) || !valid(groupId) || !valid(postId) || index < 0) return invalid()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            publicText("post_id", postId)
+            publicUnsigned("index", index.toULong())
+        }
+        return when (val res = attachments.importBegin(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> failed(res)
+            is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.importId(res.value)) {
+                is CoreResult.Failure -> failed(decoded)
+                is CoreResult.Success -> ClientResult.Ready(decoded.value)
+            }
+        }
+    }
+
+    override fun events(account: String): Flow<MlsGroupSignal> = flow {
+        if (!valid(account)) return@flow
+        val filter = SubscriptionFilter(account, buildJsonObject { put("topics", buildJsonArray { add(TOPIC) }) })
+        var lastSeq: Long? = null
+        transport.updates(filter).collect { update ->
+            when (update) {
+                // The payload is parsed once and dropped; it is never logged.
+                is CoreUpdate.Events -> {
+                    val parsed = MlsGroupMetadataReader.event(update.body) ?: return@collect
+                    val seq = parsed.seq
+                    if (seq != null) {
+                        val prev = lastSeq
+                        if (prev != null && seq <= prev) return@collect
+                        lastSeq = seq
+                    }
+                    MlsGroupMapping.signal(parsed)?.let { emit(it) }
+                }
+                is CoreUpdate.Failure -> Unit
+                is CoreUpdate.Terminal -> if (update.kind == "resync_required") {
+                    transport.resetEvents(update.subscriptionGeneration)
+                    emit(MlsGroupSignal.Resync)
+                }
+            }
+        }
+    }
+
+    private fun mutatingContext(account: String, opId: String = newOpId()) = RepositoryContext(account, operationId = opId)
+
+    private fun deadlineContext(account: String, opId: String = newOpId()) =
+        RepositoryContext(account, operationId = opId, deadlineUnixMs = clock() + OP_DEADLINE_MS)
+
+    private inline fun <R, T> runDecoded(
+        result: CoreResult<SecretReply>,
+        decode: (SecretReply) -> CoreResult<R>,
+        map: (R) -> T,
+    ): ClientResult<T> = when (result) {
+        is CoreResult.Failure -> failed(result)
+        is CoreResult.Success -> when (val decoded = decode(result.value)) {
+            is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
+            is CoreResult.Success -> try {
+                ClientResult.Ready(map(decoded.value))
+            } catch (_: IllegalArgumentException) {
+                ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+            }
+        }
+    }
+
+    private fun failed(failure: CoreResult.Failure): ClientResult<Nothing> {
+        if (failure.error is CoreError.UnsupportedVersion) {
+            return ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+        }
+        val base = failure.appProblem()
+        val parsed = MlsGroupMetadataReader.refusal(failure.error.reasonCode ?: failure.error.statusName, failure.details)
+        val code = parsed.code.takeUnless { it == "unknown" } ?: base.statusName ?: base.check
+        val retryAfter = parsed.retryAfterSecs
+            ?: base.retryAfterSecs
+            ?: parsed.detail.takeIf { code == "host_unreachable" || code == "rate_limited" }
+        return ClientResult.Failed(
+            base.copy(
+                statusName = code,
+                check = code,
+                detail = parsed.detail ?: base.detail,
+                retryAfterSecs = retryAfter,
+                retryable = parsed.retryable || base.retryable,
+            ),
+        )
+    }
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putCursor(cursor: String) {
+        if (cursor.startsWith("{")) {
+            val parsed = runCatching { Json.parseToJsonElement(cursor) as? JsonObject }.getOrNull()
+            if (parsed != null) put("cursor", parsed) else put("cursor", cursor)
+        } else {
+            put("cursor", cursor)
+        }
+    }
+
+    private fun valid(value: String) = value.isNotBlank() && value.length <= 4096
+
+    private fun invalid(): ClientResult<Nothing> = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+
+    companion object {
+        const val TOPIC = "group.event"
+        private const val DEFAULT_TIER = 1000UL
+        private const val LIST_LIMIT = 50
+        private const val MEMBERS_LIMIT = 100
+        private const val MAX_MENTIONS = 50
+        private const val MAX_ATTACHMENTS = 16
+        private const val CHUNK_BYTES = 65_536
+        private const val OP_DEADLINE_MS = 30_000L
+    }
+}
+
+/** The core method that transfers group ownership. The old (non-MLS) group API has a method of this name too. */
+internal const val OWNER_TRANSFER_METHOD = "group.owner.transfer"
+
+/**
+ * A method that exists only in the MLS group API (the old API has no catch-up). The MLS calls share the `group.` prefix with the
+ * old ones, so the transfer method alone cannot tell them apart.
+ */
+internal const val MLS_API_MARKER_METHOD = "group.catch_up"
+
+/**
+ * Whether the pinned core's method table offers MLS ownership transfer (see [MlsGroupRepository.ownerTransfer]). The text follows
+ * the method table: the old `group.owner.transfer` alone does not count, so the table must also hold the MLS-only marker method.
+ * Until core ships MLS ownership transfer, the leave screens show the fallback text.
+ */
+internal fun ownerTransferIn(methods: Set<String>): Boolean = MLS_API_MARKER_METHOD in methods && OWNER_TRANSFER_METHOD in methods
+
+/** The switch read from the method table this build links. */
+fun ownerTransferInCore(): Boolean = ownerTransferIn(SdkMethodPolicy.methods.keys)

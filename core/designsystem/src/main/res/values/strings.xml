@@ -10,4 +10,33 @@
         <item quantity="one">%1$s unread message</item>
         <item quantity="other">%1$s unread messages</item>
     </plurals>
+    <!-- Short marker shown next to the name of a person the service verified as an AI agent. Keep it to two or three characters. -->
+    <string name="kit_ai_marker">AI</string>
+    <!-- Accessibility label of the AI marker next to a name. -->
+    <string name="kit_ai_marker_description">AI agent</string>
+    <!-- A refusal detail inside a generic failure sentence: the numeric code, then the typed status name and reason token the service gave. Tokens stay as written. -->
+    <string name="failure_detail_code">code %1$s</string>
+    <string name="failure_detail_name">code %1$s, %2$s</string>
+    <string name="failure_detail_name_reason">code %1$s, %2$s: %3$s</string>
+    <!-- The service refused because this node has no username directory. -->
+    <string name="failure_directory_unavailable">Usernames are not available on this node right now.</string>
+    <string name="kit_navigate_up">Navigate up</string>
+    <string name="kit_clear">Clear</string>
+    <string name="time_yesterday">Yesterday</string>
+    <string name="failure_generic">Something went wrong. Try again.</string>
+    <string name="failure_network">Can\'t reach your node. Check your connection and try again.</string>
+    <string name="failure_unsupported">Not available yet.</string>
+    <!-- Identity change sheet. %1$s is the contact's name. -->
+    <string name="identity_sheet_title">New identity for %1$s</string>
+    <string name="identity_sheet_body">%1$s now uses a new identity. This happens when they reinstall, restore or move to a new device, but it can also mean someone else is trying to take over the account. Accept it only if you expected this or have confirmed it with them another way.</string>
+    <string name="identity_sheet_accept">Accept new identity</string>
+    <string name="identity_sheet_later">Not now</string>
+    <string name="identity_sheet_waiting">Waiting for the new identity…</string>
+    <string name="identity_accept_already">This change was already handled.</string>
+    <string name="identity_accept_again">The identity changed again. Review it again.</string>
+    <string name="identity_accept_failed">Couldn\'t accept the new identity. Try again.</string>
+    <string name="failure_credential_input_refused">Input was cancelled or refused. Try again.</string>
+    <string name="kit_markdown_copy">Copy</string>
+    <string name="kit_markdown_copied">Copied</string>
+    <string name="kit_markdown_code">Code</string>
 </resources>

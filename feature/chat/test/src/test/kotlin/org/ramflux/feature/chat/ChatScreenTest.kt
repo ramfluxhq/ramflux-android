@@ -5,6 +5,8 @@ package org.ramflux.feature.chat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -24,6 +26,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -88,7 +91,7 @@ class ChatScreenTest {
         compose.onNodeWithText("Project").assertExists()
         compose.onNodeWithText("conversation-id", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Refresh").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Back").assertExists()
+        compose.onNodeWithContentDescription("Navigate up").assertExists()
     }
 
     @Test fun ownGroupMessagesSitOnTheEndSideAndOnlyIncomingOnesShowTheSender() {
@@ -125,7 +128,7 @@ class ChatScreenTest {
 
     @Test fun aDetailPaneHidesTheBackControl() {
         compose.setContent { RamfluxTheme { ChatScreen(ChatState(loaded = true), {}, rooted = true) } }
-        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Navigate up").assertDoesNotExist()
     }
 
     @Test fun stampsAreTimeOnlyWithADateChipAndTheUnreadDivider() {
@@ -202,11 +205,13 @@ class ChatScreenTest {
         compose.setContent {
             RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = rows, queued = true), { actions.add(it) }, clock = clock) }
         }
-        compose.onNodeWithText("Not sent").assertExists()
+        compose.onNodeWithText("Failed · Tap to retry").assertExists()
         compose.onNodeWithText("Queued").assertExists()
         compose.onNodeWithTag("chat-offline", useUnmergedTree = true).assertExists()
-        compose.onNodeWithTag("chat-retry", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("chat-retry-icon", useUnmergedTree = true).performClick()
         compose.runOnIdle { assertEquals(ChatAction.Retry("local:1"), actions.last()) }
+        compose.onNodeWithTag("chat-retry", useUnmergedTree = true).performClick()
+        compose.runOnIdle { assertEquals(2, actions.count { it == ChatAction.Retry("local:1") }) }
     }
 
     @Test fun headerActionsAppearOnlyWhenTheHostWiresThem() {
@@ -227,50 +232,33 @@ class ChatScreenTest {
         compose.runOnIdle { assertTrue(actions.any { it is ChatAction.Shown && it.id == "m" }) }
     }
 
-    @Test fun cardsShowPlaceholdersForUnsupportedPartsAndActOnlyWhenActionable() {
+    @Test fun newestCallSummaryRowEmitsShownForReadMarking() {
         val actions = mutableListOf<ChatAction>()
-        val root = org.ramflux.data.CardGroup(
-            "root",
-            false,
-            false,
-            listOf(
-                org.ramflux.data.CardText("t", "Pick a day", false),
-                org.ramflux.data.CardButton("go", "Go", true, false),
-                org.ramflux.data.CardButton("web", "Open", false, true),
-                org.ramflux.data.CardUnsupported("pic", "Image")
+        val state = ChatState(
+            loaded = true,
+            rows = persistentListOf(
+                MessageItem("m", "Peer", false, false, UiText.Data("Hi"), stamp),
+                CallItem("call-1", stamp + 60, own = false)
             )
         )
-        val live = CardItem("card:a", stamp, "a", root, "Fallback words", actionable = true, closed = false, outOfSync = false)
-        val stale = live.copy(id = "card:b", ref = "b", actionable = false, outOfSync = true)
         compose.setContent {
-            RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = persistentListOf(live, stale)), { actions.add(it) }, clock = clock) }
+            RamfluxTheme { ChatScreen(state, { actions.add(it) }, clock = clock) }
         }
-        compose.onAllNodesWithText("Not supported on this phone").assertCountEquals(2)
-        compose.onAllNodesWithText("Fallback words").assertCountEquals(2)
-        compose.onNodeWithText("Out of date. Waiting for the agent.").assertExists()
-        compose.onAllNodesWithTag("card-link-web", useUnmergedTree = true).onFirst().assertIsNotEnabled()
-        val buttons = compose.onAllNodesWithTag("card-button-go")
-        buttons.assertCountEquals(2)
-        // The out-of-date card's button is off; the current one acts (semantics, as it may be scrolled away).
-        buttons.filter(isEnabled()).assertCountEquals(1)
-        buttons.filter(isEnabled()).onFirst().performSemanticsAction(SemanticsActions.OnClick)
-        compose.runOnIdle { assertEquals(listOf(ChatAction.CardPress("a", "go")), actions.filterIsInstance<ChatAction.CardPress>()) }
+        compose.runOnIdle { assertTrue(actions.any { it is ChatAction.Shown && it.id == "call-1" }) }
     }
 
-    @Test fun buttonsInAHorizontalCardGroupShareTheRow() {
-        val root = org.ramflux.data.CardGroup(
-            "root",
-            true,
-            false,
-            listOf(org.ramflux.data.CardButton("yes", "Approve", true, false), org.ramflux.data.CardButton("no", "Decline", false, false))
+    @Test fun agentDirectChatHidesVoiceAndVideoCallActions() {
+        val state = ChatState(
+            loaded = true,
+            title = UiText.Data("Sylvode Approval"),
+            titleAi = true,
+            rows = persistentListOf(MessageItem("m", "Sylvode Approval", false, false, UiText.Data("Ready"), stamp))
         )
-        val card = CardItem("card:a", stamp, "a", root, "Fallback", actionable = true, closed = false, outOfSync = false)
-        compose.setContent { RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = persistentListOf(card)), {}, clock = clock) } }
-        val yes = compose.onNodeWithTag("card-button-yes").fetchSemanticsNode().boundsInRoot
-        val no = compose.onNodeWithTag("card-button-no").fetchSemanticsNode().boundsInRoot
-        assertTrue("both buttons are visible", yes.width > 0f && no.width > 0f)
-        assertEquals(yes.width, no.width, 1f)
-        assertEquals(yes.top, no.top, 1f)
+        compose.setContent {
+            RamfluxTheme { ChatScreen(state, {}, clock = clock, showDetails = true, showCall = true, showVideoCall = true) }
+        }
+        compose.onNodeWithContentDescription("Call").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Video call").assertDoesNotExist()
     }
 
     @Test fun theReactionPlusOpensThePlatformEmojiPicker() {
@@ -309,6 +297,28 @@ class ChatScreenTest {
         assertEquals(ResolvedTextDirection.Ltr, paragraph(english))
     }
 
+    @Test fun theUndoSheetTitlesTheChangeAndEndsWithCancel() {
+        val actions = mutableListOf<ChatAction>()
+        val row = MessageItem(
+            "s9",
+            "",
+            false,
+            false,
+            UiText.Data(""),
+            stamp,
+            service = true,
+            line = GroupLine.Removed(GroupName("Ana", false), GroupName("Ben", false))
+        )
+        val state = ChatState(loaded = true, rows = persistentListOf(row), selectedId = "s9", mls = MlsChatUi(voidableRowId = "s9"))
+        compose.setContent { RamfluxTheme { ChatScreen(state, { actions.add(it) }, clock = clock) } }
+        compose.onNodeWithTag("mls-void-action-title", useUnmergedTree = true).assertTextContains("Ben", substring = true)
+        compose.onNodeWithTag("mls-void-action").performClick()
+        compose.onNodeWithTag("mls-void-action-cancel").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(ChatAction.MlsUndo("s9"), ChatAction.Dismiss), actions.filter { it !is ChatAction.Shown })
+        }
+    }
+
     private fun message(id: String, text: String) = MessageItem(id, "Peer", false, false, UiText.Data(text), stamp)
 
     private fun paragraph(text: String): ResolvedTextDirection {
@@ -316,5 +326,163 @@ class ChatScreenTest {
         val action = compose.onNodeWithText(text).fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)
         checkNotNull(action).action?.invoke(results)
         return results.single().getParagraphDirection(0)
+    }
+
+    private fun local(id: String, row: LocalRow, failure: UiText? = null, detail: UiText? = null, canRetry: Boolean = true) = MessageItem(
+        id, "", true, false, UiText.Data(""), stamp,
+        delivery = LocalDelivery.FAILED,
+        attachments = persistentListOf(AttachmentItem(id, 0, AttachmentKind.FILE, "a.zip", 10, 1f, AttachmentStatus.DELETE_FAILED)),
+        failure = failure, failureDetail = detail, local = row, canRetry = canRetry
+    )
+
+    private val button = SemanticsMatcher.expectValue(
+        androidx.compose.ui.semantics.SemanticsProperties.Role,
+        androidx.compose.ui.semantics.Role.Button
+    )
+
+    @Config(qualifiers = "w411dp-h2400dp")
+    @Test
+    fun theActionsUnderAFailedRowAreButtonsWithFullTargets() {
+        val actions = mutableListOf<ChatAction>()
+        val rows = persistentListOf(
+            local("local:st", LocalRow.STOPPED, UiText.Data("Sending stopped."), UiText.Data("It may have reached the chat.")),
+            local("local:un", LocalRow.UNDECIDED, UiText.Data("Not deleted for everyone."), UiText.Data("It may have reached the chat.")),
+            local("local:ca", LocalRow.CANCELLED),
+            local("local:cf", LocalRow.CANCELLED, canRetry = false)
+        )
+        compose.setContent { RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = rows), { actions.add(it) }, clock = clock) } }
+        for (tag in listOf("chat-delete-everyone", "chat-remove", "chat-retry", "chat-delete")) {
+            compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().forEachIndexed { index, _ ->
+                compose.onAllNodesWithTag(
+                    tag,
+                    useUnmergedTree = true
+                )[index].assert(button).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            }
+        }
+        // Stopped: Delete for everyone and Remove; undecided: Retry and Remove; cancelled: Send again and Delete, and
+        // only Delete when its files are gone.
+        compose.onAllNodesWithTag("chat-delete-everyone", useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodesWithTag("chat-remove", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithTag("chat-retry", useUnmergedTree = true).assertCountEquals(2)
+        compose.onAllNodesWithTag("chat-delete", useUnmergedTree = true).assertCountEquals(2)
+        compose.onNodeWithText("Send again").assertExists()
+        compose.onAllNodesWithTag("chat-delete-everyone", useUnmergedTree = true)[0].performClick()
+        compose.runOnIdle { assertEquals(ChatAction.DeleteSend("local:st"), actions.last()) }
+    }
+
+    @Test fun aStoppedRowIsReadOnceAsOneElementThenItsButtons() {
+        val rows =
+            persistentListOf(
+                local("local:st", LocalRow.STOPPED, UiText.Data("Sending stopped."), UiText.Data("It may have reached the chat."))
+            )
+        compose.setContent { RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = rows), {}, clock = clock) } }
+        // The two lines are one element; the alert mark beside the bubble does not repeat the first sentence.
+        compose.onNode(hasText("Sending stopped.") and hasText("It may have reached the chat.")).assertExists()
+        compose.onAllNodesWithContentDescription("Sending stopped.", useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithText("Delete for everyone", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun theCancelOfAnIssuedSendIsNamedAsTheDeleteItStarts() {
+        val issued =
+            AttachmentItem("local:s", 0, AttachmentKind.IMAGE, "IMG_1.jpg", 10, 1f, AttachmentStatus.SENDING, progress = .6f, issued = true)
+        val pending = AttachmentItem("local:p", 0, AttachmentKind.IMAGE, "IMG_2.jpg", 10, 1f, AttachmentStatus.PREPARING, progress = .2f)
+        val rows = persistentListOf(
+            MessageItem(
+                "local:s",
+                "",
+                true,
+                false,
+                UiText.Data(""),
+                stamp,
+                delivery = LocalDelivery.SENDING,
+                attachments = persistentListOf(issued)
+            ),
+            MessageItem(
+                "local:p",
+                "",
+                true,
+                false,
+                UiText.Data(""),
+                stamp,
+                delivery = LocalDelivery.SENDING,
+                attachments = persistentListOf(pending)
+            )
+        )
+        compose.setContent { RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = rows), {}, clock = clock) } }
+        compose.onNodeWithContentDescription("Delete for everyone: image", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Cancel sending image", useUnmergedTree = true).assertExists()
+        compose.onAllNodesWithContentDescription("Cancel sending Image", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun aTransferRingReportsItsProgressAndState() {
+        val item = AttachmentItem("m1", 0, AttachmentKind.IMAGE, "", 10, 1f, AttachmentStatus.LOADING, progress = .4f)
+        val rows = persistentListOf(MessageItem("m1", "Ana", false, false, UiText.Data(""), stamp, attachments = persistentListOf(item)))
+        compose.setContent { RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = rows), {}, clock = clock) } }
+        val ring = compose.onNodeWithTag("transfer-m1/0", useUnmergedTree = true)
+        ring.assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Downloading 40%"))
+        ring.assert(
+            SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.ProgressBarRangeInfo,
+                androidx.compose.ui.semantics.ProgressBarRangeInfo(.4f, 0f..1f)
+            )
+        )
+        ring.assert(
+            SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription, listOf("Pause image"))
+        )
+    }
+
+    @Test fun theRemoveAndDeleteConfirmationsStartOnTheirDismissButton() {
+        val row =
+            local("local:un", LocalRow.UNDECIDED, UiText.Data("Not deleted for everyone."), UiText.Data("It may have reached the chat."))
+        var state by androidx.compose.runtime.mutableStateOf(
+            ChatState(loaded = true, rows = persistentListOf(row), removeSend = "local:un")
+        )
+        compose.setContent { RamfluxTheme { ChatScreen(state, {}, clock = clock) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Remove from this phone?").assertExists()
+        compose.onNodeWithText("Anyone who already received it keeps it.").assertExists()
+        compose.onNodeWithTag("remove-send-dismiss", useUnmergedTree = true).assertIsFocused().assert(button)
+        compose.onNodeWithTag("remove-send-confirm", useUnmergedTree = true).assertIsNotFocused()
+        state = state.copy(removeSend = null, cancelSend = "local:un")
+        compose.waitForIdle()
+        compose.onNodeWithText("Keep sending").assertExists()
+        compose.onNodeWithTag("cancel-send-dismiss", useUnmergedTree = true).assertIsFocused()
+
+        state = state.copy(cancelSend = null, confirmDelete = DeleteConfirm("m", org.ramflux.data.MessageDeleteScope.EVERYONE))
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete for everyone?").assertExists()
+        compose.onNodeWithText("This removes the message for everyone in the chat.").assertExists()
+        compose.onNodeWithTag("delete-message-confirm", useUnmergedTree = true).assertExists()
+        state = state.copy(confirmDelete = DeleteConfirm("m", org.ramflux.data.MessageDeleteScope.LOCAL))
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete from your own devices?").assertExists()
+        compose.onNodeWithText("This does not erase copies on other people's devices.").assertExists()
+    }
+
+    @Test fun floatingScrollToBottomAppearsWhenScrolledUpAndReturnsToNewest() {
+        val rows = (1..30).map { index ->
+            MessageItem(
+                id = "m-$index",
+                sender = if (index % 2 == 0) "You" else "Ana",
+                own = index % 2 == 0,
+                deleted = false,
+                content = UiText.Data("Message number $index with enough text to fill a row."),
+                sentAt = stamp + index * 60L
+            )
+        }.toPersistentList()
+        compose.setContent {
+            RamfluxTheme {
+                ChatScreen(ChatState(loaded = true, rows = rows), {}, clock = clock)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
+        compose.onNodeWithTag("chat-timeline").performScrollToIndex(15)
+        compose.waitForIdle()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertExists()
+        compose.onNodeWithContentDescription("Scroll to bottom").assertExists()
+        compose.onNodeWithTag("chat-scroll-to-bottom").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
     }
 }

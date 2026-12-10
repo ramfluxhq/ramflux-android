@@ -24,6 +24,7 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import org.ramflux.android.R
+import org.ramflux.data.clientDebugEvent
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitNavigationRail
@@ -32,14 +33,14 @@ import org.ramflux.designsystem.kit.KitTabBar
 import org.ramflux.feature.agents.api.AgentsRoute
 import org.ramflux.feature.appshell.api.MoreRoute
 import org.ramflux.feature.conversations.api.ConversationsRoute
-import org.ramflux.feature.groups.api.GroupsRoute
+import org.ramflux.feature.mlsgroups.api.MlsGroupsRoute
 import org.ramflux.navigation.AdaptiveShell
 import org.ramflux.navigation.PaneMetrics
 import org.ramflux.navigation.RoutePolicy
 import org.ramflux.navigation.TopLevelNavigator
 
 /** Roots of the four top-level tabs, in tab-bar order. */
-val SHELL_TAB_ROOTS: List<NavKey> = listOf(ConversationsRoute, GroupsRoute, AgentsRoute, MoreRoute)
+val SHELL_TAB_ROOTS: List<NavKey> = listOf(ConversationsRoute, MlsGroupsRoute, AgentsRoute, MoreRoute)
 
 /**
  * What a tab entry may do with navigation. Global keys (see [RoutePolicy.isGlobal]) open over the
@@ -50,12 +51,15 @@ class ShellNavigation(
     private val policy: RoutePolicy,
     private val global: (NavKey) -> Unit,
     private val atRoot: (Int, Boolean) -> Unit,
-    val shortcuts: ShellShortcutState
+    val shortcuts: ShellShortcutState,
+    private val onJoinGroupLink: (String, String) -> Unit = { _, _ -> }
 ) {
     fun navigate(key: NavKey) = if (policy.isGlobal(key)) global(key) else navigator.push(key)
 
     /** Show [key] as the selection of the tab's list (beside it when there is room for two panes). */
     fun openDetail(key: NavKey) = navigator.openDetail(key)
+
+    fun joinGroupLink(accountId: String, link: String) = onJoinGroupLink(accountId, link)
 
     fun back() {
         navigator.pop()
@@ -80,6 +84,8 @@ fun RamfluxShell(
     navigateGlobal: (NavKey) -> Unit,
     modifier: Modifier = Modifier,
     insets: WindowInsets = WindowInsets.safeDrawing,
+    badges: ShellBadges = ShellBadges(),
+    onJoinGroupLink: (String, String) -> Unit = { _, _ -> },
     entries: EntryProviderScope<NavKey>.(ShellNavigation) -> Unit = { shellEntries(it) }
 ) {
     val theme = LocalRFTheme.current
@@ -91,17 +97,24 @@ fun RamfluxShell(
         policy,
         navigateGlobal,
         { tab, value -> if (rootPages[tab] != value) rootPages[tab] = value },
-        ShellShortcutState(order, hidden, { order = it }, { hidden = it })
+        ShellShortcutState(order, hidden, { order = it }, { hidden = it }),
+        onJoinGroupLink = onJoinGroupLink
     )
     val provider = entryProvider { entries(navigation) }
+    val tabs = shellTabs(badges)
     AdaptiveShell(
         navigator = navigator,
         entryProvider = provider,
         metrics = PaneMetrics(dimensionResource(R.dimen.shell_list_pane_width), theme.column_max.dp),
         insets = insets,
-        bottomBar = { inset -> KitTabBar(shellTabs(), navigator.selected, navigator::select, bottomInset = inset, tag = "shell-tabs") },
+        bottomBar = { inset ->
+            KitTabBar(tabs, navigator.selected, { tab ->
+                clientDebugEvent("shell.tab:$tab")
+                navigator.select(tab)
+            }, bottomInset = inset, tag = "shell-tabs")
+        },
         rail = { inset ->
-            KitNavigationRail(shellTabs(), navigator.selected, navigator::select, bottomInset = inset, tag = "shell-rail-tabs")
+            KitNavigationRail(tabs, navigator.selected, navigator::select, bottomInset = inset, tag = "shell-rail-tabs")
         },
         modifier = modifier.background(theme.bg),
         tabAtRoot = { rootPages[it] },
@@ -124,9 +137,12 @@ private fun PaneSeparator() {
 }
 
 @Composable
-private fun shellTabs(): List<KitTab> = listOf(
-    KitTab("messages-square", stringResource(R.string.shell_tab_messages)),
-    KitTab("users-round", stringResource(R.string.shell_tab_groups)),
-    KitTab("bot", stringResource(R.string.shell_tab_agents), latin = true),
-    KitTab("ellipsis", stringResource(R.string.shell_tab_more))
-)
+private fun shellTabs(badges: ShellBadges = ShellBadges()): List<KitTab> {
+    val overflow = stringResource(R.string.shell_tab_badge_overflow)
+    return listOf(
+        KitTab("messages-square", stringResource(R.string.shell_tab_messages), badge = formatTabBadge(badges.messages, overflow)),
+        KitTab("users-round", stringResource(R.string.shell_tab_groups), badge = formatTabBadge(badges.groups, overflow)),
+        KitTab("bot", stringResource(R.string.shell_tab_agents)),
+        KitTab("ellipsis", stringResource(R.string.shell_tab_more))
+    )
+}

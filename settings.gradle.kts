@@ -26,7 +26,7 @@ include(":feature:chat:api", ":feature:chat:impl", ":feature:chat:test")
 include(":feature:settings:api", ":feature:settings:impl", ":feature:settings:test")
 include(":feature:contacts:api", ":feature:contacts:impl", ":feature:contacts:test")
 
-include(":feature:groups:api", ":feature:groups:impl", ":feature:groups:test")
+include(":feature:mlsgroups:api", ":feature:mlsgroups:impl")
 
 include(":feature:calls:api", ":feature:calls:impl", ":feature:calls:test")
 
@@ -34,6 +34,8 @@ include(":feature:agents:api", ":feature:agents:impl", ":feature:agents:test")
 
 include(":feature:tasks:api", ":feature:tasks:impl", ":feature:tasks:test")
 
-include(":feature:cards:api", ":feature:cards:impl", ":feature:cards:test")
+include(":feature:cards:api", ":feature:cards:impl", ":feature:cards:test", ":feature:cards:renderer")
 
 include(":core:media")
+
+include(":push:api", ":push:impl", ":push:international:compat", ":push:international:fcm")

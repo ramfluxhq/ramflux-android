@@ -13,7 +13,8 @@ guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
 BASE = ['android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS',
-        'android.permission.CAMERA', 'android.permission.RECORD_AUDIO']
+        'android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.USE_FULL_SCREEN_INTENT',
+        'android.permission.ACCESS_NETWORK_STATE']
 CALL = 'org.ramflux.feature.calls.CallService'
 CALL_PERMISSIONS = ['android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_PHONE_CALL']
 
@@ -84,11 +85,9 @@ class OsPermissionGuardTest(unittest.TestCase):
         tools = 'xmlns:tools="http://schemas.android.com/tools"'
         removal = ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" ' + tools + '>'
                    '<uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove"/>'
-                   '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove"/>'
                    '</manifest>')
         found, _ = self.run_guard(manifest(BASE), removal)
         self.assertNotIn('android.permission.WAKE_LOCK', found)
-        self.assertNotIn('android.permission.ACCESS_NETWORK_STATE', found)
         # Any other tools:node value still declares the permission.
         merge = removal.replace('tools:node="remove"', 'tools:node="merge"')
         with self.assertRaisesRegex(ValueError, 'Unapproved permission'):
@@ -99,9 +98,10 @@ class OsPermissionGuardTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Missing expected'):
             self.run_guard(missing)
 
-    def test_repository_allowlist_admits_only_the_media_transfer_service(self):
+    def test_repository_allowlist_admits_only_the_media_transfer_and_messaging_services(self):
         services = guard.load_allowlist(Path(__file__).with_name('os-service-allowlist.json'))
-        self.assertEqual({'org.ramflux.feature.chat.MediaTransferService'}, set(services))
+        self.assertEqual({'org.ramflux.feature.chat.MediaTransferService', 'org.ramflux.push.international.fcm.RamfluxMessagingService'}, set(services))
+        self.assertEqual((set(), {'com.google.android.c2dm.permission.RECEIVE'}), services['org.ramflux.push.international.fcm.RamfluxMessagingService'])
         kinds, permissions = services['org.ramflux.feature.chat.MediaTransferService']
         self.assertEqual({'dataSync'}, kinds)
         self.assertEqual({'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_DATA_SYNC'}, permissions)

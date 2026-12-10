@@ -12,6 +12,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import org.ramflux.data.*
 import org.ramflux.designsystem.UiText
+import org.ramflux.designsystem.failureSentence
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.onboarding.impl.R
 
@@ -21,7 +22,8 @@ class OnboardingViewModel @Inject constructor(
     private val nodes: NodeSetupRepository,
     private val session: ClientSessionRepository,
     private val ceremony: AccountCeremonyRepository = UnavailableAccountCeremonyRepository(),
-    private val confirmTrace: ConfirmTrace = ConfirmTrace {}
+    private val confirmTrace: ConfirmTrace = ConfirmTrace {},
+    private val security: AccountSecurityRepository = UnavailableAccountSecurityRepository
 ) : ViewModel() {
     private val local = MutableStateFlow(OnboardingState())
     private val channel = Channel<OnboardingEvent>(Channel.BUFFERED)
@@ -37,14 +39,24 @@ class OnboardingViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), OnboardingState())
     private var work: Job? = null
+    private var unlockWait: Job? = null
     private var network: Job? = null
+    private var joinPoll: Job? = null
+    private var joinAccountId: String? = null
+    private var joinState: PairingState? = null
     private var phrase: RecoveryPhrase? = null
 
     /** How often and how long the completion step follows `account.status` (shorter in tests). */
     var networkWatch: Pair<Int, Long> = NETWORK_ATTEMPTS to NETWORK_INTERVAL_MS
 
+    /** How often an active `device.pair.join` ceremony polls `device.pair.status` (shorter in tests). */
+    var pairingPollIntervalMs: Long = PAIRING_POLL_MS
+
     override fun onCleared() {
         network?.cancel()
+        joinPoll?.cancel()
+        joinAccountId = null
+        joinState = null
         phrase?.close()
         phrase = null
         super.onCleared()
@@ -52,6 +64,7 @@ class OnboardingViewModel @Inject constructor(
     private var candidate: DiscoveredNode? = null
     private var pendingUnlock: String? = null
     private var requestedCreate = false
+    private var requestedConnection = false
     private var requestedUnlock = ""
     private var savedNodes = emptyList<SavedNode>()
     private var ticket = 0L
@@ -61,6 +74,9 @@ class OnboardingViewModel @Inject constructor(
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             work?.cancel()
             network?.cancel()
+            joinPoll?.cancel()
+            joinAccountId = null
+            joinState = null
             ticket++
             candidate = null
             savedNodes = emptyList()
@@ -71,28 +87,56 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
-    /** Opens create or the existing local unlock when this screen was pushed from startup. */
-    fun requestEntry(create: Boolean, unlockId: String) {
+    // A built-in node's key warning is probed in the background; when core's answer changes the list, it is shown without
+    // disturbing a running operation.
+    private val nodeRevisions = viewModelScope.launch {
+        nodes.revisions.collect {
+            val rows = (nodes.list() as? ClientResult.Ready)?.value ?: return@collect
+            savedNodes = rows
+            local.update { state ->
+                if (state.nodesLoaded) {
+                    state.copy(nodes = rows.map { row -> row.item() }.toPersistentList(), builtinNodes = unsavedBuiltins())
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    /** Opens create, node connection, or the existing local unlock when this screen was pushed from startup. */
+    fun requestEntry(create: Boolean, unlockId: String, connection: Boolean = false) {
         requestedCreate = create
+        requestedConnection = connection
         requestedUnlock = unlockId
         if (unlockId.isNotEmpty()) pendingUnlock = unlockId
         if (session.status.value.phase == ClientPhase.OPEN) {
-            local.update { it.copy(page = entryPage(), unlockAccountId = pendingUnlock, forgetAccountId = null) }
+            local.update { it.copy(page = entryPage(), unlockAccountId = pendingUnlock, unlockFromList = false, forgetAccountId = null) }
         }
     }
 
     fun onAction(action: OnboardingAction) {
-        // The finished ceremony has no step to go back to: back from the created step continues into the account.
+        // The finished ceremony has no step to go back to: back from the created/joined step continues into the account.
         if (action == OnboardingAction.Back && local.value.page == OnboardingPage.CREATED && local.value.createdAccountId != null) {
             onAction(OnboardingAction.ContinueCreated)
             return
         }
+        if (action == OnboardingAction.Back && local.value.page == OnboardingPage.PAIR &&
+            local.value.pairing.step == JoinPairingStep.COMPLETED && local.value.pairing.accountId != null
+        ) {
+            onAction(OnboardingAction.ContinueJoined)
+            return
+        }
         if (action == OnboardingAction.Back) {
             work?.cancel()
+            joinPoll?.cancel()
             ticket++
             candidate = null
             val dropCeremony = local.value.page == OnboardingPage.PHRASE || local.value.page == OnboardingPage.CHALLENGE
             val dropRecovery = local.value.recovery != null
+            val activeJoinAccount = joinAccountId
+            val activeJoinState = joinState
+            joinAccountId = null
+            joinState = null
             phrase?.close()
             phrase = null
             if (dropCeremony) viewModelScope.launch { ceremony.cancel() }
@@ -100,16 +144,28 @@ class OnboardingViewModel @Inject constructor(
                 local.update { it.copy(recovery = null) }
                 viewModelScope.launch { ceremony.cancelRecover() }
             }
+            if (activeJoinAccount != null && activeJoinState != null &&
+                !activeJoinState.phase.terminal && activeJoinState.phase !in JOIN_FINALIZING_PHASES
+            ) {
+                viewModelScope.launch {
+                    security.cancelPairing(activeJoinAccount, activeJoinState.operationId, activeJoinState.generation)
+                }
+            }
             if (local.value.page == OnboardingPage.START || leavingEntry()) {
                 viewModelScope.launch { channel.send(OnboardingEvent.Back) }
             } else {
                 local.update {
                     it.copy(
-                        page = if (it.page == OnboardingPage.CONFIRM) OnboardingPage.ADDRESS else OnboardingPage.START,
+                        page = when {
+                            it.page == OnboardingPage.CONFIRM -> OnboardingPage.ADDRESS
+                            requestedConnection -> OnboardingPage.CONNECTION
+                            else -> OnboardingPage.START
+                        },
                         busy = false,
                         identity = null,
                         normalizedOrigin = null,
-                        notice = null
+                        notice = null,
+                        pairing = JoinPairingState()
                     )
                 }
             }
@@ -138,6 +194,20 @@ class OnboardingViewModel @Inject constructor(
             OnboardingAction.ReviewAddress -> reviewAddress()
             OnboardingAction.Discover -> discover()
             OnboardingAction.Confirm -> confirm()
+            is OnboardingAction.ChooseBuiltin -> nodes.builtinNodes.find { it.address == action.address }?.let { node ->
+                // The file's operator key is checked against the discovered node exactly as a typed key would be.
+                candidate = null
+                local.update {
+                    it.copy(
+                        address = node.address,
+                        operatorKey = node.pin,
+                        operatorKeyIssue = null,
+                        identity = null,
+                        notice = null
+                    )
+                }
+                reviewAddress()
+            }
             is OnboardingAction.ChooseNode -> savedNodes.find { it.id == action.id }?.let { node ->
                 local.update { it.copy(page = OnboardingPage.DEFAULT_NODE, selectedNode = node.item(), notice = null) }
             }
@@ -152,7 +222,7 @@ class OnboardingViewModel @Inject constructor(
                 }
             }
             is OnboardingAction.DisplayName -> if (local.value.page == OnboardingPage.CREATE) {
-                local.update { it.copy(displayName = action.value.trim().take(64), notice = null) }
+                local.update { it.copy(displayName = action.value.take(64), notice = null) }
             }
             OnboardingAction.BeginCreate -> beginCreate()
             OnboardingAction.PhraseSaved -> hidePhrase()
@@ -169,11 +239,14 @@ class OnboardingViewModel @Inject constructor(
                 val known = local.value.accounts.find { it.id == action.id }
                 if (known != null && !known.unlocked) {
                     pendingUnlock = action.id
+                    unlockWait?.cancel()
                     local.update {
                         it.copy(
                             page = OnboardingPage.LOCAL_UNLOCK,
                             notice = null,
+                            unlockWaitSecs = 0L,
                             unlockAccountId = action.id,
+                            unlockFromList = true,
                             forgetAccountId = null,
                             recoverAccountId = null
                         )
@@ -194,9 +267,24 @@ class OnboardingViewModel @Inject constructor(
                 }
             }
             is OnboardingAction.SubmitUnlock -> submitUnlock(action)
+            OnboardingAction.UnlockCodeEdited -> {
+                val current = local.value
+                if (current.page == OnboardingPage.LOCAL_UNLOCK && current.notice?.clearsOnEdit == true) {
+                    local.update { it.copy(notice = null) }
+                }
+            }
             is OnboardingAction.BeginRecover -> beginRecover(action.accountId)
             is OnboardingAction.ForgetAccount -> forgetAccount(action.accountId)
             is OnboardingAction.ConfirmRecover -> confirmRecover(action)
+            is OnboardingAction.SubmitJoinPairing -> submitJoinPairing(action)
+            is OnboardingAction.ConfirmJoinSas -> confirmJoinSas(action.match)
+            OnboardingAction.CancelJoinPairing -> cancelJoinPairing()
+            OnboardingAction.ContinueJoined -> local.value.pairing.accountId?.let { id ->
+                viewModelScope.launch {
+                    accounts.select(id)
+                    channel.send(OnboardingEvent.AccountCreated(id))
+                }
+            }
             OnboardingAction.Back -> Unit
             OnboardingAction.RestoreBackup -> if (!local.value.busy) viewModelScope.launch { channel.send(OnboardingEvent.RestoreBackup) }
         }
@@ -207,12 +295,14 @@ class OnboardingViewModel @Inject constructor(
             OnboardingPage.LOCAL_UNLOCK
         }
         requestedCreate -> OnboardingPage.CREATE
+        requestedConnection -> OnboardingPage.CONNECTION
         else -> OnboardingPage.START
     }
 
     private fun leavingEntry(): Boolean {
         val page = local.value.page
         return (requestedCreate && page == OnboardingPage.CREATE) ||
+            (requestedConnection && page == OnboardingPage.CONNECTION) ||
             (requestedUnlock.isNotEmpty() && page == OnboardingPage.LOCAL_UNLOCK)
     }
 
@@ -228,31 +318,43 @@ class OnboardingViewModel @Inject constructor(
             it.copy(
                 accounts = accountRows?.accounts?.map { row ->
                     AccountItem(
-                        row.id, row.label ?: row.id,
+                        // The list reads an app-locked account's name from core; without one the name this
+                        // process last read stands in, else the screen shows "Account" (never the id).
+                        row.id, row.label ?: accounts.knownLabel(row.id).orEmpty(),
                         when (row.state) {
                             "unlocked" -> uiText(R.string.ui_unlocked)
                             "locked" -> uiText(R.string.ui_locked)
                             else -> uiText(R.string.ui_account_unavailable)
                         },
-                        row.unlocked,
-                        offered = row.known && !row.listed
+                        row.unlocked
                     )
                 }?.toPersistentList() ?: kotlinx.collections.immutable.persistentListOf(),
                 nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
+                builtinNodes = unsavedBuiltins(),
                 accountsLoaded = accountRows != null,
                 nodesLoaded = nodeRows != null,
-                notice = accountResult.notice() ?: nodeResult.notice()
+                // With accounts listed the node list is not needed here; core refuses it while its active account is
+                // held by an app lock (after a cold start), which is not a failure of this page.
+                notice = accountResult.notice() ?: nodeResult.notice().takeIf { accountRows?.accounts.isNullOrEmpty() }
             )
         }
     }
+
+    /** Built-in nodes whose address is not among the saved nodes yet. */
+    private fun unsavedBuiltins() = nodes.builtinNodes
+        .filter { node -> savedNodes.none { it.url.trimEnd('/') == node.address.trimEnd('/') } }
+        .map { BuiltinNodeItem(it.address, it.label) }
+        .toPersistentList()
+
     private fun reviewAddress() {
-        if (local.value.operatorKey.isBlank()) {
-            local.update { it.copy(operatorKeyIssue = OperatorKeyIssue.REQUIRED) }
-            return
-        }
         val preview = DiscoveryOriginParser.preview(local.value.address)
         if (preview == null) {
             local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_enter_an_https_address_without_a_username_or))) }
+            return
+        }
+        // Without an operator key only an https node is pinned (first connection); plain http needs the key.
+        if (local.value.operatorKey.isBlank() && !preview.origin.startsWith("https://")) {
+            local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_use_an_https_address))) }
             return
         }
         candidate = null
@@ -262,7 +364,6 @@ class OnboardingViewModel @Inject constructor(
         if (local.value.page != OnboardingPage.CONFIRM) return
         val address = local.value.normalizedOrigin ?: return
         val operatorKey = local.value.operatorKey
-        if (operatorKey.isBlank()) return
         candidate = null
         local.update { it.copy(page = OnboardingPage.CHECKING, identity = null) }
         launch {
@@ -270,7 +371,7 @@ class OnboardingViewModel @Inject constructor(
             checkCurrent()
             when (result) {
                 is ClientResult.Ready -> {
-                    if (result.value.node.publicKey != operatorKey) {
+                    if (operatorKey.isNotBlank() && result.value.node.publicKey != operatorKey) {
                         local.update {
                             it.copy(
                                 page = OnboardingPage.ADDRESS,
@@ -288,16 +389,10 @@ class OnboardingViewModel @Inject constructor(
                                 result.value.node.id,
                                 result.value.node.url,
                                 result.value.fingerprint,
-                                result.value.node.keyChanged
+                                result.value.node.keyChanged,
+                                alreadyTrusted = alreadyTrusted(result.value, operatorKey)
                             ),
-                            notice = if (result.value.node.keyChanged) {
-                                OnboardingNotice(
-                                    uiText(R.string.ui_the_saved_node_key_changed_confirmation_is_blocked),
-                                    OnboardingNoticeKind.UNAVAILABLE
-                                )
-                            } else {
-                                null
-                            }
+                            notice = null
                         )
                     }
                 }
@@ -308,12 +403,29 @@ class OnboardingViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * A node already pinned with this very key is shown as trusted: nothing to confirm. The reply decides first (the SDK keeps
+     * the stored non-TOFU pin of a same-key node in it), then the saved list. A TOFU pin does not count when the person enters
+     * the operator key, so the key can still be upgraded to an operator pin.
+     */
+    private fun alreadyTrusted(found: DiscoveredNode, operatorKey: String): Boolean {
+        if (found.node.keyChanged) return false
+        val stored = found.node.pinSource
+        if (stored != null && stored != "tofu") return true
+        val saved = savedNodes.find { it.id == found.node.id && it.publicKey == found.node.publicKey } ?: return false
+        return operatorKey.isBlank() || saved.pinSource != "tofu"
+    }
     private fun confirm() {
         val current = candidate ?: return
-        if (current.node.keyChanged || current.node.publicKey != local.value.operatorKey) return
+        val key = local.value.operatorKey
+        if (key.isNotBlank() && current.node.publicKey != key) return
+        // A changed key is only trusted through the matching operator key.
+        if (current.node.keyChanged && key.isBlank()) return
+        if (key.isBlank() && !current.node.url.startsWith("https://")) return
         local.update { it.copy(page = OnboardingPage.SAVING) }
         launch {
-            val result = nodes.confirm(current, local.value.operatorKey)
+            val result = nodes.confirm(current, key)
             checkCurrent()
             when (result) {
                 is ClientResult.Ready -> {
@@ -330,10 +442,6 @@ class OnboardingViewModel @Inject constructor(
     }
     private fun page(page: OnboardingPage) {
         if (page == OnboardingPage.PHRASE || page == OnboardingPage.CHALLENGE || page == OnboardingPage.CREATED) return
-        val setup = when (page) {
-            OnboardingPage.PAIR -> AccountSetupAction.PAIR
-            else -> null
-        }
         if (page != OnboardingPage.LOCAL_UNLOCK) pendingUnlock = null
         val selectable = setOf(
             OnboardingPage.START,
@@ -344,14 +452,34 @@ class OnboardingViewModel @Inject constructor(
             OnboardingPage.REPAIR,
             OnboardingPage.WELCOME,
             OnboardingPage.CREATE,
+            OnboardingPage.PAIR,
             OnboardingPage.RECOVER
         )
-        if (setup == null && page !in selectable && page != OnboardingPage.LOCAL_UNLOCK) return
+        if (page !in selectable && page != OnboardingPage.LOCAL_UNLOCK) return
+        joinPoll?.cancel()
+        joinAccountId = null
+        joinState = null
         candidate = null
-        local.update { it.copy(page = page, identity = null, normalizedOrigin = null, notice = null, recovery = null) }
-        if (setup != null) {
-            launch { failure(accounts.setup(setup)) }
-        } else if (page in setOf(OnboardingPage.CONNECTION, OnboardingPage.WELCOME, OnboardingPage.RESUME, OnboardingPage.RECOVER)) read()
+        local.update {
+            it.copy(
+                page = page,
+                identity = null,
+                normalizedOrigin = null,
+                notice = null,
+                recovery = null,
+                pairing = JoinPairingState()
+            )
+        }
+        val refreshPages = setOf(
+            OnboardingPage.CONNECTION,
+            OnboardingPage.WELCOME,
+            OnboardingPage.RESUME,
+            OnboardingPage.PAIR,
+            OnboardingPage.RECOVER
+        )
+        if (page in refreshPages) {
+            read()
+        }
     }
 
     /** Draws one recovery word into the caller and never copies it into screen state. */
@@ -364,10 +492,10 @@ class OnboardingViewModel @Inject constructor(
         val code = action.code.snapshot()
         action.code.clear()
         val incomplete = !AccountCode.complete(code)
-        if (local.value.page != OnboardingPage.LOCAL_UNLOCK || id.isNullOrEmpty() || incomplete) {
+        if (local.value.page != OnboardingPage.LOCAL_UNLOCK || id.isNullOrEmpty() || incomplete || local.value.unlockWaitSecs > 0L) {
             code.fill('\u0000')
             if (local.value.page == OnboardingPage.LOCAL_UNLOCK && incomplete) {
-                local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_enter_the_account_code))) }
+                local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_enter_the_account_code), clearsOnEdit = true)) }
             }
             return
         }
@@ -381,12 +509,20 @@ class OnboardingViewModel @Inject constructor(
                     }
                     else -> {
                         failure(result, unlock = true)
-                        val refusal = (result as? ClientResult.Failed)?.problem?.accountCodeRefusal(unlock = true)
+                        val problem = (result as? ClientResult.Failed)?.problem
+                        val refusal = problem?.accountCodeRefusal()
+                        if (refusal == AccountCodeRefusal.WRONG_CODE) {
+                            // The lock family's one wrong-code sentence, as on the cover.
+                            local.update { it.copy(notice = OnboardingNotice(wrongCodeText(), clearsOnEdit = true)) }
+                        }
+                        if (refusal == AccountCodeRefusal.RETRY_LATER) {
+                            problem.retryAfterSecs?.takeIf { it > 0L }?.let(::startUnlockWait)
+                        }
                         if (refusal == AccountCodeRefusal.ATTEMPTS_EXHAUSTED || refusal == AccountCodeRefusal.DEVICE_UNLOCK_UNAVAILABLE) {
                             local.update { it.copy(recoverAccountId = id) }
-                        } else if (refusal == null && local.value.accounts.any { it.id == id && it.offered }) {
-                            // Not a code refusal: the SDK cannot open this offered account (for example its data
-                            // is gone). The typed reason is in the notice; the entry may be removed from the list.
+                        } else if (refusal == null && local.value.accounts.any { it.id == id && !it.unlocked }) {
+                            // Not a code refusal: the SDK cannot open this account (for example a failed restore). The
+                            // typed reason is in the notice; the account and its local data may be removed from the phone.
                             local.update { it.copy(forgetAccountId = id) }
                         }
                     }
@@ -397,11 +533,34 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Counts the code page's throttle wait down each second, as the cover does: the status line shows the wait and the code
+     * field and Unlock stay disabled until it ends. It ends early when the page changes.
+     */
+    private fun startUnlockWait(secs: Long) {
+        unlockWait?.cancel()
+        val deadline = System.nanoTime() + secs * 1_000_000_000L
+        local.update { it.copy(notice = null, unlockWaitStarts = it.unlockWaitStarts + 1) }
+        unlockWait = viewModelScope.launch {
+            while (local.value.page == OnboardingPage.LOCAL_UNLOCK) {
+                val left = (deadline - System.nanoTime()).coerceAtLeast(0L)
+                val shown = (left + 999_999_999L) / 1_000_000_000L
+                local.update { it.copy(unlockWaitSecs = shown) }
+                if (shown == 0L) return@launch
+                delay(1_000L)
+            }
+            local.update { it.copy(unlockWaitSecs = 0L) }
+        }
+    }
+
     private fun forgetAccount(accountId: String) {
         if (local.value.forgetAccountId != accountId) return
         launch {
-            when (val result = accounts.forget(accountId)) {
+            // Read before the call: a removed account leaves the name memory.
+            val name = accounts.knownLabel(accountId)
+            when (val result = accounts.removeLocal(accountId)) {
                 is ClientResult.Ready -> {
+                    accounts.announceRemoved(name)
                     checkCurrent()
                     pendingUnlock = null
                     requestedUnlock = ""
@@ -421,8 +580,23 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
-    private fun beginRecover(accountId: String) {
-        if (local.value.accounts.none { it.id == accountId }) return
+    /**
+     * Opens the recovery-phrase restore of [accountId], the locked account the lock cover names. It needs no list entry:
+     * the cover has no account list, and the id comes from the session's lock state.
+     */
+    fun requestRecovery(accountId: String) = beginRecover(accountId, listed = false)
+
+    /** Ends an open recovery without the user's back action: its facts are cleared and the core recover session is cancelled. */
+    fun cancelRecovery() {
+        if (local.value.recovery == null) return
+        work?.cancel()
+        ticket++
+        local.update { it.copy(recovery = null, busy = false, notice = null) }
+        viewModelScope.launch { ceremony.cancelRecover() }
+    }
+
+    private fun beginRecover(accountId: String, listed: Boolean = true) {
+        if (listed && local.value.accounts.none { it.id == accountId }) return
         launch {
             when (val result = ceremony.beginRecover(accountId)) {
                 is ClientResult.Ready -> {
@@ -462,8 +636,188 @@ class OnboardingViewModel @Inject constructor(
                     checkCurrent()
                     channel.send(OnboardingEvent.AccountSelected(result.value))
                 }
-                else -> failure(result)
+                else -> {
+                    val refusal = (result as? ClientResult.Failed)?.problem?.accountCodeRefusal()
+                    failure(result)
+                    if (refusal != null && refusal.recoveryOnly()) {
+                        local.update { it.copy(notice = OnboardingNotice(codeText(refusal, null))) }
+                    }
+                    // The refusal names the account it was about: the chooser draws it under that account's row.
+                    local.update { state ->
+                        val notice = if (refusal == AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH) {
+                            OnboardingNotice(mismatchText(state, facts.accountId))
+                        } else {
+                            state.notice
+                        }
+                        state.copy(notice = notice?.copy(accountId = facts.accountId))
+                    }
+                    channel.send(OnboardingEvent.RecoveryRefused(refusal))
+                }
             }
+        }
+    }
+
+    private fun submitJoinPairing(action: OnboardingAction.SubmitJoinPairing) {
+        val tokenChars = action.token.snapshot()
+        val codeChars = action.code.snapshot()
+        action.token.clear()
+        action.code.clear()
+        if (local.value.page != OnboardingPage.PAIR) {
+            tokenChars.fill('\u0000')
+            codeChars.fill('\u0000')
+            return
+        }
+        if (tokenChars.all { it.isWhitespace() } || !AccountCode.complete(codeChars)) {
+            tokenChars.fill('\u0000')
+            codeChars.fill('\u0000')
+            local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_pair_enter_token_and_code))) }
+            return
+        }
+        AccountCode.newCodeRefusal(codeChars)?.let { refusal ->
+            tokenChars.fill('\u0000')
+            codeChars.fill('\u0000')
+            local.update { it.copy(notice = OnboardingNotice(codeText(refusal, null))) }
+            return
+        }
+        val label = action.displayName.trim().ifBlank { defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL) }
+        joinPoll?.cancel()
+        launch {
+            try {
+                when (val result = security.joinPairing(tokenChars, codeChars, label)) {
+                    is ClientResult.Ready -> {
+                        checkCurrent()
+                        val joined = result.value
+                        joinAccountId = joined.accountId
+                        joinState = joined.state
+                        applyJoinState(joined.accountId, joined.state)
+                        if (!joined.state.phase.terminal) startJoinPolling(joined.accountId)
+                    }
+                    else -> failure(result)
+                }
+            } finally {
+                tokenChars.fill('\u0000')
+                codeChars.fill('\u0000')
+            }
+        }
+        work?.invokeOnCompletion {
+            tokenChars.fill('\u0000')
+            codeChars.fill('\u0000')
+        }
+    }
+
+    private fun confirmJoinSas(match: Boolean) {
+        val accountId = joinAccountId ?: return
+        val current = joinState?.takeIf { it.phase == PairingPhase.SAS_PENDING } ?: return
+        joinPoll?.cancel()
+        launch {
+            when (val result = security.confirmPairing(accountId, current, match)) {
+                is ClientResult.Ready -> {
+                    checkCurrent()
+                    joinState = result.value
+                    applyJoinState(accountId, result.value)
+                    if (!result.value.phase.terminal) startJoinPolling(accountId)
+                }
+                else -> {
+                    failure(result)
+                    startJoinPolling(accountId)
+                }
+            }
+        }
+    }
+
+    private fun cancelJoinPairing() {
+        val current = joinState
+        if (current != null && current.phase in JOIN_FINALIZING_PHASES) return
+        joinPoll?.cancel()
+        val accountId = joinAccountId
+        joinAccountId = null
+        joinState = null
+        local.update { it.copy(pairing = JoinPairingState(), notice = null) }
+        if (accountId != null && current != null && !current.phase.terminal) {
+            viewModelScope.launch {
+                security.cancelPairing(accountId, current.operationId, current.generation)
+            }
+        }
+    }
+
+    private fun startJoinPolling(accountId: String) {
+        joinPoll?.cancel()
+        val generation = session.status.value.generation
+        val expected = ticket
+        joinPoll = viewModelScope.launch {
+            while (isActive) {
+                delay(pairingPollIntervalMs)
+                val status = session.status.value
+                if (status.phase != ClientPhase.OPEN || status.generation != generation || ticket != expected) return@launch
+                val current = joinState ?: return@launch
+                if (current.phase.terminal) return@launch
+                when (val polled = security.pairingStatus(accountId, current.operationId, current.generation)) {
+                    is ClientResult.Ready -> {
+                        if (ticket != expected) return@launch
+                        joinState = polled.value
+                        applyJoinState(accountId, polled.value)
+                        if (polled.value.phase.terminal) return@launch
+                    }
+                    is ClientResult.Failed -> {
+                        if (polled.problem.statusName == PairingWireResult.NOT_FOUND) {
+                            local.update {
+                                it.copy(
+                                    pairing = it.pairing.copy(
+                                        step = JoinPairingStep.ENDED,
+                                        result = uiText(R.string.ui_pair_ended_body)
+                                    )
+                                )
+                            }
+                            return@launch
+                        }
+                    }
+                    is ClientResult.Unavailable -> return@launch
+                }
+            }
+        }
+    }
+
+    private fun applyJoinState(accountId: String, state: PairingState) {
+        val step = when {
+            state.phase == PairingPhase.COMPLETED -> JoinPairingStep.COMPLETED
+            state.phase.terminal -> JoinPairingStep.ENDED
+            state.phase == PairingPhase.SAS_PENDING && state.emojiIndices != null -> JoinPairingStep.COMPARE
+            state.phase in JOIN_COMPLETING_PHASES -> JoinPairingStep.COMPLETING
+            else -> JoinPairingStep.WAITING
+        }
+        val phaseText = when (state.phase) {
+            PairingPhase.INVITED, PairingPhase.COMMITMENTS, PairingPhase.REVEALED -> uiText(R.string.ui_pair_phase_connecting)
+            PairingPhase.SAS_PENDING -> uiText(R.string.ui_pair_compare_body)
+            PairingPhase.MUTUALLY_CONFIRMED, PairingPhase.PROPOSAL_PENDING -> uiText(R.string.ui_pair_phase_waiting_approval)
+            PairingPhase.PREPARED, PairingPhase.SUBMITTED, PairingPhase.ACKNOWLEDGED, PairingPhase.LOCALLY_INSTALLED ->
+                uiText(R.string.ui_pair_phase_finishing)
+            PairingPhase.COMPLETED -> uiText(R.string.ui_pair_completed_body)
+            PairingPhase.CANCELLED -> uiText(R.string.ui_pair_result_cancelled)
+            PairingPhase.EXPIRED -> uiText(R.string.ui_pair_result_expired)
+            PairingPhase.REJECTED -> uiText(R.string.ui_pair_result_rejected)
+        }
+        val terminalResult = if (state.phase.terminal && state.phase != PairingPhase.COMPLETED) {
+            when (state.result) {
+                PairingWireResult.SAS_MISMATCH -> uiText(R.string.ui_pair_result_sas_mismatch)
+                PairingWireResult.EXPIRED -> uiText(R.string.ui_pair_result_expired)
+                else -> phaseText
+            }
+        } else {
+            null
+        }
+        local.update {
+            it.copy(
+                notice = null,
+                pairing = JoinPairingState(
+                    step = step,
+                    accountId = accountId,
+                    peerName = state.peerName,
+                    emoji = (state.emojiIndices ?: emptyList()).toPersistentList(),
+                    phase = phaseText,
+                    result = terminalResult,
+                    canCancel = !state.phase.terminal && state.phase !in JOIN_FINALIZING_PHASES
+                )
+            )
         }
     }
 
@@ -679,6 +1033,17 @@ class OnboardingViewModel @Inject constructor(
 }
 private const val NETWORK_ATTEMPTS = 45
 private const val NETWORK_INTERVAL_MS = 2_000L
+private const val PAIRING_POLL_MS = 1_500L
+private val JOIN_FINALIZING_PHASES = setOf(
+    PairingPhase.PREPARED,
+    PairingPhase.SUBMITTED,
+    PairingPhase.ACKNOWLEDGED,
+    PairingPhase.LOCALLY_INSTALLED
+)
+private val JOIN_COMPLETING_PHASES = setOf(
+    PairingPhase.MUTUALLY_CONFIRMED,
+    PairingPhase.PROPOSAL_PENDING
+) + JOIN_FINALIZING_PHASES
 
 private fun SavedNode.item() = NodeItem(id, url, keyChanged, isDefault, enabled)
 
@@ -689,6 +1054,9 @@ private fun incompleteChallengeText(words: Array<CharArray>, code: CharArray): U
     return refusal?.let { codeText(it, null) } ?: uiText(R.string.ui_enter_the_recovery_words_and_the_account_code)
 }
 
+private fun AccountCodeRefusal.recoveryOnly() =
+    this == AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH || this == AccountCodeRefusal.RECOVERY_EXPIRED
+
 /** The account-code refusals the SDK reports by name, as sentences. */
 internal fun codeText(refusal: AccountCodeRefusal, retryAfterSecs: Long?): UiText = when (refusal) {
     AccountCodeRefusal.NOT_SIX_DIGITS, AccountCodeRefusal.CODE_REQUIRED -> uiText(R.string.ui_code_not_six_digits)
@@ -697,7 +1065,23 @@ internal fun codeText(refusal: AccountCodeRefusal, retryAfterSecs: Long?): UiTex
     AccountCodeRefusal.RETRY_LATER -> UiText.Quantity(R.plurals.ui_code_retry_later, (retryAfterSecs ?: 0L).coerceAtLeast(0L).toULong())
     AccountCodeRefusal.ATTEMPTS_EXHAUSTED -> uiText(R.string.ui_code_attempts_exhausted)
     AccountCodeRefusal.DEVICE_UNLOCK_UNAVAILABLE -> uiText(R.string.ui_code_device_unlock_unavailable)
+    // The sheet that asks for the code is the settings page only: the unlock path never sees this refusal.
+    AccountCodeRefusal.REAUTH_REQUIRED -> uiText(R.string.app_lock_unlock_failed)
+    AccountCodeRefusal.APP_LOCK_CHANGE_BUSY -> uiText(R.string.app_lock_change_busy)
+    AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH -> uiText(R.string.app_lock_phrase_wrong)
+    AccountCodeRefusal.RECOVERY_EXPIRED -> uiText(R.string.app_lock_recovery_expired)
 }
+
+/** "The recovery phrase does not match Work (AbCd EfGh).": the refused account by its name or "Account", and its short id. */
+private fun mismatchText(state: OnboardingState, accountId: String): UiText {
+    val label = state.accounts.firstOrNull { it.id == accountId }?.label.orEmpty()
+    val name = if (label.isBlank()) uiText(R.string.ui_account_name_fallback) else UiText.Untrusted(label)
+    // The short id is one unit in the sentence: its groups never break across two lines.
+    val short = shortAccountId(accountId).replace(' ', NO_BREAK_SPACE)
+    return uiText(R.string.ui_recover_phrase_mismatch_named, name, UiText.Code(short))
+}
+
+private val NO_BREAK_SPACE = Char(0x00A0)
 
 private fun ClientResult<*>.notice(unlock: Boolean = false): OnboardingNotice? = when (this) {
     is ClientResult.Ready -> null
@@ -708,8 +1092,11 @@ private fun ClientResult<*>.notice(unlock: Boolean = false): OnboardingNotice? =
         },
         OnboardingNoticeKind.UNAVAILABLE
     )
-    is ClientResult.Failed -> problem.accountCodeRefusal(unlock)?.let { refusal ->
-        OnboardingNotice(codeText(refusal, problem.retryAfterSecs))
+    // The recovery refusals are named by the recovery confirmation itself: a creation ceremony reports the same statuses.
+    is ClientResult.Failed -> problem.accountCodeRefusal()?.takeUnless { it.recoveryOnly() }?.let { refusal ->
+        // A wrong code with core's attempts left reads as the lock pages' line with the count.
+        val left = problem.codeAttemptsLeft?.takeIf { unlock && refusal == AccountCodeRefusal.WRONG_CODE && it > 0L }
+        OnboardingNotice(if (left != null) wrongCodeText(left) else codeText(refusal, problem.retryAfterSecs))
     } ?: run {
         val name = problem.statusName
         val check = problem.check
@@ -717,21 +1104,7 @@ private fun ClientResult<*>.notice(unlock: Boolean = false): OnboardingNotice? =
             when {
                 problem.outcome == ClientOutcome.UNKNOWN ->
                     uiText(R.string.ui_the_outcome_is_unknown_refresh_the_current_state)
-                name != null && check != null -> uiText(
-                    R.string.ui_the_request_did_not_complete_code_value_name_check,
-                    UiText.Number(problem.code.toLong()),
-                    UiText.Data(name),
-                    UiText.Data(check)
-                )
-                name != null -> uiText(
-                    R.string.ui_the_request_did_not_complete_code_value_name,
-                    UiText.Number(problem.code.toLong()),
-                    UiText.Data(name)
-                )
-                else -> uiText(
-                    R.string.ui_the_request_did_not_complete_code_value_refresh,
-                    UiText.Number(problem.code.toLong())
-                )
+                else -> failureSentence(problem.code, name, check)
             },
             if (problem.outcome == ClientOutcome.UNKNOWN) OnboardingNoticeKind.UNKNOWN_OUTCOME else OnboardingNoticeKind.ERROR
         )

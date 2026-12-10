@@ -4,37 +4,82 @@
 package org.ramflux.data
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.ramflux.sdk.*
 
 /** Data-internal native boundary, so lifecycle ordering can be verified without a native process. */
 internal interface ClientLifecycleDriver {
     suspend fun open(): ClientResult<Unit>
-    suspend fun close(): ClientResult<Unit>
+    /** Suspends the open client for the background (files and network released, accounts kept unlocked). */
+    suspend fun suspend(): ClientResult<Unit>
+
+    /** The app lock of the open account. The default is an unreadable state, so nothing is shown until a driver says otherwise. */
+    suspend fun appLockRead(): AppLockReading = UNKNOWN_APP_LOCK
+
+    /** Sends `account.app_lock.lifecycle` for the open account and returns the state its reply carries (null when none). */
+    suspend fun appLockLifecycle(state: String): AppLockState? = null
+
+    /** Registers the one listener called for every SDK refusal that names the app lock. */
+    fun onAppLockRefused(listener: () -> Unit) = Unit
+
+    /**
+     * Registers the one listener called with the account whose event subscription the core closed for good (a terminal
+     * `stream.lagged`: the account locked, or a permission check failed).
+     */
+    fun onSubscriptionTerminated(listener: (String) -> Unit) = Unit
+
+    /** [account] reads open again: a subscription the core closed for good on its lock opens afresh. */
+    fun resubscribeAfterUnlock(account: String) = Unit
 }
-internal class AndroidClientLifecycleDriver(private val context: Context, private val descriptor: String) : ClientLifecycleDriver {
+internal class AndroidClientLifecycleDriver(
+    private val context: Context,
+    private val descriptor: String,
+    private val openConfig: CoreOpenConfig = CoreOpenConfig(),
+    presented: PresentedAccount = PresentedAccount(),
+) : ClientLifecycleDriver {
     @Volatile private var host: AndroidCoreHost? = null
-    val transport: RepositoryTransport = SdkRepositoryTransport { (host?.state?.value as? HostState.Running)?.client }
+    @Volatile private var refused: (() -> Unit)? = null
+    @Volatile private var terminated: ((String) -> Unit)? = null
+    private val watcher = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile private var watching: Job? = null
+    private val sdk: RepositoryTransport = SdkRepositoryTransport { (host?.state?.value as? HostState.Running)?.client }
+    val transport: RepositoryTransport = AppLockRefusalTransport(sdk) { refused?.invoke() }
+    private val reader = AppLockReader(transport, presented)
     override suspend fun open(): ClientResult<Unit> {
-        if (host == null) when (val created = AndroidCoreHost.create(context, descriptor)) {
+        if (host == null) when (val created = AndroidCoreHost.create(context, descriptor, openConfig)) {
             is CoreResult.Failure -> return ClientResult.Failed(created.error.appProblem())
             is CoreResult.Success -> host = created.value
         }
         return when (val opened = host?.foreground()) {
-            is CoreResult.Success -> ClientResult.Ready(Unit)
+            is CoreResult.Success -> ClientResult.Ready(Unit).also { watchTerminations() }
             is CoreResult.Failure -> ClientResult.Failed(opened.error.appProblem())
             null -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, -1, ClientOutcome.NONE))
         }
     }
-    override suspend fun close(): ClientResult<Unit> {
+    override suspend fun suspend(): ClientResult<Unit> {
         val current = host ?: return ClientResult.Ready(Unit)
-        return when (val closed = current.background()) {
-            is CoreResult.Failure -> ClientResult.Failed(closed.error.appProblem())
-            is CoreResult.Success -> {
-                // A repeated background on a retained failed close is a no-op in this SDK pin.
-                val state = current.state.value
-                if (state is HostState.Failed && state.shutdownPending) ClientResult.Failed(state.error.appProblem())
-                else ClientResult.Ready(Unit)
-            }
+        return when (val suspended = current.background()) {
+            is CoreResult.Failure -> ClientResult.Failed(suspended.error.appProblem())
+            is CoreResult.Success -> ClientResult.Ready(Unit)
         }
+    }
+    override suspend fun appLockRead(): AppLockReading = reader.read()
+    override suspend fun appLockLifecycle(state: String): AppLockState? = reader.lifecycle(state)
+    override fun onAppLockRefused(listener: () -> Unit) {
+        refused = listener
+    }
+    override fun onSubscriptionTerminated(listener: (String) -> Unit) {
+        terminated = listener
+    }
+    override fun resubscribeAfterUnlock(account: String) = transport.resubscribeAfterUnlock(account)
+
+    /** Follows the terminal closes of the client that is open now; a later open follows its own client. */
+    private fun watchTerminations() {
+        watching?.cancel()
+        watching = watcher.launch { transport.subscriptionTerminations().collect { terminated?.invoke(it) } }
     }
 }

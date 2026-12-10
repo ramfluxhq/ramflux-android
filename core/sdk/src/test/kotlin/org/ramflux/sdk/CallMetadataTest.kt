@@ -16,4 +16,18 @@ class CallMetadataTest {
         assertTrue(CallMetadataReader.list(SecretReply(SecretBytes.take(raw))) is CoreResult.Failure)
         assertTrue(raw.all { it == 0.toByte() })
     }
+
+    @Test fun optionalVideoFlagsDefaultToFalseWhenAbsentAndParseWhenPresent() {
+        val absent = """{"calls":[{"call_id":"v0","conversation_id":"c","peer_id":"peer","direction":"outgoing","state":"active","seq":1,"media_generation":1,"created_at":1700000000,"answered_at":1700000001,"ended_at":null,"end_reason":null}]}""".toByteArray()
+        val row0 = (CallMetadataReader.list(SecretReply(SecretBytes.take(absent))) as CoreResult.Success).value.single()
+        assertFalse(row0.videoNegotiated)
+        assertFalse(row0.localVideoEnabled)
+        assertFalse(row0.peerVideoEnabled)
+
+        val present = """{"calls":[{"call_id":"v1","conversation_id":"c","peer_id":"peer","direction":"incoming","state":"active","seq":2,"media_generation":1,"created_at":1700000000,"answered_at":1700000001,"ended_at":null,"end_reason":null,"video_negotiated":true,"local_video_enabled":false,"peer_video_enabled":true}]}""".toByteArray()
+        val row1 = (CallMetadataReader.list(SecretReply(SecretBytes.take(present))) as CoreResult.Success).value.single()
+        assertTrue(row1.videoNegotiated)
+        assertFalse(row1.localVideoEnabled)
+        assertTrue(row1.peerVideoEnabled)
+    }
 }

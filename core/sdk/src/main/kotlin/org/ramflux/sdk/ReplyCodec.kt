@@ -11,7 +11,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 internal object ReplyCodec {
-    var debugTrace: SdkDebugTrace? = null
+    /** Installed once on the main thread at start, read from every worker thread. */
+    @Volatile var debugTrace: SdkDebugTrace? = null
 
     fun submitRefusal(reply: NativeReply, operationId: String? = null): CoreResult.Failure = try {
         CoreResult.Failure(error(if (reply.code == 0) 16 else reply.code, Effect.NONE), operationId)
@@ -22,7 +23,9 @@ internal object ReplyCodec {
         effect: Effect,
         statusName: String? = null,
         reasonCode: String? = null,
-    ): CoreError = when (code) {
+    ): CoreError = named(code, effect, statusName ?: SdkStatus.of(code)?.wireName, reasonCode)
+
+    private fun named(code: Int, effect: Effect, statusName: String?, reasonCode: String?): CoreError = when (code) {
         1 -> CoreError.InvalidArgument(effect, statusName, reasonCode)
         3 -> CoreError.UnsupportedVersion(effect, statusName, reasonCode)
         12 -> CoreError.PermissionDenied(effect, statusName, reasonCode)
@@ -76,24 +79,71 @@ internal object ReplyCodec {
         CoreResult.Failure(CoreError.InvalidResponse(), operationId)
     } finally { reply.body.fill(0) }
 
+    /**
+     * `ramflux_v2_username_authorize`: code 0 carries the signed JSON; any other code carries the flat error envelope
+     * `{code, name, reason_code, directory?}` (no phrase in it). The copy of a success is owned by the reply.
+     */
+    fun decodeAuthorize(reply: NativeReply, operationId: String?): CoreResult<SecretReply> = try {
+        if (reply.code == 0 && reply.body.isNotEmpty()) CoreResult.Success(SecretReply(SecretBytes.take(reply.body.copyOf())))
+        else {
+            val parser = ByteJson(reply.body)
+            val envelope = parser.parse()
+            val name = flatIdentifier(parser, envelope, "name")
+            val reason = flatIdentifier(parser, envelope, "reason_code")
+            val directory = flatIdentifier(parser, envelope, "directory")
+            CoreResult.Failure(
+                error(if (reply.code == 0) 16 else reply.code, Effect.NONE, name, reason), operationId,
+                directory?.let { JsonObject(mapOf(DIRECTORY to JsonPrimitive(it))) },
+            )
+        }
+    } catch (_: Exception) {
+        CoreResult.Failure(CoreError.InvalidResponse(Effect.NONE), operationId)
+    } finally { reply.body.fill(0) }
+
+    /** The directory token of a failure that came from the username directory (`directory`), or null. */
+    const val DIRECTORY = "directory"
+
+    private fun flatIdentifier(parser: ByteJson, envelope: ByteJson.Node, field: String): String? {
+        val node = parser.field(envelope, field)?.takeIf { it.kind == 34 } ?: return null
+        val chars = parser.chars(node)
+        return try { identifier(chars) } finally { chars.fill('\u0000') }
+    }
+
+    /**
+     * One frame from `event_poll`. Subscription events count only for the current subscription generation (and the
+     * filter's account). Connection frames ([CONNECTION_METHODS]) are not filtered: core hands them out ahead of
+     * subscription events with the subscription's generation, 0 (another account or no subscription) or none at all.
+     */
     fun decodeEvent(reply: NativeReply, accountId: String?, generation: ULong): CoreResult<SecretReply?> = try {
         if (reply.code != 0) CoreResult.Failure(error(reply.code, Effect.UNKNOWN))
         else {
             val parser = ByteJson(reply.body)
             val frame = parser.parse()
-            val token = parser.field(frame, "subscription_generation") ?: throw IllegalArgumentException("missing generation")
-            val current = parser.unsignedDecimal(token)
-            val account = parser.field(frame, "account_id")
-            val matches = if (current == 0uL || current != generation) false else if (accountId == null) true else if (account?.kind != 34) false else {
-                val chars = parser.chars(account)
-                try { chars.size == accountId.length && chars.indices.all { chars[it] == accountId[it] } }
-                finally { chars.fill('\u0000') }
+            val matches = connectionFrame(parser, frame) || run {
+                val token = parser.field(frame, "subscription_generation") ?: throw IllegalArgumentException("missing generation")
+                val current = parser.unsignedDecimal(token)
+                val account = parser.field(frame, "account_id")
+                if (current == 0uL || current != generation) false else if (accountId == null) true else if (account?.kind != 34) false else {
+                    val chars = parser.chars(account)
+                    try { chars.size == accountId.length && chars.indices.all { chars[it] == accountId[it] } }
+                    finally { chars.fill('\u0000') }
+                }
             }
             if (matches) CoreResult.Success(SecretReply(SecretBytes.take(reply.body.copyOf())))
             else CoreResult.Success(null)
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.body.fill(0) }
+
+    /** Frames core delivers to the whole connection, never filtered by subscription generation or account. */
+    val CONNECTION_METHODS = setOf("account.app_lock.changed", "account.session.changed")
+
+    private fun connectionFrame(parser: ByteJson, frame: ByteJson.Node): Boolean {
+        val method = parser.field(frame, "method")?.takeIf { it.kind == 34 } ?: return false
+        val chars = parser.chars(method)
+        return try { CONNECTION_METHODS.any { name -> chars.size == name.length && chars.indices.all { chars[it] == name[it] } } }
+        finally { chars.fill('\u0000') }
+    }
 
     fun eventGeneration(bytes: ByteArray): ULong? = try {
         val parser = ByteJson(bytes)
@@ -145,26 +195,46 @@ internal object ReplyCodec {
     }
 
     /**
-     * The only refusal detail lifted from a secret method's error frame: the public wait the SDK
-     * reports in `response.body.retry_after_secs` (for example a rate-limited account code check).
+     * The only refusal details lifted from a secret method's error frame, all public counts the C ABI projects into
+     * `response.body` (`c_abi/v2/native_error.rs`): the wait `retry_after_ms` (for example a rate-limited account code
+     * check), handed on in whole seconds rounded up, and the account-code attempts left before exhaustion
+     * (`code_attempts_before_exhausted`, on a `wrong_passphrase` refusal).
      */
     private fun retryDetails(parser: ByteJson, envelope: ByteJson.Node): JsonObject? = try {
         val response = parser.field(envelope, "response")?.takeIf { it.kind == 123 }
         val body = response?.let { parser.field(it, "body") }?.takeIf { it.kind == 123 }
-        val wait = body?.let { parser.field(it, "retry_after_secs") }
-        if (wait == null || wait.kind == 34 || wait.end - wait.start > 9) null
-        else JsonObject(mapOf(RETRY_AFTER_SECS to JsonPrimitive(parser.integer(wait))))
+        fun count(key: String): Long? {
+            val node = body?.let { parser.field(it, key) } ?: return null
+            return if (node.kind !in 48..57 || node.end - node.start > 10) null else parser.integer(node).toLong()
+        }
+        val details = buildMap {
+            count("retry_after_ms")?.let { put(RETRY_AFTER_SECS, JsonPrimitive((it + 999) / 1000)) }
+            count(ATTEMPTS_LEFT_FIELD)?.let { put(ATTEMPTS_LEFT, JsonPrimitive(it)) }
+        }
+        if (details.isEmpty()) null else JsonObject(details)
     } catch (_: IllegalArgumentException) {
         null
     }
 
     const val RETRY_AFTER_SECS = "retry_after_secs"
 
+    /** Account-code attempts left before exhaustion, from the refusal's `code_attempts_before_exhausted`. */
+    const val ATTEMPTS_LEFT = "code_attempts_left"
+    private const val ATTEMPTS_LEFT_FIELD = "code_attempts_before_exhausted"
+
     private fun statusName(parser: ByteJson, envelope: ByteJson.Node): String? {
-        return namedErrorField(parser, envelope, "code")
+        // A token `code` (a business refusal) wins; a numeric status falls back to its typed `name`.
+        return namedErrorField(parser, envelope, "code") ?: namedErrorField(parser, envelope, "name")
     }
 
+    /** The top-level `reason_code` the C ABI writes for every error frame; the nested error's field is the fallback. */
     private fun reasonCode(parser: ByteJson, envelope: ByteJson.Node): String? {
+        val top = parser.field(envelope, "reason_code")?.takeIf { it.kind == 34 }
+        if (top != null) {
+            val chars = parser.chars(top)
+            val named = try { identifier(chars) } finally { chars.fill('\u0000') }
+            if (named != null) return named
+        }
         return namedErrorField(parser, envelope, "reason_code")
     }
 
@@ -183,9 +253,12 @@ internal object ReplyCodec {
         }
     }
 
-    private fun statusName(body: JsonObject): String? = identifierField(body, "code")
+    private fun statusName(body: JsonObject): String? = identifierField(body, "code") ?: identifierField(body, "name")
 
-    private fun reasonCode(body: JsonObject): String? = identifierField(body, "reason_code")
+    /** The top-level `reason_code` first; the nested error's field is the fallback. */
+    private fun reasonCode(body: JsonObject): String? =
+        (body["reason_code"] as? JsonPrimitive)?.contentOrNull?.let { identifier(it.toCharArray()) }
+            ?: identifierField(body, "reason_code")
 
     private fun identifierField(body: JsonObject, field: String): String? {
         val response = body["response"] as? JsonObject ?: return null

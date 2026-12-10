@@ -69,6 +69,7 @@ class OnboardingScreenTest {
                 )
             }
         }
+        compose.onNodeWithTag("address-details-toggle", useUnmergedTree = true).performClick()
         compose.onNodeWithTag("operator-key").performScrollTo()
         compose.onNodeWithTag("operator-key").onChildren().filterToOne(hasSetTextAction()).performTextInput("trusted-operator-key")
         compose.runOnIdle {
@@ -406,7 +407,22 @@ class OnboardingScreenTest {
         val secretInfo = secret.openConnection().first
         assertTrue(wordInfo.inputType and InputType.TYPE_TEXT_VARIATION_PASSWORD != 0)
         assertEquals(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, secretInfo.inputType)
-        assertFalse(word.masksInput())
+        // The words are masked until the per-field Show toggle reveals them.
+        assertTrue(word.masksInput())
+        // Show is one button node in the accessibility (merged) tree: its drawn text is not announced a second time.
+        compose.onNodeWithTag("challenge-0-show")
+            .assert(
+                SemanticsMatcher.expectValue(
+                    androidx.compose.ui.semantics.SemanticsProperties.Role,
+                    androidx.compose.ui.semantics.Role.Button
+                )
+            )
+            .assert(hasContentDescription("Show"))
+            .assert(SemanticsMatcher.keyNotDefined(androidx.compose.ui.semantics.SemanticsProperties.Text))
+            .onChildren().assertCountEquals(0)
+        compose.onNodeWithTag("challenge-0-show", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        assertFalse(view.findTagged("challenge-0").masksInput())
         assertTrue(secret.masksInput())
         assertTrue(wordInfo.imeOptions and EditorInfo.IME_FLAG_FORCE_ASCII != 0)
         assertEquals(View.LAYOUT_DIRECTION_LTR, word.layoutDirection)
@@ -630,7 +646,7 @@ class OnboardingScreenTest {
         compose.onNodeWithText("\u6797\u6f88").assertDoesNotExist()
         compose.onNodeWithTag("begin-create").assertIsNotEnabled()
         compose.onNodeWithTag("n01-node").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("chevron-left").performClick()
+        compose.onNodeWithContentDescription("Navigate up").performClick()
         compose.runOnIdle { assertEquals(OnboardingAction.Back, actions.single()) }
         compose.onNode(hasSetTextAction()).performTextInput("Ada")
         compose.runOnIdle {

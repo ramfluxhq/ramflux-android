@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** All native handle access is serialized; the shared supervisor owns business execution. */
 class CoreClient internal constructor(
@@ -22,9 +24,10 @@ class CoreClient internal constructor(
     private val eventLane = Mutex()
     private var closeResult: CoreResult<JsonObject>? = null
     private var eventJob: Job? = null
-    private var closing = false
+    @Volatile private var closing = false
     private var freed = false
     private val operations = OperationHandles()
+    private val attendedRunning = AtomicBoolean(false)
     private val pendingRelease = OperationHandles()
     private val generationState = MutableStateFlow(0uL)
     val subscriptionGeneration: StateFlow<ULong> = generationState.asStateFlow()
@@ -37,7 +40,7 @@ class CoreClient internal constructor(
      * per-collector back-pressure and automatic resync. The hub's pump holds no job while idle and
      * ends with the native stream when the client closes.
      */
-    val events: EventHub = EventHub(::updates, ::resetEventsAfterSnapshot, CoroutineScope(SupervisorJob() + io))
+    val events: EventHub = EventHub(::updates, ::resetEventsAfterSnapshot, CoroutineScope(SupervisorJob() + io), closing = { guard.withLock { closing } })
 
     suspend fun execute(request: CoreRequest): CoreResult<JsonObject> {
         val policy = SdkMethodPolicy.methods[request.method]
@@ -60,12 +63,151 @@ class CoreClient internal constructor(
             decode = { ReplyCodec.decodeSecret(it, request.operationId) })
     } finally { request.body.close() }
 
+    /**
+     * Runs [body] with the attended account-code callback registered for this client, answering only the core prompts
+     * of [account]. A request from the core calls [answer] (the code, or null to refuse) and hands its bytes back; a
+     * request that waits longer than [ATTENDED_ANSWER_MS] is refused. The callback is registered only around [body]. It
+     * is answered with null before the provider is cleared, so clearing never waits for the bound. [answer] runs in the
+     * caller's context. Only one attended request runs per client: a second one throws [AttendedCodeBusyException]
+     * before [body] starts.
+     */
+    suspend fun <T> withAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T {
+        if (!attendedRunning.compareAndSet(false, true)) throw AttendedCodeBusyException()
+        try {
+            return runAttendedCode(account, answer, body)
+        } finally {
+            attendedRunning.set(false)
+        }
+    }
+
+    private suspend fun <T> runAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T = coroutineScope {
+        val scope = this
+        val registered = guard.withLock { !closing && native.setCredentialProvider(core, true, account) == 0 }
+        if (!registered) return@coroutineScope body()
+        val answering = AtomicReference<Job?>(null)
+        AttendedCredentialBridge.listen(core) {
+            answering.set(
+                scope.launch {
+                    // A failing host answer is a refusal, never a failure of the configure call that waits for it.
+                    val code = try {
+                        withTimeoutOrNull(ATTENDED_ANSWER_MS) { answer() }
+                    } catch (failure: CancellationException) {
+                        throw failure
+                    } catch (_: Exception) {
+                        null
+                    }
+                    val bytes = code?.let { runCatching { SecretBytes.utf8Of(it) }.getOrNull() }
+                    if (bytes == null) {
+                        native.credentialReply(core, null)
+                    } else {
+                        bytes.useOnce { native.credentialReply(core, it) }
+                        bytes.close()
+                    }
+                }
+            )
+        }
+        try {
+            body()
+        } finally {
+            withContext(NonCancellable + io) {
+                // Stop the sheet, then answer a waiting request with a refusal: clearing waits for an active callback.
+                AttendedCredentialBridge.unlisten(core)
+                answering.getAndSet(null)?.cancel()
+                native.credentialReply(core, null)
+                guard.withLock { if (!closing) native.setCredentialProvider(core, false, null) }
+            }
+        }
+    }
+
+    /**
+     * Username change, first half: `username.mutate` phase prepare. When the reply names a draft, the phone signs it with
+     * [phrase] through `ramflux_v2_username_authorize`, with the prepare's own operation as `request_id` and [change]
+     * (the request's `change`) as `expected_change`. The operation is released once authorize has returned, on every
+     * path. [phrase] is erased by this call.
+     */
+    suspend fun prepareUsernameChange(request: SecretRequest, change: JsonObject, phrase: SecretBytes): CoreResult<UsernamePrepared> {
+        val held = LongArray(1)
+        try {
+            val prepared = try {
+                perform(request.method, request.operationId, request.deadlineUnixMs,
+                    encode = { deadline -> request.body.storage.useOnce { body -> encodeSecret(request, body, deadline) } },
+                    decode = { ReplyCodec.decodeSecret(it, request.operationId) }, hold = held)
+            } finally { request.body.close() }
+            val reply = when (prepared) {
+                is CoreResult.Failure -> return CoreResult.Failure(prepared.error, prepared.operationId, prepared.details)
+                is CoreResult.Success -> prepared.value
+            }
+            val accountId = request.accountId ?: return CoreResult.Failure(CoreError.InvalidArgument(Effect.NONE), request.operationId)
+            val operation = held[0]
+            val replyBytes = reply.useOnce { raw -> raw.copyOf() }
+            try {
+                val parser = ByteJson(replyBytes)
+                val draft = parser.field(parser.parse(), "draft")?.takeIf { it.kind != 110 }
+                    ?: return CoreResult.Success(UsernamePrepared.NoChange(SecretReply(SecretBytes.take(replyBytes.copyOf()))))
+                val draftRaw = parser.copy(draft)
+                return authorizeUsernameDraft(accountId, request.operationId, operation, draftRaw, change, phrase)
+            } catch (_: IllegalArgumentException) {
+                return CoreResult.Failure(CoreError.InvalidResponse(Effect.NONE), request.operationId)
+            } finally {
+                replyBytes.fill(0)
+            }
+        } finally {
+            phrase.close()
+            if (held[0] != 0L) withContext(NonCancellable) { releaseOperation(held[0]) }
+        }
+    }
+
+    private suspend fun authorizeUsernameDraft(
+        accountId: String, operationId: String?, operation: Long, draftRaw: ByteArray, change: JsonObject, phrase: SecretBytes,
+    ): CoreResult<UsernamePrepared> = withContext(io + NonCancellable) {
+        val head = "{\"account_id\":${JsonPrimitive(accountId)},\"request_id\":$operation,\"draft\":".toByteArray()
+        val tail = ",\"expected_change\":$change}".toByteArray()
+        val publicRequest = ByteArray(head.size + draftRaw.size + tail.size)
+        head.copyInto(publicRequest)
+        draftRaw.copyInto(publicRequest, head.size)
+        tail.copyInto(publicRequest, head.size + draftRaw.size)
+        head.fill(0)
+        tail.fill(0)
+        try {
+            val authorized = guard.withLock {
+                if (closing) null else phrase.useOnce { words -> native.usernameAuthorize(core, publicRequest, words) }
+            } ?: return@withContext CoreResult.Failure(CoreError.Closed(), operationId)
+            // The operation id is read before decodeAuthorize erases the signed bytes.
+            val signedId = if (authorized.code == 0) signedOperationId(authorized.body) else null
+            when (val decoded = ReplyCodec.decodeAuthorize(authorized, operationId)) {
+                is CoreResult.Failure -> CoreResult.Failure(decoded.error, decoded.operationId, decoded.details)
+                is CoreResult.Success -> CoreResult.Success(UsernamePrepared.Signed(signedId, decoded.value))
+            }
+        } finally {
+            publicRequest.fill(0)
+        }
+    }
+
+    /** `operation.body.operation_id` of a signed draft, or null when the signed JSON does not name one. */
+    private fun signedOperationId(signed: ByteArray): String? = try {
+        val parser = ByteJson(signed)
+        val operation = parser.field(parser.parse(), "operation")
+        val body = operation?.let { parser.field(it, "body") }
+        val id = body?.let { parser.field(it, "operation_id") }?.takeIf { it.kind == 34 }
+        if (id == null) null else {
+            val chars = parser.chars(id)
+            try { String(chars) } finally { chars.fill('\u0000') }
+        }
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    /**
+     * [hold]: on success the caller takes the still-admitted C ABI operation (`hold[0]`) and releases it itself, after
+     * it has used the operation as a `request_id`. Failures release it as usual.
+     */
     private suspend fun <T> perform(
         method: String, operationId: String?, deadlineUnixMs: Long,
-        encode: (Long) -> ByteArray, decode: (NativeReply) -> CoreResult<T>,
+        encode: (Long) -> ByteArray, decode: (NativeReply) -> CoreResult<T>, hold: LongArray? = null,
     ): CoreResult<T> {
         var unreturned: java.io.Closeable? = null
         try {
+            var held = false
             val result = withContext(io) {
                 val caller = currentCoroutineContext()
                 caller.ensureActive()
@@ -107,6 +249,8 @@ class CoreClient internal constructor(
                         if (reply.code != PENDING) {
                             terminal = decode(reply).also { decoded ->
                                 if (decoded is CoreResult.Success && decoded.value is java.io.Closeable) unreturned = decoded.value
+                                // Debug builds only: names the method of a failure the decoder traced just before.
+                                if (decoded is CoreResult.Failure) ReplyCodec.debugTrace?.event("sdk.failed.method=$method")
                             }
                             continue
                         }
@@ -117,13 +261,17 @@ class CoreClient internal constructor(
                         }
                         delay(pause); pause = (pause * 2).coerceAtMost(100)
                     }
+                    if (hold != null && terminal is CoreResult.Success<*> && operation != 0L) {
+                        hold[0] = operation
+                        held = true
+                    }
                     terminal
                 } catch (_: IllegalArgumentException) {
                     CoreResult.Failure(CoreError.InvalidArgument(Effect.NONE), operationId)
                 } catch (_: CancellationException) {
                     throw CoreCancellation(operationId)
                 } finally {
-                    if (operation != 0L) withContext(NonCancellable) { releaseOperation(operation) }
+                    if (operation != 0L && !held) withContext(NonCancellable) { releaseOperation(operation) }
                 }
             }
             currentCoroutineContext().ensureActive()
@@ -290,6 +438,29 @@ class CoreClient internal constructor(
         }
     }
 
+    /**
+     * Background (C-ABI-SUSPEND-01): the shared event pump pauses first (its collectors stay registered and get no
+     * terminal), then the core stops networking and closes its files while the unlocked accounts stay in memory.
+     * Calls made while suspended are refused with [SdkStatus.SUSPENDED].
+     */
+    suspend fun suspend(): CoreResult<JsonObject> = withContext(io + NonCancellable) {
+        shutdown.withLock {
+            if (guard.withLock { closing }) return@withLock CoreResult.Failure(CoreError.Closed())
+            events.pause()
+            ReplyCodec.decode(NativeReply(native.suspendClient(core), byteArrayOf()))
+        }
+    }
+
+    /** Foreground: the core reopens its files and reconnects (no account code); the event pump restarts with a resync. */
+    suspend fun resume(): CoreResult<JsonObject> = withContext(io + NonCancellable) {
+        shutdown.withLock {
+            if (guard.withLock { closing }) return@withLock CoreResult.Failure(CoreError.Closed())
+            ReplyCodec.decode(NativeReply(native.resumeClient(core), byteArrayOf())).also {
+                if (it is CoreResult.Success) events.resume()
+            }
+        }
+    }
+
     /** Release only a terminal failed close; Pending keeps ownership and never proves lease release. */
     suspend fun releaseFailedClose(): CoreResult<JsonObject> = withContext(io + NonCancellable) {
         shutdown.withLock {
@@ -302,8 +473,43 @@ class CoreClient internal constructor(
         }
     }
 
+    /** Real-time SPSC PCM capture. Lock-free; safe to call from the audio capture thread. */
+    fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int =
+        if (closing) CLOSED_STATUS else native.mediaCapture(core, mediaToken, ioGeneration, pcm, samples)
+
+    /** Real-time SPSC PCM render. Lock-free; safe to call from the audio render thread. */
+    fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int = 960): Int =
+        if (closing) CLOSED_STATUS else native.mediaRender(core, mediaToken, ioGeneration, pcm, samples)
+
+    /** Submit one H.264 AVCC access unit (<= 48,000 B) into the live in-process video engine. */
+    fun videoSubmit(
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int = if (closing) {
+        CLOSED_STATUS
+    } else {
+        native.videoSubmit(core, account, callId, frameId, ptsUs, trackRevision, configRevision, rotation, flags, au, auLen)
+    }
+
+    /** Take one complete H.264 AVCC access unit out of the live engine. */
+    fun videoTake(account: ByteArray, callId: ByteArray, metaOut: LongArray, auOut: ByteArray): Int =
+        if (closing) CLOSED_STATUS else native.videoTake(core, account, callId, metaOut, auOut)
+
+    /** Read video bitrate target and keyframe request/ack revisions. */
+    fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int =
+        if (closing) CLOSED_STATUS else native.videoStatus(core, account, callId, statusOut)
+
     companion object {
         const val PENDING = 24
+        const val CLOSED_STATUS = 26
         const val RESYNC_REQUIRED = 27
         private const val REQUEST_TIMEOUT_MS = 30_000L
         private const val MAX_FRAME = 1 shl 20
@@ -347,6 +553,7 @@ class CoreClient internal constructor(
             dataRoot: String,
             expectedDescriptorFingerprint: String,
             io: CoroutineDispatcher = Dispatchers.IO,
+            openConfig: CoreOpenConfig = CoreOpenConfig(),
         ): CoreResult<CoreClient> {
             currentCoroutineContext().ensureActive()
             var unreturned = 0L
@@ -362,6 +569,7 @@ class CoreClient internal constructor(
                     val bytes = buildJsonObject {
                         put("data_root", dataRoot)
                         put("allow_secret_exports", true)
+                        openConfig.writeTo(this)
                     }.toString().toByteArray()
                     val reply = try { native.open(bytes) } finally { bytes.fill(0) }
                     if (reply.code == 0 && reply.handle != 0L) {

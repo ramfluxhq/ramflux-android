@@ -214,26 +214,116 @@ class SettingsViewModelTest {
         assertNotNull(vm.state.value.unavailable)
     }
 
-    @Test fun lockClosesTheActiveAccountAndHandsOverToTheAccountScreen() = runTest(timeout = 5.seconds) {
+    private fun vm(
+        accounts: FakeSettingsAccounts = FakeSettingsAccounts(),
+        session: FakeSettingsSession = FakeSettingsSession(),
+        security: FakeAccountSecurity = FakeAccountSecurity()
+    ) = SettingsViewModel(
+        accounts,
+        FakeDeviceDirectory(),
+        FakeAccountStatus(),
+        FakeSettingsAppearance(),
+        session,
+        FakeSettingsLanguage(),
+        security
+    )
+
+    @Test fun lockNowCallsTheAppLockAndLeavesTheCoverToTheSessionState() = runTest(timeout = 5.seconds) {
         val accounts = FakeSettingsAccounts()
-        val vm =
-            SettingsViewModel(
-                accounts,
-                FakeDeviceDirectory(),
-                FakeAccountStatus(),
-                FakeSettingsAppearance(),
-                FakeSettingsSession(),
-                FakeSettingsLanguage(),
-                FakeAccountSecurity()
-            )
+        val session = FakeSettingsSession()
+        val security = FakeAccountSecurity()
+        val vm = vm(accounts, session, security)
         observe(vm)
         runCurrent()
         val events = mutableListOf<SettingsEvent>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(SettingsAction.Page(SettingsPage.APP_LOCK))
+        runCurrent()
         vm.onAction(SettingsAction.Lock)
         runCurrent()
-        assertEquals(listOf("a"), accounts.locked)
+        assertEquals(listOf("lock-app:a"), security.calls.filter { it.startsWith("lock-app") })
+        assertTrue("account.lock is not used", accounts.locked.isEmpty())
+        assertEquals(1, session.rechecks)
+        assertTrue("the cover comes up, Settings does not navigate", events.isEmpty())
+    }
+
+    @Test fun lockNowRefusedAsDisabledTurnsOffAndSaysNotAvailableYet() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity().apply {
+            lockApp = ClientResult.Failed(
+                ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.REFUSED, statusName = "app_lock_disabled")
+            )
+        }
+        val session = FakeSettingsSession()
+        val vm = vm(session = session, security = security)
+        observe(vm)
+        runCurrent()
+        vm.onAction(SettingsAction.Page(SettingsPage.APP_LOCK))
+        runCurrent()
+        vm.onAction(SettingsAction.Lock)
+        runCurrent()
+        assertFalse(vm.state.value.appLock.enabled)
+        assertEquals(uiText(R.string.settings_blocked_by_sdk), vm.state.value.appLock.problem)
+        assertNull(vm.state.value.problem)
+        assertEquals(0, session.rechecks)
+    }
+
+    @Test fun lockNowDoesNothingWhileTheAppLockIsOff() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity().apply { appLock = ClientResult.Ready(AppLockStatus(false, 0L, AppLockState.UNLOCKED)) }
+        val vm = vm(security = security)
+        observe(vm)
+        runCurrent()
+        vm.onAction(SettingsAction.Page(SettingsPage.APP_LOCK))
+        runCurrent()
+        vm.onAction(SettingsAction.Lock)
+        runCurrent()
+        assertTrue(security.calls.none { it.startsWith("lock-app") })
+    }
+
+    @Test fun removeNeedsTheBoxActsOnTheFixedAccountAndNamesTheToast() = runTest(timeout = 5.seconds) {
+        val accounts = FakeSettingsAccounts()
+        val vm = vm(accounts)
+        observe(vm)
+        runCurrent()
+        val events = mutableListOf<SettingsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(SettingsAction.AccountExit(SettingsAccountExit.REMOVE))
+        runCurrent()
+        assertEquals("a", vm.state.value.exitAccountId)
+        assertEquals("Work", vm.state.value.exitAccountName)
+        vm.onAction(SettingsAction.ConfirmAccountExit)
+        runCurrent()
+        assertTrue("without the box nothing is removed", accounts.removed.isEmpty())
+        assertNull(vm.state.value.confirmExit)
+        vm.onAction(SettingsAction.AccountExit(SettingsAccountExit.REMOVE))
+        runCurrent()
+        assertFalse(vm.state.value.exitUnderstood)
+        vm.onAction(SettingsAction.ExitUnderstood(true))
+        accounts.result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Renamed", true, "unlocked")), "a"))
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        assertEquals("the name stays the one fixed at open", "Work", vm.state.value.exitAccountName)
+        vm.onAction(SettingsAction.ConfirmAccountExit)
+        runCurrent()
+        assertEquals(listOf("a"), accounts.removed)
+        assertEquals("the app window names the account the confirmation showed", listOf<String?>("Work"), accounts.announced)
         assertEquals(listOf(SettingsEvent.OpenAccount), events)
+        assertFalse(vm.state.value.exitUnderstood)
+    }
+
+    @Test fun removeIsRefusedWhenTheActiveAccountMovedAwayFromTheFixedTarget() = runTest(timeout = 5.seconds) {
+        val accounts = FakeSettingsAccounts()
+        val vm = vm(accounts)
+        observe(vm)
+        runCurrent()
+        vm.onAction(SettingsAction.AccountExit(SettingsAccountExit.REMOVE))
+        vm.onAction(SettingsAction.ExitUnderstood(true))
+        accounts.result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("b", "Other", true, "unlocked")), "b"))
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        vm.onAction(SettingsAction.ConfirmAccountExit)
+        runCurrent()
+        assertTrue(accounts.removed.isEmpty())
+        assertNull(vm.state.value.confirmExit)
     }
 
     @Test fun navigationIsOneShotAndBackFromSubpageStaysInModule() = runTest(timeout = 5.seconds) {
@@ -313,5 +403,88 @@ class SettingsViewModelTest {
         vm.onAction(SettingsAction.Storage)
         runCurrent()
         assertEquals(listOf(SettingsEvent.Storage("a")), events)
+    }
+
+    // Glossary rule 3: Settings offers networking recovery for a restored active account whose networking is pending and
+    // whose device is not authorized; it is confirmed first, and account.status is read again before the ceremony starts.
+    @Test fun networkingRecoveryIsOfferedOnlyForAPendingUnauthorizedAccountAndConfirmedFirst() = runTest(timeout = 5.seconds) {
+        val accounts = FakeSettingsAccounts()
+        val vm = SettingsViewModel(
+            accounts,
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity()
+        )
+        val events = mutableListOf<SettingsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.toList(events) }
+        observe(vm)
+        runCurrent()
+        assertEquals("a", accounts.recoveryReads.last())
+        assertFalse(vm.state.value.networkingRecovery)
+        vm.onAction(SettingsAction.RecoverNetworking)
+        vm.onAction(SettingsAction.ConfirmRecoverNetworking)
+        runCurrent()
+        assertFalse(vm.state.value.confirmNetworkingRecovery)
+        assertTrue("nothing starts for an authorized or live account", events.none { it is SettingsEvent.Recover })
+
+        accounts.recovery = ClientResult.Ready(true)
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.networkingRecovery)
+        vm.onAction(SettingsAction.ConfirmRecoverNetworking)
+        runCurrent()
+        assertTrue("no ceremony without the confirmation", events.none { it is SettingsEvent.Recover })
+        vm.onAction(SettingsAction.RecoverNetworking)
+        runCurrent()
+        assertTrue(vm.state.value.confirmNetworkingRecovery)
+        vm.onAction(SettingsAction.DismissRecoverNetworking)
+        runCurrent()
+        assertFalse(vm.state.value.confirmNetworkingRecovery)
+        vm.onAction(SettingsAction.RecoverNetworking)
+        vm.onAction(SettingsAction.ConfirmRecoverNetworking)
+        runCurrent()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.Recover("a")), events.filterIsInstance<SettingsEvent.Recover>())
+
+        // Recovered elsewhere meanwhile: the second read says no, so nothing starts and the entry goes.
+        vm.onAction(SettingsAction.RecoverNetworking)
+        accounts.recovery = ClientResult.Ready(false)
+        vm.onAction(SettingsAction.ConfirmRecoverNetworking)
+        runCurrent()
+        assertEquals(1, events.filterIsInstance<SettingsEvent.Recover>().size)
+        assertFalse(vm.state.value.networkingRecovery)
+    }
+
+    @Test fun privacyPageReadsAndTogglesCallAlwaysRelayAndKeepsStateOnFailure() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity()
+        val vm = SettingsViewModel(
+            FakeSettingsAccounts(),
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            security
+        )
+        observe(vm)
+        runCurrent()
+        vm.onAction(SettingsAction.Page(SettingsPage.PRIVACY))
+        runCurrent()
+        assertEquals(false, vm.state.value.privacy.callAlwaysRelay)
+        assertFalse(vm.state.value.privacy.callAlwaysRelayLoading)
+        assertNull(vm.state.value.privacy.callAlwaysRelayProblem)
+
+        vm.onAction(SettingsAction.CallAlwaysRelay(true))
+        runCurrent()
+        assertEquals(true, vm.state.value.privacy.callAlwaysRelay)
+        assertTrue(security.calls.contains("call-always-relay:true"))
+
+        security.setCallAlwaysRelayResult = failure()
+        vm.onAction(SettingsAction.CallAlwaysRelay(false))
+        runCurrent()
+        assertEquals(true, vm.state.value.privacy.callAlwaysRelay)
+        assertNotNull(vm.state.value.privacy.callAlwaysRelayProblem)
     }
 }

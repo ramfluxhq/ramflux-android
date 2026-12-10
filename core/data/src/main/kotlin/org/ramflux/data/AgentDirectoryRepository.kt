@@ -46,10 +46,16 @@ data class AgentChanges(val records: List<AgentSummary>, val journal: String, va
 
 /**
  * A creation started on a paired desktop that waits for this device's decision (`agent.operation.get` with an
- * empty id). The phone cannot approve it today: `agent.creation.decide` needs the plan hash, which the C ABI does
- * not return.
+ * empty id). [requestHash] is the `register_plan_hash` repeated back to `agent.creation.decide`.
  */
-data class PendingAgentCreation(val requestId: String, val state: String, val anchor: String?, val name: String?, val expiresAt: Long?) {
+data class PendingAgentCreation(
+    val requestId: String,
+    val state: String,
+    val anchor: String?,
+    val name: String?,
+    val expiresAt: Long?,
+    val requestHash: String? = null
+) {
     override fun toString() = "PendingAgentCreation(<redacted>)"
 }
 
@@ -62,6 +68,14 @@ interface AgentDirectoryRepository {
     /** The oldest creation waiting for this device, or null when none waits. */
     suspend fun pendingCreation(account: String): ClientResult<PendingAgentCreation?>
 
+    /** Approves or declines a pending desktop agent creation (`agent.creation.decide`). */
+    suspend fun decideCreation(
+        account: String,
+        requestId: String,
+        requestHash: String,
+        approved: Boolean
+    ): ClientResult<PendingAgentCreation> = ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
     /** Requires the host confirmation ([confirmed]); returns the stored record after the edit. */
     suspend fun editPersona(account: String, anchor: String, persona: AgentPersona, confirmed: Boolean): ClientResult<AgentSummary>
 
@@ -70,4 +84,27 @@ interface AgentDirectoryRepository {
 
     /** The existing direct conversation with the agent, or null when none exists on this device yet. */
     suspend fun conversation(account: String, anchor: String): ClientResult<String?>
+
+    /**
+     * Asks the agent host to stop a running turn in [conversationId] (`agent.turn.stop`).
+     * Returns true when the stop request was accepted, false when no turn was running.
+     */
+    suspend fun stopTurn(
+        account: String,
+        agentAccountId: String,
+        conversationId: String,
+        turnId: String? = null
+    ): ClientResult<Boolean> = ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+}
+
+/** Fallback repository for tests and previews that do not wire an agent directory. */
+object UnavailableAgentDirectory : AgentDirectoryRepository {
+    private fun unavailable() = ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun agentPage(account: String, cursor: String?) = unavailable()
+    override suspend fun agent(account: String, anchor: String) = unavailable()
+    override suspend fun changes(account: String, journal: String) = unavailable()
+    override suspend fun pendingCreation(account: String) = unavailable()
+    override suspend fun editPersona(account: String, anchor: String, persona: AgentPersona, confirmed: Boolean) = unavailable()
+    override suspend fun delete(account: String, anchor: String, confirmed: Boolean) = unavailable()
+    override suspend fun conversation(account: String, anchor: String) = unavailable()
 }

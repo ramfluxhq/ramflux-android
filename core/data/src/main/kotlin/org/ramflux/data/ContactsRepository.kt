@@ -10,6 +10,7 @@ import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.SecretReply
 
 interface ContactsRepository {
+    suspend fun requestsReply(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun accept(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun add(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun block(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -21,6 +22,7 @@ interface ContactsRepository {
     suspend fun rejected(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun remove(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun request(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun requestsDecline(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun requestsList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun requestsPolicyGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun requestsPolicySet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -28,9 +30,14 @@ interface ContactsRepository {
     suspend fun unblock(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun verificationStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun verify(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun trustAccept_change(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun avatarGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
 }
 
 class DefaultContactsRepository(transport: RepositoryTransport) : SdkRepository(transport), ContactsRepository {
+    override suspend fun requestsReply(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("contact.requests.reply", "contact", context, body)
+
     override suspend fun accept(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("contact.accept", "contact", context, body)
 
@@ -64,6 +71,9 @@ class DefaultContactsRepository(transport: RepositoryTransport) : SdkRepository(
     override suspend fun request(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("contact.request", "contact", context, body)
 
+    override suspend fun requestsDecline(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("contact.requests.decline", "contact", context, body)
+
     override suspend fun requestsList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
         executeSecret("contact.requests.list", "contact", context, SecretBody.publicJson("contact.requests.list", body))
 
@@ -84,4 +94,10 @@ class DefaultContactsRepository(transport: RepositoryTransport) : SdkRepository(
 
     override suspend fun verify(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("contact.verify", "contact.verify.cas", context, body)
+
+    override suspend fun trustAccept_change(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("contact.trust.accept_change", "contact", context, body)
+
+    override suspend fun avatarGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("contact.avatar.get", "contact", context, SecretBody.publicJson("contact.avatar.get", body))
 }

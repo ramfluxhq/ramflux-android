@@ -27,17 +27,26 @@ class FakeCalls : CallDirectoryRepository {
         return signaling(attempt)
     }
     val invites = mutableListOf<String>()
+    val inviteVideos = mutableListOf<Boolean>()
     var inviting: suspend (String) -> ClientResult<CallRecord> = {
         ClientResult.Ready(callRecord(phase = CallPhase.OUTGOING_RINGING).copy(direction = CallDirection.OUTGOING, conversation = it))
     }
-    override suspend fun invite(account: String, conversation: String, operationId: String): ClientResult<CallRecord> {
+    override suspend fun invite(account: String, conversation: String, operationId: String, video: Boolean): ClientResult<CallRecord> {
         invites.add(conversation)
+        inviteVideos.add(video)
         return inviting(conversation)
     }
     val answers = mutableListOf<CallRecord>()
-    override suspend fun answer(account: String, call: CallRecord, operationId: String): ClientResult<CallRecord> {
+    val answerVideos = mutableListOf<Boolean>()
+    override suspend fun answer(account: String, call: CallRecord, operationId: String, video: Boolean): ClientResult<CallRecord> {
         answers.add(call)
+        answerVideos.add(video)
         return ClientResult.Ready(call.copy(phase = CallPhase.CONNECTING, sequence = call.sequence + 1u))
+    }
+    val videoToggles = mutableListOf<Pair<String, Boolean>>()
+    override suspend fun setVideo(account: String, callId: String, enabled: Boolean): ClientResult<Unit> {
+        videoToggles.add(callId to enabled)
+        return ClientResult.Ready(Unit)
     }
     override fun pending(account: String): CallSignal? = null
     override fun updates(account: String) = invalidations

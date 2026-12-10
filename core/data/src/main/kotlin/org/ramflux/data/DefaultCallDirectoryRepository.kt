@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import org.ramflux.sdk.*
 
-internal class DefaultCallDirectoryRepository(transport: RepositoryTransport) : CallDirectoryRepository {
+internal class DefaultCallDirectoryRepository(private val transport: RepositoryTransport) : CallDirectoryRepository {
     private val source = DefaultCallsRepository(transport)
     private data class Attempt(val signal: CallSignal, var result: ClientResult<CallRecord>?)
     private val journal = mutableMapOf<String, Attempt>()
@@ -60,42 +60,305 @@ internal class DefaultCallDirectoryRepository(transport: RepositoryTransport) : 
         } catch(cancelled: CancellationException) { synchronized(journal) { entry.result = unknown() }; throw cancelled }
         catch(_: Exception) { val result = unknown(); synchronized(journal) { entry.result = result }; return result }
     }
-    override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.FEATURE_NOT_INSTALLED)
+    override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
 
     /**
-     * The SDK publishes no call topic on the event bus, so call state is read again on a fixed rhythm
-     * while a call screen collects this flow (never a wildcard subscription); it stops with the collector.
+     * Subscribes to `call.changed` journal events on the `call` topic and merges a periodic fallback
+     * refresh while a call screen collects this flow; stops with the collector.
      */
-    override fun updates(account: String): Flow<ClientResult<Unit>> = flow {
-        while (true) {
-            delay(POLL_MS)
-            emit(ClientResult.Ready(Unit))
+    override fun updates(account: String): Flow<ClientResult<Unit>> {
+        if (account.isBlank() || account.length > 4096) return flowOf(invalid())
+        val events = source.updates(
+            SubscriptionFilter(
+                account,
+                buildJsonObject {
+                    putJsonArray("topics") { add(JsonPrimitive("call")) }
+                }
+            )
+        ).mapNotNull { update ->
+            when (update) {
+                is CoreUpdate.Events -> {
+                    val decoded = CallMetadataReader.event(update.body)
+                    if (decoded is CallEventDisplay.CallChanged) ClientResult.Ready(Unit) else null
+                }
+                is CoreUpdate.Terminal -> ClientResult.Ready(Unit)
+                is CoreUpdate.Failure -> null
+            }
+        }
+        val poll = flow {
+            while (true) {
+                delay(POLL_MS)
+                emit(ClientResult.Ready(Unit))
+            }
+        }
+        return merge(events, poll)
+    }
+
+    override suspend fun mediaOpen(account: String, callId: String, expectedSeq: ULong): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || callId.isBlank() || callId.length > 256) return invalid()
+        val body = SecretBody.fields {
+            publicText("call_id", callId)
+            publicText("expected_seq", expectedSeq.toString())
+        }
+        return decode(source.mediaOpen(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaStatus(account: String, mediaToken: ULong): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+        }
+        return decode(source.mediaStatus(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaAudioRoute(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        routeGeneration: ULong,
+        route: CallAudioRoute,
+        aec: CallAecState,
+        microphonePermission: CallMicPermission,
+    ): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL || routeGeneration == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+            publicText("io_generation", ioGeneration.toString())
+            publicText("route_generation", routeGeneration.toString())
+            publicText("route", route.wire)
+            publicText("aec", aec.wire)
+            publicText("microphone_permission", microphonePermission.wire)
+        }
+        return decode(source.mediaAudio_route(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaAudioActive(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        active: Boolean,
+    ): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+            publicText("io_generation", ioGeneration.toString())
+            publicFlag("active", active)
+        }
+        return decode(source.mediaAudio_active(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaSetMuted(
+        account: String,
+        mediaToken: ULong,
+        ioGeneration: ULong,
+        muted: Boolean,
+    ): ClientResult<CallMediaState> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+            publicText("io_generation", ioGeneration.toString())
+            publicFlag("muted", muted)
+        }
+        return decode(source.mediaSet_muted(RepositoryContext(account), body), CallMetadataReader::media) { it.app() }
+    }
+
+    override suspend fun mediaClose(account: String, mediaToken: ULong): ClientResult<Unit> {
+        if (account.isBlank() || account.length > 4096 || mediaToken == 0uL) return invalid()
+        val body = SecretBody.fields {
+            publicText("media_token", mediaToken.toString())
+        }
+        return decode(source.mediaClose(RepositoryContext(account), body), CallMetadataReader::mediaClose) { Unit }
+    }
+
+    override fun mediaCapture(mediaToken: ULong, ioGeneration: ULong, pcm: ShortArray, samples: Int): Int =
+        transport.mediaCapture(mediaToken.toLong(), ioGeneration.toLong(), pcm, samples)
+
+    override fun mediaRender(mediaToken: ULong, ioGeneration: ULong, pcm: ShortArray, samples: Int): Int =
+        transport.mediaRender(mediaToken.toLong(), ioGeneration.toLong(), pcm, samples)
+
+    override fun videoSubmit(
+        account: String,
+        callId: String,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int {
+        if (account.isBlank() || account.length > 4096 || callId.isBlank() || callId.length > 256) return 1
+        return transport.videoSubmit(
+            account.toByteArray(Charsets.UTF_8),
+            callId.toByteArray(Charsets.UTF_8),
+            frameId,
+            ptsUs,
+            trackRevision,
+            configRevision,
+            rotation,
+            flags,
+            au,
+            auLen,
+        )
+    }
+
+    override fun videoTake(account: String, callId: String, metaOut: LongArray, auOut: ByteArray): Int {
+        if (account.isBlank() || account.length > 4096 || callId.isBlank() || callId.length > 256) return 1
+        return transport.videoTake(
+            account.toByteArray(Charsets.UTF_8),
+            callId.toByteArray(Charsets.UTF_8),
+            metaOut,
+            auOut,
+        )
+    }
+
+    override fun videoStatus(account: String, callId: String, statusOut: IntArray): Int {
+        if (account.isBlank() || account.length > 4096 || callId.isBlank() || callId.length > 256) return 1
+        return transport.videoStatus(
+            account.toByteArray(Charsets.UTF_8),
+            callId.toByteArray(Charsets.UTF_8),
+            statusOut,
+        )
+    }
+
+    override suspend fun setVideo(account: String, callId: String, enabled: Boolean): ClientResult<Unit> {
+        if (account.isBlank() || account.length > 4096 || callId.isBlank() || callId.length > 256) return invalid()
+        val body = SecretBody.fields {
+            publicText("call_id", callId)
+            publicFlag("enabled", enabled)
+        }
+        val reply = transport.executeSecret(SecretRequest(MEDIA_SET_VIDEO_METHOD, "call", account, null, body, 0))
+        return when (reply) {
+            is CoreResult.Success -> {
+                reply.value.close()
+                ClientResult.Ready(Unit)
+            }
+            is CoreResult.Failure -> when (reply.error) {
+                is CoreError.UnsupportedVersion ->
+                    ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
+                else -> ClientResult.Failed(reply.error.appProblem())
+            }
         }
     }
 
-    override suspend fun invite(account: String, conversation: String, operationId: String): ClientResult<CallRecord> {
+    override fun mediaUpdates(account: String): Flow<CallMediaState> {
+        if (account.isBlank() || account.length > 4096) return emptyFlow()
+        return source.updates(
+            SubscriptionFilter(
+                account,
+                buildJsonObject {
+                    putJsonArray("topics") { add(JsonPrimitive("call")) }
+                }
+            )
+        ).mapNotNull { update ->
+            if (update is CoreUpdate.Events) {
+                (CallMetadataReader.event(update.body) as? CallEventDisplay.MediaChanged)?.media?.app()
+            } else {
+                null
+            }
+        }
+    }
+
+    override suspend fun invite(
+        account: String,
+        conversation: String,
+        operationId: String,
+        video: Boolean,
+    ): ClientResult<CallRecord> {
         if (account.isBlank() || account.length > 4096 || conversation.isBlank() || conversation.length > 256 ||
             !Regex("[a-z0-9-]{1,128}").matches(operationId)) return invalid()
-        val body = SecretBody.fields { publicText("conversation_id", conversation) }
+        val body = SecretBody.fields {
+            publicText("conversation_id", conversation)
+            if (video) publicFlag("video", true)
+        }
         return decode(source.invite(RepositoryContext(account, operationId), body), CallMetadataReader::record) { it.app() }
     }
 
-    override suspend fun answer(account: String, call: CallRecord, operationId: String): ClientResult<CallRecord> {
+    override suspend fun answer(
+        account: String,
+        call: CallRecord,
+        operationId: String,
+        video: Boolean,
+    ): ClientResult<CallRecord> {
         if (account.isBlank() || account.length > 4096 || !Regex("[a-z0-9-]{1,128}").matches(operationId) ||
             call.direction != CallDirection.INCOMING || call.phase != CallPhase.INCOMING_RINGING) return invalid()
-        val body = SecretBody.fields { publicText("call_id", call.id) }
+        val body = SecretBody.fields {
+            publicText("call_id", call.id)
+            if (video) publicFlag("video", true)
+        }
         return decode(source.answer(RepositoryContext(account, operationId), body), CallMetadataReader::record) {
             val actual = it.app()
             require(actual.sameCall(call))
             actual
         }
     }
-    private fun CallDisplay.app() = CallRecord(id, conversation, peer,
-        when(direction) { "incoming" -> CallDirection.INCOMING; "outgoing" -> CallDirection.OUTGOING; else -> CallDirection.UNKNOWN },
-        when(state) { "incoming_ringing" -> CallPhase.INCOMING_RINGING; "outgoing_ringing" -> CallPhase.OUTGOING_RINGING; "connecting" -> CallPhase.CONNECTING; "active" -> CallPhase.ACTIVE; "ended" -> CallPhase.ENDED; else -> CallPhase.UNKNOWN },
-        sequence, generation, created, answered, ended, endReason, failure, peerReason)
+    private fun CallMediaDisplay.app() = CallMediaState(
+        callId = callId,
+        callSeq = callSeq,
+        mediaToken = mediaToken,
+        ioGeneration = ioGeneration,
+        statusRevision = statusRevision,
+        phase = phase,
+        authorized = authorized,
+        gateReason = gateReason,
+        audioActive = audioActive,
+        muted = muted,
+        routeGeneration = routeGeneration,
+        route = when (route) {
+            "receiver" -> CallAudioRoute.RECEIVER
+            "speaker" -> CallAudioRoute.SPEAKER
+            "wired" -> CallAudioRoute.WIRED
+            else -> CallAudioRoute.UNAVAILABLE
+        },
+        aec = when (aec) {
+            "enabled" -> CallAecState.ENABLED
+            "bypassed" -> CallAecState.BYPASSED
+            else -> CallAecState.UNAVAILABLE
+        },
+        microphonePermission = when (microphonePermission) {
+            "granted" -> CallMicPermission.GRANTED
+            "denied" -> CallMicPermission.DENIED
+            else -> CallMicPermission.UNKNOWN
+        },
+        sampleRateHz = sampleRateHz,
+        channels = channels,
+        frameSamples = frameSamples,
+    )
+    private fun CallDisplay.app() = CallRecord(
+        id = id,
+        conversation = conversation,
+        peer = peer,
+        direction = when (direction) {
+            "incoming" -> CallDirection.INCOMING
+            "outgoing" -> CallDirection.OUTGOING
+            else -> CallDirection.UNKNOWN
+        },
+        phase = when (state) {
+            "incoming_ringing" -> CallPhase.INCOMING_RINGING
+            "outgoing_ringing" -> CallPhase.OUTGOING_RINGING
+            "connecting" -> CallPhase.CONNECTING
+            "active" -> CallPhase.ACTIVE
+            "ended" -> CallPhase.ENDED
+            else -> CallPhase.UNKNOWN
+        },
+        sequence = sequence,
+        mediaGeneration = generation,
+        created = created,
+        answered = answered,
+        ended = ended,
+        endReason = endReason,
+        failure = failure,
+        peerReason = peerReason,
+        videoNegotiated = videoNegotiated,
+        localVideoEnabled = localVideoEnabled,
+        peerVideoEnabled = peerVideoEnabled,
+    )
     private fun CallRecord.sameCall(other: CallRecord) = id == other.id && conversation == other.conversation && peer == other.peer && direction == other.direction
-    private companion object { const val POLL_MS = 2_000L }
+    private companion object {
+        const val POLL_MS = 2_000L
+        const val MEDIA_SET_VIDEO_METHOD = "call.media.set_video"
+    }
     private fun invalid() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
     private fun unknown() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.UNKNOWN))
     private fun <T> ClientResult<T>.failure(): ClientResult<Nothing> = when(this) { is ClientResult.Failed -> this; is ClientResult.Unavailable -> this; is ClientResult.Ready -> invalid() }

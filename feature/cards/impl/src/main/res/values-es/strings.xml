@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cards_title">Tarjetas</string>
+    <string name="cards_back">Atrás</string>
+    <string name="cards_retry">Comprobar de nuevo</string>
+    <string name="cards_checking">Comprobando la disponibilidad de las tarjetas…</string>
+    <string name="cards_unavailable">Tarjetas no disponibles</string>
+    <string name="cards_missing">Las tarjetas aún no están disponibles en este dispositivo. No se ha cargado ningún contenido ni acción de tarjetas.</string>
+    <string name="cards_unsupported">Esta versión no admite tarjetas.</string>
+    <string name="cards_access">Se necesita acceso seguro a la cuenta para ver las tarjetas.</string>
+    <string name="cards_failed">No se pudo comprobar la disponibilidad de las tarjetas</string>
+    <string name="cards_in_conversations">Las tarjetas aparecen en las conversaciones</string>
+    <string name="cards_in_conversations_body">Las tarjetas de tus agentes aparecen en sus chats, donde puedes responderlas.</string>
+    <string name="cards_closed">Los datos privados están cerrados.</string>
+</resources>

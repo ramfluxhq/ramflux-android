@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -30,6 +32,7 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlin.math.abs
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -217,7 +220,7 @@ class KitLayoutTest {
     @Test fun anEmptyStateCanCarryACompactOutlinedAction() {
         compose.setContent {
             RamfluxTheme(dark = false) {
-                KitEmpty("inbox", "Empty", "", action = "Retry", onAction = {}, tag = "empty", compactAction = true)
+                KitEmpty("info", "Empty", "", action = "Retry", onAction = {}, tag = "empty", compactAction = true)
             }
         }
         compose.onNodeWithTag("empty-action", useUnmergedTree = true).assertHeightIsEqualTo(44.dp)
@@ -486,6 +489,111 @@ class KitLayoutTest {
         val large = compose.onNodeWithTag("large-0", useUnmergedTree = true).fetchSemanticsNode().size.height
         // Platform font scaling is non-linear above 1.3 on recent API levels, so 2.0 grows the line by less than 2x.
         check(large > normal * 3 / 2) { "secret words ignore the font scale: $normal -> $large" }
+    }
+
+    @Test fun aRowKeepsItsLabelBesideAFullWidthTrailingChild() = frame("row-guard", 393.dp) {
+        // A full-width button in the trailing slot is capped at half the row; the label keeps the rest.
+        KitRow("Work", {}, trailingContent = { KitButton("Recover", {}, kind = KitButtonKind.Secondary) }, testTag = "row-guard")
+    }.also {
+        compose.onNodeWithText("Work", useUnmergedTree = true).assertWidthIsAtLeast(32.dp)
+    }
+
+    @Test fun aRowActionStaysBesideTheTextOrDropsUnderItWhenTheTextWouldBeNarrower() {
+        compose.setContent {
+            RamfluxTheme(dark = false) {
+                Column {
+                    Box(Modifier.width(393.dp)) {
+                        KitRow(
+                            "Work",
+                            {},
+                            value = "AbCd EfGh",
+                            action = KitRowAction("Recover", {}, tag = "beside"),
+                            singleLineLabel = true
+                        )
+                    }
+                    CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                        Box(Modifier.width(320.dp)) {
+                            KitRow(
+                                "Work",
+                                {},
+                                value = "IjKl MnOp",
+                                leading = { Box(Modifier.size(36.dp)) },
+                                action = KitRowAction("Recover", {}, tag = "under"),
+                                singleLineLabel = true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("beside", useUnmergedTree = true).assertHeightIsAtLeast(48.dp)
+        val beside = compose.onNodeWithTag("beside", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        check(beside.width < 393f / 2) { "the action beside the text is sized to its label" }
+        val under = compose.onNodeWithTag("under", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val label = compose.onNodeWithText("IjKl MnOp", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        check(under.top >= label.bottom) { "at 200 % in 320 dp beside an avatar the action drops under the text" }
+        check(abs(under.left - label.left) < 1f) { "the dropped action starts where the text column starts" }
+        check(under.width >= 48f && under.width < 320f * 0.8f) { "the dropped action keeps its own width, not a bare full-width label" }
+    }
+
+    /**
+     * A long dismiss label never squeezes the confirm button to nothing: at 320 dp the two buttons sit side by side
+     * when they fit and stack with the confirm button on top when they do not, at 100 % and 200 % text, in English,
+     * Chinese and right-to-left Arabic.
+     */
+    @Config(qualifiers = "w320dp-h852dp-mdpi")
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test
+    fun confirmDialogButtonsBothMeasureAndStackWhenTheyDoNotFit() {
+        val samples = listOf(
+            Triple("short", "Delete", "Keep"),
+            Triple("en", "Delete for everyone", "Keep sending this message to everyone"),
+            Triple(
+                "zh-CN",
+                "\u4e3a\u6240\u6709\u4eba\u5220\u9664",
+                "\u7ee7\u7eed\u53d1\u9001\u8fd9\u6761\u6d88\u606f\u7ed9\u6240\u6709\u4eba"
+            ),
+            Triple(
+                "ar",
+                "\u062d\u0630\u0641 \u0644\u0644\u062c\u0645\u064a\u0639",
+                "\u0645\u062a\u0627\u0628\u0639\u0629 \u0625\u0631\u0633\u0627\u0644 \u0647\u0630\u0647 " +
+                    "\u0627\u0644\u0631\u0633\u0627\u0644\u0629 \u0644\u0644\u062c\u0645\u064a\u0639"
+            )
+        )
+        val step = androidx.compose.runtime.mutableIntStateOf(0)
+        val cases = samples.flatMap { sample -> listOf(1f, 2f).map { sample to it } }
+        compose.setContent {
+            val (sample, scale) = cases[step.intValue]
+            RamfluxTheme(dark = false) {
+                val density = LocalDensity.current
+                CompositionLocalProvider(
+                    LocalDensity provides Density(density.density, scale),
+                    LocalLayoutDirection provides if (sample.first == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
+                ) {
+                    // The panel the dialog window shows, at the dialog's width on a 320 dp screen.
+                    Box(Modifier.width(320.dp)) { KitConfirmPanel("Title", "Body", sample.second, sample.third, {}, {}, tag = "dialog") }
+                }
+            }
+        }
+        cases.forEachIndexed { index, (sample, scale) ->
+            step.intValue = index
+            compose.waitForIdle()
+            val confirm = compose.onNodeWithTag("dialog-confirm", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val dismiss = compose.onNodeWithTag("dialog-dismiss", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            check(confirm.width >= 48f && dismiss.width >= 48f) { "both buttons keep a width (${sample.first}, $scale)" }
+            check(confirm.bottom <= dismiss.top || confirm.left >= dismiss.right || confirm.right <= dismiss.left) {
+                "the buttons never overlap (${sample.first}, $scale)"
+            }
+            if (sample.first == "short" && scale == 1f) {
+                check(confirm.top < dismiss.bottom && confirm.bottom > dismiss.top) { "short labels sit side by side" }
+            } else if (scale == 2f && sample.first != "short") {
+                check(confirm.bottom <= dismiss.top) { "at 200 % long labels stack with the confirm button on top (${sample.first})" }
+            }
+            compose.onNodeWithTag("dialog", useUnmergedTree = true).captureRoboImage(
+                "build/outputs/roborazzi-variants/confirm-dialog--${sample.first}--font$scale--w320.png",
+                roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record)
+            )
+        }
     }
 
     private fun frame(tag: String, width: androidx.compose.ui.unit.Dp, content: @androidx.compose.runtime.Composable () -> Unit) {

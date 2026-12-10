@@ -13,7 +13,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.window.Dialog
 
 /**
  * A separate dialog window inherits the host's current resource locale and Activity-reachable context. The dialog
@@ -26,7 +25,8 @@ fun HostConfirmationDialog(onDismissRequest: () -> Unit, content: @Composable ()
     val configuration = LocalConfiguration.current
     val resources = LocalResources.current
     val direction = LocalLayoutDirection.current
-    Dialog(onDismissRequest = onDismissRequest) {
+    // Under the app-lock cover no dialog window exists; an open one is dismissed, so it does not come back on unlock.
+    CoverAwareDialog(onDismissRequest = onDismissRequest) {
         CompositionLocalProvider(
             LocalContext provides context,
             LocalConfiguration provides configuration,

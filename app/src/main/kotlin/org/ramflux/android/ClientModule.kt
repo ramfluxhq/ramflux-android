@@ -10,9 +10,11 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import dagger.multibindings.Multibinds
 import javax.inject.Singleton
 import org.ramflux.data.*
+import org.ramflux.data.cards.CardSessionRepository
 import org.ramflux.feature.onboarding.ConfirmTrace
 
 /** Declares the store set so the app builds even when no feature contributes a store. */
@@ -26,12 +28,42 @@ interface AccountStoreBindings {
 @InstallIn(SingletonComponent::class)
 object ClientModule {
     @Provides @Singleton
-    fun data(@ApplicationContext context: Context) =
-        AndroidClientData(context, BuildConfig.MESSAGE_DESCRIPTOR, appLanguages(context.resources, R.xml._generated_res_locale_config))
+    fun data(@ApplicationContext context: Context) = AndroidClientData(
+        context,
+        BuildConfig.MESSAGE_DESCRIPTOR,
+        appLanguages(context.resources, R.xml._generated_res_locale_config),
+        openConfig()
+    )
+
+    /**
+     * The open-config fields the host provisions: the username directory pin (build properties; absent leaves
+     * usernames refused) and the SDK diagnostic log. Debug builds ask for `debug`, the real-run build also names
+     * itself so the SDK may keep free text; the SDK lowers both unless the library carries its real-run feature.
+     * Release builds keep the SDK defaults (`info`, `release`).
+     */
+    internal fun openConfig(): ClientOpenConfig = ClientOpenConfig(
+        usernameDirectory = BuildConfig.USERNAME_DIRECTORY_URL.takeIf { it.isNotEmpty() }?.let {
+            ClientDirectoryPin(
+                it,
+                BuildConfig.USERNAME_DIRECTORY_ID,
+                BuildConfig.USERNAME_DIRECTORY_KEY,
+                BuildConfig.USERNAME_DIRECTORY_GENERATION
+            )
+        },
+        diagnostics = when (BuildConfig.BUILD_TYPE) {
+            "realrun" -> ClientDiagnostics(level = "debug", buildClass = "realrun")
+            "debug" -> ClientDiagnostics(level = "debug", buildClass = "beta")
+            else -> null
+        }
+    )
 
     @Provides fun session(data: AndroidClientData): ClientSessionRepository = data.session
 
-    @Provides fun accounts(data: AndroidClientData): AccountAccessRepository = data.accounts
+    /** Sign-out and local removal erase the host stores, so the hook is registered before the repository is handed out. */
+    @Provides fun accounts(data: AndroidClientData, stores: Set<@JvmSuppressWildcards AccountScopedStore>): AccountAccessRepository {
+        stores.forEach(data.accountStores::register)
+        return data.accounts
+    }
 
     @Provides fun ceremony(data: AndroidClientData): AccountCeremonyRepository = data.ceremony
 
@@ -43,19 +75,31 @@ object ClientModule {
 
     @Provides fun calls(data: AndroidClientData): CallDirectoryRepository = data.calls
 
-    @Provides fun cards(data: AndroidClientData): CardHostAvailabilityRepository = data.cards
+    @Provides fun avatars(data: AndroidClientData): AvatarRepository = data.avatars
+
+    @Provides fun cardSessions(data: AndroidClientData): CardSessionRepository = data.cardSessions
 
     @Provides fun tasks(data: AndroidClientData): TaskDirectoryRepository = data.taskDirectory
 
     @Provides fun agents(data: AndroidClientData): AgentDirectoryRepository = data.agents
 
-    @Provides fun groups(data: AndroidClientData): GroupDirectoryRepository = data.groups
+    @Provides fun mlsGroups(data: AndroidClientData): MlsGroupSession = data.mlsGroups
+
+    @Provides fun mlsGroupNotices(data: AndroidClientData): MlsGroupNotices = data.mlsGroupNotices
 
     @Provides fun contacts(data: AndroidClientData): ContactDirectoryRepository = data.contacts
+
+    @Provides fun identity(data: AndroidClientData): ContactIdentityRepository = data.identity
 
     @Provides fun devices(data: AndroidClientData): DeviceDirectoryRepository = data.devices
 
     @Provides fun security(data: AndroidClientData): AccountSecurityRepository = data.security
+
+    @Provides @Singleton
+    fun pairingOperationStore(@ApplicationContext context: Context): PairingOperationStore = SharedPrefsPairingOperationStore(context)
+
+    @Provides @Singleton @IntoSet
+    fun pairingOperationAccountStore(store: PairingOperationStore): AccountScopedStore = AccountScopedStore { store.clear(it) }
 
     @Provides fun backups(data: AndroidClientData): BackupRepository = data.backups
 
@@ -76,7 +120,7 @@ object ClientModule {
     @Provides fun appearance(data: AndroidClientData): AppearanceRepository = data.appearance
 
     @Provides fun confirmTrace(): ConfirmTrace = if (BuildConfig.DEBUG) {
-        ConfirmTrace { message -> Log.d("ramflux.abi", message) }
+        ConfirmTrace { message -> Log.w(DEBUG_TAG, message) }
     } else {
         ConfirmTrace {}
     }

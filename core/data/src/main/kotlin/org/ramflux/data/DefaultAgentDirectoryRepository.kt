@@ -74,16 +74,7 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
         if (!valid(account)) return invalid()
         return when (val reply = result(source.agentOperationGet(RepositoryContext(account), buildJsonObject { put("operation_id", "") }), "custody")) {
             is ClientResult.Ready -> try {
-                val status = reply.value
-                ClientResult.Ready(
-                    PendingAgentCreation(
-                        requireNotNull(text(status, "requestId")),
-                        requireNotNull(text(status, "state")),
-                        text(status, "agentAnchor"),
-                        text(status, "requestJson")?.let(::planName),
-                        number(status, "expiresAt")
-                    )
-                )
+                ClientResult.Ready(custody(reply.value))
             } catch (_: Exception) {
                 malformed()
             }
@@ -92,6 +83,38 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
             is ClientResult.Unavailable -> reply
         }
     }
+
+    override suspend fun decideCreation(
+        account: String,
+        requestId: String,
+        requestHash: String,
+        approved: Boolean
+    ): ClientResult<PendingAgentCreation> {
+        if (!valid(account) || !valid(requestId) || !valid(requestHash)) return invalid()
+        val body = buildJsonObject {
+            put("request_id", requestId)
+            put("request_hash", requestHash)
+            put("approved", approved)
+        }
+        return when (val reply = result(source.agentCreationDecide(RepositoryContext(account), body), "custody")) {
+            is ClientResult.Ready -> try {
+                ClientResult.Ready(custody(reply.value))
+            } catch (_: Exception) {
+                malformed()
+            }
+            is ClientResult.Failed -> reply
+            is ClientResult.Unavailable -> reply
+        }
+    }
+
+    private fun custody(status: JsonObject) = PendingAgentCreation(
+        requestId = requireNotNull(text(status, "requestId")),
+        state = requireNotNull(text(status, "state")),
+        anchor = text(status, "agentAnchor"),
+        name = text(status, "requestJson")?.let(::planName),
+        expiresAt = number(status, "expiresAt"),
+        requestHash = text(status, "requestHash")?.takeIf { it.isNotBlank() }
+    )
 
     override suspend fun editPersona(account: String, anchor: String, persona: AgentPersona, confirmed: Boolean): ClientResult<AgentSummary> {
         if (!valid(account) || !valid(anchor) || !persona.valid) return invalid()
@@ -127,6 +150,30 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
         return direct.resolve(account, anchor)
     }
 
+    override suspend fun stopTurn(
+        account: String,
+        agentAccountId: String,
+        conversationId: String,
+        turnId: String?
+    ): ClientResult<Boolean> {
+        if (!valid(account) || !valid(agentAccountId) || conversationId.isBlank() || conversationId.length > MAX_CONVERSATION_ID) {
+            return invalid()
+        }
+        if (turnId != null && (turnId.isBlank() || turnId.length > MAX_TURN_ID)) return invalid()
+        val body = buildJsonObject {
+            put("agent_account_id", agentAccountId)
+            put("conversation_id", conversationId)
+            turnId?.let { put("turn_id", it) }
+        }
+        return when (val reply = source.agentTurnStop(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> {
+                val stopped = ((reply.value["body"] as? JsonObject)?.get("stopped") as? JsonPrimitive)?.contentOrNull == "true"
+                ClientResult.Ready(stopped)
+            }
+        }
+    }
+
     private fun recordOf(reply: CoreResult<JsonObject>, anchor: String): ClientResult<AgentSummary> = when (val value = result(reply, "record")) {
         is ClientResult.Ready -> try {
             record(value.value).takeIf { it.anchor == anchor }?.let { ClientResult.Ready(it) } ?: malformed()
@@ -139,7 +186,7 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
 
     /** The `AgentConfigResult` variant [variant] of a reply, or the reply's failure. */
     private fun result(reply: CoreResult<JsonObject>, variant: String): ClientResult<JsonObject> = when (reply) {
-        is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
+        is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
         is CoreResult.Success -> ((reply.value["body"] as? JsonObject)?.get(variant) as? JsonObject)?.let { ClientResult.Ready(it) } ?: malformed()
     }
 
@@ -196,6 +243,8 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
         const val PAGE = 8
         const val MAX_CURSOR = 512
         const val MAX_ID = 4096
+        const val MAX_CONVERSATION_ID = 512
+        const val MAX_TURN_ID = 128
         const val MAX_PLAN_BYTES = 16 * 1024
     }
 }

@@ -38,18 +38,22 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                 KitPageHeader(
                     stringResource(if (state.selected == null) R.string.calls_history else R.string.calls_call),
                     subtitle = subtitle.takeIf { it.isNotEmpty() },
-                    onBack = { onAction(CallsAction.Back) },
-                    actionLabel = stringResource(R.string.calls_refresh),
-                    onAction = { if (!state.loading && !state.busy) onAction(CallsAction.Refresh) }
+                    onBack = { onAction(CallsAction.Back) }
                 )
-                if (subtitle.isNotEmpty()) Text(subtitle, color = theme.secondary)
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        subtitle,
+                        color = theme.secondary,
+                        modifier = Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                    )
+                }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth().padding(theme.gap.dp),
                     verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                 ) {
                     if (state.loading || state.busy) {
                         item("loading") {
-                            KitEmpty("loader", stringResource(R.string.calls_loading), "")
+                            KitEmpty("loader-circle", stringResource(R.string.calls_loading), "")
                         }
                     }
                     state.problem?.let {
@@ -62,7 +66,7 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                             "unavailable"
                         ) {
                             KitEmpty(
-                                "inbox",
+                                "phone-off",
                                 stringResource(R.string.calls_unavailable_title),
                                 it.render()
                             )
@@ -72,7 +76,7 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                     if (state.accountRequired) {
                         item("account") {
                             KitEmpty(
-                                "inbox",
+                                "phone",
                                 stringResource(R.string.calls_account_needed),
                                 stringResource(R.string.calls_account_help),
                                 action = stringResource(R.string.calls_account_action),
@@ -84,7 +88,7 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                         if (state.loaded && state.rows.isEmpty()) {
                             item("empty") {
                                 KitEmpty(
-                                    "inbox",
+                                    "phone",
                                     stringResource(R.string.calls_empty),
                                     stringResource(R.string.calls_empty_help)
                                 )

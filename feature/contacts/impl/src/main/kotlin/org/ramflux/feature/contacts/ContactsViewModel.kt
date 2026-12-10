@@ -24,17 +24,29 @@ import org.ramflux.feature.contacts.impl.R
 class ContactsViewModel @Inject constructor(
     private val directory: ContactDirectoryRepository,
     private val accounts: AccountAccessRepository,
-    private val session: ClientSessionRepository
+    private val session: ClientSessionRepository,
+    private val identity: ContactIdentityRepository = UnavailableContactIdentity,
+    private val avatars: AvatarRepository = NoOpAvatarRepository
 ) : ViewModel() {
     private val local = MutableStateFlow(ContactsState())
     private val channel = Channel<ContactsEvent>(Channel.BUFFERED)
     val events = channel.receiveAsFlow()
-    val state = combine(local, session.status) { screen, status ->
-        if (status.phase == ClientPhase.OPEN) screen else ContactsState(problem = uiText(R.string.contacts_closed))
+
+    /** The identity change sheet; its accept runs only from [ContactsAction.AcceptIdentity]. */
+    private val review = IdentityReview(identity, viewModelScope) { account, contact, _, _ -> reread(account, contact) }
+
+    /** The latest `contact.identity_changed` payload per contact, kept in memory (the status read may carry no new anchor). */
+    private val changes = object : LinkedHashMap<String, IdentityChange>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, IdentityChange>) = size > MAX_CHANGES
+    }
+    val state = combine(local, session.status, review.state) { screen, status, sheet ->
+        if (status.phase == ClientPhase.OPEN) screen.copy(review = sheet) else ContactsState(problem = uiText(R.string.contacts_closed))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), ContactsState())
     private var request: Job? = null
+    private var lookupJob: Job? = null
     private var queryJob: Job? = null
     private var watch: Job? = null
+    private var avatarJob: Job? = null
     private var watchedAccount: String? = null
     private var visible = false
     private var ticket = 0L
@@ -44,6 +56,7 @@ class ContactsViewModel @Inject constructor(
     private val lifecycle = viewModelScope.launch {
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             request?.cancel()
+            avatarJob?.cancel()
             stopWatch()
             commands = emptyList()
             ticket++
@@ -79,7 +92,8 @@ class ContactsViewModel @Inject constructor(
             } else {
                 request?.cancel()
                 ticket++
-                val nested = local.value.page in setOf(ContactsPage.SAFETY, ContactsPage.DECLINE)
+                review.close()
+                val nested = local.value.page == ContactsPage.DECLINE
                 val back = if (nested) ContactsPage.DETAIL else ContactsPage.LIST
                 local.update {
                     it.copy(
@@ -88,9 +102,12 @@ class ContactsViewModel @Inject constructor(
                         selectedIds = persistentSetOf(),
                         loading = false,
                         unavailable = null,
-                        safety = null
+                        identity = if (nested) it.identity else null
                     )
                 }
+                // Changes that arrived while another page was open were not read (the watch reads the list only on
+                // the list), so returning to the list reloads it.
+                if (back == ContactsPage.LIST) read()
             }
             is ContactsAction.Tab -> if (local.value.tab != action.tab) {
                 request?.cancel()
@@ -110,11 +127,43 @@ class ContactsViewModel @Inject constructor(
                     read()
                 }
             }
-            is ContactsAction.Address -> local.update { it.copy(address = action.text.take(4096), unavailable = null) }
+            is ContactsAction.Address -> {
+                // A lookup still in flight answers for the old text: retire it so its reply can never reach the new field.
+                // Only a lookup is retired here; a submit or approved operation is never cancelled by typing.
+                val lookup = lookupJob?.takeIf { it === request && it.isActive }
+                if (lookup != null) {
+                    lookup.cancel()
+                    ticket++
+                }
+                local.update {
+                    it.copy(
+                        address = action.text.take(4096),
+                        loading = if (lookup != null) false else it.loading,
+                        unavailable = null,
+                        username = null,
+                        openMessage = ""
+                    )
+                }
+            }
+            is ContactsAction.OpenMessage -> local.update {
+                it.copy(openMessage = action.text.take(4096), problem = null)
+            }
+            ContactsAction.SendOpenMessage -> sendOpenMessage()
             is ContactsAction.Select -> local.value.rows.find { it.id == action.id }?.let { row ->
                 request?.cancel()
                 ticket++
-                local.update { it.copy(page = ContactsPage.DETAIL, selected = row, unavailable = null, problem = null, loading = false) }
+                review.close()
+                local.update {
+                    it.copy(
+                        page = ContactsPage.DETAIL,
+                        selected = row,
+                        unavailable = null,
+                        problem = null,
+                        loading = false,
+                        identity = null
+                    )
+                }
+                if (!row.request && !row.blocked) readIdentity()
             }
             is ContactsAction.Toggle -> if (local.value.rows.any { it.id == action.id && it.inbound }) {
                 local.update {
@@ -128,13 +177,15 @@ class ContactsViewModel @Inject constructor(
                 }
             }
             is ContactsAction.Page -> {
-                if (action.page in setOf(ContactsPage.SAFETY, ContactsPage.DECLINE) && local.value.selected == null) return
+                if (action.page == ContactsPage.DECLINE && local.value.selected == null) return
                 if (action.page == ContactsPage.BATCH && local.value.tab != ContactsTab.STRANGERS) return
                 request?.cancel()
                 ticket++
-                local.update { it.copy(page = action.page, unavailable = null, problem = null, loading = false, safety = null) }
-                if (action.page == ContactsPage.SAFETY) readSafety()
+                local.update { it.copy(page = action.page, unavailable = null, problem = null, loading = false) }
             }
+            ContactsAction.ReviewIdentity -> openReview()
+            ContactsAction.AcceptIdentity -> review.accept()
+            ContactsAction.LaterIdentity -> review.later()
             is ContactsAction.Operate -> preflight(action.operation)
             ContactsAction.Message -> message()
         }
@@ -233,13 +284,15 @@ class ContactsViewModel @Inject constructor(
                 when (result) {
                     is ClientResult.Ready -> {
                         window.reset(result.value)
+                        val rows = window.rows().toPersistentList()
                         local.update {
                             it.copy(
                                 loaded = true, accountLabel = selected.label, uncertain = uncertain,
-                                rows = window.rows().toPersistentList(),
+                                rows = rows,
                                 hasMore = window.next != null, hasBefore = window.previous != null
                             )
                         }
+                        if (tab == ContactsTab.CONTACTS) loadAvatars(selected.id, rows)
                     }
                     is ClientResult.Failed -> local.update { it.copy(uncertain = uncertain, problem = result.problem.message()) }
                     is ClientResult.Unavailable -> local.update { it.copy(uncertain = uncertain, unavailable = result.reason.message()) }
@@ -265,11 +318,13 @@ class ContactsViewModel @Inject constructor(
                 when (result) {
                     is ClientResult.Ready -> {
                         if (forward) window.append(result.value) else window.prepend(result.value)
+                        val rows = window.rows().toPersistentList()
                         local.update {
                             it.copy(
-                                rows = window.rows().toPersistentList(), hasMore = window.next != null, hasBefore = window.previous != null
+                                rows = rows, hasMore = window.next != null, hasBefore = window.previous != null
                             )
                         }
+                        if (tab == ContactsTab.CONTACTS) loadAvatars(owner, rows)
                     }
                     is ClientResult.Failed -> local.update { it.copy(problem = result.problem.message()) }
                     is ClientResult.Unavailable -> local.update { it.copy(unavailable = result.reason.message()) }
@@ -303,6 +358,16 @@ class ContactsViewModel @Inject constructor(
         watchedAccount = account
         val generation = session.status.value.generation
         watch = viewModelScope.launch {
+            launch {
+                identity.changes(account).collect { signal ->
+                    if (session.status.value.generation != generation || activeAccount != account) return@collect
+                    when (signal) {
+                        is IdentitySignal.Changed -> applyChange(signal.change)
+                        IdentitySignal.Resync -> readIdentity()
+                        is IdentitySignal.DevicesChanged -> Unit
+                    }
+                }
+            }
             directory.changes(account).conflate().collect { result ->
                 if (session.status.value.generation != generation || activeAccount != account) return@collect
                 val change = (result as? ClientResult.Ready)?.value ?: return@collect
@@ -311,13 +376,9 @@ class ContactsViewModel @Inject constructor(
                     ContactChange.RELOAD -> true
                     ContactChange.CONTACTS -> state.tab == ContactsTab.CONTACTS || state.tab == ContactsTab.BLOCKED
                     ContactChange.REQUESTS -> state.tab != ContactsTab.BLOCKED
-                    ContactChange.SAFETY -> state.page == ContactsPage.SAFETY || state.tab == ContactsTab.CONTACTS
                 }
                 if (!affects || request?.isActive == true || state.approval != null) return@collect
-                when {
-                    state.page == ContactsPage.SAFETY && (change == ContactChange.SAFETY || change == ContactChange.RELOAD) -> readSafety()
-                    state.page == ContactsPage.LIST -> read()
-                }
+                if (state.page == ContactsPage.LIST) read()
             }
         }
     }
@@ -328,53 +389,70 @@ class ContactsViewModel @Inject constructor(
         watchedAccount = null
     }
 
-    private fun readSafety() {
+    /** Reads the identity state of the selected contact. The anchor of a changed identity is kept for the sheet. */
+    private fun readIdentity() {
         val row = local.value.selected ?: return
-        val root = row.root
-        if (root == null) {
-            local.update { it.copy(unavailable = uiText(R.string.contacts_sdk_unavailable)) }
-            return
-        }
+        val root = row.root ?: return
         val owner = activeAccount ?: return
-        val expected = ++ticket
         val generation = session.status.value.generation
-        local.update { it.copy(loading = true) }
-        request = viewModelScope.launch {
-            try {
-                if (account(expected, generation, owner) == null) return@launch
-                val result = directory.safety(owner, root)
-                current(expected, generation)
-                if (account(expected, generation, owner) == null) return@launch
-                when (result) {
-                    is ClientResult.Ready -> local.update {
-                        it.copy(
-                            safety = SafetyItem(
-                                result.value.number, result.value.fingerprint, result.value.state.message(),
-                                result.value.state == SafetyState.VERIFIED,
-                                result.value.verifiable && result.value.state != SafetyState.VERIFIED
-                            )
-                        )
-                    }
-                    is ClientResult.Failed -> local.update { it.copy(problem = result.problem.message()) }
-                    is ClientResult.Unavailable -> local.update { it.copy(unavailable = result.reason.message()) }
+        viewModelScope.launch {
+            val result = identity.identity(owner, root)
+            if (session.status.value.generation != generation || local.value.selected?.root != root) return@launch
+            when (result) {
+                is ClientResult.Ready -> {
+                    val (state, change) = result.value
+                    // A status that carries no anchor does not erase the one an event already delivered.
+                    if (change != null) changes[root] = change else if (state != IdentityState.CHANGED) changes.remove(root)
+                    local.update { it.copy(identity = ContactIdentityItem(state, loaded = true)) }
+                    changes[root]?.let(review::update)
                 }
-            } finally {
-                if (expected == ticket) local.update { it.copy(loading = false) }
+                // The SDK has no identity state yet (typed unavailable) or the read failed: a neutral line, never a badge.
+                is ClientResult.Failed, is ClientResult.Unavailable -> local.update {
+                    it.copy(identity = ContactIdentityItem(IdentityState.UNKNOWN, loaded = true))
+                }
             }
         }
     }
 
+    /** A `contact.identity_changed` event: replaces the older change of that contact and updates the page and the open sheet. */
+    private fun applyChange(change: IdentityChange) {
+        changes[change.contact] = change
+        review.update(change)
+        if (local.value.selected?.root == change.contact) {
+            local.update { it.copy(identity = ContactIdentityItem(IdentityState.CHANGED, loaded = true)) }
+        }
+    }
+
+    private fun openReview() {
+        val row = local.value.selected ?: return
+        val root = row.root ?: return
+        val owner = activeAccount ?: return
+        if (local.value.identity?.state != IdentityState.CHANGED) return
+        val change = changes[root]
+        review.open(owner, root, change, change?.username, change?.aiFlag ?: row.ai)
+    }
+
+    /** After an accept attempt: the status is read again, whatever the outcome. */
+    private fun reread(account: String, contact: String) {
+        if (activeAccount != account) return
+        if (local.value.selected?.root == contact) readIdentity()
+    }
+
     private fun preflight(operation: ContactOperation) {
         if (request?.isActive == true || session.status.value.phase != ClientPhase.OPEN) return
+        // An `@name` is looked up first; the request goes out only for the name the lookup found.
+        if (operation == ContactOperation.ADD && local.value.usernameNeedsLookup()) {
+            lookupUsername()
+            return
+        }
         val selected = local.value.selected
         when (operation) {
             ContactOperation.ACCEPT, ContactOperation.DECLINE, ContactOperation.BLOCK -> if (selected?.inbound != true) return
             ContactOperation.REMOVE, ContactOperation.BLOCK_CONTACT -> if (selected == null || selected.request || selected.blocked) return
             ContactOperation.UNBLOCK -> if (selected == null || selected.request || !selected.blocked) return
-            ContactOperation.VERIFY -> if (selected?.root == null || local.value.safety?.verifiable != true) return
             ContactOperation.BATCH_DECLINE -> if (local.value.selectedIds.isEmpty()) return
             ContactOperation.ADD -> if (local.value.address.isBlank()) return
-            ContactOperation.REPORT, ContactOperation.REPLY, ContactOperation.SCAN -> {
+            ContactOperation.REPORT, ContactOperation.REPLY -> {
                 local.update { it.copy(unavailable = uiText(R.string.contacts_sdk_unavailable)) }
                 return
             }
@@ -392,7 +470,6 @@ class ContactsViewModel @Inject constructor(
                         val targets = when (operation) {
                             ContactOperation.ADD -> listOf(local.value.address)
                             ContactOperation.BATCH_DECLINE -> local.value.rows.filter { it.id in local.value.selectedIds }.map { it.id }
-                            ContactOperation.VERIFY -> listOfNotNull(selected?.root)
                             else -> listOfNotNull(selected?.id)
                         }
                         if (targets.isEmpty()) return@launch
@@ -418,8 +495,15 @@ class ContactsViewModel @Inject constructor(
                             else -> listOfNotNull(selected?.label)
                         }
                         local.update {
-                            val approval =
-                                ContactApproval(active.id, operation.label(), shown.toPersistentList(), operation.explanation(), operation)
+                            val accountLabel = active.label?.takeIf { label -> label.isNotBlank() }
+                                ?: it.accountLabel?.takeIf { label -> label.isNotBlank() }.orEmpty()
+                            val approval = ContactApproval(
+                                accountLabel,
+                                operation.label(),
+                                shown.toPersistentList(),
+                                operation.explanation(),
+                                operation
+                            )
                             it.copy(approval = approval, unavailable = null)
                         }
                     }
@@ -432,12 +516,103 @@ class ContactsViewModel @Inject constructor(
         }
     }
 
+    private fun lookupUsername() {
+        val query = local.value.address.trim()
+        val name = query.removePrefix(USERNAME_PREFIX.toString())
+        if (name.isEmpty()) return
+        val expected = ++ticket
+        val generation = session.status.value.generation
+        local.update { it.copy(loading = true, username = null, problem = null, unavailable = null) }
+        lookupJob = viewModelScope.launch {
+            try {
+                val active = account(expected, generation, activeAccount) ?: return@launch
+                val result = directory.resolveUsername(active.id, name)
+                current(expected, generation)
+                if (account(expected, generation, active.id) == null) return@launch
+                local.update {
+                    it.copy(
+                        username = when (result) {
+                            is ClientResult.Ready -> UsernameLookup.Found(
+                                query,
+                                name,
+                                result.value.displayName,
+                                result.value.bio,
+                                result.value.reachOpen
+                            )
+                            is ClientResult.Failed -> UsernameLookup.Failed(usernameLookupMessage(result.problem))
+                            is ClientResult.Unavailable -> UsernameLookup.Failed(result.reason.message())
+                        }
+                    )
+                }
+            } finally {
+                if (expected == ticket) local.update { it.copy(loading = false) }
+            }
+        }
+        request = lookupJob
+    }
+
+    private fun usernameLookupMessage(problem: ClientProblem): UiText = when (problem.check) {
+        "not_found" -> uiText(R.string.contacts_username_not_found)
+        "invalid_username" -> uiText(R.string.contacts_username_invalid)
+        "rate_limited", "capacity" -> problem.retryAfterSecs?.let { uiText(R.string.contacts_username_retry, UiText.Data(it.toString())) }
+            ?: uiText(R.string.contacts_username_unreachable)
+        "directory_unavailable" -> uiText(R.string.contacts_username_unreachable)
+        else -> problem.message()
+    }
+
+    private fun openSendMessage(problem: ClientProblem): UiText = when (problem.check) {
+        "reach_closed" -> uiText(R.string.contacts_open_reach_closed)
+        "recipient_blocked" -> uiText(R.string.contacts_open_recipient_blocked)
+        "recipient_policy_unavailable" -> uiText(R.string.contacts_open_policy_unavailable)
+        "send_cost_required", "send_cost_rejected" -> uiText(R.string.contacts_open_send_cost)
+        else -> problem.message()
+    }
+
+    private fun sendOpenMessage() {
+        val found = local.value.visibleUsername() as? UsernameLookup.Found ?: return
+        if (!found.reachOpen) return
+        val text = local.value.openMessage.trim()
+        if (text.isEmpty() || request?.isActive == true) return
+        val expected = ++ticket
+        val generation = session.status.value.generation
+        local.update { it.copy(loading = true, submitting = true, problem = null, unavailable = null) }
+        request = viewModelScope.launch {
+            try {
+                val active = account(expected, generation, activeAccount) ?: return@launch
+                val result = directory.startOpenConversation(active.id, found.name, text)
+                current(expected, generation)
+                if (account(expected, generation, active.id) == null) return@launch
+                when (result) {
+                    is ClientResult.Ready -> {
+                        local.update {
+                            it.copy(
+                                page = ContactsPage.LIST,
+                                address = "",
+                                openMessage = "",
+                                username = null,
+                                problem = null,
+                                unavailable = null
+                            )
+                        }
+                        result.value?.let { conversationId ->
+                            event(ContactsEvent.OpenChat(active.id, conversationId))
+                        } ?: read()
+                    }
+                    is ClientResult.Failed -> local.update { it.copy(problem = openSendMessage(result.problem)) }
+                    is ClientResult.Unavailable -> local.update { it.copy(unavailable = result.reason.message()) }
+                }
+            } finally {
+                if (expected == ticket) local.update { it.copy(loading = false, submitting = false) }
+            }
+        }
+    }
+
     private fun executeApproved() {
         if (request?.isActive == true || commands.isEmpty()) return
         val prepared = commands
         val expected = ++ticket
         val generation = session.status.value.generation
-        local.update { it.copy(loading = true, approval = null, operationNotice = null, problem = null) }
+        local.update { it.copy(loading = true, submitting = true, approval = null, operationNotice = null, problem = null) }
         request = viewModelScope.launch {
             var done = false
             try {
@@ -446,6 +621,15 @@ class ContactsViewModel @Inject constructor(
                     val result = directory.submit(command, confirmed = true)
                     current(expected, generation)
                     if (account(expected, generation, command.account) == null) return@launch
+                    clientDebugEvent(
+                        "contacts.submit:" + command.operation.name + "." + when (result) {
+                            is ClientResult.Ready -> "ok"
+                            is ClientResult.Failed ->
+                                "failed:" + (result.problem.statusName ?: result.problem.code) + ".outcome:" + result.problem.outcome.name +
+                                    (result.problem.reason?.let { ".reason:" + it.name } ?: "")
+                            is ClientResult.Unavailable -> "unavailable:" + result.reason.name
+                        }
+                    )
                     when (result) {
                         is ClientResult.Ready -> {
                             window.remove(command.target)
@@ -472,13 +656,23 @@ class ContactsViewModel @Inject constructor(
                 done = true
             } finally {
                 commands = emptyList()
+                local.update { it.copy(submitting = false) }
                 if (expected == ticket) local.update { it.copy(loading = false) }
             }
             if (!done) return@launch
             val operation = prepared.first().operation
-            if (operation == ContactOperation.VERIFY) {
-                readSafety()
-            } else if (operation != ContactOperation.ADD) {
+            if (operation == ContactOperation.REMOVE || operation == ContactOperation.BLOCK_CONTACT) {
+                activeAccount?.let { acct ->
+                    prepared.forEach { command ->
+                        avatars.evictContact(acct, command.principal)
+                    }
+                }
+                local.update { state ->
+                    val removedPrincipals = prepared.map { it.principal }.toSet()
+                    state.copy(avatarPaths = state.avatarPaths.filterKeys { it !in removedPrincipals }.toPersistentMap())
+                }
+            }
+            if (operation != ContactOperation.ADD) {
                 // The acted-on row left this list; show the list without it and reload the window.
                 local.update {
                     it.copy(
@@ -486,6 +680,25 @@ class ContactsViewModel @Inject constructor(
                     )
                 }
                 read()
+            }
+        }
+    }
+
+    private fun loadAvatars(account: String, rows: List<PersonItem>) {
+        val contacts = rows.asSequence().filter { !it.request && !it.blocked }.map { it.principal }.distinct().toList()
+        if (contacts.isEmpty()) return
+        avatarJob?.cancel()
+        avatarJob = viewModelScope.launch {
+            val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
+            for (principal in contacts) {
+                val res = avatars.getContact(account, principal, includeBytes = true)
+                if (res is ClientResult.Ready) {
+                    val path = res.value.localPath
+                    if (path != null) loaded[principal] = path else loaded.remove(principal)
+                }
+            }
+            if (activeAccount == account) {
+                local.update { it.copy(avatarPaths = loaded.toPersistentMap()) }
             }
         }
     }
@@ -502,6 +715,7 @@ class ContactsViewModel @Inject constructor(
         const val WINDOW_PAGES = 6
         const val MAX_QUERY = 256
         const val QUERY_DEBOUNCE_MS = 250L
+        const val MAX_CHANGES = 64
     }
 }
 
@@ -515,21 +729,22 @@ private fun ContactSummary.person(blocked: Boolean) = PersonItem(
     id,
     principal,
     name?.takeIf { it.isNotBlank() } ?: principal,
-    uiText(if (blocked) R.string.contacts_blocked else if (verified) R.string.contacts_verified else R.string.contacts_unverified),
+    uiText(if (blocked) R.string.contacts_blocked else R.string.contacts_accepted),
     false,
     root = root,
     blocked = blocked,
-    verified = verified
+    ai = ai
 )
 
 private fun ContactRequestSummary.person() = PersonItem(
     id, principal, name?.takeIf { it.isNotBlank() } ?: principal, status.message(), true,
     direction == RequestDirection.INBOUND, note,
     UiText.Quantity(R.plurals.contacts_messages, messageCount), UiText.DateTime(expiresAt),
-    root = root
+    root = root,
+    ai = ai
 )
 
-private fun ClientProblem.message() = uiText(R.string.contacts_read_failed, UiText.Number(code.toLong()))
+private fun ClientProblem.message() = failureSentence(code, statusName, check)
 private fun UnavailableReason.message() = uiText(
     when (this) {
         UnavailableReason.FEATURE_NOT_INSTALLED -> R.string.contacts_action_unavailable
@@ -547,16 +762,6 @@ private fun ContactRequestStatus.message() = uiText(
         ContactRequestStatus.UNKNOWN -> R.string.contacts_unknown
     }
 )
-private fun SafetyState.message() = uiText(
-    when (this) {
-        SafetyState.UNVERIFIED -> R.string.contacts_safety_state_unverified
-        SafetyState.VERIFIED -> R.string.contacts_safety_state_verified
-        SafetyState.CHANGED -> R.string.contacts_safety_state_changed
-        SafetyState.BLOCKED_BY_POLICY -> R.string.contacts_safety_state_blocked
-        SafetyState.UNKNOWN -> R.string.contacts_unknown
-    }
-)
-
 private fun ContactOperation.label() = uiText(
     when (this) {
         ContactOperation.ADD -> R.string.contacts_send_request
@@ -565,8 +770,6 @@ private fun ContactOperation.label() = uiText(
         ContactOperation.BLOCK, ContactOperation.BLOCK_CONTACT -> R.string.contacts_block
         ContactOperation.REPORT -> R.string.contacts_report
         ContactOperation.REPLY -> R.string.contacts_reply
-        ContactOperation.VERIFY -> R.string.contacts_numbers_match
-        ContactOperation.SCAN -> R.string.contacts_scan
         ContactOperation.REMOVE -> R.string.contacts_remove
         ContactOperation.UNBLOCK -> R.string.contacts_unblock
     }
@@ -576,7 +779,6 @@ private fun ContactOperation.explanation(): UiText? = when (this) {
     ContactOperation.REMOVE -> uiText(R.string.contacts_remove_explanation)
     ContactOperation.BLOCK, ContactOperation.BLOCK_CONTACT -> uiText(R.string.contacts_block_explanation)
     ContactOperation.UNBLOCK -> uiText(R.string.contacts_unblock_explanation)
-    ContactOperation.VERIFY -> uiText(R.string.contacts_verify_explanation)
     ContactOperation.DECLINE, ContactOperation.BATCH_DECLINE -> uiText(R.string.contacts_decline_explanation)
     else -> null
 }

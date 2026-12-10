@@ -41,6 +41,8 @@ class WireContractTest {
         val variants = listOf(
             JsonObject(original - "policy_version"),
             JsonObject(original + ("policy_version" to JsonPrimitive(1))),
+            JsonObject(original + ("events" to JsonPrimitive("not-an-array"))),
+            JsonObject(original + ("unexpected" to JsonPrimitive(true))),
             JsonObject(original + ("methods" to JsonArray(rows.drop(1)))),
             JsonObject(original + ("methods" to JsonArray(rows.dropLast(1) + rows.first()))),
         ) + listOf("secret_input", "secret_output", "show_once", "key_export", "bridge_allowed").map { flag ->
@@ -107,6 +109,21 @@ class WireContractTest {
             val frame = "{\"subscription_generation\":\"$invalid\"}".toByteArray()
             assertNull(ReplyCodec.eventGeneration(frame))
         }
+    }
+
+    @Test fun connectionFramesDecodeWithAnyGenerationAndSubscriptionFramesStayFiltered() {
+        fun decode(frame: String, account: String? = "acct") =
+            ReplyCodec.decodeEvent(NativeReply(0, frame.toByteArray()), account, 7u)
+        for (method in listOf("account.app_lock.changed", "account.session.changed")) {
+            val zero = decode("""{"method":"$method","subscription_generation":"0","account_id":"other"}""")
+            assertNotNull((zero as CoreResult.Success).value)
+            val bare = decode("""{"method":"$method","account_id":"other"}""")
+            assertNotNull((bare as CoreResult.Success).value)
+        }
+        val wrong = decode("""{"method":"message.new","subscription_generation":"8","account_id":"acct"}""")
+        assertNull((wrong as CoreResult.Success).value)
+        val missing = decode("""{"method":"message.new","account_id":"acct"}""")
+        assertTrue(missing is CoreResult.Failure)
     }
 
     @Test fun requestLoggingRedactsSecretBody() {

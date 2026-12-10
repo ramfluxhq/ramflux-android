@@ -41,7 +41,7 @@ fun AppShellScreen(state: AppShellState, onAction: (AppShellAction) -> Unit, mod
                 if (status.isNotEmpty()) Text(status, color = theme.secondary)
                 if (state.loading) {
                     KitEmpty(
-                        "loader",
+                        "loader-circle",
                         stringResource(R.string.ui_please_wait),
                         status
                     )
@@ -71,7 +71,7 @@ fun AppShellScreen(state: AppShellState, onAction: (AppShellAction) -> Unit, mod
                 }
                 state.notice?.let { notice ->
                     KitEmpty(
-                        if (notice.kind == ShellNoticeKind.UNAVAILABLE) "inbox" else "circle-alert",
+                        if (notice.kind == ShellNoticeKind.UNAVAILABLE) "info" else "circle-alert",
                         notice.title.render(),
                         notice.description.render(),
                         action = stringResource(R.string.ui_dismiss),

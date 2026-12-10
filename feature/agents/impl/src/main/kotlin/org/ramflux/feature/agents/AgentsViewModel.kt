@@ -12,6 +12,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import org.ramflux.data.*
 import org.ramflux.designsystem.UiText
+import org.ramflux.designsystem.failureSentence
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.agents.impl.R
 
@@ -42,9 +43,13 @@ class AgentsViewModel @Inject constructor(
     private var filterJob: Job? = null
     private var ticket = 0L
 
-    /** The reviewed change waiting for the host confirmation; [Pending.delete] tells a delete from an edit. */
-    private class Pending(val delete: Boolean, val run: suspend () -> ClientResult<AgentSummary>)
-    private var pendingChange: Pending? = null
+    /** The reviewed change waiting for the host confirmation. */
+    private sealed interface PendingOp {
+        class Record(val delete: Boolean, val run: suspend () -> ClientResult<AgentSummary>) : PendingOp
+        class Creation(val approved: Boolean, val run: suspend () -> ClientResult<PendingAgentCreation>) : PendingOp
+    }
+    private var pendingChange: PendingOp? = null
+    private var pendingCreation: PendingAgentCreation? = null
     private val lifecycle = viewModelScope.launch {
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect {
             reset()
@@ -112,7 +117,7 @@ class AgentsViewModel @Inject constructor(
             AgentsAction.Save -> save()
             AgentsAction.Delete -> local.value.selected?.takeIf { it.row.active && !local.value.busy }?.let { profile ->
                 val account = owner ?: return
-                pendingChange = Pending(delete = true) { agents.delete(account, profile.row.id, confirmed = true) }
+                pendingChange = PendingOp.Record(delete = true) { agents.delete(account, profile.row.id, confirmed = true) }
                 local.update {
                     it.copy(
                         review = AgentReview(
@@ -125,6 +130,8 @@ class AgentsViewModel @Inject constructor(
                 }
             }
             AgentsAction.Message -> message()
+            AgentsAction.ApprovePending -> reviewCreation(approved = true)
+            AgentsAction.DeclinePending -> reviewCreation(approved = false)
             AgentsAction.Deny -> {
                 pendingChange = null
                 local.update { it.copy(review = null) }
@@ -141,6 +148,7 @@ class AgentsViewModel @Inject constructor(
         owner = null
         journal = null
         pendingChange = null
+        pendingCreation = null
         window.reset(WindowedPage(emptyList(), null, null))
     }
 
@@ -164,11 +172,13 @@ class AgentsViewModel @Inject constructor(
                     is ClientResult.Ready -> {
                         window.reset(listed.value.page)
                         journal = listed.value.journal
+                        val pendingValue = (waiting as? ClientResult.Ready)?.value
+                        pendingCreation = pendingValue
                         local.update {
                             it.copy(
                                 loaded = true,
                                 account = account.label ?: account.id,
-                                pending = (waiting as? ClientResult.Ready)?.value?.row()
+                                pending = pendingValue?.row()
                             )
                         }
                         publish()
@@ -200,7 +210,10 @@ class AgentsViewModel @Inject constructor(
                     journal = changed.value.journal
                     val waiting = agents.pendingCreation(account)
                     current(expected, generation)
-                    local.update { it.copy(pending = (waiting as? ClientResult.Ready)?.value?.row() ?: it.pending) }
+                    if (waiting is ClientResult.Ready) {
+                        pendingCreation = waiting.value
+                        local.update { it.copy(pending = waiting.value?.row()) }
+                    }
                 } else {
                     val selected = local.value.selected?.row?.id
                     read()
@@ -292,17 +305,38 @@ class AgentsViewModel @Inject constructor(
             local.update { it.copy(nameIssue = nameIssue, responsibilityIssue = responsibilityIssue) }
             return
         }
-        pendingChange = Pending(delete = false) { agents.editPersona(account, profile.row.id, persona, confirmed = true) }
+        pendingChange = PendingOp.Record(delete = false) { agents.editPersona(account, profile.row.id, persona, confirmed = true) }
         local.update {
             it.copy(review = AgentReview(uiText(R.string.agents_edit), persona.name, uiText(R.string.agents_edit_explanation), account))
         }
     }
 
-    /** Runs the reviewed edit or delete after the host confirmation. */
+    private fun reviewCreation(approved: Boolean) {
+        val creation = pendingCreation ?: return
+        val hash = creation.requestHash?.takeIf { it.isNotBlank() } ?: return
+        val account = owner ?: return
+        if (creation.state != "authorization_pending" || local.value.busy) return
+        pendingChange = PendingOp.Creation(approved) {
+            agents.decideCreation(account, creation.requestId, hash, approved)
+        }
+        val operation = uiText(if (approved) R.string.agents_pending_approve else R.string.agents_pending_decline)
+        val explanation = uiText(if (approved) R.string.agents_pending_approve_explanation else R.string.agents_pending_decline_explanation)
+        local.update {
+            it.copy(
+                review = AgentReview(
+                    operation = operation,
+                    target = creation.name?.takeIf { n -> n.isNotBlank() } ?: creation.requestId,
+                    explanation = explanation,
+                    account = account
+                )
+            )
+        }
+    }
+
+    /** Runs the reviewed edit, delete, or creation decision after the host confirmation. */
     private fun apply() {
         val change = pendingChange ?: return
         val account = owner ?: return
-        val deleting = change.delete
         pendingChange = null
         val expected = ++ticket
         val generation = session.status.value.generation
@@ -311,32 +345,71 @@ class AgentsViewModel @Inject constructor(
             var done = false
             try {
                 if (account(expected, generation, account) == null) return@launch
-                val result = change.run()
-                current(expected, generation)
-                when (result) {
-                    is ClientResult.Ready -> {
-                        done = true
-                        if (deleting) {
-                            window.remove(result.value.anchor)
-                            publish()
-                            local.update { it.copy(page = AgentsPage.LIST, selected = null, notice = uiText(R.string.agents_deleted)) }
-                        } else {
-                            local.update {
-                                val saved = result.value.profile()
-                                it.copy(page = AgentsPage.PROFILE, selected = saved, notice = uiText(R.string.agents_saved))
+                when (change) {
+                    is PendingOp.Record -> {
+                        val result = change.run()
+                        current(expected, generation)
+                        when (result) {
+                            is ClientResult.Ready -> {
+                                done = true
+                                if (change.delete) {
+                                    window.remove(result.value.anchor)
+                                    publish()
+                                    local.update {
+                                        it.copy(
+                                            page = AgentsPage.LIST,
+                                            selected = null,
+                                            notice = uiText(R.string.agents_deleted)
+                                        )
+                                    }
+                                } else {
+                                    local.update {
+                                        val saved = result.value.profile()
+                                        it.copy(page = AgentsPage.PROFILE, selected = saved, notice = uiText(R.string.agents_saved))
+                                    }
+                                }
                             }
+                            is ClientResult.Failed -> local.update {
+                                it.copy(
+                                    problem = if (result.problem.outcome == ClientOutcome.UNKNOWN) {
+                                        uiText(R.string.agents_unknown)
+                                    } else {
+                                        result.problem.message()
+                                    }
+                                )
+                            }
+                            is ClientResult.Unavailable -> local.update { it.copy(problem = uiText(R.string.agents_unavailable)) }
                         }
                     }
-                    is ClientResult.Failed -> local.update {
-                        it.copy(
-                            problem = if (result.problem.outcome == ClientOutcome.UNKNOWN) {
-                                uiText(R.string.agents_unknown)
-                            } else {
-                                result.problem.message()
+                    is PendingOp.Creation -> {
+                        val result = change.run()
+                        current(expected, generation)
+                        when (result) {
+                            is ClientResult.Ready -> {
+                                done = true
+                                val stillPending = result.value.takeIf { it.state == "authorization_pending" }
+                                pendingCreation = stillPending
+                                local.update {
+                                    it.copy(
+                                        pending = stillPending?.row(),
+                                        notice = uiText(
+                                            if (change.approved) R.string.agents_pending_approved else R.string.agents_pending_declined
+                                        )
+                                    )
+                                }
                             }
-                        )
+                            is ClientResult.Failed -> local.update {
+                                it.copy(
+                                    problem = if (result.problem.outcome == ClientOutcome.UNKNOWN) {
+                                        uiText(R.string.agents_unknown)
+                                    } else {
+                                        result.problem.message()
+                                    }
+                                )
+                            }
+                            is ClientResult.Unavailable -> local.update { it.copy(problem = uiText(R.string.agents_unavailable)) }
+                        }
                     }
-                    is ClientResult.Unavailable -> local.update { it.copy(problem = uiText(R.string.agents_unavailable)) }
                 }
             } finally {
                 if (expected == ticket) local.update { it.copy(busy = false) }
@@ -430,7 +503,29 @@ class AgentsViewModel @Inject constructor(
     }
 }
 
-private fun ClientProblem.message() = uiText(R.string.agents_read_failure, UiText.Number(code.toLong()))
+private fun ClientProblem.message() = if (check == "field_invalid" || statusName == "field_invalid") {
+    fieldInvalid(cause)
+} else {
+    failureSentence(code, statusName, check)
+}
+
+/**
+ * PRX refused an agent profile value (`field_invalid`). A known profile field is named by its label; any other field
+ * gets the generic line. The PRX field key and message are never shown.
+ */
+internal fun fieldInvalid(cause: String?): UiText {
+    val label = PROFILE_FIELDS.entries.firstOrNull { (key, _) -> cause?.contains(key) == true }?.value
+        ?: return uiText(R.string.agents_value_rejected)
+    return uiText(R.string.agents_field_not_accepted, uiText(label))
+}
+
+/** PRX agent configuration keys and the labels of the profile fields they hold; the longest keys are matched first. */
+private val PROFILE_FIELDS = linkedMapOf(
+    "profile.display_name" to R.string.agents_name,
+    "profile.description" to R.string.agents_responsibility,
+    "profile.avatar" to R.string.agents_field_avatar,
+    "system_prompt" to R.string.agents_field_instructions
+)
 
 /** The Kit glyph for a stored avatar token; anything else is the generic agent glyph. */
 private fun avatarIcon(avatar: String) = when (avatar.lowercase()) {
@@ -474,8 +569,9 @@ private fun String.audience(allowed: Int) = when (this) {
 }
 
 private fun PendingAgentCreation.row() = PendingRow(
-    requestId,
-    name,
-    uiText(if (state == "authorization_pending") R.string.agents_pending_waiting else R.string.agents_status_unknown),
-    expiresAt?.let { UiText.DateTime(it) }
+    id = requestId,
+    name = name,
+    state = uiText(if (state == "authorization_pending") R.string.agents_pending_waiting else R.string.agents_status_unknown),
+    expiry = expiresAt?.let { UiText.DateTime(it) },
+    canDecide = state == "authorization_pending" && !requestHash.isNullOrBlank()
 )

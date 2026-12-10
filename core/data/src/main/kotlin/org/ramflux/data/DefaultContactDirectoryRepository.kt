@@ -19,12 +19,10 @@ internal class DefaultContactDirectoryRepository(
     private val decoding: CoroutineDispatcher = Dispatchers.Default,
 ) : ContactDirectoryRepository {
     private val source = DefaultContactsRepository(transport)
+    private val usernames = DefaultUsernamesRepository(transport)
+    private val conversations = DefaultConversationsRepository(transport)
 
-    /** The last compare-and-set stamp per (account, root), read by [safety] and spent by VERIFY. */
-    private val stamps = object : LinkedHashMap<Pair<String, String>, String>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, String>) = size > 32
-    }
-    private val actions = ContactCommandAdapter(transport) { account, root -> synchronized(stamps) { stamps[account to root] } }
+    private val actions = ContactCommandAdapter(transport)
     private val direct = DirectConversations(transport)
     private val contactPages = SnapshotPager<ContactSummary>(PAGE)
     private val requestPages = SnapshotPager<ContactRequestSummary>(PAGE)
@@ -99,7 +97,6 @@ internal class DefaultContactDirectoryRepository(
 
     private fun change(body: SecretReply): ContactChange = when (EventTopicReader.topic(body)) {
         "contact.changed" -> ContactChange.CONTACTS
-        "safety.changed" -> ContactChange.SAFETY
         in REQUEST_TOPICS -> ContactChange.REQUESTS
         else -> ContactChange.RELOAD
     }
@@ -116,7 +113,7 @@ internal class DefaultContactDirectoryRepository(
                             ContactListScope.ACCEPTED -> it.relation == "accepted" && !it.blocked
                             ContactListScope.BLOCKED -> it.blocked
                         }
-                    }.map { ContactSummary(it.id, it.principal, it.name, it.verified, it.root) }
+                    }.map { ContactSummary(it.id, it.principal, it.name, it.verified, it.root, it.ai) }
                 })
             }
         }
@@ -137,43 +134,61 @@ internal class DefaultContactDirectoryRepository(
                             "blocked" -> ContactRequestStatus.BLOCKED
                             "expired" -> ContactRequestStatus.EXPIRED
                             else -> ContactRequestStatus.UNKNOWN
-                        }, it.note, it.count, it.expiresAt, it.root)
+                        }, it.note, it.count, it.expiresAt, it.root, it.ai)
                 } })
             }
         }
     }
-    override suspend fun conversation(account: String, root: String): ClientResult<String?> = direct.resolve(account, root)
 
-    override suspend fun safety(account: String, root: String): ClientResult<ContactSafety> {
-        if (account.isBlank() || root.isBlank() || account.length > 4096 || root.length > 4096) return invalid()
-        return when (val reply = source.safety_number(RepositoryContext(account), SecretBody.fields { publicText("contact_identity_commitment", root) })) {
-            is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
-            is CoreResult.Success -> when(val result = ContactSafetyMetadataReader.read(reply.value)) {
-                is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
-                is CoreResult.Success -> if (result.value.root == root) {
-                    synchronized(stamps) {
-                        val expected = result.value.expected
-                        if (expected == null) stamps.remove(account to root) else stamps[account to root] = expected
-                    }
-                    ClientResult.Ready(
-                        ContactSafety(
-                            result.value.number, result.value.fingerprint,
-                            when (result.value.state) {
-                                "unverified" -> SafetyState.UNVERIFIED
-                                "verified" -> SafetyState.VERIFIED
-                                "changed" -> SafetyState.CHANGED
-                                "blocked_by_policy" -> SafetyState.BLOCKED_BY_POLICY
-                                else -> SafetyState.UNKNOWN
-                            },
-                            result.value.expected != null
-                        )
-                    )
-                } else {
-                    invalid()
-                }
+    override suspend fun resolveUsername(account: String, name: String): ClientResult<org.ramflux.sdk.UsernameMatch> {
+        if (account.isBlank() || account.length > 4096 || name.isBlank() || name.length > 65) {
+            return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        }
+        val body = kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(name)) }
+        return when (val reply = usernames.resolve(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> org.ramflux.sdk.UsernameMatchReader.read(reply.value)?.let { ClientResult.Ready(it) }
+                ?: ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+        }
+    }
+
+    override suspend fun startOpenConversation(account: String, name: String, text: String): ClientResult<String?> {
+        val cleanName = name.trim().removePrefix("@").trim()
+        val cleanText = text.trim()
+        if (account.isBlank() || account.length > 4096 || cleanName.isEmpty() || cleanText.isEmpty()) return invalid()
+        val op = java.util.UUID.randomUUID().toString()
+        val body = SecretBody.fields {
+            publicText("name", "@$cleanName")
+            publicText("text", cleanText)
+            publicText("operation_id", op)
+        }
+        return when (val reply = conversations.conversationStart(RepositoryContext(account, op), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> ClientResult.Ready(org.ramflux.sdk.AccountReachReader.conversationId(reply.value))
+        }
+    }
+
+    override suspend fun replyContactRequest(account: String, requestId: String, text: String): ClientResult<Unit> {
+        val cleanId = requestId.trim()
+        val cleanText = text.trim()
+        if (account.isBlank() || account.length > 4096 || cleanId.isEmpty() || cleanText.isEmpty()) return invalid()
+        val op = java.util.UUID.randomUUID().toString()
+        val body = SecretBody.fields {
+            publicText("request_id", cleanId)
+            publicText("text", cleanText)
+            publicText("operation_id", op)
+        }
+        return when (val reply = source.requestsReply(RepositoryContext(account, op), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> {
+                reply.value.close()
+                ClientResult.Ready(Unit)
             }
         }
     }
+
+    override suspend fun conversation(account: String, root: String): ClientResult<String?> = direct.resolve(account, root)
+
     override suspend fun availability(operation: ContactOperation): ClientResult<Unit> =
         if (operation in ContactCommandAdapter.SUPPORTED || operation == ContactOperation.BATCH_DECLINE) ClientResult.Ready(Unit)
         else ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
@@ -184,7 +199,7 @@ internal class DefaultContactDirectoryRepository(
 
         /** Journal topics of the pinned SDK (`bus/journal/project.rs`). */
         private val REQUEST_TOPICS = setOf("contact.requested", "contact.accepted", "contact.declined", "contact.blocked", "contact.request.expired")
-        val TOPICS = listOf("contact.changed", "safety.changed") + REQUEST_TOPICS
+        val TOPICS = listOf("contact.changed") + REQUEST_TOPICS
     }
 }
 

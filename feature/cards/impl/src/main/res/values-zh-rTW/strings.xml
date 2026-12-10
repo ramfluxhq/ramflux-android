@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cards_title">卡片</string>
+    <string name="cards_back">返回</string>
+    <string name="cards_retry">再次檢查</string>
+    <string name="cards_checking">正在檢查卡片是否可用…</string>
+    <string name="cards_unavailable">卡片無法使用</string>
+    <string name="cards_missing">此裝置尚無法使用卡片。尚未載入任何卡片內容或動作。</string>
+    <string name="cards_unsupported">此版本不支援卡片。</string>
+    <string name="cards_access">檢視卡片需要安全帳號存取權。</string>
+    <string name="cards_failed">無法檢查卡片是否可用</string>
+    <string name="cards_in_conversations">卡片會顯示在對話中</string>
+    <string name="cards_in_conversations_body">你的代理人傳送的卡片會顯示在它們的聊天中，你可以在那裡回覆。</string>
+    <string name="cards_closed">私人資料已關閉。</string>
+</resources>
