@@ -28,11 +28,11 @@ class AndroidAppPlugin : Plugin<Project> {
             val descriptor = JsonSlurper().parse(rootProject.file("sdk-contract/descriptor.json")) as Map<*, *>
             defaultConfig.buildConfigField("String", "MESSAGE_DESCRIPTOR", "\"${descriptor["blake3"]}\"")
             // The username directory trust pin is provisioned by the build, never learned at run time (c-abi-v2.md,
-            // "Phone provisioning"). Defaults to the public vd2 directory pin; all four Gradle properties together override it.
+            // "Phone provisioning"). Defaults to the public beta directory pin; all four Gradle properties together override it.
             val defaultPin = listOf(
-                "https://central-rf.sylvode.org:59484",
-                "central-rf.sylvode.org",
-                "pYz74XngVfs3Tnq1NWz1czykQrY_W5xikG10vPawcBw",
+                "https://central.ramflux.org:59484",
+                "central.ramflux.org",
+                "sEP574F1CJ8KhfWo15eXFah7tOPxP3wU9Bx5mWzq4RI",
                 "1"
             )
             val overrides = listOf("url", "id", "publicKey", "generation").map { providers.gradleProperty("ramflux.usernameDirectory.$it").orNull.orEmpty() }

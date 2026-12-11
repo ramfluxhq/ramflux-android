@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Live Public Beta endpoints (`core/data/src/main/assets/builtin-nodes.json`, `AndroidAppPlugin`): updated the checked-in built-in onboarding preset node and `BuiltinNodesTest` to `https://node.ramflux.org` (`"Ramflux official node"`, operator pin `x_AtpDTRzkXMiGpcy7qdUQzFf_A1hDdSaatA4HTBwlc`), and updated the default username-directory trust pin in `AndroidAppPlugin` to `https://central.ramflux.org:59484` (`central.ramflux.org`, public key `sEP574F1CJ8KhfWo15eXFah7tOPxP3wU9Bx5mWzq4RI`, generation `1`).
+
 - Brand & launcher icons (`app/src/main/res`): replaced the placeholder launcher and notification icons with the new Ramflux vector logo across Android adaptive launcher icons (`mipmap-anydpi/ic_launcher{,_round}.xml`, foreground, background, and Material You monochrome), legacy `mipmap-{mdpi..xxxhdpi}` PNGs, and the 24dp monochrome status-bar `ic_notification.xml`.
 - Build (release signing): added optional `-Pramflux.signing.propertiesFile` support in `AndroidAppPlugin` to load external release signing properties (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) for Google Play uploads without altering default CI or open-source builds when unset or missing.
 - Fix (CI / Android Lint): declared `android.permission.ACCESS_NETWORK_STATE` (already approved and merged via `:push:impl`) in `core/data/src/main/AndroidManifest.xml` so `:core:data` lint passes `MissingPermission` checks for `AndroidNetworkConnectivity` (`ConnectivityManager.getActiveNetwork` / `getNetworkCapabilities`).

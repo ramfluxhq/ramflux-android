@@ -9,10 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BuiltinNodesTest {
-    @Test fun theCheckedInFileHoldsTheTestNode() {
+    @Test fun theCheckedInFileHoldsTheOfficialNode() {
         val text = File("src/main/assets/${BuiltinNodes.ASSET}").readText()
         assertEquals(
-            listOf(BuiltinNode("https://vd2-rf.sylvode.org:8443", "MyS7G13m4mteXpSg4ch0F4Cf7vxTv2UgXOSL8NBdMHY", "Ramflux test node")),
+            listOf(BuiltinNode("https://node.ramflux.org", "x_AtpDTRzkXMiGpcy7qdUQzFf_A1hDdSaatA4HTBwlc", "Ramflux official node")),
             BuiltinNodes.parse(text)
         )
     }
