@@ -19,148 +19,148 @@
   "count": 54,
   "values": {
    "rf-bg": {
-    "light": "#FAF8F3",
-    "dark": "#0E0D0C"
+    "light": "#F7F8FA",
+    "dark": "#0A0B0E"
    },
    "rf-nav": {
-    "light": "#F2EEE4",
-    "dark": "#151311"
+    "light": "#EFF1F5",
+    "dark": "#111318"
    },
    "rf-surface": {
-    "light": "#ECE6D8",
-    "dark": "#1C1916"
+    "light": "#E7EAF0",
+    "dark": "#181B22"
    },
    "rf-selected": {
-    "light": "#F4E1DC",
-    "dark": "#2E1E1B"
+    "light": "#DFE4EC",
+    "dark": "#262B36"
    },
    "rf-text": {
-    "light": "#0F0E0C",
-    "dark": "#F4EFE6"
+    "light": "#0F1115",
+    "dark": "#F5F7FA"
    },
    "rf-secondary": {
-    "light": "#4C4843",
-    "dark": "#AAA295"
+    "light": "#525866",
+    "dark": "#98A0AE"
    },
    "rf-line": {
-    "light": "#E3DDD0",
-    "dark": "#2A2622"
+    "light": "#D5DBE5",
+    "dark": "#272C37"
    },
    "rf-surface-white": {
     "light": "#FFFFFF",
-    "dark": "#221F1B"
+    "dark": "#1E222B"
    },
    "rf-primary": {
-    "light": "#B43A2F",
-    "dark": "#E0675A"
+    "light": "#0F1115",
+    "dark": "#F5F7FA"
    },
    "rf-on-primary": {
-    "light": "#FAF8F3",
-    "dark": "#0E0D0C"
+    "light": "#FFFFFF",
+    "dark": "#0A0B0E"
    },
    "rf-control": {
-    "light": "#6E685F",
-    "dark": "#918A7F"
+    "light": "#666D7C",
+    "dark": "#8B93A3"
    },
    "rf-focus": {
-    "light": "#B43A2F",
-    "dark": "#E0675A"
+    "light": "#0F1115",
+    "dark": "#F5F7FA"
    },
    "rf-incoming": {
-    "light": "#F2EEE4",
-    "dark": "#1C1916"
+    "light": "#ECEFF4",
+    "dark": "#181B22"
    },
    "rf-outgoing": {
-    "light": "#1C1916",
-    "dark": "#2D2622"
+    "light": "#161920",
+    "dark": "#252A36"
    },
    "rf-success": {
-    "light": "#2E7D32",
-    "dark": "#5FD27A"
+    "light": "#16794F",
+    "dark": "#34C77B"
    },
    "rf-success-bg": {
-    "light": "#E8F2E9",
-    "dark": "#14251A"
+    "light": "#E6F4EC",
+    "dark": "#11261B"
    },
    "rf-warning": {
-    "light": "#9A5800",
-    "dark": "#F2B94B"
+    "light": "#B25E09",
+    "dark": "#F0A33A"
    },
    "rf-warning-bg": {
-    "light": "#FBF0DE",
-    "dark": "#2B2210"
+    "light": "#FDF2E2",
+    "dark": "#2B2010"
    },
    "rf-danger": {
-    "light": "#B91C1C",
-    "dark": "#FF6B6B"
+    "light": "#C62828",
+    "dark": "#F05252"
    },
    "rf-danger-bg": {
-    "light": "#FCEBEB",
-    "dark": "#2E1818"
+    "light": "#FDECEC",
+    "dark": "#2E1618"
    },
    "rf-outgoing-text": {
-    "light": "#FAF8F3",
-    "dark": "#F4EFE6"
+    "light": "#F7F8FA",
+    "dark": "#F5F7FA"
    },
    "rf-outgoing-meta": {
-    "light": "#B8B0A4",
-    "dark": "#ACA498"
+    "light": "#A7AEBC",
+    "dark": "#9CA4B3"
    },
    "rf-outgoing-quote": {
-    "light": "#2D2823",
-    "dark": "#3D342E"
+    "light": "#242934",
+    "dark": "#343B4B"
    },
    "rf-incoming-meta": {
-    "light": "#5C564F",
-    "dark": "#9E968A"
+    "light": "#5C6373",
+    "dark": "#8F98A8"
    },
    "rf-incoming-quote": {
-    "light": "#E5DFD2",
-    "dark": "#282420"
+    "light": "#DFE4ED",
+    "dark": "#232833"
    },
    "rf-accent": {
-    "light": "#B43A2F",
-    "dark": "#E0675A"
+    "light": "#0F1115",
+    "dark": "#F5F7FA"
    },
    "rf-on-accent": {
-    "light": "#FAF8F3",
-    "dark": "#0E0D0C"
+    "light": "#FFFFFF",
+    "dark": "#0A0B0E"
    },
    "rf-badge": {
-    "light": "#B43A2F",
-    "dark": "#E0675A"
+    "light": "#1F2430",
+    "dark": "#E6EAF2"
    },
    "rf-on-badge": {
-    "light": "#FAF8F3",
-    "dark": "#0E0D0C"
+    "light": "#FFFFFF",
+    "dark": "#0A0B0E"
    },
    "rf-line-strong": {
-    "light": "#C9C1B2",
-    "dark": "#433D37"
+    "light": "#BAC2D0",
+    "dark": "#3E4554"
    },
    "rf-scrim": {
     "light": "#0000004D",
     "dark": "#0000008C"
    },
    "rf-tooltip": {
-    "light": "#222224",
-    "dark": "#EBEBEB"
+    "light": "#1B1E26",
+    "dark": "#EDF0F5"
    },
    "rf-on-tooltip": {
     "light": "#FFFFFF",
-    "dark": "#121211"
+    "dark": "#0A0B0E"
    },
    "rf-on-danger": {
     "light": "#FFFFFF",
-    "dark": "#121211"
+    "dark": "#0A0B0E"
    },
    "rf-on-success": {
     "light": "#FFFFFF",
-    "dark": "#121211"
+    "dark": "#0A0B0E"
    },
    "rf-line-soft": {
-    "light": "#EFECE4",
-    "dark": "#1E1B18"
+    "light": "#E6EAF1",
+    "dark": "#1C2029"
    },
    "rf-shadow": {
     "light": "#0000001F",
@@ -168,47 +168,47 @@
    },
    "rf-overlay": {
     "light": "#FFFFFF",
-    "dark": "#221F1B"
+    "dark": "#1E222B"
    },
    "rf-rail": {
-    "light": "#F2EEE4",
-    "dark": "#12110F"
+    "light": "#EFF1F5",
+    "dark": "#111318"
    },
    "rf-agent-av": {
-    "light": "#1C1916",
-    "dark": "#F4EFE6"
+    "light": "#161920",
+    "dark": "#F5F7FA"
    },
    "rf-on-agent-av": {
-    "light": "#FAF8F3",
-    "dark": "#0E0D0C"
+    "light": "#FFFFFF",
+    "dark": "#0A0B0E"
    },
    "rf-overlay-border": {
-    "light": "#DFD8C9",
-    "dark": "#36312B"
+    "light": "#D2D8E3",
+    "dark": "#323846"
    },
    "rf-input": {
     "light": "#FFFFFF",
-    "dark": "#1A1815"
+    "dark": "#151820"
    },
    "rf-input-border": {
-    "light": "#948D82",
-    "dark": "#6A645B"
+    "light": "#7E8696",
+    "dark": "#626B7D"
    },
    "rf-line-nav": {
-    "light": "#DFD8C9",
-    "dark": "#26221E"
+    "light": "#D2D8E3",
+    "dark": "#222732"
    },
    "rf-rail-active": {
-    "light": "#F4E1DC",
-    "dark": "#2E1E1B"
+    "light": "#DFE4EC",
+    "dark": "#262B36"
    },
    "rf-avatar-person": {
-    "light": "#E9E2D4",
-    "dark": "#2B2723"
+    "light": "#E2E7F0",
+    "dark": "#262B36"
    },
    "rf-on-avatar-person": {
-    "light": "#161412",
-    "dark": "#F4EFE6"
+    "light": "#14171F",
+    "dark": "#F5F7FA"
    },
    "rf-chart-1": {
     "light": "#2A78D6",

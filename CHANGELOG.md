@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Grok Titanium & Smoked-Glass palette (`:core:designsystem`):
+  - Replaced Vermilion across all 54 light and dark design tokens in `core/designsystem/mobile-kit-tokens.json`, `RFTokens.kt`, `core/designsystem/src/main/assets/ramflux/themes/{light,dark}.json`, and `scripts/check-mobile-tokens.py` (`DESIGN_SHA256 = 83eaed83c18ae3191e8673b6de7b6910982fbd11ffbb555f09865b279965413b`) with the cool alabaster / `#0F1115` titanium ink Light palette and pitch obsidian `#0A0B0E` / `#F5F7FA` platinum Dark palette (reserving red strictly for `danger` semantics; all 16 WCAG AA+ contrast pairs `>= 5.41:1`).
+  - Refined `KitTabBar` and `KitNavigationRail` active capsule fills to smoked-fog / smoked-titanium glass (`theme.primary` at `9%` light / `14%` dark) with matching specular capsule borders (`15%` light / `22%` dark) and `78%` inactive icon/label alpha, verified with `compare-kit-previews.py` (`OVER 0`) and updated `KitLayoutTest`.
+
 - Align `app/src/test/resources/shell-previews/expected-deviations.json` with the `ramflux.org` Vermilion palette and compact floating glass `KitTabBar` (`BOARD_FAILURES 0`).
 
 - Align `core/designsystem/kit-masters.json` master dimensions and pixel tolerances with the `ramflux.org` Vermilion primary palette and compact floating glass `KitTabBar` so `compare-kit-previews.py` passes with zero `OVER` diffs in CI.

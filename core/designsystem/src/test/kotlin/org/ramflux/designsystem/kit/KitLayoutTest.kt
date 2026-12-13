@@ -266,8 +266,8 @@ class KitLayoutTest {
         compose.mainClock.advanceTimeByFrame()
         val pixel = colorAt("button", 12, 26)
         val green = android.graphics.Color.green(pixel) / 255f
-        // 0.88 of Vermilion #B43A2F over warm paper #FAF8F3 lifts the green channel from 0.23 into ~0.27..0.42.
-        check(green in 0.25f..0.48f) { "pressed green $green pixel ${Integer.toHexString(pixel)}" }
+        // 0.88 of Grok Titanium #0F1115 over cool alabaster #F7F8FA lifts the green channel from 0.067 into ~0.14..0.28.
+        check(green in 0.12f..0.30f) { "pressed green $green pixel ${Integer.toHexString(pixel)}" }
     }
 
     @Test fun focusedPrimaryRingUsesTheDarkFocusToken() {

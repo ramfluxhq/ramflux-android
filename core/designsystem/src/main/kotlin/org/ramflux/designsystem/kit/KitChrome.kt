@@ -388,9 +388,26 @@ fun KitTabBar(
                 val on = index == selected
                 val interaction = remember { MutableInteractionSource() }
                 val pillFill by animateColorAsState(
-                    targetValue = if (on) theme.primary.copy(alpha = RfMetrics.tabActivePillAlpha) else Color.Transparent,
+                    targetValue = if (on) {
+                        theme.primary.copy(
+                            alpha = if (dark) RfMetrics.tabActivePillDarkAlpha else RfMetrics.tabActivePillLightAlpha
+                        )
+                    } else {
+                        Color.Transparent
+                    },
                     animationSpec = tween(TAB_TRANSITION_MS),
                     label = "tab-pill"
+                )
+                val pillBorder by animateColorAsState(
+                    targetValue = if (on) {
+                        theme.primary.copy(
+                            alpha = if (dark) RfMetrics.tabActivePillBorderDarkAlpha else RfMetrics.tabActivePillBorderLightAlpha
+                        )
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = tween(TAB_TRANSITION_MS),
+                    label = "tab-pill-border"
                 )
                 Box(
                     Modifier
@@ -398,6 +415,7 @@ fun KitTabBar(
                         .heightIn(min = dp(RfMetrics.tabCapsuleHeight - RfMetrics.tabCapsuleInnerPad * 2))
                         .clip(pillShape)
                         .background(pillFill, pillShape)
+                        .border(dp(RfMetrics.tabCapsuleBorder), pillBorder, pillShape)
                         .semantics {
                             contentDescription = tab.label
                             this.selected = on
@@ -433,6 +451,7 @@ fun KitNavigationRail(
     tag: String? = null
 ) {
     val theme = LocalRFTheme.current
+    val dark = theme.bg.luminance() < DARK_LUMINANCE_THRESHOLD
     val pillShape = RoundedCornerShape(dp(RfMetrics.tabPillRadius))
     Column(
         modifier
@@ -450,9 +469,26 @@ fun KitNavigationRail(
             val on = index == selected
             val interaction = remember { MutableInteractionSource() }
             val pillFill by animateColorAsState(
-                targetValue = if (on) theme.primary.copy(alpha = RfMetrics.tabActivePillAlpha) else Color.Transparent,
+                targetValue = if (on) {
+                    theme.primary.copy(
+                        alpha = if (dark) RfMetrics.tabActivePillDarkAlpha else RfMetrics.tabActivePillLightAlpha
+                    )
+                } else {
+                    Color.Transparent
+                },
                 animationSpec = tween(TAB_TRANSITION_MS),
                 label = "rail-pill"
+            )
+            val pillBorder by animateColorAsState(
+                targetValue = if (on) {
+                    theme.primary.copy(
+                        alpha = if (dark) RfMetrics.tabActivePillBorderDarkAlpha else RfMetrics.tabActivePillBorderLightAlpha
+                    )
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = tween(TAB_TRANSITION_MS),
+                label = "rail-pill-border"
             )
             Box(
                 Modifier
@@ -461,6 +497,7 @@ fun KitNavigationRail(
                     .heightIn(min = dp(RfMetrics.hit))
                     .clip(pillShape)
                     .background(pillFill, pillShape)
+                    .border(dp(RfMetrics.tabCapsuleBorder), pillBorder, pillShape)
                     .semantics {
                         contentDescription = tab.label
                         this.selected = on
@@ -486,7 +523,7 @@ fun KitNavigationRail(
 private fun KitTabCell(tab: KitTab, on: Boolean, modifier: Modifier = Modifier) {
     val theme = LocalRFTheme.current
     val tint by animateColorAsState(
-        targetValue = if (on) theme.primary else theme.secondary,
+        targetValue = if (on) theme.primary else theme.secondary.copy(alpha = RfMetrics.tabInactiveAlpha),
         animationSpec = tween(TAB_TRANSITION_MS),
         label = "tab-tint"
     )

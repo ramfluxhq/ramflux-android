@@ -52,7 +52,11 @@ internal object RfMetrics {
     val tabCapsuleBorder = 0.75f
     val tabCapsuleShadow = 12f
     val tabPillRadius = 26f
-    val tabActivePillAlpha = 0.14f
+    val tabActivePillLightAlpha = 0.09f
+    val tabActivePillDarkAlpha = 0.14f
+    val tabActivePillBorderLightAlpha = 0.15f
+    val tabActivePillBorderDarkAlpha = 0.22f
+    val tabInactiveAlpha = 0.78f
     val tabGlassLightAlpha = 0.86f
     val tabGlassDarkAlpha = 0.88f
     val tabGlassBorderLightAlpha = 0.65f
