@@ -104,6 +104,8 @@ enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDE
     val identity: IdentityFacts? = null,
     val selectedNode: NodeItem? = null,
     val busy: Boolean = false,
+    /** Explicit localized progress description shown during long operations such as Argon2id key derivation. */
+    val busyMessage: UiText? = null,
     val sessionReady: Boolean = false,
     val notice: OnboardingNotice? = null,
     val displayName: String = "",

@@ -397,4 +397,64 @@ class OnboardingUxPolishTest {
         compose.onNodeWithTag("protect-use-biometrics").assertIsDisplayed()
         words.forEach { it.fill('\u0000') }
     }
+
+    @Test fun confirmShowsEncryptingKeyProgressAndSurvivesTransientSuspend() = runTest(timeout = 10.seconds) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val gate = kotlinx.coroutines.CompletableDeferred<ClientResult<String>>()
+            val ceremony = FakeAccountCeremony().apply {
+                confirmResult = { _, _ -> gate.await() }
+            }
+            val session = object : FakeOnboardingSession() {
+                var resumed = 0
+                override suspend fun foreground() {
+                    resumed++
+                    status.value = status.value.copy(suspended = false)
+                }
+            }
+            val biometrics = FakeBiometricUnlockStore(BiometricAvailability.AVAILABLE).apply {
+                prepareResult = {
+                    // Simulate transient OS suspend while BiometricPrompt / CredentialManager was open.
+                    session.status.value = session.status.value.copy(suspended = true)
+                    val seal = FakePendingBiometricSeal().also { lastSeal = it }
+                    BiometricPrepareResult.Ready("482915".toCharArray(), seal)
+                }
+            }
+            val credentials = FakeSystemCredentialStore(isSupported = true)
+            val vm = OnboardingViewModel(
+                FakeAccountAccess(),
+                FakeNodeSetup(),
+                session,
+                ceremony,
+                biometrics = biometrics,
+                credentials = credentials
+            )
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+            runCurrent()
+
+            vm.onAction(OnboardingAction.Page(OnboardingPage.CREATE))
+            vm.onAction(OnboardingAction.DisplayName("Ada"))
+            vm.onAction(OnboardingAction.BeginCreate)
+            runCurrent()
+            vm.onAction(OnboardingAction.SavePhraseToPasswordManager(compose.activity))
+            runCurrent()
+            assertEquals(OnboardingPage.PROTECT, vm.state.value.page)
+
+            vm.onAction(OnboardingAction.ProtectWithBiometrics(compose.activity, testPromptCopy()))
+            runCurrent()
+            assertEquals(1, session.resumed)
+            assertTrue(vm.state.value.busy)
+            val busyMsg = vm.state.value.busyMessage as? org.ramflux.designsystem.UiText.Resource
+            assertEquals(org.ramflux.feature.onboarding.impl.R.string.ui_encrypting_account_key, busyMsg?.id)
+
+            gate.complete(ClientResult.Ready("account-resumed-1"))
+            runCurrent()
+            assertFalse(vm.state.value.busy)
+            assertNull(vm.state.value.busyMessage)
+            assertEquals(OnboardingPage.CREATED, vm.state.value.page)
+            assertEquals("account-resumed-1", biometrics.lastSeal?.committedAccountId)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
 }

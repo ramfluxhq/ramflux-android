@@ -5,6 +5,7 @@ package org.ramflux.android.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,7 @@ import org.ramflux.android.R
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
+import org.ramflux.designsystem.kit.LocalKitFloatingBarClearance
 
 @Composable
 internal fun MoreHub(
@@ -28,7 +30,10 @@ internal fun MoreHub(
     val theme = LocalRFTheme.current
     Column(modifier.fillMaxSize().background(theme.bg)) {
         KitPageHeader(stringResource(R.string.shell_tab_more), large = true, tag = "shell-more-header")
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = LocalKitFloatingBarClearance.current)
+        ) {
             moreShortcutIds(order, hidden).forEach { id ->
                 item(id) { MoreRow(id, onOpen) }
             }

@@ -8,8 +8,10 @@ import androidx.lifecycle.LifecycleOwner
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.*
+import org.ramflux.data.AppLockPhase
 import org.ramflux.data.AttendedAccountCode
 import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.SystemPromptGuard
 
 /**
  * Application-owned lifecycle work survives Activity/configuration and ViewModel destruction. The app lock's countdown
@@ -25,6 +27,16 @@ class SessionLifecycle @Inject constructor(private val session: ClientSessionRep
         foreground = scope.launch { session.foreground() }
     }
     override fun onStop(owner: LifecycleOwner) {
+        // When an OS BiometricPrompt / CredentialManager sheet temporarily covers the activity during
+        // fresh-install onboarding (no open account, no app lock), keep the Core ceremony alive.
+        val current = session.status.value
+        if (SystemPromptGuard.isActive &&
+            current.shownAccount == null &&
+            !current.appLockEnabled &&
+            current.appLock == AppLockPhase.OPEN
+        ) {
+            return
+        }
         // A pending account-code request is refused first: its sheet closes, bounded, before the client suspends.
         background = scope.launch {
             AttendedAccountCode.refuseAndAwait(REFUSAL_WAIT_MS)

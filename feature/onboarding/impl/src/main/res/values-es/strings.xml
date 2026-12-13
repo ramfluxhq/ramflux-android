@@ -323,4 +323,5 @@
     <string name="ui_biometric_unavailable">El desbloqueo biométrico no está disponible en este dispositivo. Usa un código de cuenta de 6 dígitos.</string>
     <string name="ui_biometric_failed">Error en la verificación biométrica. Inténtalo de nuevo o usa tu código de cuenta de 6 dígitos.</string>
     <string name="ui_biometric_invalidated">La configuración biométrica cambió en este dispositivo. Introduce tu código de cuenta de 6 dígitos para desbloquear.</string>
+    <string name="ui_encrypting_account_key">Cifrando clave de cuenta local…</string>
 </resources>

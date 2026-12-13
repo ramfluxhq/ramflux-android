@@ -321,4 +321,5 @@
     <string name="ui_biometric_unavailable">此裝置無法使用生物辨識解鎖，請改用 6 位數帳戶碼。</string>
     <string name="ui_biometric_failed">生物辨識驗證失敗，請再試一次或使用 6 位數帳戶碼。</string>
     <string name="ui_biometric_invalidated">此裝置的生物辨識設定已變更，請輸入 6 位數帳戶碼解鎖。</string>
+    <string name="ui_encrypting_account_key">正在加密產生本機帳戶金鑰…</string>
 </resources>

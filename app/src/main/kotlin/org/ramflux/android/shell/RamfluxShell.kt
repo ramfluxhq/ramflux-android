@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +31,8 @@ import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitNavigationRail
 import org.ramflux.designsystem.kit.KitTab
 import org.ramflux.designsystem.kit.KitTabBar
+import org.ramflux.designsystem.kit.LocalKitFloatingBarClearance
+import org.ramflux.designsystem.kit.kitFloatingBarClearance
 import org.ramflux.feature.agents.api.AgentsRoute
 import org.ramflux.feature.appshell.api.MoreRoute
 import org.ramflux.feature.conversations.api.ConversationsRoute
@@ -126,6 +129,10 @@ fun RamfluxShell(
                 stringResource(R.string.shell_detail_empty_body),
                 tag = "shell-detail-empty"
             )
+        },
+        wrapContent = { bottomVisible, bottomInset, content ->
+            val clearance = if (bottomVisible) kitFloatingBarClearance(bottomInset) else Dp(0f)
+            CompositionLocalProvider(LocalKitFloatingBarClearance provides clearance, content = content)
         }
     )
 }

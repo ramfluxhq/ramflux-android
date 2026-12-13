@@ -43,6 +43,24 @@ internal object RfMetrics {
     val tab = 44f
     val tabPadTop = 8f
     val tabInset = 31f
+    val tabCapsuleHeight = 60f
+    val tabCapsuleRadius = 30f
+    val tabCapsuleMarginH = 20f
+    val tabCapsuleMarginTop = 6f
+    val tabCapsuleMarginBottom = 8f
+    val tabCapsuleInnerPad = 4f
+    val tabCapsuleBorder = 0.75f
+    val tabCapsuleShadow = 12f
+    val tabPillRadius = 26f
+    val tabActivePillAlpha = 0.14f
+    val tabGlassLightAlpha = 0.86f
+    val tabGlassDarkAlpha = 0.88f
+    val tabGlassBorderLightAlpha = 0.65f
+    val tabGlassBorderDarkAlpha = 0.35f
+    val tabShadowLightAlpha = 0.14f
+    val tabShadowDarkAlpha = 0.38f
+    val tabClearanceExtra = 12f
+    val rowPressAlpha = 0.08f
 
     /** Home-indicator safe bottom of the 393x852 design frame (tokens frame.mobile.homeIndicatorSafeBottom). */
     val homeSafeBottom = 34f

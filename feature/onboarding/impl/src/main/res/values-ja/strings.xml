@@ -321,4 +321,5 @@
     <string name="ui_biometric_unavailable">この端末では生体認証によるロック解除を利用できません。6桁のアカウントコードを使用してください。</string>
     <string name="ui_biometric_failed">生体認証に失敗しました。もう一度試すか、6桁のアカウントコードを使用してください。</string>
     <string name="ui_biometric_invalidated">この端末の生体認証設定が変更されました。6桁のアカウントコードを入力してロックを解除してください。</string>
+    <string name="ui_encrypting_account_key">ローカルアカウント鍵を暗号化しています…</string>
 </resources>

@@ -199,7 +199,7 @@ class FakeAccountCeremony : AccountCeremonyRepository {
         return ClientResult.Ready(Unit)
     }
 }
-class FakeOnboardingSession : ClientSessionRepository {
+open class FakeOnboardingSession : ClientSessionRepository {
     override val status = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, 1))
     override suspend fun foreground() {}
     fun advanceGeneration() {

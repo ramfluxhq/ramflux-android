@@ -44,7 +44,10 @@ fun AgentsScreen(state: AgentsState, onAction: (AgentsAction) -> Unit, modifier:
                 }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = theme.gap.dp),
+                    contentPadding = PaddingValues(
+                        top = theme.gap.dp,
+                        bottom = theme.gap.dp + LocalKitFloatingBarClearance.current
+                    ),
                     verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                 ) {
                     notices(state, onAction)

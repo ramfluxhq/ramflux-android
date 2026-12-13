@@ -80,9 +80,17 @@ internal class DefaultClientSessionRepository(
         transitions.withLock {
             withContext(io + NonCancellable) {
                 val current = mutable.value
+                if (current.phase == ClientPhase.OPEN && !current.suspended) {
+                    // Already open and running (for example returning from a transient OS prompt): keep generation.
+                    readAppLock()
+                    resumeCards()
+                    return@withContext
+                }
                 if (current.phase == ClientPhase.OPEN && current.suspended) {
                     // Return from the background: the same client resumes; no new generation, no account code.
-                    mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
+                    if (holdsLock(current) || current.shownAccount != null) {
+                        mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
+                    }
                     val held = holdsLock(current)
                     mutable.value = when (val result = driver.open()) {
                         is ClientResult.Ready -> current.copy(appLock = AppLockPhase.UNKNOWN, suspended = false, problem = null)
@@ -120,7 +128,10 @@ internal class DefaultClientSessionRepository(
                 val current = mutable.value
                 if (current.phase != ClientPhase.OPEN || current.suspended) return@withContext
                 val held = holdsLock(current)
-                mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
+                // Only raise the unknown cover when an account or lock exists; fresh-install onboarding has nothing to cover.
+                if (held || current.shownAccount != null) {
+                    mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
+                }
                 suspendCards()
                 // Best effort: the SDK arms the deadline on suspend as well.
                 driver.appLockLifecycle(APP_LOCK_BACKGROUND)

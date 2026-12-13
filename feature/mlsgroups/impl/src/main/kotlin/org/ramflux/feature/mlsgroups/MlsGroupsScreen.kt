@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,6 +36,7 @@ import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitTipBar
+import org.ramflux.designsystem.kit.LocalKitFloatingBarClearance
 import org.ramflux.feature.mlsgroups.impl.R
 
 private const val PREFETCH = 10
@@ -157,7 +159,11 @@ private fun GroupList(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit
         if (nearEnd && state.rows.isNotEmpty() && !state.loadingMore && !state.loading) onAction(MlsGroupsAction.LoadMore)
     }
     val theme = LocalRFTheme.current
-    LazyColumn(Modifier.fillMaxSize().testTag("mls-group-list"), state = listState) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("mls-group-list"),
+        state = listState,
+        contentPadding = PaddingValues(bottom = LocalKitFloatingBarClearance.current)
+    ) {
         items(state.pending, key = { "pending:" + it.requestId }) {
             androidx.compose.foundation.layout.Column {
                 KitTipBar(

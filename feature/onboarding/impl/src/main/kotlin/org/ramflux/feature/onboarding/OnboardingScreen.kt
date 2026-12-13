@@ -102,7 +102,8 @@ fun OnboardingScreen(
                             KitEmpty(
                                 "loader-circle",
                                 stringResource(R.string.ui_please_wait),
-                                stringResource(R.string.ui_checking_the_current_state)
+                                state.busyMessage?.render() ?: stringResource(R.string.ui_checking_the_current_state),
+                                tag = "onboarding-busy"
                             )
                         }
                         state.notice?.takeIf { state.page != OnboardingPage.RECOVER }?.let { notice ->

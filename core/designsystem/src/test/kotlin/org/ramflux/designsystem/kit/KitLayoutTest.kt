@@ -17,6 +17,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -117,7 +119,8 @@ class KitLayoutTest {
         }
         compose.onNodeWithTag("status").assertWidthIsEqualTo(393.dp).assertHeightIsEqualTo(59.dp)
         compose.onNodeWithTag("header").assertHeightIsEqualTo(60.dp)
-        compose.onNodeWithTag("tabs").assertHeightIsEqualTo(83.dp)
+        // Floating glass capsule: 60 dp capsule + 6 dp top + 8 dp bottom + 34 dp bottom inset = 108 dp.
+        compose.onNodeWithTag("tabs").assertHeightIsEqualTo(108.dp)
         compose.onNodeWithTag("home").assertWidthIsEqualTo(120.dp).assertHeightIsEqualTo(4.dp)
     }
 
@@ -155,8 +158,8 @@ class KitLayoutTest {
         compose.onNodeWithTag("header-back", useUnmergedTree = true).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
         compose.onNodeWithTag("chat", useUnmergedTree = true).assertHeightIsEqualTo(60.dp)
         compose.onNodeWithTag("chat-back", useUnmergedTree = true).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-        compose.onNodeWithTag("tabs", useUnmergedTree = true).assertHeightIsEqualTo(83.dp)
-        compose.onNodeWithTag("tabs-0", useUnmergedTree = true).assertHeightIsEqualTo(48.dp)
+        compose.onNodeWithTag("tabs", useUnmergedTree = true).assertHeightIsEqualTo(108.dp)
+        compose.onNodeWithTag("tabs-0", useUnmergedTree = true).assertHeightIsAtLeast(48.dp)
         compose.onNodeWithTag("menu-hit-0-0", useUnmergedTree = true).assertHeightIsEqualTo(48.dp)
     }
 
@@ -358,7 +361,7 @@ class KitLayoutTest {
         check(height("row") > 58) { "row ${height("row")}" }
         check(height("button") > 52) { "button ${height("button")}" }
         check(height("text") > 44) { "text button ${height("text")}" }
-        check(height("tabs") > 83) { "tabs ${height("tabs")}" }
+        check(height("tabs") > 108) { "tabs ${height("tabs")}" }
         check(height("composer") > 60) { "composer ${height("composer")}" }
         check(height("segments") > 36) { "segments ${height("segments")}" }
         compose.onNodeWithTag("segments-0", useUnmergedTree = true).assertHeightIsEqualTo(
@@ -415,10 +418,12 @@ class KitLayoutTest {
                 }
             }
         }
-        // Tab row 8 + 48 dp; the band is the inset less the design frame's 3 dp overlap and the 4 dp hit overhang.
-        compose.onNodeWithTag("none", useUnmergedTree = true).assertHeightIsEqualTo(56.dp)
-        compose.onNodeWithTag("frame", useUnmergedTree = true).assertHeightIsEqualTo(83.dp)
-        compose.onNodeWithTag("tall", useUnmergedTree = true).assertHeightIsEqualTo(97.dp)
+        // Floating capsule: 60 dp pill + 6 dp top + 8 dp bottom = 74 dp, plus the window bottom inset.
+        compose.onNodeWithTag("none", useUnmergedTree = true).assertHeightIsEqualTo(74.dp)
+        compose.onNodeWithTag("frame", useUnmergedTree = true).assertHeightIsEqualTo(108.dp)
+        compose.onNodeWithTag("tall", useUnmergedTree = true).assertHeightIsEqualTo(122.dp)
+        compose.onNodeWithTag("frame-0", useUnmergedTree = true).assertIsSelected()
+        compose.onNodeWithTag("frame-1", useUnmergedTree = true).assertIsNotSelected()
     }
 
     @Test fun railStacksTheDestinationsWithHitFramesAndPadsTheInset() {

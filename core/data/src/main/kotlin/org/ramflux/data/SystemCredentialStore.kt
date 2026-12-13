@@ -77,50 +77,54 @@ class AndroidSystemCredentialStore : SystemCredentialStore {
 
     override suspend fun saveRecoveryPhrase(activity: Activity, id: String, phrase: CharArray): CredentialSaveResult {
         val manager = CredentialManager.create(activity)
-        return try {
-            val request = CreatePasswordRequest(id = id, password = String(phrase))
-            manager.createCredential(activity, request)
-            CredentialSaveResult.Saved
-        } catch (_: CreateCredentialCancellationException) {
-            CredentialSaveResult.Cancelled
-        } catch (_: CreateCredentialProviderConfigurationException) {
-            CredentialSaveResult.Unavailable
-        } catch (_: CreateCredentialUnsupportedException) {
-            CredentialSaveResult.Unavailable
-        } catch (_: CreateCredentialNoCreateOptionException) {
-            CredentialSaveResult.Unavailable
-        } catch (_: CreateCredentialException) {
-            CredentialSaveResult.Failed
-        } catch (_: Exception) {
-            CredentialSaveResult.Unavailable
-        } finally {
-            phrase.fill('\u0000')
+        return SystemPromptGuard.withActivePrompt {
+            try {
+                val request = CreatePasswordRequest(id = id, password = String(phrase))
+                manager.createCredential(activity, request)
+                CredentialSaveResult.Saved
+            } catch (_: CreateCredentialCancellationException) {
+                CredentialSaveResult.Cancelled
+            } catch (_: CreateCredentialProviderConfigurationException) {
+                CredentialSaveResult.Unavailable
+            } catch (_: CreateCredentialUnsupportedException) {
+                CredentialSaveResult.Unavailable
+            } catch (_: CreateCredentialNoCreateOptionException) {
+                CredentialSaveResult.Unavailable
+            } catch (_: CreateCredentialException) {
+                CredentialSaveResult.Failed
+            } catch (_: Exception) {
+                CredentialSaveResult.Unavailable
+            } finally {
+                phrase.fill('\u0000')
+            }
         }
     }
 
     override suspend fun loadRecoveryPhrase(activity: Activity): CredentialLoadResult {
         val manager = CredentialManager.create(activity)
-        return try {
-            val request = GetCredentialRequest(listOf(GetPasswordOption()))
-            val response = manager.getCredential(activity, request)
-            val password = (response.credential as? PasswordCredential)?.password
-            if (password.isNullOrBlank()) {
+        return SystemPromptGuard.withActivePrompt {
+            try {
+                val request = GetCredentialRequest(listOf(GetPasswordOption()))
+                val response = manager.getCredential(activity, request)
+                val password = (response.credential as? PasswordCredential)?.password
+                if (password.isNullOrBlank()) {
+                    CredentialLoadResult.NoCredential
+                } else {
+                    CredentialLoadResult.Loaded(password.toCharArray())
+                }
+            } catch (_: GetCredentialCancellationException) {
+                CredentialLoadResult.Cancelled
+            } catch (_: NoCredentialException) {
                 CredentialLoadResult.NoCredential
-            } else {
-                CredentialLoadResult.Loaded(password.toCharArray())
+            } catch (_: GetCredentialProviderConfigurationException) {
+                CredentialLoadResult.Unavailable
+            } catch (_: GetCredentialUnsupportedException) {
+                CredentialLoadResult.Unavailable
+            } catch (_: GetCredentialException) {
+                CredentialLoadResult.Failed
+            } catch (_: Exception) {
+                CredentialLoadResult.Unavailable
             }
-        } catch (_: GetCredentialCancellationException) {
-            CredentialLoadResult.Cancelled
-        } catch (_: NoCredentialException) {
-            CredentialLoadResult.NoCredential
-        } catch (_: GetCredentialProviderConfigurationException) {
-            CredentialLoadResult.Unavailable
-        } catch (_: GetCredentialUnsupportedException) {
-            CredentialLoadResult.Unavailable
-        } catch (_: GetCredentialException) {
-            CredentialLoadResult.Failed
-        } catch (_: Exception) {
-            CredentialLoadResult.Unavailable
         }
     }
 }

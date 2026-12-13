@@ -6,7 +6,6 @@ package org.ramflux.navigation
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -20,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -75,7 +75,9 @@ fun AdaptiveShell(
     rail: (@Composable (bottomInset: WindowInsets) -> Unit)? = null,
     tabAtRoot: (Int) -> Boolean = { true },
     separator: @Composable () -> Unit = {},
-    emptyDetail: @Composable () -> Unit = {}
+    emptyDetail: @Composable () -> Unit = {},
+    wrapContent: @Composable (bottomBarVisible: Boolean, bottomInset: WindowInsets, content: @Composable () -> Unit) -> Unit =
+        { _, _, content -> content() }
 ) {
     BoxWithConstraints(modifier.fillMaxSize().testTag("adaptive-shell")) {
         val spec = AdaptiveSpec(maxWidth.value.toInt(), maxHeight.value.toInt())
@@ -99,22 +101,28 @@ fun AdaptiveShell(
         val paddedEmpty: @Composable () -> Unit = {
             Box(Modifier.fillMaxSize().windowInsetsPadding(LocalUnclaimedBottomInset.current)) { emptyDetail() }
         }
-        Column(Modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+            Row(Modifier.fillMaxSize()) {
                 if (useRail) Box(Modifier.fillMaxHeight().testTag("shell-rail")) { rail(bottomInset) }
-                // The bar takes the bottom inset; without it each entry places the inset (see BottomInsetDecorator).
+                // The floating bar sits above the bottom inset; screens add bottom clearance via wrapContent so lists scroll under it.
                 val content = if (bottomVisible) Modifier.consumeWindowInsets(bottomInset) else Modifier
                 Box(Modifier.weight(1f).fillMaxHeight().then(content)) {
                     CompositionLocalProvider(LocalUnclaimedBottomInset provides if (bottomVisible) NO_INSET else bottomInset) {
-                        NavDisplay(
-                            entries = decorated[navigator.selected],
-                            sceneStrategies = listOf(PaneSceneStrategy(spec.twoPane, metrics, separator, paddedEmpty)),
-                            onBack = { navigator.pop() }
-                        )
+                        wrapContent(bottomVisible, bottomInset) {
+                            NavDisplay(
+                                entries = decorated[navigator.selected],
+                                sceneStrategies = listOf(PaneSceneStrategy(spec.twoPane, metrics, separator, paddedEmpty)),
+                                onBack = { navigator.pop() }
+                            )
+                        }
                     }
                 }
             }
-            if (bottomVisible) Box(Modifier.fillMaxWidth().testTag("shell-bottom-bar")) { bottomBar(bottomInset) }
+            if (bottomVisible) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().testTag("shell-bottom-bar")) {
+                    bottomBar(bottomInset)
+                }
+            }
         }
     }
 }

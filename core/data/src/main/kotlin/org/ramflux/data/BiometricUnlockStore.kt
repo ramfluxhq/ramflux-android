@@ -286,44 +286,46 @@ class AndroidBiometricUnlockStore(context: Context) : BiometricUnlockStore {
         activity: FragmentActivity,
         cipher: Cipher,
         copy: BiometricPromptCopy
-    ): AuthOutcome = withContext(Dispatchers.Main.immediate) {
-        suspendCancellableCoroutine { continuation ->
-            val executor = ContextCompat.getMainExecutor(activity)
-            val prompt = BiometricPrompt(
-                activity,
-                executor,
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        if (!continuation.isActive) return
-                        val authed = result.cryptoObject?.cipher
-                        continuation.resume(if (authed != null) AuthOutcome.Succeeded(authed) else AuthOutcome.Failed)
-                    }
+    ): AuthOutcome = SystemPromptGuard.withActivePrompt {
+        withContext(Dispatchers.Main.immediate) {
+            suspendCancellableCoroutine { continuation ->
+                val executor = ContextCompat.getMainExecutor(activity)
+                val prompt = BiometricPrompt(
+                    activity,
+                    executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            if (!continuation.isActive) return
+                            val authed = result.cryptoObject?.cipher
+                            continuation.resume(if (authed != null) AuthOutcome.Succeeded(authed) else AuthOutcome.Failed)
+                        }
 
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        if (!continuation.isActive) return
-                        val cancelled = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                            errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                            errorCode == BiometricPrompt.ERROR_CANCELED
-                        continuation.resume(if (cancelled) AuthOutcome.Cancelled else AuthOutcome.Failed)
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            if (!continuation.isActive) return
+                            val cancelled = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                                errorCode == BiometricPrompt.ERROR_CANCELED
+                            continuation.resume(if (cancelled) AuthOutcome.Cancelled else AuthOutcome.Failed)
+                        }
+                    }
+                )
+                val promptInfo = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(copy.title)
+                    .setSubtitle(copy.subtitle)
+                    .setNegativeButtonText(copy.negativeButton)
+                    .setAllowedAuthenticators(STRONG_AUTH)
+                    .build()
+                continuation.invokeOnCancellation {
+                    try {
+                        prompt.cancelAuthentication()
+                    } catch (_: Exception) {
                     }
                 }
-            )
-            val promptInfo = BiometricPrompt.PromptInfo.Builder()
-                .setTitle(copy.title)
-                .setSubtitle(copy.subtitle)
-                .setNegativeButtonText(copy.negativeButton)
-                .setAllowedAuthenticators(STRONG_AUTH)
-                .build()
-            continuation.invokeOnCancellation {
                 try {
-                    prompt.cancelAuthentication()
+                    prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
                 } catch (_: Exception) {
+                    if (continuation.isActive) continuation.resume(AuthOutcome.Failed)
                 }
-            }
-            try {
-                prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
-            } catch (_: Exception) {
-                if (continuation.isActive) continuation.resume(AuthOutcome.Failed)
             }
         }
     }

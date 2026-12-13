@@ -460,4 +460,5 @@
     <string name="ui_biometric_unavailable">Biometric unlock is unavailable on this device. Use a 6-digit account code instead.</string>
     <string name="ui_biometric_failed">Biometric verification failed. Try again or use your 6-digit account code.</string>
     <string name="ui_biometric_invalidated">Biometric settings changed on this device. Enter your 6-digit account code to unlock.</string>
+    <string name="ui_encrypting_account_key">Encrypting local account key…</string>
 </resources>

@@ -34,6 +34,7 @@ import org.ramflux.designsystem.kit.KitIconAvatar
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitSearchField
 import org.ramflux.designsystem.kit.KitSkeletonRow
+import org.ramflux.designsystem.kit.LocalKitFloatingBarClearance
 import org.ramflux.designsystem.render
 import org.ramflux.feature.conversations.impl.R
 
@@ -65,7 +66,10 @@ fun ConversationsScreen(
                     onRefresh = { onAction(ConversationsAction.Refresh) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
-                    LazyColumn(Modifier.fillMaxSize().testTag("conversations-list")) {
+                    LazyColumn(
+                        Modifier.fillMaxSize().testTag("conversations-list"),
+                        contentPadding = PaddingValues(bottom = LocalKitFloatingBarClearance.current)
+                    ) {
                         item("permission-banner", contentType = "banner") { permissionBanner() }
                         if (!state.accountRequired && !(state.loaded && state.rows.isEmpty() && (state.requests ?: 0) == 0)) {
                             item("search", contentType = "search") {

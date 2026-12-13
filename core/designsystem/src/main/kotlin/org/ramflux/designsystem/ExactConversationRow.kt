@@ -4,11 +4,16 @@
 package org.ramflux.designsystem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -45,8 +50,16 @@ fun ExactConversationRow(
     val count = localizedUnsigned(unread)
     val markedUnread = stringResource(R.string.marked_unread)
     val unreadDescription = UiText.Quantity(R.plurals.unread_messages, unread.toULong()).render()
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     Row(
-        Modifier.fillMaxWidth().heightIn(min = layout.rowHeight.dp).clickable(role = Role.Button) { onSelect(id) }
+        Modifier.fillMaxWidth().heightIn(min = layout.rowHeight.dp)
+            .background(if (pressed) theme.primary.copy(alpha = ROW_PRESS_ALPHA) else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true, color = theme.primary),
+                role = Role.Button
+            ) { onSelect(id) }
             .semantics(mergeDescendants = true) { testTag = "conversation:$id" }.padding(start = theme.gap.dp),
         horizontalArrangement = Arrangement.spacedBy((theme.gap * .75f).dp),
         verticalAlignment = Alignment.CenterVertically
@@ -77,7 +90,12 @@ fun ExactConversationRow(
                     org.ramflux.designsystem.kit.KitIcon("triangle-alert", 16f, theme.warning, description = warning)
                 }
                 if (ai) KitAiMarker()
-                Text(timestamp, color = theme.secondary, fontSize = theme.size_mobile_caption.sp)
+                Text(
+                    timestamp,
+                    color = if (isUnread) theme.primary else theme.secondary,
+                    fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = theme.size_mobile_caption.sp
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)) {
                 if (summary.isNotEmpty()) {
@@ -113,3 +131,5 @@ fun ExactConversationRow(
         }
     }
 }
+
+private const val ROW_PRESS_ALPHA = 0.08f

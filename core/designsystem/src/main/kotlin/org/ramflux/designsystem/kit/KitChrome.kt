@@ -3,12 +3,16 @@
 
 package org.ramflux.designsystem.kit
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,24 +25,35 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import kotlin.math.max
 import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.LocalRFTheme
@@ -266,10 +281,27 @@ fun KitChatHeader(
 }
 
 /**
- * The bottom tab bar. [bottomInset] is the window's bottom system inset (home indicator or navigation
- * bar), supplied by the shell. The design frame draws the 83 dp bar over its 34 dp home-indicator area
- * with a 31 dp bottom band, so the band below the tab row is the inset less that 3 dp overlap; a window
- * without a bottom inset gets no band.
+ * Bottom scroll clearance needed by tab-root lists so the final item scrolls cleanly above the
+ * floating glass [KitTabBar] capsule while still letting rows glide behind it.
+ */
+val LocalKitFloatingBarClearance = compositionLocalOf { Dp(0f) }
+
+/** Computes bottom list clearance for a visible floating [KitTabBar] over [bottomInset]. */
+@Composable
+fun kitFloatingBarClearance(bottomInset: WindowInsets): Dp {
+    val inset = with(LocalDensity.current) { bottomInset.getBottom(this).toDp() }
+    return inset + dp(
+        RfMetrics.tabCapsuleHeight +
+            RfMetrics.tabCapsuleMarginTop +
+            RfMetrics.tabCapsuleMarginBottom +
+            RfMetrics.tabClearanceExtra
+    )
+}
+
+/**
+ * Compact floating translucent glass capsule bottom tab bar. Floats above [bottomInset] with
+ * horizontal inset, subtle specular border, soft shadow, smooth animated brand-accent active pill,
+ * and native Material ripple feedback.
  */
 @Composable
 fun KitTabBar(
@@ -281,32 +313,86 @@ fun KitTabBar(
     tag: String? = null
 ) {
     val theme = LocalRFTheme.current
-    val inset = with(LocalDensity.current) { bottomInset.getBottom(this).toDp() }
-    // The 48 dp hit row already reaches 4 dp below the 44 dp tab row into the band.
-    val band = (inset - dp(RfMetrics.homeSafeBottom - RfMetrics.tabInset) - dp(RfMetrics.hit - RfMetrics.tab)).coerceAtLeast(dp(0f))
-    Column(modifier.fillMaxWidth().background(theme.bg).kitHairline(theme.line, top = true).kitTag(tag)) {
-        Row(Modifier.fillMaxWidth().padding(top = dp(RfMetrics.tabPadTop)).heightIn(min = dp(RfMetrics.hit))) {
+    val dark = theme.bg.luminance() < DARK_LUMINANCE_THRESHOLD
+    val glassSurface = if (dark) {
+        theme.surface.copy(alpha = RfMetrics.tabGlassDarkAlpha)
+    } else {
+        theme.surface_white.copy(alpha = RfMetrics.tabGlassLightAlpha)
+    }
+    val glassBorder = if (dark) {
+        theme.line_strong.copy(alpha = RfMetrics.tabGlassBorderDarkAlpha)
+    } else {
+        theme.line.copy(alpha = RfMetrics.tabGlassBorderLightAlpha)
+    }
+    val shadowColor = theme.text.copy(alpha = if (dark) RfMetrics.tabShadowDarkAlpha else RfMetrics.tabShadowLightAlpha)
+    val capsuleShape = RoundedCornerShape(dp(RfMetrics.tabCapsuleRadius))
+    val pillShape = RoundedCornerShape(dp(RfMetrics.tabPillRadius))
+    Box(
+        modifier
+            .fillMaxWidth()
+            .kitTag(tag)
+            .windowInsetsPadding(bottomInset)
+            .padding(
+                start = dp(RfMetrics.tabCapsuleMarginH),
+                end = dp(RfMetrics.tabCapsuleMarginH),
+                top = dp(RfMetrics.tabCapsuleMarginTop),
+                bottom = dp(RfMetrics.tabCapsuleMarginBottom)
+            )
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = dp(RfMetrics.tabCapsuleHeight))
+                .shadow(
+                    elevation = dp(RfMetrics.tabCapsuleShadow),
+                    shape = capsuleShape,
+                    ambientColor = shadowColor,
+                    spotColor = shadowColor
+                )
+                .clip(capsuleShape)
+                .background(glassSurface)
+                .border(dp(RfMetrics.tabCapsuleBorder), glassBorder, capsuleShape)
+                .padding(dp(RfMetrics.tabCapsuleInnerPad)),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             tabs.forEachIndexed { index, tab ->
+                val on = index == selected
+                val interaction = remember { MutableInteractionSource() }
+                val pillFill by animateColorAsState(
+                    targetValue = if (on) theme.primary.copy(alpha = RfMetrics.tabActivePillAlpha) else Color.Transparent,
+                    animationSpec = tween(TAB_TRANSITION_MS),
+                    label = "tab-pill"
+                )
                 Box(
                     Modifier
                         .weight(1f)
-                        .heightIn(min = dp(RfMetrics.hit))
-                        .semantics { contentDescription = tab.label }
-                        .clickableNoRipple(true, { onSelect(index) })
-                        .kitTag(tag?.let { "$it-$index" })
+                        .heightIn(min = dp(RfMetrics.tabCapsuleHeight - RfMetrics.tabCapsuleInnerPad * 2))
+                        .clip(pillShape)
+                        .background(pillFill, pillShape)
+                        .semantics {
+                            contentDescription = tab.label
+                            this.selected = on
+                        }
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = ripple(bounded = true, color = theme.primary),
+                            role = Role.Tab,
+                            onClick = { onSelect(index) }
+                        )
+                        .kitTag(tag?.let { "$it-$index" }),
+                    contentAlignment = Alignment.Center
                 ) {
-                    KitTabCell(tab, index == selected, Modifier.align(Alignment.TopCenter))
+                    KitTabCell(tab, on)
                 }
             }
         }
-        Spacer(Modifier.height(band))
     }
 }
 
 /**
  * The navigation rail used instead of [KitTabBar] at medium and expanded window widths. It offers the
- * same destinations with the same tab cells, stacked from the top, and pads itself by [bottomInset].
- * Labels wrap instead of clipping.
+ * same destinations with the same active brand-accent pill and ripple feedback, stacked from the top,
+ * and pads itself by [bottomInset]. Labels wrap instead of clipping.
  */
 @Composable
 fun KitNavigationRail(
@@ -318,6 +404,7 @@ fun KitNavigationRail(
     tag: String? = null
 ) {
     val theme = LocalRFTheme.current
+    val pillShape = RoundedCornerShape(dp(RfMetrics.tabPillRadius))
     Column(
         modifier
             .fillMaxHeight()
@@ -331,17 +418,35 @@ fun KitNavigationRail(
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.railGap))
     ) {
         tabs.forEachIndexed { index, tab ->
+            val on = index == selected
+            val interaction = remember { MutableInteractionSource() }
+            val pillFill by animateColorAsState(
+                targetValue = if (on) theme.primary.copy(alpha = RfMetrics.tabActivePillAlpha) else Color.Transparent,
+                animationSpec = tween(TAB_TRANSITION_MS),
+                label = "rail-pill"
+            )
             Box(
                 Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = dp(RfMetrics.railPadH))
                     .heightIn(min = dp(RfMetrics.hit))
-                    .semantics { contentDescription = tab.label }
-                    .clickableNoRipple(true, { onSelect(index) })
+                    .clip(pillShape)
+                    .background(pillFill, pillShape)
+                    .semantics {
+                        contentDescription = tab.label
+                        this.selected = on
+                    }
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = ripple(bounded = true, color = theme.primary),
+                        role = Role.Tab,
+                        onClick = { onSelect(index) }
+                    )
                     .kitTag(tag?.let { "$it-$index" })
                     .padding(horizontal = dp(RfMetrics.railPadH)),
                 contentAlignment = Alignment.Center
             ) {
-                KitTabCell(tab, index == selected)
+                KitTabCell(tab, on)
             }
         }
     }
@@ -351,9 +456,15 @@ fun KitNavigationRail(
 @Composable
 private fun KitTabCell(tab: KitTab, on: Boolean, modifier: Modifier = Modifier) {
     val theme = LocalRFTheme.current
-    val tint = if (on) theme.text else theme.secondary
+    val tint by animateColorAsState(
+        targetValue = if (on) theme.primary else theme.secondary,
+        animationSpec = tween(TAB_TRANSITION_MS),
+        label = "tab-tint"
+    )
     Column(
-        modifier.heightIn(min = dp(RfMetrics.tab)),
+        modifier
+            .heightIn(min = dp(RfMetrics.tab))
+            .padding(vertical = dp(RfMetrics.tabCapsuleInnerPad)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.tabGap), Alignment.CenterVertically)
     ) {
@@ -390,6 +501,9 @@ private fun KitTabCell(tab: KitTab, on: Boolean, modifier: Modifier = Modifier) 
         )
     }
 }
+
+private const val DARK_LUMINANCE_THRESHOLD = 0.5f
+private const val TAB_TRANSITION_MS = 180
 
 @Composable
 fun KitIconButton(

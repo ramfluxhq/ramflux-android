@@ -1050,9 +1050,14 @@ class OnboardingViewModel @Inject constructor(
         launch {
             val joined = joinPhraseChars(currentPhrase)
             val saved = try {
-                credentials.saveRecoveryPhrase(activity, credentialId, joined)
+                SystemPromptGuard.withActivePrompt {
+                    credentials.saveRecoveryPhrase(activity, credentialId, joined)
+                }
             } finally {
                 joined.fill('\u0000')
+            }
+            if (session.status.value.phase == ClientPhase.OPEN && session.status.value.suspended) {
+                session.foreground()
             }
             checkCurrent()
             when (saved) {
@@ -1197,7 +1202,13 @@ class OnboardingViewModel @Inject constructor(
     private fun protectWithBiometrics(activity: androidx.fragment.app.FragmentActivity, copy: BiometricPromptCopy) {
         if (local.value.page != OnboardingPage.PROTECT || verifiedWords == null) return
         launch {
-            when (val prepared = biometrics.prepareSealedCode(activity, copy)) {
+            val prepared = SystemPromptGuard.withActivePrompt {
+                biometrics.prepareSealedCode(activity, copy)
+            }
+            if (session.status.value.phase == ClientPhase.OPEN && session.status.value.suspended) {
+                session.foreground()
+            }
+            when (prepared) {
                 is BiometricPrepareResult.Ready -> {
                     var committed = false
                     try {
@@ -1254,6 +1265,7 @@ class OnboardingViewModel @Inject constructor(
         val source = verifiedWords ?: return null
         val wordsCopy = Array(source.size) { source[it].copyOf() }
         val codeCopy = code.copyOf()
+        local.update { it.copy(busyMessage = uiText(R.string.ui_encrypting_account_key)) }
         return try {
             when (val result = ceremony.confirm(wordsCopy, codeCopy)) {
                 is ClientResult.Ready -> {
@@ -1328,6 +1340,7 @@ class OnboardingViewModel @Inject constructor(
                         it.copy(notice = OnboardingNotice(incompleteChallengeText(words, code)))
                     }
                 } else {
+                    local.update { it.copy(busyMessage = uiText(R.string.ui_encrypting_account_key)) }
                     when (val result = ceremony.confirm(words, code)) {
                         is ClientResult.Ready -> {
                             logConfirm("confirm.ready")
@@ -1441,7 +1454,7 @@ class OnboardingViewModel @Inject constructor(
         work?.cancel()
         val expected = ++ticket
         val generation = session.status.value.generation
-        local.update { it.copy(busy = true, notice = null) }
+        local.update { it.copy(busy = true, busyMessage = null, notice = null) }
         work = viewModelScope.launch {
             try {
                 operationGeneration = generation
@@ -1449,7 +1462,7 @@ class OnboardingViewModel @Inject constructor(
                 block()
                 checkCurrent()
             } finally {
-                if (expected == ticket) local.update { it.copy(busy = false) }
+                if (expected == ticket) local.update { it.copy(busy = false, busyMessage = null) }
             }
         }
     }

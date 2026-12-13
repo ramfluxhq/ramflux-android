@@ -510,6 +510,30 @@ class ClientSessionRepositoryTest {
         assertEquals(before, repository.status.value)
         assertEquals("no read for another account's close", 1, driver.reads)
     }
+
+    @Test fun freshInstallBackgroundAndResumeNeverRaisesAppLockCoverOrBumpsGeneration() = runTest(timeout = 5.seconds) {
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading = AppLockReading(AppLockPhase.OPEN, enabled = false, account = null)
+        }
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+        repository.foreground()
+        val generation = repository.status.value.generation
+        assertFalse(repository.status.value.appLockCovers())
+
+        // Calling foreground while already open & running (e.g. after transient OS prompt) keeps generation unchanged.
+        repository.foreground()
+        assertEquals(generation, repository.status.value.generation)
+        assertFalse(repository.status.value.appLockCovers())
+
+        // Background + resume with zero accounts keeps appLock OPEN (never flashes cover over onboarding).
+        repository.background()
+        assertFalse(repository.status.value.appLockCovers())
+        repository.foreground()
+        assertEquals(generation, repository.status.value.generation)
+        assertFalse(repository.status.value.appLockCovers())
+    }
 }
 
 /** Records the card lifecycle calls and the app lock phase the screens showed when the cards were suspended. */

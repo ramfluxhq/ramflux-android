@@ -321,4 +321,5 @@
     <string name="ui_biometric_unavailable">이 기기에서는 생체 인증 잠금 해제를 사용할 수 없습니다. 6자리 계정 코드를 사용하세요.</string>
     <string name="ui_biometric_failed">생체 인증에 실패했습니다. 다시 시도하거나 6자리 계정 코드를 사용하세요.</string>
     <string name="ui_biometric_invalidated">이 기기의 생체 인증 설정이 변경되었습니다. 6자리 계정 코드를 입력해 잠금을 해제하세요.</string>
+    <string name="ui_encrypting_account_key">로컬 계정 키를 암호화하는 중…</string>
 </resources>

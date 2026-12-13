@@ -5,6 +5,7 @@ package org.ramflux.designsystem.kit
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -30,6 +32,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -167,12 +170,26 @@ fun KitRow(
             .heightIn(min = dp(RfMetrics.row))
             .alpha(if (enabled) 1f else RfMetrics.disabledAlpha)
             .kitBackdrop()
-            .background(if (pressed && tappable) theme.selected else androidx.compose.ui.graphics.Color.Transparent)
+            .background(
+                if (pressed && tappable) {
+                    theme.primary.copy(
+                        alpha = RfMetrics.rowPressAlpha
+                    )
+                } else {
+                    androidx.compose.ui.graphics.Color.Transparent
+                }
+            )
             .then(if (divider) Modifier.kitHairline(theme.line) else Modifier)
             .kitTag(testTag)
             // The checked row is the selected one, so a test or an accessibility service can read the choice.
             .then(if (trailing == KitRowTrailing.Check) Modifier.semantics { selected = true } else Modifier)
-            .clickableNoRipple(interaction, tappable, onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true, color = theme.primary),
+                enabled = tappable,
+                role = Role.Button,
+                onClick = onClick
+            )
             .padding(horizontal = dp(RfMetrics.gutter), vertical = dp(RfMetrics.rowPadV)),
         leading = {
             if (leading != null) {
@@ -407,6 +424,7 @@ fun KitConversationRow(
     val theme = LocalRFTheme.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val hasUnread = !badge.isNullOrEmpty()
     Row(
         modifier
             .fillMaxWidth()
@@ -414,9 +432,23 @@ fun KitConversationRow(
             .height(IntrinsicSize.Min)
             .alpha(if (enabled) 1f else RfMetrics.disabledAlpha)
             .kitBackdrop()
-            .background(if (pressed && enabled) theme.selected else androidx.compose.ui.graphics.Color.Transparent)
+            .background(
+                if (pressed && enabled) {
+                    theme.primary.copy(
+                        alpha = RfMetrics.rowPressAlpha
+                    )
+                } else {
+                    androidx.compose.ui.graphics.Color.Transparent
+                }
+            )
             .kitTag(tag)
-            .clickableNoRipple(interaction, enabled, onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true, color = theme.primary),
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
             .padding(start = dp(RfMetrics.gutter)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.avatarGap))
@@ -434,7 +466,7 @@ fun KitConversationRow(
                     overflow = TextOverflow.Ellipsis,
                     style = kitStyle(
                         theme.size_mobile_body,
-                        FontWeight.SemiBold,
+                        if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
                         theme.text,
                         RfMetrics.lineTitle
                     ).copy(textDirection = TextDirection.Content)
@@ -447,7 +479,13 @@ fun KitConversationRow(
                 Box(Modifier.weight(1f))
                 KitText(
                     time,
-                    style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, theme.secondary, RfMetrics.lineTitle, RfFonts.latin)
+                    style = kitStyle(
+                        theme.size_mobile_caption,
+                        if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
+                        if (hasUnread) theme.primary else theme.secondary,
+                        RfMetrics.lineTitle,
+                        RfFonts.latin
+                    )
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))) {
@@ -457,7 +495,7 @@ fun KitConversationRow(
                         untrustedDisplay(sender, UntrustedKind.Excerpt),
                         style = kitStyle(
                             theme.size_body,
-                            FontWeight.Normal,
+                            if (hasUnread) FontWeight.Medium else FontWeight.Normal,
                             theme.text,
                             RfMetrics.lineBody
                         ).copy(textDirection = TextDirection.Content)
@@ -471,8 +509,8 @@ fun KitConversationRow(
                         overflow = TextOverflow.Ellipsis,
                         style = kitStyle(
                             theme.size_body,
-                            FontWeight.Normal,
-                            theme.secondary,
+                            if (hasUnread) FontWeight.Medium else FontWeight.Normal,
+                            if (hasUnread) theme.text else theme.secondary,
                             RfMetrics.lineBody
                         ).copy(textDirection = TextDirection.Content)
                     )
