@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Align `app/src/test/resources/shell-previews/expected-deviations.json` with the `ramflux.org` Vermilion palette and compact floating glass `KitTabBar` (`BOARD_FAILURES 0`).
+
 - Align `core/designsystem/kit-masters.json` master dimensions and pixel tolerances with the `ramflux.org` Vermilion primary palette and compact floating glass `KitTabBar` so `compare-kit-previews.py` passes with zero `OVER` diffs in CI.
 
 - Official `ramflux.org` Paper + Ink + Vermilion brand palette and Wave 2 native UI polish (`:app`, `:core:designsystem`, `:feature:conversations`, `:feature:mlsgroups`):
