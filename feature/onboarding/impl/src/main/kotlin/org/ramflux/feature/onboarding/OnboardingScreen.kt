@@ -79,7 +79,6 @@ fun OnboardingScreen(
                 Box(Modifier.testTag("onboarding-header")) {
                     KitPageHeader(
                         title,
-                        subtitle = subtitle,
                         // The created account is reached by Continue only; going back into the finished ceremony is not offered.
                         // The welcome root and the lock page have no back control either (system back still works).
                         onBack = if (state.page.isRoot) null else ({ onAction(OnboardingAction.Back) })

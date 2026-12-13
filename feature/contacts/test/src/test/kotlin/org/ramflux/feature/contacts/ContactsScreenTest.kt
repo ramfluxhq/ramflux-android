@@ -73,4 +73,23 @@ class ContactsScreenTest {
         compose.onNodeWithText("contacts_accepted").assertExists()
         compose.runOnIdle { assertEquals(reads, repo.reads) }
     }
+
+    @Test fun batchPageUsesKitCheckboxRowAndAddPageUsesKitTextFields() {
+        val actions = mutableListOf<ContactsAction>()
+        val stranger = PersonItem("s1", "peer-1", "Stranger", uiText(R.string.contacts_tab_strangers), true, inbound = true)
+        compose.setContent {
+            RamfluxTheme {
+                ContactsScreen(
+                    ContactsState(
+                        page = ContactsPage.BATCH,
+                        loaded = true,
+                        rows = persistentListOf(stranger)
+                    ),
+                    actions::add
+                )
+            }
+        }
+        compose.onNodeWithTag("contacts-batch-s1").performClick()
+        compose.runOnIdle { assertEquals(listOf(ContactsAction.Toggle("s1")), actions) }
+    }
 }

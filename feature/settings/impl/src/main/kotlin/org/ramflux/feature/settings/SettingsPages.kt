@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1152,7 +1151,11 @@ internal fun AccountExitDialog(state: SettingsState, onAction: (SettingsAction) 
                     .testTag("remove-understand"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Checkbox(checked = state.exitUnderstood, onCheckedChange = null)
+                KitCheckbox(
+                    checked = state.exitUnderstood,
+                    onChecked = { onAction(SettingsAction.ExitUnderstood(it)) },
+                    label = stringResource(R.string.settings_remove_understand)
+                )
                 Text(
                     stringResource(R.string.settings_remove_understand),
                     style = MaterialTheme.typography.bodyMedium,

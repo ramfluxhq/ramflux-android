@@ -27,6 +27,9 @@ import org.ramflux.designsystem.ExactConversationRow
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
+import org.ramflux.designsystem.kit.KitButton
+import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitConversationRow
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitHeaderAction
@@ -220,11 +223,16 @@ fun ConversationsScreen(
                                 }
                                 Column(Modifier.fillMaxWidth().padding(theme.gap.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(stringResource(R.string.ui_sorted_within_loaded), color = theme.secondary)
-                                    TextButton(
+                                    KitButton(
+                                        stringResource(R.string.ui_load_more),
+                                        { onAction(ConversationsAction.LoadMore) },
+                                        kind = KitButtonKind.Text,
+                                        size = KitButtonSize.Compact,
                                         enabled = !state.loading,
-                                        onClick = { onAction(ConversationsAction.LoadMore) },
-                                        modifier = Modifier.testTag("conversations-more")
-                                    ) { Text(stringResource(R.string.ui_load_more)) }
+                                        loading = state.loading,
+                                        tag = "conversations-more",
+                                        tagTarget = true
+                                    )
                                 }
                             }
                         }
@@ -288,15 +296,12 @@ private fun ConversationsHeader(state: ConversationsState, onAction: (Conversati
         )
     } else {
         val subtitle = state.accountLabel ?: stringResource(R.string.ui_account_state_unavailable)
-        Column {
-            KitPageHeader(
-                stringResource(R.string.ui_conversations),
-                subtitle = subtitle.takeIf { it.isNotEmpty() },
-                onBack = { onAction(ConversationsAction.Back) },
-                tag = "conversations-header"
-            )
-            if (subtitle.isNotEmpty()) Text(subtitle, color = theme.secondary)
-        }
+        KitPageHeader(
+            stringResource(R.string.ui_conversations),
+            subtitle = subtitle.takeIf { it.isNotEmpty() },
+            onBack = { onAction(ConversationsAction.Back) },
+            tag = "conversations-header"
+        )
     }
 }
 

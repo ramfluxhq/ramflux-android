@@ -21,7 +21,7 @@ fun CallsNavigation(
     val back by rememberUpdatedState(onBack)
     val setup by rememberUpdatedState(onSetupAccount)
     val open by rememberUpdatedState(onOpenCall)
-    BackHandler { vm.onAction(CallsAction.Back) }
+    BackHandler(enabled = state.selected != null) { vm.onAction(CallsAction.Back) }
     DisposableEffect(vm) {
         vm.onAction(CallsAction.Visible(true))
         onDispose { vm.onAction(CallsAction.Visible(false)) }

@@ -114,4 +114,27 @@ class AgentsScreenTest {
             assertEquals(listOf(AgentsAction.ApprovePending, AgentsAction.DeclinePending), actions)
         }
     }
+
+    @Test fun busyMutationOnLoadedListDoesNotFlashLoadingOverlayAndLoadMoreUsesKitButton() {
+        val actions = mutableListOf<AgentsAction>()
+        compose.setContent {
+            RamfluxTheme {
+                AgentsScreen(
+                    AgentsState(
+                        loaded = true,
+                        loadedCount = 1,
+                        busy = true,
+                        hasMore = true,
+                        rows = persistentListOf(nova)
+                    ),
+                    actions::add,
+                    rooted = true
+                )
+            }
+        }
+        compose.onNodeWithText("Working…").assertDoesNotExist()
+        compose.runOnIdle { actions.clear() }
+        compose.onNodeWithTag("agents-more").performClick()
+        compose.runOnIdle { assertEquals(listOf(AgentsAction.More()), actions) }
+    }
 }

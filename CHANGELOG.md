@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- Wave 3 secondary screens polish: Kit controls, header subtitles, post-load overlays, and profile cards (`:core:designsystem`, `:feature:settings`, `:feature:contacts`, `:feature:agents`, `:feature:calls`, `:feature:conversations`, `:feature:app-shell`, `:feature:onboarding`):
+  - Replaced all remaining raw Material3 `Checkbox`, `OutlinedTextField`, `RadioButton`, and `TextButton` usages across `SettingsScreen`, `SettingsPages`, `ContactsScreen`, `AgentsScreen`, `CallsScreen`, and `ConversationsScreen` with `KitCheckbox`, `KitTextField`, `KitRow(..., trailing = KitRowTrailing.Check)` with selection semantics, and `KitButton`.
+  - Fixed `KitPageHeader` (`KitChrome`) to render passed non-null `subtitle` on non-large headers as well, removing duplicate subtitle text blocks in `CallsScreen`, `ConversationsScreen`, `AppShellScreen`, and dead header subtitle passing in `OnboardingScreen`.
+  - Eliminated post-load `KitEmpty("loader-circle")` overlays in `AgentsScreen` and `CallsScreen` so background refreshes and mutations never flash a loading placeholder over loaded content (keeping `KitEmpty` strictly for initial cold loads and `KitTipBar` for pending call signaling).
+  - Carded profile, request, username lookup, call detail, agent profile/edit, and Settings Appearance/Devices blocks with `KitSectionCard` and `KitAvatar`, styled `ContactsScreen` tab chips with theme tokens, and scoped `BackHandler` in `ContactsNavigation` and `CallsNavigation` to sub-pages for native predictive back.
+  - Added Wave 3 Compose UI tests in `CallsScreenTest`, `AgentsScreenTest`, and `ContactsScreenTest`.
+
 - Wave 2 MLS group sub-pages and direct chat details overhaul (`:app`, `:core:designsystem`, `:feature:mlsgroups`, `:feature:chat`):
   - Overhauled `MlsInfoScreen` and `MlsPushPicker` into grouped `KitSectionCard` sections (`Hero` with avatar and `KitButton` actions, `Details`, `Notifications`, `Administration`, `Danger Zone`), added `KitSkeletonRow` initial loading, refined header/inline refresh actions, and localized new section headings (`group_info_section_details`, `group_info_section_admin`, `group_info_section_danger`) across all 6 shipped locales (`en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`).
   - Migrated `MlsInviteScreen` contact picker and host-visibility confirmation from hand-rolled scrim overlays to `KitModalSheet` with `KitAvatar`, `KitCheckbox`, and bounded scrollable list height, and carded invite link/preset/history blocks into `KitSectionCard`s.

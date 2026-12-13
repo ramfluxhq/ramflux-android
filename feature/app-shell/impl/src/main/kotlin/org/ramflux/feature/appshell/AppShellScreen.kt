@@ -38,7 +38,6 @@ fun AppShellScreen(state: AppShellState, onAction: (AppShellAction) -> Unit, mod
             ) {
                 val status = state.status.render()
                 KitPageHeader(stringResource(R.string.ui_ramflux), subtitle = status.takeIf { it.isNotEmpty() })
-                if (status.isNotEmpty()) Text(status, color = theme.secondary)
                 if (state.loading) {
                     KitEmpty(
                         "loader-circle",

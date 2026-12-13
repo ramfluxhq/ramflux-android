@@ -118,4 +118,27 @@ class CallsScreenTest {
         compose.runOnIdle { assertEquals(reads, repo.reads) }
         vm.onAction(CallsAction.Visible(false))
     }
+
+    @Test fun accountSubtitleIsNotDuplicatedAndBusyDoesNotFlashLoadingOverlay() {
+        val row = callItem()
+        val actions = mutableListOf<CallsAction>()
+        compose.setContent {
+            RamfluxTheme {
+                CallsScreen(
+                    CallsState(
+                        account = "alice@node",
+                        loaded = true,
+                        loading = true,
+                        busy = true,
+                        rows = persistentListOf(row)
+                    ),
+                    actions::add
+                )
+            }
+        }
+        compose.onAllNodesWithText("alice@node").assertCountEquals(1)
+        compose.onNodeWithText("Loading calls…").assertDoesNotExist()
+        compose.onNodeWithTag("calls-start").performClick()
+        compose.runOnIdle { assertEquals(listOf(CallsAction.Audio), actions) }
+    }
 }

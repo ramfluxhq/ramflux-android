@@ -5,7 +5,6 @@ package org.ramflux.feature.settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -116,78 +115,97 @@ fun SettingsScreen(
                                 { AboutVersion() }
                             ) { label, value -> StatusRow(label, value) }
                             SettingsPage.LANGUAGE -> languagePage(state, onAction) { id, label, selected, enabled, select ->
-                                ThemeChoiceRow(id, label, selected, enabled, select)
+                                ThemeChoiceRow(id, label, selected, enabled, onSelect = select)
                             }
                             SettingsPage.APPEARANCE -> {
                                 item("language") {
-                                    KitRow(
-                                        stringResource(R.string.settings_language),
-                                        { onAction(SettingsAction.Page(SettingsPage.LANGUAGE)) },
-                                        icon = "languages",
-                                        value = if (state.savedLanguage == AppLanguage.SYSTEM) {
-                                            stringResource(
-                                                R.string.settings_system
-                                            )
-                                        } else {
-                                            languageName(state.savedLanguage.tag)
-                                        },
-                                        testTag = "language"
-                                    )
+                                    KitSectionCard {
+                                        KitRow(
+                                            stringResource(R.string.settings_language),
+                                            { onAction(SettingsAction.Page(SettingsPage.LANGUAGE)) },
+                                            icon = "languages",
+                                            value = if (state.savedLanguage == AppLanguage.SYSTEM) {
+                                                stringResource(
+                                                    R.string.settings_system
+                                                )
+                                            } else {
+                                                languageName(state.savedLanguage.tag)
+                                            },
+                                            divider = false,
+                                            testTag = "language"
+                                        )
+                                    }
                                 }
-                                item("appearance-help") { Text(stringResource(R.string.settings_appearance_help)) }
-                                item("system") {
-                                    ThemeChoiceRow(
-                                        "theme:system",
-                                        stringResource(R.string.settings_system),
-                                        state.selectedTheme == null,
-                                        !state.savingTheme
-                                    ) { onAction(SettingsAction.Theme(null)) }
-                                }
-                                items(state.themes, key = { "theme:" + it.id }, contentType = { "theme" }) { choice ->
-                                    ThemeChoiceRow(
-                                        "theme:" + choice.id,
-                                        choice.label.render(),
-                                        state.selectedTheme == choice.id,
-                                        !state.savingTheme
-                                    ) { onAction(SettingsAction.Theme(choice.id)) }
+                                item("appearance-help") { KitMeta(stringResource(R.string.settings_appearance_help)) }
+                                item("themes") {
+                                    KitSectionCard {
+                                        ThemeChoiceRow(
+                                            "theme:system",
+                                            stringResource(R.string.settings_system),
+                                            state.selectedTheme == null,
+                                            !state.savingTheme,
+                                            divider = state.themes.isNotEmpty()
+                                        ) { onAction(SettingsAction.Theme(null)) }
+                                        state.themes.forEachIndexed { index, choice ->
+                                            ThemeChoiceRow(
+                                                "theme:" + choice.id,
+                                                choice.label.render(),
+                                                state.selectedTheme == choice.id,
+                                                !state.savingTheme,
+                                                divider = index < state.themes.lastIndex
+                                            ) { onAction(SettingsAction.Theme(choice.id)) }
+                                        }
+                                    }
                                 }
                             }
                             SettingsPage.DEVICES -> {
                                 item("link-device") {
-                                    KitRow(
-                                        stringResource(R.string.settings_pairing_title),
-                                        { onAction(SettingsAction.Page(SettingsPage.PAIRING)) },
-                                        icon = "link",
-                                        value = stringResource(R.string.settings_pairing_row_help),
-                                        enabled = state.accountLabel != null,
-                                        testTag = "link-device"
-                                    )
+                                    KitSectionCard {
+                                        KitRow(
+                                            stringResource(R.string.settings_pairing_title),
+                                            { onAction(SettingsAction.Page(SettingsPage.PAIRING)) },
+                                            icon = "link",
+                                            value = stringResource(R.string.settings_pairing_row_help),
+                                            enabled = state.accountLabel != null,
+                                            divider = false,
+                                            testTag = "link-device"
+                                        )
+                                    }
                                 }
-                                state.deviceProblem?.let { problem -> item("device-error") { Text(problem.render()) } }
+                                state.deviceProblem?.let { problem ->
+                                    item("device-error") { KitTipBar(problem.render(), "circle-alert") }
+                                }
                                 if (state.devicesLoaded && state.devices.isEmpty()) {
-                                    item("no-devices") { Text(stringResource(R.string.settings_empty_devices)) }
+                                    item("no-devices") { KitMeta(stringResource(R.string.settings_empty_devices)) }
                                 }
                                 state.confirmRevoke?.let { device ->
                                     item("confirm-revoke") {
-                                        Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                                            KitSecurityWarning(
-                                                stringResource(R.string.settings_revoke_confirm_title),
-                                                stringResource(R.string.settings_revoke_confirm_body),
-                                                KitWarningTone.Danger
-                                            )
-                                            LtrCode(device, tag = "revoke-device-id")
-                                            KitButton(
-                                                stringResource(R.string.settings_revoke_confirm),
-                                                { onAction(SettingsAction.ConfirmRevoke) },
-                                                kind = KitButtonKind.Destructive,
-                                                tag = "confirm-revoke"
-                                            )
-                                            KitButton(
-                                                stringResource(R.string.settings_cancel),
-                                                { onAction(SettingsAction.CancelRevoke) },
-                                                kind = KitButtonKind.Secondary,
-                                                tag = "cancel-revoke"
-                                            )
+                                        KitSectionCard {
+                                            Column(
+                                                Modifier.padding(theme.gap.dp),
+                                                verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                                            ) {
+                                                KitSecurityWarning(
+                                                    stringResource(R.string.settings_revoke_confirm_title),
+                                                    stringResource(R.string.settings_revoke_confirm_body),
+                                                    KitWarningTone.Danger
+                                                )
+                                                LtrCode(device, tag = "revoke-device-id")
+                                                KitButton(
+                                                    stringResource(R.string.settings_revoke_confirm),
+                                                    { onAction(SettingsAction.ConfirmRevoke) },
+                                                    Modifier.fillMaxWidth(),
+                                                    kind = KitButtonKind.Destructive,
+                                                    tag = "confirm-revoke"
+                                                )
+                                                KitButton(
+                                                    stringResource(R.string.settings_cancel),
+                                                    { onAction(SettingsAction.CancelRevoke) },
+                                                    Modifier.fillMaxWidth(),
+                                                    kind = KitButtonKind.Secondary,
+                                                    tag = "cancel-revoke"
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -200,11 +218,15 @@ fun SettingsScreen(
                                             if (device.local) R.string.settings_current_device else R.string.settings_other_device
                                         ),
                                         leading = { KitAvatar((device.label ?: device.id).take(1), 36f, KitAvatarKind.Person) },
+                                        trailing = KitRowTrailing.None,
                                         trailingContent = {
                                             if (!device.local) {
-                                                TextButton(onClick = { onAction(SettingsAction.Revoke(device.id)) }) {
-                                                    Text(stringResource(R.string.settings_revoke))
-                                                }
+                                                KitButton(
+                                                    stringResource(R.string.settings_revoke),
+                                                    { onAction(SettingsAction.Revoke(device.id)) },
+                                                    kind = KitButtonKind.QuietDestructive,
+                                                    size = KitButtonSize.Compact
+                                                )
                                             }
                                         },
                                         testTag = device.id
@@ -239,15 +261,14 @@ private fun StatusRow(label: String, value: UiText) {
 }
 
 @Composable
-private fun ThemeChoiceRow(id: String, label: String, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
-    val theme = LocalRFTheme.current
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = theme.composer_min.dp).testTag(id)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
-            .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(selected = selected, onClick = null, enabled = enabled)
-        Text(label)
-    }
+private fun ThemeChoiceRow(id: String, label: String, selected: Boolean, enabled: Boolean, divider: Boolean = true, onSelect: () -> Unit) {
+    KitRow(
+        label = label,
+        onClick = onSelect,
+        modifier = Modifier.semantics { this.selected = selected },
+        trailing = if (selected) KitRowTrailing.Check else KitRowTrailing.None,
+        enabled = enabled,
+        divider = divider,
+        testTag = id
+    )
 }

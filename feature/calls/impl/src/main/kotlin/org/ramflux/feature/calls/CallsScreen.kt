@@ -23,10 +23,16 @@ import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.*
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
+import org.ramflux.designsystem.kit.KitButton
+import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitEmpty
+import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
+import org.ramflux.designsystem.kit.KitSectionCard
+import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.calls.impl.R
 @Composable
 fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Modifier = Modifier) {
@@ -40,18 +46,18 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                     subtitle = subtitle.takeIf { it.isNotEmpty() },
                     onBack = { onAction(CallsAction.Back) }
                 )
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        subtitle,
-                        color = theme.secondary,
-                        modifier = Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
-                    )
-                }
                 LazyColumn(
                     Modifier.weight(1f).fillMaxWidth().padding(theme.gap.dp),
                     verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                 ) {
-                    if (state.loading || state.busy) {
+                    val initialLoading = state.loading &&
+                        !state.loaded &&
+                        state.rows.isEmpty() &&
+                        state.selected == null &&
+                        state.problem == null &&
+                        state.unavailable == null &&
+                        !state.accountRequired
+                    if (initialLoading) {
                         item("loading") {
                             KitEmpty("loader-circle", stringResource(R.string.calls_loading), "")
                         }
@@ -72,7 +78,11 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                             )
                         }
                     }
-                    state.pending?.let { item("pending") { Text(stringResource(R.string.calls_pending, it)) } }
+                    state.pending?.let {
+                        item("pending") {
+                            KitTipBar(stringResource(R.string.calls_pending, it), "loader-circle")
+                        }
+                    }
                     if (state.accountRequired) {
                         item("account") {
                             KitEmpty(
@@ -109,19 +119,23 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                     } else {
                         state.selected.let { row ->
                             item("identity") {
-                                Column(
-                                    Modifier.fillMaxWidth().heightIn(min = (theme.row_conversation * 3).dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
-                                ) {
-                                    KitAvatar(row.peer.take(1), 36f, KitAvatarKind.Person)
-                                    Text(row.peer, style = MaterialTheme.typography.headlineMedium)
-                                    Text(row.phase.render(), style = MaterialTheme.typography.titleMedium)
-                                    Text(stringResource(R.string.calls_no_audio))
-                                    if (!state.fresh) Text(stringResource(R.string.calls_stale))
+                                KitSectionCard {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(theme.gap.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                                    ) {
+                                        KitAvatar(row.peer.take(1), CALL_HERO_AVATAR, KitAvatarKind.Person)
+                                        Text(row.peer, style = MaterialTheme.typography.headlineMedium)
+                                        Text(row.phase.render(), style = MaterialTheme.typography.titleMedium, color = theme.secondary)
+                                        KitMeta(stringResource(R.string.calls_no_audio))
+                                        if (!state.fresh) KitMeta(stringResource(R.string.calls_stale))
+                                        row.reason?.let { KitMeta(it.render()) }
+                                    }
                                 }
                             }
-                            row.reason?.let { item("reason") { Text(it.render()) } }
                             if (row.hasAudioControls) {
                                 item("audio-controls") {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
@@ -129,29 +143,42 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                                             R.string.calls_mute,
                                             R.string.calls_speaker,
                                             R.string.calls_share
-                                        )) TextButton(onClick = {
-                                            onAction(CallsAction.Audio)
-                                        }) { Text(stringResource(label)) }
+                                        )) {
+                                            KitButton(
+                                                stringResource(label),
+                                                { onAction(CallsAction.Audio) },
+                                                kind = KitButtonKind.Secondary,
+                                                size = KitButtonSize.Compact
+                                            )
+                                        }
                                     }
                                 }
                             }
-                            item(
-                                "details-toggle"
-                            ) {
-                                TextButton(
-                                    onClick = { onAction(CallsAction.ToggleFacts) }
-                                ) { Text(stringResource(R.string.calls_details)) }
+                            item("details-toggle") {
+                                KitButton(
+                                    stringResource(R.string.calls_details),
+                                    { onAction(CallsAction.ToggleFacts) },
+                                    kind = KitButtonKind.Text,
+                                    size = KitButtonSize.Compact,
+                                    tag = "calls-details-toggle",
+                                    tagTarget = true
+                                )
                             }
                             if (state.expanded) {
                                 item("details") {
-                                    Column(verticalArrangement = Arrangement.spacedBy((theme.gap / 2).dp)) {
-                                        Text(row.id)
-                                        Text(row.direction.render())
-                                        Text(row.time.render())
-                                        row.answered?.let { Text(stringResource(R.string.calls_answered_at, it.render())) }
-                                        row.ended?.let { Text(stringResource(R.string.calls_ended_at, it.render())) }
-                                        Text(stringResource(R.string.calls_sequence, UiText.Unsigned(row.sequence).render()))
-                                        Text(stringResource(R.string.calls_generation, row.generation.render()))
+                                    KitSectionCard {
+                                        Column(
+                                            Modifier.padding(theme.gap.dp),
+                                            verticalArrangement = Arrangement.spacedBy((theme.gap / 2).dp)
+                                        ) {
+                                            Text(row.id)
+                                            Text(row.direction.render())
+                                            Text(row.time.render())
+                                            row.answered?.let { Text(stringResource(R.string.calls_answered_at, it.render())) }
+                                            row.ended?.let { Text(stringResource(R.string.calls_ended_at, it.render())) }
+                                            Text(stringResource(R.string.calls_sequence, UiText.Unsigned(row.sequence).render()))
+                                            Text(stringResource(R.string.calls_generation, row.generation.render()))
+                                        }
                                     }
                                 }
                             }
@@ -177,7 +204,15 @@ fun CallsScreen(state: CallsState, onAction: (CallsAction) -> Unit, modifier: Mo
                             )
                         }
                     }
-                } ?: TextButton(onClick = { onAction(CallsAction.Audio) }) { Text(stringResource(R.string.calls_start)) }
+                } ?: Box(Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)) {
+                    KitButton(
+                        stringResource(R.string.calls_start),
+                        { onAction(CallsAction.Audio) },
+                        Modifier.fillMaxWidth(),
+                        kind = KitButtonKind.Secondary,
+                        tag = "calls-start"
+                    )
+                }
             }
         }
     }
@@ -208,3 +243,5 @@ private fun CallControl(label: String, icon: ImageVector, answer: Boolean, enabl
         Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
     }
 }
+
+private const val CALL_HERO_AVATAR = 56f

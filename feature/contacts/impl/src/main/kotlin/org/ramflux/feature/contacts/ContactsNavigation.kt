@@ -26,7 +26,7 @@ fun ContactsNavigation(
     LaunchedEffect(initialStrangers) {
         if (initialStrangers) vm.onAction(ContactsAction.Tab(ContactsTab.STRANGERS))
     }
-    BackHandler { vm.onAction(ContactsAction.Back) }
+    BackHandler(enabled = state.page != ContactsPage.LIST) { vm.onAction(ContactsAction.Back) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ContactsAction.Refresh) }
     LifecycleStartEffect(vm) {
         vm.onAction(ContactsAction.Visible(true))

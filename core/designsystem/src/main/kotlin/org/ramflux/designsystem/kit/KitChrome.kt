@@ -205,7 +205,7 @@ fun KitPageHeader(
                     }
                 )
             }
-            if (large && !subtitle.isNullOrEmpty()) {
+            if (!subtitle.isNullOrEmpty()) {
                 KitText(
                     subtitle,
                     designLine = true,

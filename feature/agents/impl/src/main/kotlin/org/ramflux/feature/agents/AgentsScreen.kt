@@ -64,7 +64,8 @@ fun AgentsScreen(state: AgentsState, onAction: (AgentsAction) -> Unit, modifier:
 }
 
 private fun LazyListScope.notices(state: AgentsState, onAction: (AgentsAction) -> Unit) {
-    if (state.busy) item("busy", contentType = "notice") { KitEmpty("loader-circle", stringResource(R.string.agents_loading), "") }
+    val initialBusy = state.busy && !state.loaded && state.selected == null && state.page != AgentsPage.LIST
+    if (initialBusy) item("busy", contentType = "notice") { KitEmpty("loader-circle", stringResource(R.string.agents_loading), "") }
     state.notice?.let { item("notice", contentType = "notice") { Notice(it.render(), "agents-notice") } }
     // A failed first read is a centred failure with retry, never an empty directory.
     state.problem?.let { problem ->
@@ -196,11 +197,16 @@ private fun LazyListScope.list(state: AgentsState, onAction: (AgentsAction) -> U
         item("more", contentType = "more") {
             LaunchedEffect(state.rows.lastOrNull()?.id) { onAction(AgentsAction.More()) }
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                TextButton(
+                KitButton(
+                    stringResource(R.string.agents_load_more),
+                    { onAction(AgentsAction.More()) },
+                    kind = KitButtonKind.Text,
+                    size = KitButtonSize.Compact,
                     enabled = !state.loadingMore,
-                    onClick = { onAction(AgentsAction.More()) },
-                    modifier = Modifier.testTag("agents-more")
-                ) { Text(stringResource(R.string.agents_load_more)) }
+                    loading = state.loadingMore,
+                    tag = "agents-more",
+                    tagTarget = true
+                )
             }
         }
     }
@@ -211,31 +217,51 @@ private fun LazyListScope.list(state: AgentsState, onAction: (AgentsAction) -> U
 private fun LazyListScope.profile(profile: AgentProfile, state: AgentsState, onAction: (AgentsAction) -> Unit) {
     item("identity", contentType = "identity") {
         val theme = LocalRFTheme.current
-        Row(Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp), verticalAlignment = Alignment.CenterVertically) {
-            KitAvatar("", PROFILE_AVATAR, KitAvatarKind.Agent, icon = profile.row.icon)
-            Column(Modifier.padding(start = theme.gap.dp).weight(1f)) {
-                UntrustedText(profile.row.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("agent-name"))
-                Text(profile.row.status.render(), color = theme.secondary, modifier = Modifier.testTag("agent-status"))
+        KitSectionCard(Modifier.padding(horizontal = theme.gap.dp)) {
+            Row(Modifier.fillMaxWidth().padding(theme.gap.dp), verticalAlignment = Alignment.CenterVertically) {
+                KitAvatar("", PROFILE_AVATAR, KitAvatarKind.Agent, icon = profile.row.icon)
+                Column(Modifier.padding(start = theme.gap.dp).weight(1f)) {
+                    UntrustedText(profile.row.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("agent-name"))
+                    Text(profile.row.status.render(), color = theme.secondary, modifier = Modifier.testTag("agent-status"))
+                }
             }
         }
     }
     item("responsibility", contentType = "body") {
         val theme = LocalRFTheme.current
-        Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp / 2)) {
-            Text(stringResource(R.string.agents_responsibility), color = theme.secondary)
-            UntrustedText(profile.row.responsibility, kind = UntrustedKind.Excerpt)
+        KitSectionCard(Modifier.padding(horizontal = theme.gap.dp), title = stringResource(R.string.agents_responsibility)) {
+            Column(Modifier.padding(theme.gap.dp)) {
+                UntrustedText(profile.row.responsibility, kind = UntrustedKind.Excerpt)
+            }
         }
     }
     item("access", contentType = "rows") {
-        Column {
-            KitRow(stringResource(R.string.agents_role), {}, value = profile.role.render(), trailing = KitRowTrailing.None, enabled = true)
-            KitRow(stringResource(R.string.agents_access_dm), {}, value = profile.directMessages.render(), trailing = KitRowTrailing.None)
-            KitRow(
-                stringResource(R.string.agents_access_groups),
-                {},
-                value = profile.groupInvitations.render(),
-                trailing = KitRowTrailing.None
-            )
+        val theme = LocalRFTheme.current
+        Column(verticalArrangement = Arrangement.spacedBy((theme.gap / 2).dp)) {
+            KitSectionCard(Modifier.padding(horizontal = theme.gap.dp)) {
+                KitRow(
+                    stringResource(R.string.agents_role),
+                    {},
+                    value = profile.role.render(),
+                    trailing = KitRowTrailing.None,
+                    locked = true
+                )
+                KitRow(
+                    stringResource(R.string.agents_access_dm),
+                    {},
+                    value = profile.directMessages.render(),
+                    trailing = KitRowTrailing.None,
+                    locked = true
+                )
+                KitRow(
+                    stringResource(R.string.agents_access_groups),
+                    {},
+                    value = profile.groupInvitations.render(),
+                    trailing = KitRowTrailing.None,
+                    locked = true,
+                    divider = false
+                )
+            }
             Notice(stringResource(R.string.agents_access_read_only))
         }
     }
@@ -277,28 +303,33 @@ private fun LazyListScope.edit(state: AgentsState, onAction: (AgentsAction) -> U
     item("edit", contentType = "body") {
         val theme = LocalRFTheme.current
         Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-            KitTextField(
-                state.name,
-                { onAction(AgentsAction.Name(it)) },
-                stringResource(R.string.agents_name),
-                error = state.nameIssue?.render(),
-                enabled = !state.busy,
-                tag = "agent-edit-name"
-            )
-            KitTextField(
-                state.responsibility,
-                { onAction(AgentsAction.Responsibility(it)) },
-                stringResource(R.string.agents_responsibility),
-                error = state.responsibilityIssue?.render(),
-                enabled = !state.busy,
-                tag = "agent-edit-responsibility"
-            )
+            KitSectionCard {
+                Column(Modifier.padding(theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                    KitTextField(
+                        state.name,
+                        { onAction(AgentsAction.Name(it)) },
+                        stringResource(R.string.agents_name),
+                        error = state.nameIssue?.render(),
+                        enabled = !state.busy,
+                        tag = "agent-edit-name"
+                    )
+                    KitTextField(
+                        state.responsibility,
+                        { onAction(AgentsAction.Responsibility(it)) },
+                        stringResource(R.string.agents_responsibility),
+                        error = state.responsibilityIssue?.render(),
+                        enabled = !state.busy,
+                        tag = "agent-edit-responsibility"
+                    )
+                }
+            }
             Notice(stringResource(R.string.agents_edit_sync))
             KitButton(
                 stringResource(R.string.agents_save),
                 { onAction(AgentsAction.Save) },
                 Modifier.fillMaxWidth(),
                 enabled = !state.busy && state.name.isNotBlank() && state.responsibility.isNotBlank(),
+                loading = state.busy,
                 tag = "agent-save"
             )
         }
