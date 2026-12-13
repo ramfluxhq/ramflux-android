@@ -16,8 +16,6 @@
     <string name="shell_more_calls">Calls</string>
     <!-- Value under the calls row of the More hub. -->
     <string name="shell_more_calls_detail">Call history and incoming calls</string>
-    <string name="shell_more_tasks">Tasks</string>
-    <string name="shell_more_tasks_detail">View tasks and pending items</string>
     <string name="shell_nav_add">Add shortcut</string>
     <string name="shell_nav_core_note">Chats, Groups, and Agents can be reordered and cannot be removed.</string>
     <string name="shell_nav_done">Done</string>

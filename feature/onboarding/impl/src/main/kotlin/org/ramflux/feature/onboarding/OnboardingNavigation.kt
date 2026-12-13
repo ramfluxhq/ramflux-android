@@ -49,5 +49,12 @@ fun OnboardingNavigation(
             }
         }
     }
-    OnboardingScreen(state, vm::onAction, drawPhrase = vm::drawPhrase, modifier = modifier, openAdd = openAdd)
+    OnboardingScreen(
+        state,
+        vm::onAction,
+        drawPhrase = vm::drawPhrase,
+        drawChallengeChip = vm::drawChallengeChip,
+        modifier = modifier,
+        openAdd = openAdd
+    )
 }

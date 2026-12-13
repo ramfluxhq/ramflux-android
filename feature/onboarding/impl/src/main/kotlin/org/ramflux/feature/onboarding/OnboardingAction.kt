@@ -2,6 +2,11 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.onboarding
+
+import android.app.Activity
+import androidx.fragment.app.FragmentActivity
+import org.ramflux.data.BiometricPromptCopy
+
 sealed interface OnboardingAction {
     data object Refresh : OnboardingAction
     data class Page(val page: OnboardingPage) : OnboardingAction
@@ -25,6 +30,30 @@ sealed interface OnboardingAction {
     data class DisplayName(val value: String) : OnboardingAction
     data object BeginCreate : OnboardingAction
     data object PhraseSaved : OnboardingAction
+
+    /** Route B: save recovery phrase via OS Password Manager, auto-complete challenge, and advance to local protection. */
+    class SavePhraseToPasswordManager(val activity: Activity) : OnboardingAction
+
+    /** Taps a candidate chip in the imToken-style shuffled verification grid. */
+    data class SelectChallengeChip(val chipIndex: Int) : OnboardingAction
+
+    /** Taps a filled target slot to clear it during imToken-style verification. */
+    data class ClearChallengeSlot(val slotIndex: Int) : OnboardingAction
+
+    /** Pre-validates selected chips against the volatile buffer before advancing to local protection. */
+    data object VerifyChallengeWords : OnboardingAction
+
+    /** Route A: authenticates via hardware BiometricPrompt, generates a non-trivial 6-digit code, confirms with Core, and seals it. */
+    class ProtectWithBiometrics(val activity: FragmentActivity, val copy: BiometricPromptCopy) : OnboardingAction
+
+    /** Manual 6-digit account code submission on the local protection step after word verification. */
+    class ProtectWithAccountCode(val code: ErasableBuffer) : OnboardingAction
+
+    /** Unlocks a locked account on LOCAL_UNLOCK using its hardware-sealed biometric credential. */
+    class UnlockWithBiometrics(val activity: FragmentActivity, val copy: BiometricPromptCopy) : OnboardingAction
+
+    /** Route B round-trip: fills recovery phrase from OS Password Manager into [target] erasable buffer. */
+    class FillRecoveryFromPasswordManager(val activity: Activity, val target: ErasableBuffer) : OnboardingAction
 
     /** The confirm handler owns these buffers: it reads them once and erases them after the call returns. */
     class ConfirmChallenge(val words: List<ErasableBuffer>, val code: ErasableBuffer) : OnboardingAction

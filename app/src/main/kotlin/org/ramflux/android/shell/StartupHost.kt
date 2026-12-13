@@ -3,6 +3,8 @@
 
 package org.ramflux.android.shell
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,26 +47,34 @@ fun StartupHost(
     LaunchedEffect(ui.place) {
         if (ui.place != StartupPlace.UNLOCK) depth = 0
     }
-    when (startupView(ui)) {
-        // Row 7: the only account's own lock page; its quiet "Add another account" opens the setup choices.
-        StartupView.LOCK_PAGE -> StartupSurface(insets) { lockPage { navigate(OnboardingRoute(openAdd = true)) } }
-        StartupView.SHELL -> shell()
-        // Row 6: no account open and two or more listed: the account list, where each row opens that account's lock page.
-        StartupView.ACCOUNT_LIST -> StartupSurface(insets) {
-            OnboardingNavigation(
-                onBack = {},
-                onAccountSelected = {},
-                onAccountCreated = { navigate(PermissionsRoute(PermissionEntry.AFTER_ACCOUNT_CREATION, it)) },
-                onRestoreBackup = { navigate(BackupRoute(freshInstall = true)) },
-                handleRootBack = false
-            )
-        }
-        StartupView.PLACE -> {
-            val grouped = ui.place == StartupPlace.UNLOCK
-            StartupSurface(insets, grouped) { StartupPlaceScreen(ui, depth, { depth = it }, navigate, model) }
+    Crossfade(targetState = startupView(ui), animationSpec = tween(STARTUP_FADE_MS), label = "startup-view") { view ->
+        when (view) {
+            // Row 7: the only account's own lock page; its quiet "Add another account" opens the setup choices.
+            StartupView.LOCK_PAGE -> StartupSurface(insets) { lockPage { navigate(OnboardingRoute(openAdd = true)) } }
+            StartupView.SHELL -> shell()
+            // Row 6: no account open and two or more listed: the account list, where each row opens that account's lock page.
+            StartupView.ACCOUNT_LIST -> StartupSurface(insets) {
+                OnboardingNavigation(
+                    onBack = {},
+                    onAccountSelected = {},
+                    onAccountCreated = { navigate(PermissionsRoute(PermissionEntry.AFTER_ACCOUNT_CREATION, it)) },
+                    onRestoreBackup = { navigate(BackupRoute(freshInstall = true)) },
+                    handleRootBack = false
+                )
+            }
+            StartupView.PLACE -> {
+                val grouped = ui.place == StartupPlace.UNLOCK
+                StartupSurface(insets, grouped) {
+                    Crossfade(targetState = ui.place, animationSpec = tween(STARTUP_FADE_MS), label = "startup-place") { place ->
+                        StartupPlaceScreen(ui.copy(place = place), depth, { depth = it }, navigate, model)
+                    }
+                }
+            }
         }
     }
 }
+
+private const val STARTUP_FADE_MS = 220
 
 /** What the startup host draws. */
 internal enum class StartupView { LOCK_PAGE, SHELL, ACCOUNT_LIST, PLACE }

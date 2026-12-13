@@ -6,25 +6,37 @@ package org.ramflux.designsystem.kit
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -153,6 +165,174 @@ private fun SecretWord(index: Int, draw: (Int, (CharArray) -> Unit) -> Unit, pai
             canvas.withSave {
                 if (width > size.width && width > 0f) canvas.scale(size.width / width, 1f)
                 canvas.drawText(chars, 0, chars.size, 0f, baseline, paint)
+            }
+        }
+    }
+}
+
+/**
+ * imToken-style 2-column × 12-row numbered (`01`..`24`) recovery-phrase card grid.
+ * When [revealed] is false, renders crisp privacy-veiled bars without borrowing the words;
+ * when [revealed] is true, draws borrowed [CharArray] words directly onto the canvas (zero Strings).
+ */
+@Composable
+fun LtrSecretWordGrid(
+    count: Int,
+    revealed: Boolean,
+    draw: (Int, (CharArray) -> Unit) -> Unit,
+    modifier: Modifier = Modifier,
+    tag: String? = null
+) {
+    val theme = LocalRFTheme.current
+    val density = LocalDensity.current
+    val typeface = LocalFontFamilyResolver.current.resolve(RfFonts.mono).value as? Typeface ?: Typeface.MONOSPACE
+    val color = theme.text.toArgb()
+    val textPx = with(density) { theme.size_body.sp.toPx() }
+    val paint = remember(typeface, textPx, color) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = typeface
+            textSize = textPx
+            this.color = color
+        }
+    }
+    val numberStyle = kitStyle(theme.size_secondary, FontWeight.Medium, theme.secondary, RfMetrics.lineBody, RfFonts.mono)
+    val gap = dp(RfMetrics.secretGap)
+    val line = with(density) { (theme.size_body * RfMetrics.lineBody).sp.toDp() }
+    val cardShape = RoundedCornerShape(dp(theme.radius_card))
+    val maskShape = RoundedCornerShape(dp(RfMetrics.homeRadius))
+    val rows = (count + 1) / 2
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(modifier.fillMaxWidth().kitTag(tag), verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (row in 0 until rows) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (column in 0 until 2) {
+                        val index = row * 2 + column
+                        if (index < count) {
+                            val cellTag = tag?.let { "$it-$index" }
+                            Row(
+                                Modifier.weight(1f)
+                                    .heightIn(min = dp(RfMetrics.hit))
+                                    .clip(cardShape)
+                                    .background(theme.surface)
+                                    .border(dp(RfMetrics.stroke), theme.line, cardShape)
+                                    .padding(horizontal = dp(RfMetrics.fieldPad), vertical = dp(RfMetrics.fieldPadV))
+                                    .kitTag(cellTag),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(gap)
+                            ) {
+                                KitText((index + 1).toString().padStart(2, '0'), style = numberStyle)
+                                if (revealed) {
+                                    SecretWord(index, draw, paint, Modifier.weight(1f).height(line))
+                                } else {
+                                    Box(
+                                        Modifier.weight(1f)
+                                            .height(dp(RfMetrics.codeDot))
+                                            .clip(maskShape)
+                                            .background(theme.line_strong)
+                                    )
+                                }
+                            }
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Tappable word chip for imToken-style recovery phrase verification. Draws the borrowed [CharArray]
+ * centered on Canvas (never converting to a String) with a minimum 48 dp touch target.
+ */
+@Composable
+fun LtrSecretWordChip(
+    index: Int,
+    selected: Boolean,
+    enabled: Boolean,
+    draw: (Int, (CharArray) -> Unit) -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accessibilityLabel: String? = null,
+    tag: String? = null
+) {
+    val theme = LocalRFTheme.current
+    val density = LocalDensity.current
+    val typeface = LocalFontFamilyResolver.current.resolve(RfFonts.mono).value as? Typeface ?: Typeface.MONOSPACE
+    val ink = if (selected) theme.primary else theme.text
+    val textPx = with(density) { theme.size_body.sp.toPx() }
+    val paint = remember(typeface, textPx, ink) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = typeface
+            textSize = textPx
+            color = ink.toArgb()
+        }
+    }
+    val shape = RoundedCornerShape(dp(theme.radius_card))
+    val background = if (selected) theme.primary.copy(alpha = RfMetrics.disabledContainer) else theme.surface
+    val borderColor = if (selected) theme.primary else theme.line
+    val borderWidth = dp(if (selected) RfMetrics.controlStroke else RfMetrics.stroke)
+    val line = with(density) { (theme.size_body * RfMetrics.lineBody).sp.toDp() }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            modifier
+                .heightIn(min = dp(RfMetrics.hit))
+                .clip(shape)
+                .background(background)
+                .border(borderWidth, borderColor, shape)
+                .alpha(if (enabled) 1f else RfMetrics.disabledAlpha)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics {
+                    this.selected = selected
+                    if (accessibilityLabel != null) contentDescription = accessibilityLabel
+                }
+                .padding(horizontal = dp(RfMetrics.secretGap), vertical = dp(RfMetrics.fieldPadV))
+                .kitTag(tag),
+            contentAlignment = Alignment.Center
+        ) {
+            CenteredSecretWord(index, draw, paint, Modifier.fillMaxWidth().height(line))
+        }
+    }
+}
+
+/** Draws a single borrowed secret word inside a filled challenge target slot, without creating a String. */
+@Composable
+fun LtrSecretSlotWord(index: Int, draw: (Int, (CharArray) -> Unit) -> Unit, modifier: Modifier = Modifier, error: Boolean = false) {
+    val theme = LocalRFTheme.current
+    val density = LocalDensity.current
+    val typeface = LocalFontFamilyResolver.current.resolve(RfFonts.mono).value as? Typeface ?: Typeface.MONOSPACE
+    val ink = if (error) theme.danger else theme.text
+    val textPx = with(density) { theme.size_body.sp.toPx() }
+    val paint = remember(typeface, textPx, ink) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.typeface = typeface
+            textSize = textPx
+            color = ink.toArgb()
+        }
+    }
+    val line = with(density) { (theme.size_body * RfMetrics.lineBody).sp.toDp() }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        CenteredSecretWord(index, draw, paint, modifier.fillMaxWidth().height(line))
+    }
+}
+
+@Composable
+private fun CenteredSecretWord(index: Int, draw: (Int, (CharArray) -> Unit) -> Unit, paint: Paint, modifier: Modifier) {
+    Canvas(modifier) {
+        val metrics = paint.fontMetrics
+        val baseline = size.height / 2f - (metrics.ascent + metrics.descent) / 2f
+        draw(index) { chars ->
+            val width = paint.measureText(chars, 0, chars.size)
+            val canvas = drawContext.canvas.nativeCanvas
+            canvas.withSave {
+                if (width > size.width && width > 0f) {
+                    canvas.scale(size.width / width, 1f)
+                    canvas.drawText(chars, 0, chars.size, 0f, baseline, paint)
+                } else {
+                    val left = ((size.width - width) / 2f).coerceAtLeast(0f)
+                    canvas.drawText(chars, 0, chars.size, left, baseline, paint)
+                }
             }
         }
     }

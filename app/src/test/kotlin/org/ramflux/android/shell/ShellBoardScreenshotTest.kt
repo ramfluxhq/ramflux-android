@@ -76,9 +76,6 @@ import org.ramflux.feature.permissions.api.PermissionsRoute
 import org.ramflux.feature.settings.SettingsScreen
 import org.ramflux.feature.settings.SettingsState
 import org.ramflux.feature.settings.api.SettingsRoute
-import org.ramflux.feature.tasks.TasksScreen
-import org.ramflux.feature.tasks.TasksState
-import org.ramflux.feature.tasks.api.TasksRoute
 import org.ramflux.navigation.LocalPaneRole
 import org.ramflux.navigation.LocalShellBottomInset
 import org.ramflux.navigation.PaneRole
@@ -231,7 +228,6 @@ private fun EntryProviderScope<NavKey>.fixtureEntries(fixture: ShellFixture) {
     entry<NavigationEditorRoute> { NavigationEditor(DEFAULT_SHELL_ORDER, "", {}, {}, {}) }
     entry<SettingsRoute> { SettingsScreen(SettingsState(accountLabel = ACCOUNT), {}) }
     entry<ContactsRoute> { ContactsScreen(fixture.contacts, {}) }
-    entry<TasksRoute> { TasksScreen(TasksState(), {}) }
     entry<CallsRoute> { CallsScreen(CallsState(), {}) }
     entry<CardsRoute> { CardsScreen(CardsState(), {}) }
     entry<PermissionsRoute> { PermissionsScreen(PermissionsState(loading = false), {}) }
@@ -332,7 +328,6 @@ private val MATRIX_STATES: Map<String, @Composable () -> Unit> = mapOf(
     "agents" to { FixtureShell(ShellFixture(tab = 2, agents = AGENTS_LIST), NO_INSETS) },
     "settings" to { FixtureShell(ShellFixture(tab = 3, pushed = SettingsRoute), NO_INSETS) },
     "contacts-identity" to { FixtureShell(ShellFixture(tab = 3, pushed = ContactsRoute, contacts = IDENTITY_CONTACT), NO_INSETS) },
-    "tasks" to { FixtureShell(ShellFixture(tab = 3, pushed = TasksRoute), NO_INSETS) },
     "calls" to { FixtureShell(ShellFixture(tab = 3, pushed = CallsRoute), NO_INSETS) },
     "cards" to { FixtureShell(ShellFixture(tab = 3, pushed = CardsRoute), NO_INSETS) },
     "permissions" to { FixtureShell(ShellFixture(tab = 3, pushed = PermissionsRoute()), NO_INSETS) },

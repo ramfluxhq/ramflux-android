@@ -213,3 +213,76 @@ class FakeOnboardingSession : ClientSessionRepository {
     }
     override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
 }
+
+class FakePendingBiometricSeal : PendingBiometricSeal {
+    var committedAccountId: String? = null
+    var closed = false
+
+    override fun commit(accountId: String) {
+        committedAccountId = accountId
+    }
+
+    override fun close() {
+        closed = true
+    }
+}
+
+class FakeBiometricUnlockStore(
+    var currentAvailability: BiometricAvailability = BiometricAvailability.AVAILABLE
+) : BiometricUnlockStore {
+    val enrolled = mutableSetOf<String>()
+    var prepareCode: CharArray = "482915".toCharArray()
+    var lastSeal: FakePendingBiometricSeal? = null
+    var prepareResult: (() -> BiometricPrepareResult)? = null
+    var unsealResult: ((String) -> BiometricUnsealResult)? = null
+    val cleared = mutableListOf<String>()
+
+    override fun availability(): BiometricAvailability = currentAvailability
+
+    override fun isEnrolledForAccount(accountId: String): Boolean = accountId in enrolled
+
+    override suspend fun prepareSealedCode(
+        activity: androidx.fragment.app.FragmentActivity,
+        copy: BiometricPromptCopy
+    ): BiometricPrepareResult {
+        prepareResult?.let { return it() }
+        if (currentAvailability != BiometricAvailability.AVAILABLE) return BiometricPrepareResult.Unavailable
+        val seal = FakePendingBiometricSeal().also { lastSeal = it }
+        return BiometricPrepareResult.Ready(prepareCode.copyOf(), seal)
+    }
+
+    override suspend fun unsealAccountCode(
+        activity: androidx.fragment.app.FragmentActivity,
+        accountId: String,
+        copy: BiometricPromptCopy
+    ): BiometricUnsealResult {
+        unsealResult?.let { return it(accountId) }
+        if (currentAvailability != BiometricAvailability.AVAILABLE || accountId !in enrolled) {
+            return BiometricUnsealResult.Unavailable
+        }
+        return BiometricUnsealResult.Unsealed(prepareCode.copyOf())
+    }
+
+    override fun clear(accountId: String) {
+        enrolled.remove(accountId)
+        cleared.add(accountId)
+    }
+}
+
+class FakeSystemCredentialStore(
+    override var isSupported: Boolean = true
+) : SystemCredentialStore {
+    var lastSavedId: String? = null
+    var lastSavedPhrase: String? = null
+    var saveResult: CredentialSaveResult = CredentialSaveResult.Saved
+    var loadResult: () -> CredentialLoadResult = { CredentialLoadResult.NoCredential }
+
+    override suspend fun saveRecoveryPhrase(activity: android.app.Activity, id: String, phrase: CharArray): CredentialSaveResult {
+        lastSavedId = id
+        lastSavedPhrase = String(phrase)
+        phrase.fill('\u0000')
+        return saveResult
+    }
+
+    override suspend fun loadRecoveryPhrase(activity: android.app.Activity): CredentialLoadResult = loadResult()
+}

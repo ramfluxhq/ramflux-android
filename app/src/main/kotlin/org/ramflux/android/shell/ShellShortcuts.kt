@@ -3,7 +3,7 @@
 
 package org.ramflux.android.shell
 
-internal const val DEFAULT_SHELL_ORDER = "messages-groups-agents-contacts-tasks"
+internal const val DEFAULT_SHELL_ORDER = "messages-groups-agents-contacts"
 
 internal fun shellIds(raw: String): List<String> = raw.split("-").filter { it.isNotEmpty() }
 
@@ -11,7 +11,7 @@ internal fun shellCore(id: String): Boolean = id == "messages" || id == "groups"
 
 internal fun moreShortcutIds(order: String, hidden: String): List<String> {
     val gone = shellIds(hidden).toSet()
-    return shellIds(order).filter { (it == "contacts" || it == "tasks") && it !in gone }
+    return shellIds(order).filter { it == "contacts" && it !in gone }
 }
 
 internal fun moveVisibleShortcut(order: String, hidden: String, visibleIndex: Int, delta: Int): String {

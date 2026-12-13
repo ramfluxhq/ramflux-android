@@ -5,8 +5,12 @@ package org.ramflux.feature.onboarding
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.security.SecureRandom
 import javax.inject.Inject
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toPersistentList
+import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
@@ -23,9 +27,16 @@ class OnboardingViewModel @Inject constructor(
     private val session: ClientSessionRepository,
     private val ceremony: AccountCeremonyRepository = UnavailableAccountCeremonyRepository(),
     private val confirmTrace: ConfirmTrace = ConfirmTrace {},
-    private val security: AccountSecurityRepository = UnavailableAccountSecurityRepository
+    private val security: AccountSecurityRepository = UnavailableAccountSecurityRepository,
+    private val biometrics: BiometricUnlockStore = UnavailableBiometricUnlockStore,
+    private val credentials: SystemCredentialStore = UnavailableSystemCredentialStore
 ) : ViewModel() {
-    private val local = MutableStateFlow(OnboardingState())
+    private val local = MutableStateFlow(
+        OnboardingState(
+            credentialStoreAvailable = credentials.isSupported,
+            biometricAvailable = biometrics.availability() == BiometricAvailability.AVAILABLE
+        )
+    )
     private val channel = Channel<OnboardingEvent>(Channel.BUFFERED)
     val events = channel.receiveAsFlow()
     val state: StateFlow<OnboardingState> = combine(local, session.status) { screen, status ->
@@ -45,6 +56,10 @@ class OnboardingViewModel @Inject constructor(
     private var joinAccountId: String? = null
     private var joinState: PairingState? = null
     private var phrase: RecoveryPhrase? = null
+    private var challengePool: Array<CharArray>? = null
+    private var challengeTargets: IntArray? = null
+    private var verifiedWords: Array<CharArray>? = null
+    private val secureRandom = SecureRandom()
 
     /** How often and how long the completion step follows `account.status` (shorter in tests). */
     var networkWatch: Pair<Int, Long> = NETWORK_ATTEMPTS to NETWORK_INTERVAL_MS
@@ -57,9 +72,19 @@ class OnboardingViewModel @Inject constructor(
         joinPoll?.cancel()
         joinAccountId = null
         joinState = null
+        eraseChallengeBuffers()
+        super.onCleared()
+    }
+
+    private fun eraseChallengeBuffers() {
         phrase?.close()
         phrase = null
-        super.onCleared()
+        challengePool?.forEach { it.fill('\u0000') }
+        challengePool = null
+        challengeTargets?.fill(-1)
+        challengeTargets = null
+        verifiedWords?.forEach { it.fill('\u0000') }
+        verifiedWords = null
     }
     private var candidate: DiscoveredNode? = null
     private var pendingUnlock: String? = null
@@ -80,9 +105,14 @@ class OnboardingViewModel @Inject constructor(
             ticket++
             candidate = null
             savedNodes = emptyList()
-            phrase?.close()
-            phrase = null
-            local.value = OnboardingState(page = entryPage(), unlockAccountId = pendingUnlock)
+            eraseChallengeBuffers()
+            local.value = OnboardingState(
+                page = entryPage(),
+                unlockAccountId = pendingUnlock,
+                credentialStoreAvailable = credentials.isSupported,
+                biometricAvailable = biometrics.availability() == BiometricAvailability.AVAILABLE,
+                unlockBiometricAvailable = canUnlockWithBiometrics(pendingUnlock)
+            )
             if (phase == ClientPhase.OPEN) onAction(OnboardingAction.Refresh)
         }
     }
@@ -110,7 +140,15 @@ class OnboardingViewModel @Inject constructor(
         requestedUnlock = unlockId
         if (unlockId.isNotEmpty()) pendingUnlock = unlockId
         if (session.status.value.phase == ClientPhase.OPEN) {
-            local.update { it.copy(page = entryPage(), unlockAccountId = pendingUnlock, unlockFromList = false, forgetAccountId = null) }
+            local.update {
+                it.copy(
+                    page = entryPage(),
+                    unlockAccountId = pendingUnlock,
+                    unlockFromList = false,
+                    forgetAccountId = null,
+                    unlockBiometricAvailable = canUnlockWithBiometrics(pendingUnlock)
+                )
+            }
         }
     }
 
@@ -131,14 +169,15 @@ class OnboardingViewModel @Inject constructor(
             joinPoll?.cancel()
             ticket++
             candidate = null
-            val dropCeremony = local.value.page == OnboardingPage.PHRASE || local.value.page == OnboardingPage.CHALLENGE
+            val dropCeremony = local.value.page == OnboardingPage.PHRASE ||
+                local.value.page == OnboardingPage.CHALLENGE ||
+                local.value.page == OnboardingPage.PROTECT
             val dropRecovery = local.value.recovery != null
             val activeJoinAccount = joinAccountId
             val activeJoinState = joinState
             joinAccountId = null
             joinState = null
-            phrase?.close()
-            phrase = null
+            eraseChallengeBuffers()
             if (dropCeremony) viewModelScope.launch { ceremony.cancel() }
             if (dropRecovery) {
                 local.update { it.copy(recovery = null) }
@@ -165,6 +204,11 @@ class OnboardingViewModel @Inject constructor(
                         identity = null,
                         normalizedOrigin = null,
                         notice = null,
+                        phraseSlots = 0,
+                        challengePositions = persistentListOf(),
+                        challengeChipCount = 0,
+                        challengeSelectedChips = persistentListOf(),
+                        challengeMismatchedSlots = persistentSetOf(),
                         pairing = JoinPairingState()
                     )
                 }
@@ -226,6 +270,14 @@ class OnboardingViewModel @Inject constructor(
             }
             OnboardingAction.BeginCreate -> beginCreate()
             OnboardingAction.PhraseSaved -> hidePhrase()
+            is OnboardingAction.SavePhraseToPasswordManager -> savePhraseToPasswordManager(action.activity)
+            is OnboardingAction.SelectChallengeChip -> selectChallengeChip(action.chipIndex)
+            is OnboardingAction.ClearChallengeSlot -> clearChallengeSlot(action.slotIndex)
+            OnboardingAction.VerifyChallengeWords -> verifyChallengeWords()
+            is OnboardingAction.ProtectWithBiometrics -> protectWithBiometrics(action.activity, action.copy)
+            is OnboardingAction.ProtectWithAccountCode -> protectWithAccountCode(action)
+            is OnboardingAction.UnlockWithBiometrics -> unlockWithBiometrics(action.activity, action.copy)
+            is OnboardingAction.FillRecoveryFromPasswordManager -> fillRecoveryFromPasswordManager(action.activity, action.target)
             is OnboardingAction.ConfirmChallenge -> confirmChallenge(action)
             // Continuing selects the new account: the switch publishes an account revision, so the startup gate reads
             // the accounts again and opens the shell instead of the start screens it showed before the ceremony.
@@ -248,7 +300,8 @@ class OnboardingViewModel @Inject constructor(
                             unlockAccountId = action.id,
                             unlockFromList = true,
                             forgetAccountId = null,
-                            recoverAccountId = null
+                            recoverAccountId = null,
+                            unlockBiometricAvailable = canUnlockWithBiometrics(action.id)
                         )
                     }
                 } else {
@@ -441,7 +494,11 @@ class OnboardingViewModel @Inject constructor(
         }
     }
     private fun page(page: OnboardingPage) {
-        if (page == OnboardingPage.PHRASE || page == OnboardingPage.CHALLENGE || page == OnboardingPage.CREATED) return
+        if (page == OnboardingPage.PHRASE || page == OnboardingPage.CHALLENGE ||
+            page == OnboardingPage.PROTECT || page == OnboardingPage.CREATED
+        ) {
+            return
+        }
         if (page != OnboardingPage.LOCAL_UNLOCK) pendingUnlock = null
         val selectable = setOf(
             OnboardingPage.START,
@@ -487,6 +544,16 @@ class OnboardingViewModel @Inject constructor(
         phrase?.draw(index, block)
     }
 
+    /** Draws one shuffled candidate verification word into the caller without copying it into screen state. */
+    fun drawChallengeChip(index: Int, block: (CharArray) -> Unit) {
+        val word = challengePool?.getOrNull(index) ?: return
+        block(word)
+    }
+
+    private fun canUnlockWithBiometrics(accountId: String?): Boolean = !accountId.isNullOrBlank() &&
+        biometrics.availability() == BiometricAvailability.AVAILABLE &&
+        biometrics.isEnrolledForAccount(accountId)
+
     private fun submitUnlock(action: OnboardingAction.SubmitUnlock) {
         val id = pendingUnlock
         val code = action.code.snapshot()
@@ -501,34 +568,108 @@ class OnboardingViewModel @Inject constructor(
         }
         launch {
             try {
-                when (val result = accounts.unlock(id, code)) {
-                    is ClientResult.Ready -> {
-                        pendingUnlock = null
-                        checkCurrent()
-                        channel.send(OnboardingEvent.AccountSelected(id))
-                    }
-                    else -> {
-                        failure(result, unlock = true)
-                        val problem = (result as? ClientResult.Failed)?.problem
-                        val refusal = problem?.accountCodeRefusal()
-                        if (refusal == AccountCodeRefusal.WRONG_CODE) {
-                            // The lock family's one wrong-code sentence, as on the cover.
-                            local.update { it.copy(notice = OnboardingNotice(wrongCodeText(), clearsOnEdit = true)) }
-                        }
-                        if (refusal == AccountCodeRefusal.RETRY_LATER) {
-                            problem.retryAfterSecs?.takeIf { it > 0L }?.let(::startUnlockWait)
-                        }
-                        if (refusal == AccountCodeRefusal.ATTEMPTS_EXHAUSTED || refusal == AccountCodeRefusal.DEVICE_UNLOCK_UNAVAILABLE) {
-                            local.update { it.copy(recoverAccountId = id) }
-                        } else if (refusal == null && local.value.accounts.any { it.id == id && !it.unlocked }) {
-                            // Not a code refusal: the SDK cannot open this account (for example a failed restore). The
-                            // typed reason is in the notice; the account and its local data may be removed from the phone.
-                            local.update { it.copy(forgetAccountId = id) }
-                        }
-                    }
-                }
+                handleUnlockResult(id, accounts.unlock(id, code))
             } finally {
                 code.fill('\u0000')
+            }
+        }
+    }
+
+    private fun unlockWithBiometrics(activity: androidx.fragment.app.FragmentActivity, copy: BiometricPromptCopy) {
+        val id = pendingUnlock
+        if (local.value.page != OnboardingPage.LOCAL_UNLOCK || id.isNullOrEmpty() || local.value.unlockWaitSecs > 0L) return
+        launch {
+            when (val unsealed = biometrics.unsealAccountCode(activity, id, copy)) {
+                is BiometricUnsealResult.Unsealed -> {
+                    try {
+                        handleUnlockResult(id, accounts.unlock(id, unsealed.code))
+                    } finally {
+                        unsealed.code.fill('\u0000')
+                    }
+                }
+                BiometricUnsealResult.Cancelled -> Unit
+                BiometricUnsealResult.Invalidated -> {
+                    checkCurrent()
+                    local.update {
+                        it.copy(
+                            unlockBiometricAvailable = false,
+                            notice = OnboardingNotice(uiText(R.string.ui_biometric_invalidated))
+                        )
+                    }
+                }
+                BiometricUnsealResult.Unavailable -> {
+                    checkCurrent()
+                    local.update {
+                        it.copy(
+                            unlockBiometricAvailable = false,
+                            notice = OnboardingNotice(uiText(R.string.ui_biometric_unavailable))
+                        )
+                    }
+                }
+                BiometricUnsealResult.Failed -> {
+                    checkCurrent()
+                    local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_biometric_failed))) }
+                }
+            }
+        }
+    }
+
+    private suspend fun handleUnlockResult(id: String, result: ClientResult<Unit>) {
+        when (result) {
+            is ClientResult.Ready -> {
+                pendingUnlock = null
+                checkCurrent()
+                channel.send(OnboardingEvent.AccountSelected(id))
+            }
+            else -> {
+                failure(result, unlock = true)
+                val problem = (result as? ClientResult.Failed)?.problem
+                val refusal = problem?.accountCodeRefusal()
+                if (refusal == AccountCodeRefusal.WRONG_CODE) {
+                    // The lock family's one wrong-code sentence, as on the cover.
+                    local.update { it.copy(notice = OnboardingNotice(wrongCodeText(), clearsOnEdit = true)) }
+                }
+                if (refusal == AccountCodeRefusal.RETRY_LATER) {
+                    problem.retryAfterSecs?.takeIf { it > 0L }?.let(::startUnlockWait)
+                }
+                if (refusal == AccountCodeRefusal.ATTEMPTS_EXHAUSTED || refusal == AccountCodeRefusal.DEVICE_UNLOCK_UNAVAILABLE) {
+                    local.update { it.copy(recoverAccountId = id) }
+                } else if (refusal == null && local.value.accounts.any { it.id == id && !it.unlocked }) {
+                    // Not a code refusal: the SDK cannot open this account (for example a failed restore). The
+                    // typed reason is in the notice; the account and its local data may be removed from the phone.
+                    local.update { it.copy(forgetAccountId = id) }
+                }
+            }
+        }
+    }
+
+    private fun fillRecoveryFromPasswordManager(activity: android.app.Activity, target: ErasableBuffer) {
+        if (local.value.page != OnboardingPage.RECOVER || local.value.recovery == null) return
+        launch {
+            when (val loaded = credentials.loadRecoveryPhrase(activity)) {
+                is CredentialLoadResult.Loaded -> {
+                    checkCurrent()
+                    target.replace(loaded.phrase)
+                    local.update { it.copy(notice = null) }
+                }
+                CredentialLoadResult.Cancelled -> Unit
+                CredentialLoadResult.NoCredential -> {
+                    checkCurrent()
+                    local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_password_manager_none_found))) }
+                }
+                CredentialLoadResult.Unavailable -> {
+                    checkCurrent()
+                    local.update {
+                        it.copy(
+                            credentialStoreAvailable = false,
+                            notice = OnboardingNotice(uiText(R.string.ui_password_manager_unavailable))
+                        )
+                    }
+                }
+                CredentialLoadResult.Failed -> {
+                    checkCurrent()
+                    local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_password_manager_load_failed))) }
+                }
             }
         }
     }
@@ -832,11 +973,21 @@ class OnboardingViewModel @Inject constructor(
                         var adopted = false
                         try {
                             checkCurrent()
-                            phrase?.close()
+                            eraseChallengeBuffers()
                             phrase = shown.value
                             adopted = true
                             local.update {
-                                it.copy(page = OnboardingPage.PHRASE, phraseSlots = shown.value.length, notice = null)
+                                it.copy(
+                                    page = OnboardingPage.PHRASE,
+                                    phraseSlots = shown.value.length,
+                                    credentialStoreAvailable = credentials.isSupported,
+                                    biometricAvailable = biometrics.availability() == BiometricAvailability.AVAILABLE,
+                                    challengePositions = persistentListOf(),
+                                    challengeChipCount = 0,
+                                    challengeSelectedChips = persistentListOf(),
+                                    challengeMismatchedSlots = persistentSetOf(),
+                                    notice = null
+                                )
                             }
                         } finally {
                             if (!adopted) shown.value.close()
@@ -854,18 +1005,313 @@ class OnboardingViewModel @Inject constructor(
 
     private fun hidePhrase() {
         launch {
+            val snapshot = snapshotPhraseWords(phrase)
             phrase?.close()
             phrase = null
             local.update { it.copy(phraseSlots = 0) }
-            when (val result = ceremony.challenge()) {
-                is ClientResult.Ready -> {
-                    checkCurrent()
-                    local.update {
-                        it.copy(page = OnboardingPage.CHALLENGE, challengePositions = result.value.toList().toPersistentList())
+            try {
+                when (val result = ceremony.challenge()) {
+                    is ClientResult.Ready -> {
+                        checkCurrent()
+                        val positions = result.value
+                        val poolAndTargets = buildShuffledChallengePool(snapshot, positions, secureRandom)
+                        challengePool?.forEach { it.fill('\u0000') }
+                        challengePool = poolAndTargets?.first
+                        challengeTargets = poolAndTargets?.second
+                        val chipCount = challengePool?.size ?: 0
+                        local.update {
+                            it.copy(
+                                page = OnboardingPage.CHALLENGE,
+                                challengePositions = positions.toList().toPersistentList(),
+                                challengeChipCount = chipCount,
+                                challengeSelectedChips = if (chipCount > 0) {
+                                    List<Int?>(positions.size) { null }.toPersistentList()
+                                } else {
+                                    persistentListOf()
+                                },
+                                challengeMismatchedSlots = persistentSetOf(),
+                                notice = null
+                            )
+                        }
+                    }
+                    else -> failure(result)
+                }
+            } finally {
+                snapshot.forEach { it.fill('\u0000') }
+            }
+        }
+    }
+
+    private fun savePhraseToPasswordManager(activity: android.app.Activity) {
+        val currentPhrase = phrase ?: return
+        if (local.value.page != OnboardingPage.PHRASE) return
+        val nodeUrl = local.value.selectedNode?.url ?: savedNodes.firstOrNull { it.isDefault }?.url
+        val credentialId = SystemCredentialStore.credentialId(local.value.displayName, nodeUrl)
+        launch {
+            val joined = joinPhraseChars(currentPhrase)
+            val saved = try {
+                credentials.saveRecoveryPhrase(activity, credentialId, joined)
+            } finally {
+                joined.fill('\u0000')
+            }
+            checkCurrent()
+            when (saved) {
+                CredentialSaveResult.Saved -> {
+                    val snapshot = snapshotPhraseWords(phrase)
+                    phrase?.close()
+                    phrase = null
+                    local.update { it.copy(phraseSlots = 0) }
+                    try {
+                        when (val result = ceremony.challenge()) {
+                            is ClientResult.Ready -> {
+                                checkCurrent()
+                                val positions = result.value
+                                val extracted = extractTargetWords(snapshot, positions)
+                                if (extracted == null) {
+                                    local.update {
+                                        it.copy(notice = OnboardingNotice(uiText(R.string.ui_this_setup_operation_is_unavailable)))
+                                    }
+                                    return@launch
+                                }
+                                verifiedWords?.forEach { it.fill('\u0000') }
+                                verifiedWords = extracted
+                                local.update {
+                                    it.copy(
+                                        page = OnboardingPage.PROTECT,
+                                        challengePositions = positions.toList().toPersistentList(),
+                                        challengeChipCount = 0,
+                                        challengeSelectedChips = persistentListOf(),
+                                        challengeMismatchedSlots = persistentSetOf(),
+                                        biometricAvailable = biometrics.availability() == BiometricAvailability.AVAILABLE,
+                                        notice = null
+                                    )
+                                }
+                            }
+                            else -> failure(result)
+                        }
+                    } finally {
+                        snapshot.forEach { it.fill('\u0000') }
                     }
                 }
-                else -> failure(result)
+                CredentialSaveResult.Cancelled -> Unit
+                CredentialSaveResult.Unavailable -> {
+                    local.update {
+                        it.copy(
+                            credentialStoreAvailable = false,
+                            notice = OnboardingNotice(uiText(R.string.ui_password_manager_unavailable))
+                        )
+                    }
+                }
+                CredentialSaveResult.Failed -> {
+                    local.update {
+                        it.copy(notice = OnboardingNotice(uiText(R.string.ui_password_manager_save_failed)))
+                    }
+                }
             }
+        }
+    }
+
+    private fun selectChallengeChip(chipIndex: Int) {
+        val current = local.value
+        if (current.page != OnboardingPage.CHALLENGE || chipIndex !in 0 until current.challengeChipCount) return
+        val slots = current.challengeSelectedChips.toMutableList()
+        if (slots.size != current.challengePositions.size) return
+        val existingSlot = slots.indexOf(chipIndex)
+        if (existingSlot >= 0) {
+            slots[existingSlot] = null
+            local.update {
+                it.copy(
+                    challengeSelectedChips = slots.toPersistentList(),
+                    challengeMismatchedSlots = (it.challengeMismatchedSlots - existingSlot).toPersistentSet(),
+                    notice = null
+                )
+            }
+            return
+        }
+        val emptySlot = slots.indexOfFirst { it == null }
+        if (emptySlot < 0) return
+        slots[emptySlot] = chipIndex
+        local.update {
+            it.copy(
+                challengeSelectedChips = slots.toPersistentList(),
+                challengeMismatchedSlots = (it.challengeMismatchedSlots - emptySlot).toPersistentSet(),
+                notice = null
+            )
+        }
+    }
+
+    private fun clearChallengeSlot(slotIndex: Int) {
+        val current = local.value
+        if (current.page != OnboardingPage.CHALLENGE || slotIndex !in current.challengeSelectedChips.indices) return
+        val slots = current.challengeSelectedChips.toMutableList()
+        slots[slotIndex] = null
+        local.update {
+            it.copy(
+                challengeSelectedChips = slots.toPersistentList(),
+                challengeMismatchedSlots = (it.challengeMismatchedSlots - slotIndex).toPersistentSet(),
+                notice = null
+            )
+        }
+    }
+
+    private fun verifyChallengeWords() {
+        val current = local.value
+        if (current.page != OnboardingPage.CHALLENGE) return
+        val pool = challengePool ?: return
+        val targets = challengeTargets ?: return
+        val selected = current.challengeSelectedChips
+        if (selected.size != targets.size || selected.any { it == null }) {
+            local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_challenge_select_all_words))) }
+            return
+        }
+        val mismatched = targets.indices.filter { slot -> selected[slot] != targets[slot] }.toSet()
+        if (mismatched.isNotEmpty()) {
+            // Pre-validate locally before Core's single-try confirm so mis-taps never burn the ceremony.
+            local.update {
+                it.copy(
+                    challengeMismatchedSlots = mismatched.toPersistentSet(),
+                    notice = OnboardingNotice(uiText(R.string.ui_challenge_word_mismatch))
+                )
+            }
+            return
+        }
+        val extracted = Array(targets.size) { slot -> pool[targets[slot]].copyOf() }
+        challengePool?.forEach { it.fill('\u0000') }
+        challengePool = null
+        challengeTargets?.fill(-1)
+        challengeTargets = null
+        verifiedWords?.forEach { it.fill('\u0000') }
+        verifiedWords = extracted
+        local.update {
+            it.copy(
+                page = OnboardingPage.PROTECT,
+                challengeChipCount = 0,
+                challengeSelectedChips = persistentListOf(),
+                challengeMismatchedSlots = persistentSetOf(),
+                biometricAvailable = biometrics.availability() == BiometricAvailability.AVAILABLE,
+                notice = null
+            )
+        }
+    }
+
+    private fun protectWithBiometrics(activity: androidx.fragment.app.FragmentActivity, copy: BiometricPromptCopy) {
+        if (local.value.page != OnboardingPage.PROTECT || verifiedWords == null) return
+        launch {
+            when (val prepared = biometrics.prepareSealedCode(activity, copy)) {
+                is BiometricPrepareResult.Ready -> {
+                    var committed = false
+                    try {
+                        val accountId = submitVerifiedCeremony(prepared.code)
+                        if (accountId != null) {
+                            prepared.seal.commit(accountId)
+                            committed = true
+                        }
+                    } finally {
+                        prepared.code.fill('\u0000')
+                        if (!committed) prepared.seal.close()
+                    }
+                }
+                BiometricPrepareResult.Cancelled -> Unit
+                BiometricPrepareResult.Unavailable -> {
+                    checkCurrent()
+                    local.update {
+                        it.copy(
+                            biometricAvailable = false,
+                            notice = OnboardingNotice(uiText(R.string.ui_biometric_unavailable))
+                        )
+                    }
+                }
+                BiometricPrepareResult.Failed -> {
+                    checkCurrent()
+                    local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_biometric_failed))) }
+                }
+            }
+        }
+    }
+
+    private fun protectWithAccountCode(action: OnboardingAction.ProtectWithAccountCode) {
+        val code = action.code.snapshot()
+        action.code.clear()
+        if (local.value.page != OnboardingPage.PROTECT || verifiedWords == null) {
+            code.fill('\u0000')
+            return
+        }
+        AccountCode.newCodeRefusal(code)?.let { refusal ->
+            code.fill('\u0000')
+            local.update { it.copy(notice = OnboardingNotice(codeText(refusal, null))) }
+            return
+        }
+        launch {
+            try {
+                submitVerifiedCeremony(code)
+            } finally {
+                code.fill('\u0000')
+            }
+        }
+    }
+
+    private suspend fun submitVerifiedCeremony(code: CharArray): String? {
+        val source = verifiedWords ?: return null
+        val wordsCopy = Array(source.size) { source[it].copyOf() }
+        val codeCopy = code.copyOf()
+        return try {
+            when (val result = ceremony.confirm(wordsCopy, codeCopy)) {
+                is ClientResult.Ready -> {
+                    logConfirm("confirm.ready")
+                    eraseChallengeBuffers()
+                    try {
+                        checkCurrent()
+                        local.update {
+                            it.copy(
+                                page = OnboardingPage.CREATED,
+                                createdAccountId = result.value,
+                                createdNetworking = CreatedNetworking.CONNECTING,
+                                challengePositions = persistentListOf(),
+                                challengeChipCount = 0,
+                                challengeSelectedChips = persistentListOf(),
+                                challengeMismatchedSlots = persistentSetOf(),
+                                notice = null
+                            )
+                        }
+                        watchNetworking(result.value)
+                        result.value
+                    } catch (cancelled: CancellationException) {
+                        unknownOutcome()
+                        throw cancelled
+                    }
+                }
+                is ClientResult.Failed -> {
+                    val code = result.problem.code
+                    val name = result.problem.statusName ?: "none"
+                    val outcome = result.problem.outcome
+                    logConfirm("confirm.failed.$code.$name.$outcome")
+                    // Keep verifiedWords only if Core refused the code format itself before spending the ceremony.
+                    val refusal = result.problem.accountCodeRefusal()
+                    if (refusal != AccountCodeRefusal.NOT_SIX_DIGITS && refusal != AccountCodeRefusal.TRIVIAL_CODE) {
+                        eraseChallengeBuffers()
+                    }
+                    record(result)
+                    null
+                }
+                is ClientResult.Unavailable -> {
+                    val reason = result.reason
+                    logConfirm("confirm.unavailable.$reason")
+                    eraseChallengeBuffers()
+                    record(result)
+                    null
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            logConfirm("confirm.cancelled")
+            throw cancelled
+        } catch (error: Exception) {
+            val kind = error.javaClass.simpleName
+            logConfirm("confirm.thrown.$kind")
+            unknownOutcome()
+            null
+        } finally {
+            wordsCopy.forEach { it.fill('\u0000') }
+            codeCopy.fill('\u0000')
         }
     }
 
@@ -1108,5 +1554,70 @@ private fun ClientResult<*>.notice(unlock: Boolean = false): OnboardingNotice? =
             },
             if (problem.outcome == ClientOutcome.UNKNOWN) OnboardingNoticeKind.UNKNOWN_OUTCOME else OnboardingNoticeKind.ERROR
         )
+    }
+}
+
+private const val CHALLENGE_DECOY_COUNT = 9
+
+private fun snapshotPhraseWords(phrase: RecoveryPhrase?): Array<CharArray> {
+    if (phrase == null || phrase.length <= 0) return emptyArray()
+    return Array(phrase.length) { index ->
+        var copy = CharArray(0)
+        phrase.draw(index) { chars -> copy = chars.copyOf() }
+        copy
+    }
+}
+
+private fun joinPhraseChars(phrase: RecoveryPhrase): CharArray {
+    val words = snapshotPhraseWords(phrase)
+    try {
+        if (words.isEmpty()) return CharArray(0)
+        val total = words.sumOf { it.size } + (words.size - 1)
+        val joined = CharArray(total)
+        var offset = 0
+        words.forEachIndexed { index, word ->
+            if (index > 0) joined[offset++] = ' '
+            word.copyInto(joined, offset)
+            offset += word.size
+        }
+        return joined
+    } finally {
+        words.forEach { it.fill('\u0000') }
+    }
+}
+
+private fun extractTargetWords(snapshot: Array<CharArray>, positions: IntArray): Array<CharArray>? {
+    if (snapshot.isEmpty() || positions.isEmpty() || positions.any { it !in 1..snapshot.size }) return null
+    return Array(positions.size) { index -> snapshot[positions[index] - 1].copyOf() }
+}
+
+/**
+ * Builds a 12-word shuffled candidate pool (3 target words + 9 distinct randomly-chosen decoys)
+ * using [SecureRandom], returning `(pool, targetPoolIndices)`. Never returns words in sequential phrase order.
+ */
+internal fun buildShuffledChallengePool(
+    snapshot: Array<CharArray>,
+    positions: IntArray,
+    random: SecureRandom = SecureRandom()
+): Pair<Array<CharArray>, IntArray>? {
+    if (snapshot.isEmpty() || positions.isEmpty() || positions.any { it !in 1..snapshot.size }) return null
+    val targets = positions.map { it - 1 }
+    val targetSet = targets.toSet()
+    val decoys = snapshot.indices.filter { it !in targetSet }.toMutableList()
+    shuffleWith(decoys, random)
+    val chosenDecoys = decoys.take(CHALLENGE_DECOY_COUNT)
+    val poolIndices = (targets + chosenDecoys).toMutableList()
+    shuffleWith(poolIndices, random)
+    val pool = Array(poolIndices.size) { snapshot[poolIndices[it]].copyOf() }
+    val targetPoolIndices = IntArray(targets.size) { slot -> poolIndices.indexOf(targets[slot]) }
+    return pool to targetPoolIndices
+}
+
+private fun <T> shuffleWith(items: MutableList<T>, random: SecureRandom) {
+    for (index in items.lastIndex downTo 1) {
+        val swap = random.nextInt(index + 1)
+        val tmp = items[index]
+        items[index] = items[swap]
+        items[swap] = tmp
     }
 }

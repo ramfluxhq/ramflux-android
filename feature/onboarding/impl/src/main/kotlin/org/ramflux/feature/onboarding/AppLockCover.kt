@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
@@ -50,6 +51,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,11 +73,16 @@ import org.ramflux.data.AccountCode
 import org.ramflux.data.AccountCodeRefusal
 import org.ramflux.data.AccountSecurityRepository
 import org.ramflux.data.AppLockPhase
+import org.ramflux.data.BiometricAvailability
+import org.ramflux.data.BiometricPromptCopy
+import org.ramflux.data.BiometricUnlockStore
+import org.ramflux.data.BiometricUnsealResult
 import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientProblem
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ClientSnapshot
+import org.ramflux.data.UnavailableBiometricUnlockStore
 import org.ramflux.data.accountCodeRefusal
 import org.ramflux.data.appLockCovers
 import org.ramflux.data.appLockPageShown
@@ -134,7 +141,9 @@ data class AppLockCoverState(
      */
     val refusals: Int = 0,
     /** Counts the waits that started: a wait is announced once when it starts, never on each tick of its countdown. */
-    val waitStarts: Int = 0
+    val waitStarts: Int = 0,
+    /** Whether a hardware biometric credential is enrolled for [accountId] on this device. */
+    val biometricAvailable: Boolean = false
 )
 
 /**
@@ -148,7 +157,8 @@ data class AppLockCoverState(
 class AppLockViewModel @Inject constructor(
     private val accounts: AccountAccessRepository,
     private val security: AccountSecurityRepository,
-    private val session: ClientSessionRepository
+    private val session: ClientSessionRepository,
+    private val biometrics: BiometricUnlockStore = UnavailableBiometricUnlockStore
 ) : ViewModel() {
     private val local = MutableStateFlow(AppLockCoverState())
     private var waitJob: Job? = null
@@ -178,6 +188,9 @@ class AppLockViewModel @Inject constructor(
                 // the background or a restart never re-enables the code field while core still refuses it.
                 val showing = status.appLockAccount?.takeIf { !status.suspended && phase == AppLockPhase.LOCKED }
                 if (showing != null && showing != shownFor) {
+                    val hasBio = biometrics.availability() == BiometricAvailability.AVAILABLE &&
+                        biometrics.isEnrolledForAccount(showing)
+                    local.update { it.copy(biometricAvailable = hasBio) }
                     launch { readName(showing) }
                     launch { readThrottle(showing) }
                 }
@@ -343,7 +356,7 @@ class AppLockViewModel @Inject constructor(
             it.copy(
                 waitSecs = 0L, exhausted = false, notice = null, recoveryAccount = null, recoveryNotice = null,
                 phraseAccepted = false, grantedTry = false, name = null, nameFor = null, removeOpen = false, removeId = null,
-                removeName = null, removing = false, removeFailed = false
+                removeName = null, removing = false, removeFailed = false, biometricAvailable = false
             )
         }
     }
@@ -352,6 +365,62 @@ class AppLockViewModel @Inject constructor(
     fun retry() {
         viewModelScope.launch {
             if (session.status.value.phase == ClientPhase.FAILED) session.foreground() else session.recheckAppLock()
+        }
+    }
+
+    /** Unlocks the locked account using its hardware-sealed biometric credential. Zeroizes the unsealed code immediately. */
+    fun unlockWithBiometrics(activity: FragmentActivity, copy: BiometricPromptCopy) {
+        if (local.value.busy || local.value.waitSecs > 0L || local.value.exhausted) return
+        val account = session.status.value.appLockAccount ?: return
+        val granted = local.value.grantedTry
+        local.update { it.copy(busy = true, notice = null, phraseAccepted = false, grantedTry = false) }
+        viewModelScope.launch {
+            try {
+                when (val unsealed = biometrics.unsealAccountCode(activity, account, copy)) {
+                    is BiometricUnsealResult.Unsealed -> {
+                        try {
+                            when (val result = accounts.unlock(account, unsealed.code)) {
+                                is ClientResult.Ready -> {
+                                    resetCover()
+                                    session.recheckAppLock()
+                                }
+                                is ClientResult.Failed -> failed(account, result.problem, granted)
+                                is ClientResult.Unavailable -> local.update {
+                                    it.copy(
+                                        notice = uiText(R.string.ui_this_action_is_not_available_in_this_version),
+                                        refusals = it.refusals + 1
+                                    )
+                                }
+                            }
+                        } finally {
+                            unsealed.code.fill('\u0000')
+                        }
+                    }
+                    BiometricUnsealResult.Cancelled -> Unit
+                    BiometricUnsealResult.Invalidated -> local.update {
+                        it.copy(
+                            biometricAvailable = false,
+                            notice = uiText(R.string.ui_biometric_invalidated),
+                            refusals = it.refusals + 1
+                        )
+                    }
+                    BiometricUnsealResult.Unavailable -> local.update {
+                        it.copy(
+                            biometricAvailable = false,
+                            notice = uiText(R.string.ui_biometric_unavailable),
+                            refusals = it.refusals + 1
+                        )
+                    }
+                    BiometricUnsealResult.Failed -> local.update {
+                        it.copy(
+                            notice = uiText(R.string.ui_biometric_failed),
+                            refusals = it.refusals + 1
+                        )
+                    }
+                }
+            } finally {
+                local.update { it.copy(busy = false) }
+            }
         }
     }
 
@@ -640,6 +709,25 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                             if (asPage) AddAnotherAccount(onAddAccount)
                         } else {
                             val waiting = ui.waitSecs > 0L
+                            val context = LocalContext.current
+                            val fragmentActivity = remember(context) { context.findFragmentActivity() }
+                            if (ui.biometricAvailable && fragmentActivity != null) {
+                                val promptTitle = stringResource(R.string.ui_biometric_prompt_unlock_title)
+                                val promptSubtitle = stringResource(R.string.ui_biometric_prompt_unlock_subtitle)
+                                val promptNegative = stringResource(R.string.ui_biometric_prompt_negative)
+                                KitButton(
+                                    stringResource(R.string.ui_biometric_unlock),
+                                    {
+                                        vm.unlockWithBiometrics(
+                                            fragmentActivity,
+                                            BiometricPromptCopy(promptTitle, promptSubtitle, promptNegative)
+                                        )
+                                    },
+                                    Modifier.fillMaxWidth(),
+                                    enabled = !ui.busy && !waiting,
+                                    tag = "app-lock-biometric-unlock"
+                                )
+                            }
                             UnlockFormBody(
                                 code,
                                 "app-lock-code",

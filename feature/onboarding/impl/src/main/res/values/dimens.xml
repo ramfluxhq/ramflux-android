@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<resources>
+    <dimen name="onboarding_border_stroke">1dp</dimen>
+    <dimen name="onboarding_border_active">1.5dp</dimen>
+    <dimen name="onboarding_touch_min">48dp</dimen>
+    <dimen name="onboarding_slot_min">64dp</dimen>
+    <dimen name="onboarding_hero_tile">48dp</dimen>
+    <dimen name="onboarding_hero_icon">24dp</dimen>
+</resources>

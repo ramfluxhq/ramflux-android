@@ -14,8 +14,6 @@
     <string name="shell_more_settings_detail">帳號、服務與裝置偏好設定</string>
     <string name="shell_more_calls">通話</string>
     <string name="shell_more_calls_detail">通話紀錄與來電</string>
-    <string name="shell_more_tasks">任務</string>
-    <string name="shell_more_tasks_detail">檢視任務與待處理項目</string>
     <string name="shell_nav_add">新增捷徑</string>
     <string name="shell_nav_core_note">聊天、群組與代理人可以重新排序，但無法移除。</string>
     <string name="shell_nav_done">完成</string>

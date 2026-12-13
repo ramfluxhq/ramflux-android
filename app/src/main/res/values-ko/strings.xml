@@ -14,8 +14,6 @@
     <string name="shell_more_settings_detail">계정, 서비스, 기기 환경설정</string>
     <string name="shell_more_calls">통화</string>
     <string name="shell_more_calls_detail">통화 기록 및 수신 통화</string>
-    <string name="shell_more_tasks">작업</string>
-    <string name="shell_more_tasks_detail">작업과 대기 중인 항목 보기</string>
     <string name="shell_nav_add">바로가기 추가</string>
     <string name="shell_nav_core_note">채팅, 그룹, 에이전트는 순서를 바꿀 수 있지만 제거할 수는 없어요.</string>
     <string name="shell_nav_done">완료</string>

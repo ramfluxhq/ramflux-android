@@ -71,7 +71,6 @@ dependencies {
     implementation(project(":feature:cards:impl"))
     // The gallery (realrun source set) draws cards with the same renderer as the chat timeline.
     implementation(project(":feature:cards:renderer"))
-    implementation(project(":feature:tasks:impl"))
     implementation(project(":feature:agents:impl"))
     implementation(project(":feature:calls:impl"))
     implementation(project(":feature:mlsgroups:impl"))

@@ -14,9 +14,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import org.ramflux.data.BiometricPromptCopy
 import org.ramflux.data.shortAccountId
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.*
@@ -33,17 +35,21 @@ fun OnboardingScreen(
     onAction: (OnboardingAction) -> Unit,
     modifier: Modifier = Modifier,
     drawPhrase: (Int, (CharArray) -> Unit) -> Unit = { _, _ -> },
+    drawChallengeChip: (Int, (CharArray) -> Unit) -> Unit = { _, _ -> },
     /** The welcome page opens with the setup choices shown (from a lock page's "Add another account"). */
     openAdd: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val challenge = remember { ChallengeEntry() }
+    val protect = remember { ProtectEntry() }
     val unlockCode = remember { ErasableBuffer() }
     val recovery = remember { RecoveryEntry() }
     val pairJoin = remember { PairJoinEntry() }
+    var protectManualCode by remember(state.page, state.biometricAvailable) { mutableStateOf(!state.biometricAvailable) }
     DisposableEffect(state.page) {
         onDispose {
             if (state.page == OnboardingPage.PAIR) pairJoin.clear()
+            if (state.page == OnboardingPage.PROTECT) protect.code.clear()
         }
     }
     Scaffold(modifier = modifier.testTag("onboarding-window"), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
@@ -229,7 +235,8 @@ fun OnboardingScreen(
                                 )
                                 OnboardingPage.CHECKING, OnboardingPage.SAVING, OnboardingPage.CREATE -> Unit
                                 OnboardingPage.PHRASE -> PhrasePage(state, drawPhrase)
-                                OnboardingPage.CHALLENGE -> ChallengePage(state, challenge)
+                                OnboardingPage.CHALLENGE -> ChallengePage(state, challenge, drawChallengeChip, onAction)
+                                OnboardingPage.PROTECT -> ProtectPage(state, protect, protectManualCode)
                                 OnboardingPage.CREATED -> CreatedAccountPage(state)
                                 // Drawn by LocalUnlockPage above.
                                 OnboardingPage.LOCAL_UNLOCK -> Unit
@@ -248,7 +255,16 @@ fun OnboardingScreen(
                 }
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(if (narrow) Modifier.kitFormColumn() else Modifier.fillMaxWidth()) {
-                        OnboardingFooter(state, challenge, recovery, pairJoin, onAction)
+                        OnboardingFooter(
+                            state,
+                            challenge,
+                            protect,
+                            protectManualCode,
+                            { protectManualCode = it },
+                            recovery,
+                            pairJoin,
+                            onAction
+                        )
                     }
                 }
             }
@@ -260,11 +276,17 @@ fun OnboardingScreen(
 private fun OnboardingFooter(
     state: OnboardingState,
     challenge: ChallengeEntry,
+    protect: ProtectEntry,
+    protectManualCode: Boolean,
+    onProtectManualCode: (Boolean) -> Unit,
     recovery: RecoveryEntry,
     pairJoin: PairJoinEntry,
     onAction: (OnboardingAction) -> Unit
 ) {
     val theme = LocalRFTheme.current
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val fragmentActivity = remember(context) { context.findFragmentActivity() }
     if (!state.sessionReady) return
     Column(
         Modifier.fillMaxWidth().testTag("onboarding-footer").padding(horizontal = theme.gap.dp, vertical = (theme.gap * .5f).dp),
@@ -285,18 +307,90 @@ private fun OnboardingFooter(
                 enabled = !state.busy && state.normalizedOrigin != null,
                 tag = "verify-origin"
             )
-            OnboardingPage.PHRASE -> KitButton(
-                stringResource(R.string.ui_i_have_saved_the_phrase),
-                { onAction(OnboardingAction.PhraseSaved) },
-                enabled = !state.busy && state.phraseSlots != 0,
-                tag = "phrase-saved"
-            )
-            OnboardingPage.CHALLENGE -> KitButton(
-                stringResource(R.string.ui_create_account),
-                { onAction(OnboardingAction.ConfirmChallenge(challenge.words, challenge.code)) },
-                enabled = !state.busy && challenge.ready(state.challengePositions.size),
-                tag = "confirm-account"
-            )
+            OnboardingPage.PHRASE -> {
+                val showPasswordManager = state.credentialStoreAvailable && activity != null
+                if (showPasswordManager) {
+                    KitButton(
+                        stringResource(R.string.ui_phrase_save_password_manager),
+                        { onAction(OnboardingAction.SavePhraseToPasswordManager(activity)) },
+                        Modifier.fillMaxWidth(),
+                        enabled = !state.busy && state.phraseSlots != 0,
+                        tag = "phrase-save-password-manager"
+                    )
+                }
+                KitButton(
+                    stringResource(R.string.ui_phrase_written_down),
+                    { onAction(OnboardingAction.PhraseSaved) },
+                    Modifier.fillMaxWidth(),
+                    kind = if (showPasswordManager) KitButtonKind.Secondary else KitButtonKind.Primary,
+                    enabled = !state.busy && state.phraseSlots != 0,
+                    tag = "phrase-saved"
+                )
+            }
+            OnboardingPage.CHALLENGE -> if (state.challengeChipCount > 0) {
+                val allPicked = state.challengeSelectedChips.size == state.challengePositions.size &&
+                    state.challengeSelectedChips.none { it == null }
+                KitButton(
+                    stringResource(R.string.ui_challenge_verify),
+                    { onAction(OnboardingAction.VerifyChallengeWords) },
+                    Modifier.fillMaxWidth(),
+                    enabled = !state.busy && allPicked,
+                    tag = "verify-challenge"
+                )
+            } else {
+                KitButton(
+                    stringResource(R.string.ui_create_account),
+                    { onAction(OnboardingAction.ConfirmChallenge(challenge.words, challenge.code)) },
+                    enabled = !state.busy && challenge.ready(state.challengePositions.size),
+                    tag = "confirm-account"
+                )
+            }
+            OnboardingPage.PROTECT -> if (state.biometricAvailable && !protectManualCode && fragmentActivity != null) {
+                val promptTitle = stringResource(R.string.ui_biometric_prompt_protect_title)
+                val promptSubtitle = stringResource(R.string.ui_biometric_prompt_protect_subtitle)
+                val promptNegative = stringResource(R.string.ui_biometric_prompt_negative)
+                KitButton(
+                    stringResource(R.string.ui_protect_with_biometrics),
+                    {
+                        onAction(
+                            OnboardingAction.ProtectWithBiometrics(
+                                fragmentActivity,
+                                BiometricPromptCopy(promptTitle, promptSubtitle, promptNegative)
+                            )
+                        )
+                    },
+                    Modifier.fillMaxWidth(),
+                    enabled = !state.busy,
+                    tag = "protect-biometrics"
+                )
+                KitButton(
+                    stringResource(R.string.ui_protect_use_code),
+                    { onProtectManualCode(true) },
+                    Modifier.fillMaxWidth(),
+                    kind = KitButtonKind.Secondary,
+                    enabled = !state.busy,
+                    tag = "protect-use-code"
+                )
+            } else {
+                KitButton(
+                    stringResource(R.string.ui_create_account),
+                    { onAction(OnboardingAction.ProtectWithAccountCode(protect.code)) },
+                    Modifier.fillMaxWidth(),
+                    enabled = !state.busy && protect.ready(),
+                    tag = "confirm-account"
+                )
+                if (state.biometricAvailable && fragmentActivity != null) {
+                    KitButton(
+                        stringResource(R.string.ui_protect_use_biometrics_instead),
+                        { onProtectManualCode(false) },
+                        Modifier.fillMaxWidth(),
+                        kind = KitButtonKind.Text,
+                        enabled = !state.busy,
+                        tag = "protect-use-biometrics",
+                        tagTarget = true
+                    )
+                }
+            }
             OnboardingPage.RECOVER -> if (state.recovery != null) {
                 KitButton(
                     stringResource(R.string.ui_recover_account_action),
@@ -442,6 +536,27 @@ private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onActi
                     nameTag = "unlock-account-name"
                 )
                 val waiting = state.unlockWaitSecs > 0L
+                val context = LocalContext.current
+                val fragmentActivity = remember(context) { context.findFragmentActivity() }
+                if (state.unlockBiometricAvailable && fragmentActivity != null) {
+                    val promptTitle = stringResource(R.string.ui_biometric_prompt_unlock_title)
+                    val promptSubtitle = stringResource(R.string.ui_biometric_prompt_unlock_subtitle)
+                    val promptNegative = stringResource(R.string.ui_biometric_prompt_negative)
+                    KitButton(
+                        stringResource(R.string.ui_biometric_unlock),
+                        {
+                            onAction(
+                                OnboardingAction.UnlockWithBiometrics(
+                                    fragmentActivity,
+                                    BiometricPromptCopy(promptTitle, promptSubtitle, promptNegative)
+                                )
+                            )
+                        },
+                        Modifier.fillMaxWidth(),
+                        enabled = !state.busy && !waiting,
+                        tag = "unlock-biometric"
+                    )
+                }
                 UnlockFormBody(
                     code,
                     "unlock-code",

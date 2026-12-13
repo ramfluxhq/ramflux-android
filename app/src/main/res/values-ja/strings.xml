@@ -14,8 +14,6 @@
     <string name="shell_more_settings_detail">アカウント、サービス、端末の設定</string>
     <string name="shell_more_calls">通話</string>
     <string name="shell_more_calls_detail">通話履歴と着信</string>
-    <string name="shell_more_tasks">タスク</string>
-    <string name="shell_more_tasks_detail">タスクと保留中の項目を表示</string>
     <string name="shell_nav_add">ショートカットを追加</string>
     <string name="shell_nav_core_note">チャット、グループ、エージェントは並べ替えできますが、削除はできません。</string>
     <string name="shell_nav_done">完了</string>

@@ -18,7 +18,8 @@ TOOLS = '{http://schemas.android.com/tools}'
 KEY = ANDROID + 'name'
 ALLOWED = {'android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS',
            'android.permission.CAMERA', 'android.permission.RECORD_AUDIO',
-           'android.permission.USE_FULL_SCREEN_INTENT', 'android.permission.ACCESS_NETWORK_STATE'}
+           'android.permission.USE_FULL_SCREEN_INTENT', 'android.permission.ACCESS_NETWORK_STATE',
+           'android.permission.USE_BIOMETRIC'}
 FOREGROUND_TYPES = {'phoneCall', 'dataSync', 'mediaPlayback', 'microphone', 'camera', 'shortService',
                     'mediaProcessing', 'remoteMessaging', 'none'}
 

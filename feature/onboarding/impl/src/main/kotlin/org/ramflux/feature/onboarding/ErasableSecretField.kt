@@ -51,6 +51,9 @@ class ErasableBuffer {
     /** Invoked after the array is already zero. The callback must not call [clear]. */
     internal var onCleared: (() -> Unit)? = null
 
+    /** Invoked after [replace] swaps in new owned characters (for example from OS Password Manager). */
+    internal var onReplaced: (() -> Unit)? = null
+
     fun owned(): CharArray = chars
 
     fun isEmpty(): Boolean = chars.isEmpty()
@@ -64,6 +67,7 @@ class ErasableBuffer {
         chars = next.copyOf()
         previous.fill('\u0000')
         next.fill('\u0000')
+        onReplaced?.invoke()
     }
 
     /** Inserts [incoming] at [at], dropping [drop] following chars. Wipes [incoming]. Returns how many chars were kept. */
@@ -145,8 +149,13 @@ fun ErasableSecretField(
             viewRef[0]?.forgetImeState()
             edited()
         }
+        buffer.onReplaced = {
+            viewRef[0]?.forgetImeState()
+            edited()
+        }
         onDispose {
             buffer.onCleared = null
+            buffer.onReplaced = null
             viewRef[0]?.forgetImeState()
             buffer.clear()
         }

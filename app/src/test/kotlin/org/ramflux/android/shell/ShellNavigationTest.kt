@@ -55,7 +55,6 @@ import org.ramflux.feature.mlsgroups.api.MlsGroupTransferRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupsRoute
 import org.ramflux.feature.permissions.api.PermissionsRoute
 import org.ramflux.feature.settings.api.SettingsRoute
-import org.ramflux.feature.tasks.api.TasksRoute
 import org.ramflux.navigation.LocalPaneRole
 import org.ramflux.navigation.LocalShellBottomInset
 import org.ramflux.navigation.PaneRole
@@ -276,7 +275,6 @@ class ShellNavigationTest {
             MlsGroupBansRoute("a", "g"),
             MlsGroupTransferRoute("a", "g"),
             ContactsRoute,
-            TasksRoute,
             CallsRoute,
             CardsRoute,
             SettingsRoute,

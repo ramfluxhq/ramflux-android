@@ -29,6 +29,7 @@ enum class OnboardingPage(val board: String, val title: UiText) {
     CREATE("S19", uiText(R.string.ui_create_an_account)),
     PHRASE("S20", uiText(R.string.ui_save_your_recovery_phrase)),
     CHALLENGE("S21", uiText(R.string.ui_check_your_phrase)),
+    PROTECT("S26", uiText(R.string.ui_protect_this_device)),
     LOCAL_UNLOCK("S22", uiText(R.string.ui_protect_this_device)),
     CREATED("S23", uiText(R.string.ui_account_status)),
     PAIR("S24", uiText(R.string.ui_link_a_device)),
@@ -108,6 +109,18 @@ enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDE
     val displayName: String = "",
     val phraseSlots: Int = 0,
     val challengePositions: ImmutableList<Int> = persistentListOf(),
+    /** Number of shuffled candidate chips held in the ViewModel's volatile buffer (zero word strings in state). */
+    val challengeChipCount: Int = 0,
+    /** Selected candidate chip indices for the three target positions, or null when empty. */
+    val challengeSelectedChips: ImmutableList<Int?> = persistentListOf(),
+    /** Target slot indices (0..2) that failed pre-submit validation so the user can fix them without burning Core's try. */
+    val challengeMismatchedSlots: ImmutableSet<Int> = persistentSetOf(),
+    /** Whether OS Password Manager save/load is available on this device. */
+    val credentialStoreAvailable: Boolean = false,
+    /** Whether hardware biometric protection is available for a new account on this device. */
+    val biometricAvailable: Boolean = false,
+    /** Whether the currently locked account on LOCAL_UNLOCK has a hardware biometric credential enrolled. */
+    val unlockBiometricAvailable: Boolean = false,
     val createdAccountId: String? = null,
     /** The created account's networking as `account.status` reports it while the completion step is shown. */
     val createdNetworking: CreatedNetworking? = null,

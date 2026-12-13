@@ -51,8 +51,6 @@ import org.ramflux.feature.permissions.api.PermissionEntry
 import org.ramflux.feature.permissions.api.PermissionsRoute
 import org.ramflux.feature.settings.SettingsNavigation
 import org.ramflux.feature.settings.api.SettingsRoute
-import org.ramflux.feature.tasks.TasksNavigation
-import org.ramflux.feature.tasks.api.TasksRoute
 import org.ramflux.navigation.LocalPaneRole
 import org.ramflux.navigation.LocalShellBottomInset
 import org.ramflux.navigation.PaneRole
@@ -205,7 +203,6 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
     entry<ContactsRoute> {
         ContactsNavigation(shell::back, setup, onChat = { account, conversation -> shell.openDetail(ChatRoute(account, conversation)) })
     }
-    entry<TasksRoute> { TasksNavigation(shell::back, setup) }
     entry<CallsRoute> {
         CallsNavigation(shell::back, setup, onOpenCall = { account, call -> shell.navigate(CallRoute(account, callId = call)) })
     }
@@ -235,7 +232,6 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
 private fun openMore(id: String, shell: ShellNavigation) {
     when (id) {
         "contacts" -> shell.navigate(ContactsRoute)
-        "tasks" -> shell.navigate(TasksRoute)
         "calls" -> shell.navigate(CallsRoute)
         "permissions" -> shell.navigate(PermissionsRoute())
         "settings" -> shell.navigate(SettingsRoute)

@@ -140,7 +140,6 @@ private fun ShortcutEditorRow(id: String, index: Int, last: Int, onUp: () -> Uni
 @Composable
 private fun shortcutLabel(id: String): String = when (id) {
     "contacts" -> stringResource(R.string.shell_more_contacts)
-    "tasks" -> stringResource(R.string.shell_more_tasks)
     "groups" -> stringResource(R.string.shell_tab_groups)
     "agents" -> stringResource(R.string.shell_tab_agents)
     else -> stringResource(R.string.shell_tab_messages)

@@ -30,6 +30,10 @@ media3 = "1.11.1"
 bouncycastle = "1.78.1"
 # Firebase BOM (Apache-2.0): firebase-messaging only, in :push:international:fcm (client libraries are proprietary Google terms).
 firebaseBom = "35.1.0"
+# AndroidX Biometric (Apache-2.0): hardware-backed AndroidKeyStore biometric unlock prompt.
+biometric = "1.1.0"
+# AndroidX Credentials (Apache-2.0): OS Password Manager integration for recovery phrase backup/restore.
+credentials = "1.5.0"
 
 [libraries]
 collections-immutable = { module = "org.jetbrains.kotlinx:kotlinx-collections-immutable", version = "0.4.0" }
@@ -49,6 +53,9 @@ media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = 
 media3-ui-compose = { module = "androidx.media3:media3-ui-compose", version.ref = "media3" }
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
+biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
+credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
+credentials-play-services = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "credentials" }
 emoji2-picker = { module = "androidx.emoji2:emoji2-emojipicker", version = "1.4.0" }
 
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose" }

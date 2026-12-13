@@ -16,8 +16,6 @@
     <string name="shell_more_calls">通话</string>
     <!-- Value under the calls row of the More hub. -->
     <string name="shell_more_calls_detail">通话记录和来电</string>
-    <string name="shell_more_tasks">任务</string>
-    <string name="shell_more_tasks_detail">查看任务与待处理事项</string>
     <string name="shell_nav_add">添加快捷入口</string>
     <string name="shell_nav_core_note">聊天、群组、智能体可调整顺序，不能移除。</string>
     <string name="shell_nav_done">完成</string>

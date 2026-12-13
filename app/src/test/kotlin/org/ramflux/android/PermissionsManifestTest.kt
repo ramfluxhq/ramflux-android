@@ -27,6 +27,7 @@ class PermissionsManifestTest {
                 Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.USE_FULL_SCREEN_INTENT,
                 Manifest.permission.ACCESS_NETWORK_STATE,
+                Manifest.permission.USE_BIOMETRIC,
                 // Brought by the allowlisted media transfer service (scripts/os-service-allowlist.json).
                 Manifest.permission.FOREGROUND_SERVICE,
                 FOREGROUND_SERVICE_DATA_SYNC,

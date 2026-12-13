@@ -3,13 +3,22 @@
 
 package org.ramflux.feature.onboarding
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,18 +31,26 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import org.ramflux.data.AccountCode
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowAction
@@ -41,7 +58,9 @@ import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.LtrCode
-import org.ramflux.designsystem.kit.LtrSecretWords
+import org.ramflux.designsystem.kit.LtrSecretSlotWord
+import org.ramflux.designsystem.kit.LtrSecretWordChip
+import org.ramflux.designsystem.kit.LtrSecretWordGrid
 import org.ramflux.designsystem.render
 import org.ramflux.feature.onboarding.impl.R
 
@@ -123,13 +142,72 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
 }
 
 /**
- * The one-time recovery phrase. The words are drawn from the borrowed character arrays (never a String,
- * see [org.ramflux.data.RecoveryPhrase]), numbered and left to right in every locale, at the font scale.
+ * The one-time recovery phrase in a crisp 2-column × 12-row numbered (`01`..`24`) card grid.
+ * Starts behind an interactive privacy veil on entry so shoulder-surfers cannot glimpse the phrase
+ * before the person explicitly taps Reveal. Words stay in borrowed [CharArray] buffers only.
  */
 @Composable
 internal fun PhrasePage(state: OnboardingState, drawPhrase: (Int, (CharArray) -> Unit) -> Unit) {
-    Text(stringResource(R.string.ui_write_down_the_recovery_phrase))
-    LtrSecretWords(state.phraseSlots, drawPhrase, Modifier.testTag("recovery-phrase"), tag = "phrase-word")
+    val theme = LocalRFTheme.current
+    var revealed by remember(state.phraseSlots) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(theme.radius_card.dp)
+    Text(stringResource(R.string.ui_write_down_the_recovery_phrase), color = theme.secondary)
+    if (!revealed) {
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(shape)
+                .background(theme.surface)
+                .border(dimensionResource(R.dimen.onboarding_border_stroke), theme.line, shape)
+                .padding(theme.gap.dp)
+                .testTag("phrase-privacy-veil"),
+            verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                Modifier.size(dimensionResource(R.dimen.onboarding_hero_tile))
+                    .clip(RoundedCornerShape(theme.radius_card.dp))
+                    .background(theme.primary.copy(alpha = HERO_BG_ALPHA)),
+                contentAlignment = Alignment.Center
+            ) {
+                KitIcon("lock", dimensionResource(R.dimen.onboarding_hero_icon).value, theme.primary)
+            }
+            Text(
+                stringResource(R.string.ui_phrase_veil_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = theme.text
+            )
+            Text(
+                stringResource(R.string.ui_phrase_veil_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = theme.secondary
+            )
+            KitButton(
+                stringResource(R.string.ui_phrase_reveal),
+                { revealed = true },
+                Modifier.fillMaxWidth(),
+                kind = KitButtonKind.Secondary,
+                enabled = !state.busy && state.phraseSlots > 0,
+                tag = "phrase-reveal-toggle"
+            )
+        }
+    } else {
+        KitButton(
+            stringResource(R.string.ui_phrase_hide),
+            { revealed = false },
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Text,
+            enabled = !state.busy,
+            tag = "phrase-reveal-toggle",
+            tagTarget = true
+        )
+    }
+    LtrSecretWordGrid(
+        state.phraseSlots,
+        revealed = revealed,
+        draw = drawPhrase,
+        modifier = Modifier.testTag("recovery-phrase"),
+        tag = "phrase-word"
+    )
 }
 
 /** Challenge secrets stay in these buffers. Confirm reads them once and erases them after the call returns. */
@@ -149,9 +227,34 @@ internal class ChallengeEntry {
     }
 }
 
+/** Local protection step account-code entry holder (erased on submit or leave). */
+internal class ProtectEntry {
+    val code = ErasableBuffer()
+    var revision by mutableIntStateOf(0)
+        private set
+
+    fun edited() {
+        revision++
+    }
+
+    fun ready(): Boolean {
+        val tick = revision
+        return tick >= 0 && AccountCode.complete(code.owned())
+    }
+}
+
 @Composable
-internal fun ChallengePage(state: OnboardingState, entry: ChallengeEntry) {
-    // The top bar already reads "Check your phrase": the heading is not repeated in the body.
+internal fun ChallengePage(
+    state: OnboardingState,
+    entry: ChallengeEntry,
+    drawChallengeChip: (Int, (CharArray) -> Unit) -> Unit,
+    onAction: (OnboardingAction) -> Unit
+) {
+    if (state.challengeChipCount > 0) {
+        ShuffledChipChallengePage(state, drawChallengeChip, onAction)
+        return
+    }
+    // Fallback for direct test states without a volatile chip pool.
     state.challengePositions.forEachIndexed { index, position ->
         if (index < entry.words.size) {
             ErasableSecretField(
@@ -177,6 +280,159 @@ internal fun ChallengePage(state: OnboardingState, entry: ChallengeEntry) {
     )
     // Core allows one word check per ceremony; a failed check ends it, so the person is told before the one try.
     Text(stringResource(R.string.ui_create_one_try), color = LocalRFTheme.current.secondary, modifier = Modifier.testTag("create-one-try"))
+}
+
+@Composable
+private fun ShuffledChipChallengePage(
+    state: OnboardingState,
+    drawChallengeChip: (Int, (CharArray) -> Unit) -> Unit,
+    onAction: (OnboardingAction) -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val halfGap = (theme.gap * HALF).dp
+    val activeSlot = state.challengeSelectedChips.indexOfFirst { it == null }
+    val slotShape = RoundedCornerShape(theme.radius_card.dp)
+    Text(stringResource(R.string.ui_challenge_chip_intro), color = theme.secondary)
+    Row(Modifier.fillMaxWidth().testTag("challenge-slots"), horizontalArrangement = Arrangement.spacedBy(halfGap)) {
+        state.challengePositions.forEachIndexed { slotIndex, position ->
+            val selectedChip = state.challengeSelectedChips.getOrNull(slotIndex)
+            val mismatched = slotIndex in state.challengeMismatchedSlots
+            val isActive = slotIndex == activeSlot && !mismatched
+            val bg = if (mismatched) theme.danger_bg else theme.surface
+            val borderColor = when {
+                mismatched -> theme.danger
+                isActive -> theme.primary
+                else -> theme.line
+            }
+            val borderWidth = dimensionResource(
+                if (mismatched || isActive) R.dimen.onboarding_border_active else R.dimen.onboarding_border_stroke
+            )
+            val clearLabel = stringResource(R.string.ui_challenge_slot_clear_hint, position)
+            val slotLabel = stringResource(R.string.ui_challenge_slot_label, position)
+            Column(
+                Modifier.weight(1f)
+                    .heightIn(min = dimensionResource(R.dimen.onboarding_slot_min))
+                    .clip(slotShape)
+                    .background(bg)
+                    .border(borderWidth, borderColor, slotShape)
+                    .clickable(enabled = !state.busy && selectedChip != null, role = Role.Button) {
+                        onAction(OnboardingAction.ClearChallengeSlot(slotIndex))
+                    }
+                    .semantics {
+                        contentDescription = if (selectedChip != null) clearLabel else slotLabel
+                    }
+                    .padding(horizontal = halfGap, vertical = halfGap)
+                    .testTag("challenge-slot-" + slotIndex.toString()),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    slotLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (mismatched) theme.danger else theme.secondary
+                )
+                if (selectedChip != null) {
+                    LtrSecretSlotWord(selectedChip, drawChallengeChip, error = mismatched)
+                } else {
+                    Text(
+                        EMPTY_SLOT_MARK,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = theme.secondary
+                    )
+                }
+            }
+        }
+    }
+    val columns = CHALLENGE_CHIP_COLUMNS
+    val rows = (state.challengeChipCount + columns - 1) / columns
+    Column(Modifier.fillMaxWidth().testTag("challenge-chips"), verticalArrangement = Arrangement.spacedBy(halfGap)) {
+        for (row in 0 until rows) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(halfGap)) {
+                for (col in 0 until columns) {
+                    val chipIndex = row * columns + col
+                    if (chipIndex < state.challengeChipCount) {
+                        val selected = chipIndex in state.challengeSelectedChips
+                        LtrSecretWordChip(
+                            index = chipIndex,
+                            selected = selected,
+                            enabled = !state.busy,
+                            draw = drawChallengeChip,
+                            onClick = { onAction(OnboardingAction.SelectChallengeChip(chipIndex)) },
+                            modifier = Modifier.weight(1f),
+                            accessibilityLabel = stringResource(R.string.ui_challenge_chip_label, chipIndex + 1),
+                            tag = "challenge-chip-" + chipIndex.toString()
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ProtectPage(state: OnboardingState, entry: ProtectEntry, useManualCode: Boolean) {
+    val theme = LocalRFTheme.current
+    val shape = RoundedCornerShape(theme.radius_card.dp)
+    if (state.biometricAvailable && !useManualCode) {
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(shape)
+                .background(theme.surface)
+                .border(dimensionResource(R.dimen.onboarding_border_stroke), theme.line, shape)
+                .padding(theme.gap.dp)
+                .testTag("protect-biometrics-card"),
+            verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                Modifier.size(dimensionResource(R.dimen.onboarding_hero_tile))
+                    .clip(RoundedCornerShape(theme.radius_card.dp))
+                    .background(theme.primary.copy(alpha = HERO_BG_ALPHA)),
+                contentAlignment = Alignment.Center
+            ) {
+                KitIcon("shield-check", dimensionResource(R.dimen.onboarding_hero_icon).value, theme.primary)
+            }
+            Text(
+                stringResource(R.string.ui_protect_biometrics_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = theme.text
+            )
+            Text(
+                stringResource(R.string.ui_protect_biometrics_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = theme.secondary
+            )
+        }
+    } else {
+        Text(stringResource(R.string.ui_protect_code_intro), color = theme.secondary)
+        AccountCodeField(
+            entry.code,
+            stringResource(R.string.ui_account_code),
+            "account-code",
+            enabled = !state.busy,
+            helper = stringResource(R.string.ui_account_code_explanation),
+            onEdited = entry::edited
+        )
+    }
+}
+
+private const val HALF = 0.5f
+private const val HERO_BG_ALPHA = 0.12f
+private const val CHALLENGE_CHIP_COLUMNS = 3
+private const val EMPTY_SLOT_MARK = "-"
+
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+internal tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
 }
 
 /** Recovery secrets stay in these buffers. Confirm reads them once and erases them. */
@@ -240,8 +496,19 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
         )
     }
     val secondary = LocalRFTheme.current.secondary
+    val activity = LocalContext.current.findActivity()
     Text(stringResource(R.string.ui_recover_requirements), color = secondary, modifier = Modifier.testTag("recovery-instruction"))
     Text(stringResource(R.string.ui_recover_caution), color = secondary, modifier = Modifier.testTag("recovery-caution"))
+    if (state.credentialStoreAvailable && activity != null) {
+        KitButton(
+            stringResource(R.string.ui_password_manager_fill),
+            { onAction(OnboardingAction.FillRecoveryFromPasswordManager(activity, entry.phrase)) },
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Secondary,
+            enabled = !state.busy,
+            tag = "recovery-fill-password-manager"
+        )
+    }
     ErasableSecretField(
         entry.phrase,
         stringResource(R.string.ui_recovery_phrase),

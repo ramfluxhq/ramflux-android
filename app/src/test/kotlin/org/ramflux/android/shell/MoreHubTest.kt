@@ -24,11 +24,11 @@ class MoreHubTest {
     @get:Rule val compose = createComposeRule()
 
     @Test(timeout = 30_000)
-    fun contactsOpensAndAHiddenTaskIsAbsent() {
+    fun contactsOpensAndTasksIsAbsent() {
         var opened = ""
         compose.setContent {
             RamfluxTheme {
-                MoreHub(DEFAULT_SHELL_ORDER, "tasks", { opened = it }, {}, {})
+                MoreHub(DEFAULT_SHELL_ORDER, "", { opened = it }, {}, {})
             }
         }
         compose.onNodeWithText("Tasks").assertDoesNotExist()

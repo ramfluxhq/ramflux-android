@@ -101,6 +101,15 @@ object ClientModule {
     @Provides @Singleton @IntoSet
     fun pairingOperationAccountStore(store: PairingOperationStore): AccountScopedStore = AccountScopedStore { store.clear(it) }
 
+    @Provides @Singleton
+    fun biometricUnlockStore(@ApplicationContext context: Context): BiometricUnlockStore = AndroidBiometricUnlockStore(context)
+
+    @Provides @Singleton @IntoSet
+    fun biometricUnlockAccountStore(store: BiometricUnlockStore): AccountScopedStore = AccountScopedStore { store.clear(it) }
+
+    @Provides @Singleton
+    fun systemCredentialStore(): SystemCredentialStore = AndroidSystemCredentialStore()
+
     @Provides fun backups(data: AndroidClientData): BackupRepository = data.backups
 
     /** Every host store a feature contributes (drafts, media) is registered before the hook is used. */

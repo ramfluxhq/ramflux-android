@@ -3,6 +3,8 @@
 
 package org.ramflux.data
 
+import java.security.SecureRandom
+
 /**
  * The six-digit account code. The SDK is the authority: it admits a new code (exactly six ASCII
  * digits, not on its closed trivial list), counts wrong codes and imposes waits. This mirror only
@@ -26,6 +28,17 @@ object AccountCode {
         !complete(code) -> AccountCodeRefusal.NOT_SIX_DIGITS
         trivial(code) -> AccountCodeRefusal.TRIVIAL_CODE
         else -> null
+    }
+
+    /** Generates a cryptographically random non-trivial six-digit code that passes [newCodeRefusal]. */
+    fun generateRandom(random: SecureRandom = SecureRandom()): CharArray {
+        val digits = CharArray(DIGITS)
+        while (true) {
+            for (index in 0 until DIGITS) {
+                digits[index] = ('0'.code + random.nextInt(10)).toChar()
+            }
+            if (newCodeRefusal(digits) == null) return digits
+        }
     }
 }
 

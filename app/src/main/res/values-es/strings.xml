@@ -14,8 +14,6 @@
     <string name="shell_more_settings_detail">Cuenta, servicios y preferencias del dispositivo</string>
     <string name="shell_more_calls">Llamadas</string>
     <string name="shell_more_calls_detail">Historial de llamadas y llamadas entrantes</string>
-    <string name="shell_more_tasks">Tareas</string>
-    <string name="shell_more_tasks_detail">Ver tareas y elementos pendientes</string>
     <string name="shell_nav_add">Añadir acceso directo</string>
     <string name="shell_nav_core_note">Chats, Grupos y Agentes se pueden reordenar, pero no quitar.</string>
     <string name="shell_nav_done">Listo</string>
