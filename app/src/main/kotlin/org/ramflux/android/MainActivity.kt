@@ -4,19 +4,23 @@
 package org.ramflux.android
 
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.Window
 import android.view.WindowManager
 import android.view.contentcapture.ContentCaptureManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -44,6 +48,7 @@ import org.ramflux.android.shell.StartupModel
 import org.ramflux.android.shell.StartupView
 import org.ramflux.android.shell.startupView
 import org.ramflux.data.AppLockPhase
+import org.ramflux.data.Appearance
 import org.ramflux.data.AppearanceRepository
 import org.ramflux.data.CallDirection
 import org.ramflux.data.CallDirectoryRepository
@@ -66,6 +71,7 @@ import org.ramflux.designsystem.LocalAppLockCoverFocus
 import org.ramflux.designsystem.LocalAppLockCoverReader
 import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalSecureWindows
+import org.ramflux.designsystem.ThemeCatalog
 import org.ramflux.designsystem.focusBlockedWhileCovered
 import org.ramflux.designsystem.hiddenWhileCovered
 import org.ramflux.designsystem.kit.LocalAccountDialogSecure
@@ -119,6 +125,21 @@ class MainActivity : FragmentActivity() {
             captureGroupDeepLink(intent)
         }
         setContent {
+            val look by appearance.appearance.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDark = ThemeCatalog.find(look.themeId)?.dark ?: when (look.value) {
+                Appearance.LIGHT -> false
+                Appearance.DARK -> true
+                Appearance.SYSTEM -> systemDark
+            }
+            SideEffect {
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
             val locale by language.language.collectAsStateWithLifecycle()
             AppLanguageProvider(locale.value.tag) {
                 // Debuggable builds expose the Compose test tags as view ids so the opt-in real-run suite

@@ -265,9 +265,9 @@ class KitLayoutTest {
         compose.onNodeWithTag("button").performTouchInput { down(center) }
         compose.mainClock.advanceTimeByFrame()
         val pixel = colorAt("button", 12, 26)
-        val red = android.graphics.Color.red(pixel) / 255f
-        // 0.88 of #222224 over the light surface lands near rgb 60 (0x3C).
-        check(red in 0.18f..0.32f) { "pressed red $red pixel ${Integer.toHexString(pixel)}" }
+        val green = android.graphics.Color.green(pixel) / 255f
+        // 0.88 of Vermilion #B43A2F over warm paper #FAF8F3 lifts the green channel from 0.23 into ~0.27..0.42.
+        check(green in 0.25f..0.48f) { "pressed green $green pixel ${Integer.toHexString(pixel)}" }
     }
 
     @Test fun focusedPrimaryRingUsesTheDarkFocusToken() {
@@ -277,10 +277,10 @@ class KitLayoutTest {
             }
         }
         val image = capture("button")
-        val ring = channel(image, 1, 26)
-        val fill = channel(image, 12, 26)
-        check(ring > 0.7f) { "ring red $ring pixel ${hex(image, 1, 26)}" }
-        check(fill < 0.25f) { "fill red $fill pixel ${hex(image, 12, 26)}" }
+        val ringGreen = android.graphics.Color.green(image.getPixel(1, 26)) / 255f
+        val fillGreen = android.graphics.Color.green(image.getPixel(12, 26)) / 255f
+        check(ringGreen > 0.85f) { "ring green $ringGreen pixel ${hex(image, 1, 26)}" }
+        check(fillGreen < 0.35f) { "fill green $fillGreen pixel ${hex(image, 12, 26)}" }
     }
 
     @Test fun focusedPrimaryRingStaysVisibleInDarkTheme() {
@@ -305,8 +305,8 @@ class KitLayoutTest {
         compose.onNodeWithTag("row").performTouchInput { down(center) }
         compose.mainClock.advanceTimeByFrame()
         val pixel = colorAt("row", 180, 4)
-        val red = android.graphics.Color.red(pixel) / 255f
-        check(red in 0.85f..0.95f) { "pressed row red $red pixel ${Integer.toHexString(pixel)}" }
+        val green = android.graphics.Color.green(pixel) / 255f
+        check(green in 0.82f..0.95f) { "pressed row green $green pixel ${Integer.toHexString(pixel)}" }
     }
 
     @Test fun loadingButtonKeepsItsWidthAndShowsASpinner() {

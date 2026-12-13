@@ -3,6 +3,8 @@
 
 package org.ramflux.designsystem.kit
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,11 +21,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import org.ramflux.designsystem.LocalRFTheme
@@ -58,11 +63,27 @@ fun KitComposer(
     bottomInset: WindowInsets = WindowInsets(0)
 ) {
     val theme = LocalRFTheme.current
+    val dark = theme.bg.luminance() < COMPOSER_DARK_LUMINANCE
+    val glassSurface = if (dark) {
+        theme.surface.copy(alpha = RfMetrics.chromeGlassDarkAlpha)
+    } else {
+        theme.surface_white.copy(alpha = RfMetrics.chromeGlassLightAlpha)
+    }
+    val sendBg by animateColorAsState(
+        targetValue = if (sendActive) theme.accent else Color.Transparent,
+        animationSpec = tween(COMPOSER_SEND_MS),
+        label = "composer-send-bg"
+    )
+    val sendTint by animateColorAsState(
+        targetValue = if (sendActive) theme.on_accent else theme.control,
+        animationSpec = tween(COMPOSER_SEND_MS),
+        label = "composer-send-tint"
+    )
     // As the tab bar does, the composer band draws over the home-indicator area and keeps its controls above it.
     Column(
         modifier
             .fillMaxWidth()
-            .background(theme.bg)
+            .background(glassSurface)
             .kitHairline(theme.line, top = true)
             .kitTag(tag)
             .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
@@ -213,14 +234,17 @@ fun KitComposer(
                         Modifier
                             .size(dp(RfMetrics.send))
                             .clip(shapeOf(theme.radius_xl))
-                            .background(if (sendActive) theme.accent else androidx.compose.ui.graphics.Color.Transparent)
+                            .background(sendBg)
                             .kitTag(if (tag == null) null else tag + "-send-icon"),
                         contentAlignment = Alignment.Center
                     ) {
-                        KitIcon("arrow-up", RfMetrics.sendIcon, if (sendActive) theme.on_accent else theme.control)
+                        KitIcon("arrow-up", RfMetrics.sendIcon, sendTint)
                     }
                 }
             }
         }
     }
 }
+
+private const val COMPOSER_DARK_LUMINANCE = 0.5f
+private const val COMPOSER_SEND_MS = 140

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- Official `ramflux.org` Paper + Ink + Vermilion brand palette and Wave 2 native UI polish (`:app`, `:core:designsystem`, `:feature:conversations`, `:feature:mlsgroups`):
+  - Adopted the official `ramflux.org` Editorial Paper + Ink + Vermilion light and dark palette across `core/designsystem/mobile-kit-tokens.json`, `RFTokens.kt`, `light.json`, `dark.json`, and `scripts/check-mobile-tokens.py` (`DESIGN_SHA256 = 8b02b2cab7166be192e884a99a26ac51fc137c5f9918ac021eb3806058c22d88`), passing all 16 WCAG AA+ contrast pairs (`>= 5.13:1`).
+  - Synced `MainActivity` `enableEdgeToEdge(...)` status and navigation bar `SystemBarStyle` dynamically with the active light/dark theme preference.
+  - Upgraded `KitChatHeader` and `KitComposer` to translucent warm glass surfaces with subtle warm hairlines, native Material ripple on header/title actions, and an animated Vermilion send CTA (`theme.accent` / `theme.on_accent`).
+  - Fixed manually-unread chats on rooted tabs displaying a literal `"0"` badge by adding a Vermilion unread indicator dot (`unreadDot` / `unreadDotLabel`) to `KitConversationRow` and wiring `ConversationsScreen` accordingly (with unit test coverage in `ConversationsScreenTest`).
+  - Moved `MlsGroupsScreen` "Join with link" (`mls-join-open`) and "New group" (`mls-group-create`) actions into `KitPageHeader` icon actions (`KitHeaderAction.tag`) and aligned group row avatars to `52 dp` to match Messages.
+  - Added smooth rotation animation to `KitLoaderMark` (used by `SplashScreen` and `KitIconTile("loader-circle")`), automatically gated by `LocalKitLoaderAnimated`, `ANIMATOR_DURATION_SCALE`, and Robolectric test detection so synchronizing UI tests remain deterministic.
+  - Added Material ripple and press fill highlights to `KitButton` (`Secondary`, `Text`, `QuietDestructive`, `Primary`, `Destructive`) plus `theme.on_primary` high-contrast focus rings on primary buttons across both light and dark modes.
+
 - Onboarding lifecycle safety, floating translucent glass tab bar, and tactile row highlights (`:app`, `:core:data`, `:core:designsystem`, `:core:navigation`, `:feature:onboarding`, `:feature:conversations`, `:feature:mlsgroups`, `:feature:agents`):
   - Added `SystemPromptGuard` around `BiometricPrompt` and `CredentialManager` OS sheets so transient `ON_PAUSE` / `ON_STOP` lifecycle transitions never suspend or reset an active fresh-install onboarding ceremony, kept `DefaultClientSessionRepository.foreground()` from bumping `generation` when the session is already open and unsuspended, prevented `AppLockPhase.UNKNOWN` flashes when no account exists yet, and ensured `OnboardingViewModel` resumes the session before Core `challenge` / `confirm` if suspended.
   - Added explicit localized Argon2id key-encryption progress status (`ui_encrypting_account_key`: `"Encrypting local account key…"` across all 6 shipped locales `en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`) during Core onboarding confirmation (`OnboardingScreen`, `OnboardingViewModel`).

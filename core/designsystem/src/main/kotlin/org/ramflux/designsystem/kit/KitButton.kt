@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -32,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import org.ramflux.designsystem.LocalRFTheme
-import org.ramflux.generated.RFDesign
 
 /**
  * [QuietDestructive] is a destructive action that is not the page's main action: error-coloured text with no fill, drawn like
@@ -94,7 +94,13 @@ fun KitButton(
     val filled = kind == KitButtonKind.Primary || kind == KitButtonKind.Destructive
     val pressedAlpha = if (pressed && filled && active) RfMetrics.pressedAlpha else 1f
     val disabledAlpha = if (!enabled && !designedDisabled) RfMetrics.disabledAlpha else 1f
-    val focusColor = if (fill == theme.focus) RFDesign.dark.focus else theme.focus
+    val effectiveFill = if (pressed && !filled && active) {
+        theme.primary.copy(alpha = RfMetrics.buttonPressFillAlpha)
+    } else {
+        fill
+    }
+    val rippleColor = if (filled) labelColor else theme.primary
+    val focusColor = if (fill == theme.focus) theme.on_primary else theme.focus
     val visual: @Composable () -> Unit = {
         Box(
             Modifier
@@ -102,7 +108,7 @@ fun KitButton(
                 .heightIn(min = dp(height))
                 .alpha(pressedAlpha * disabledAlpha)
                 .kitBackdrop()
-                .background(fill, shape)
+                .background(effectiveFill, shape)
                 .then(if (stroke == null) Modifier else Modifier.border(dp(RfMetrics.stroke), stroke, shape))
                 .then(if (focused) Modifier.border(dp(RfMetrics.focusRing), focusColor, shape) else Modifier)
                 .kitTag(if (height >= RfMetrics.hit) null else if (tagTarget) tag?.let { "$it-frame" } else tag),
@@ -132,8 +138,15 @@ fun KitButton(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = dp(height))
+                .clip(shape)
                 .semantics { contentDescription = label }
-                .clickable(interaction, null, enabled = active, role = Role.Button, onClick = onClick)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = ripple(bounded = true, color = rippleColor),
+                    enabled = active,
+                    role = Role.Button,
+                    onClick = onClick
+                )
                 .kitTag(tag)
         ) { visual() }
     } else {
@@ -146,8 +159,15 @@ fun KitButton(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = hit)
+                        .clip(shape)
                         .semantics { contentDescription = label }
-                        .clickable(interaction, null, enabled = active, role = Role.Button, onClick = onClick)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = ripple(bounded = true, color = rippleColor),
+                            enabled = active,
+                            role = Role.Button,
+                            onClick = onClick
+                        )
                         .kitTag(if (tagTarget) tag else tag?.let { "$it-hit" }),
                     contentAlignment = Alignment.Center
                 ) { visual() }

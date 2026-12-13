@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DESIGN_SHA256 = "a02cff078086ae7758b11fc764294b6ca70cbd97508b133cc14d2c218a9a35a0"
+DESIGN_SHA256 = "8b02b2cab7166be192e884a99a26ac51fc137c5f9918ac021eb3806058c22d88"
 SOURCE = ROOT / "core/designsystem/src/main/kotlin/org/ramflux/designsystem/RFTokens.kt"
 THEMES = ROOT / "core/designsystem/src/main/assets/ramflux/themes"
 

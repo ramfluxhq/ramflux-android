@@ -3,6 +3,8 @@
 
 package org.ramflux.designsystem.kit
 
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -29,6 +31,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -111,10 +114,32 @@ fun KitSpinner(size: Float, tint: Color, modifier: Modifier = Modifier) {
     KitIcon("loader-circle", size, tint, modifier.rotate(angle))
 }
 
-/** Static launch glyph. An infinite spin never goes idle under a synchronizing activity test. */
+/**
+ * Explicit override for [KitLoaderMark] rotation. When null, animates smoothly on real devices
+ * whenever system animations are enabled and stays static under Robolectric / reduced motion so
+ * synchronizing UI and screenshot tests remain deterministic.
+ */
+val LocalKitLoaderAnimated = staticCompositionLocalOf<Boolean?> { null }
+
+/** Animated launch/loading glyph on devices; static when animations are off or under Robolectric tests. */
 @Composable
 fun KitLoaderMark(size: Float, tint: Color, modifier: Modifier = Modifier) {
-    KitIcon("loader-circle", size, tint, modifier)
+    val override = LocalKitLoaderAnimated.current
+    val context = LocalContext.current
+    val animated = override ?: remember(context) {
+        if (Build.FINGERPRINT == "robolectric") {
+            false
+        } else {
+            runCatching {
+                Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+            }.getOrDefault(true)
+        }
+    }
+    if (animated) {
+        KitSpinner(size, tint, modifier)
+    } else {
+        KitIcon("loader-circle", size, tint, modifier)
+    }
 }
 
 internal fun Modifier.kitHairline(color: Color, top: Boolean = false): Modifier = drawBehind {

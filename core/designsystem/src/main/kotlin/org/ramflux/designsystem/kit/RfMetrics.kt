@@ -60,7 +60,11 @@ internal object RfMetrics {
     val tabShadowLightAlpha = 0.14f
     val tabShadowDarkAlpha = 0.38f
     val tabClearanceExtra = 12f
+    val chromeGlassLightAlpha = 0.90f
+    val chromeGlassDarkAlpha = 0.92f
     val rowPressAlpha = 0.08f
+    val buttonPressFillAlpha = 0.10f
+    val unreadDot = 9f
 
     /** Home-indicator safe bottom of the 393x852 design frame (tokens frame.mobile.homeIndicatorSafeBottom). */
     val homeSafeBottom = 34f

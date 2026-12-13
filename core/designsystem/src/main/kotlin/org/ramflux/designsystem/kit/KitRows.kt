@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
@@ -78,7 +80,11 @@ fun KitIconTile(icon: String, modifier: Modifier = Modifier, tag: String? = null
         modifier.size(dp(RfMetrics.tile)).background(theme.surface, shapeOf(theme.radius_sm)).kitTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        KitIcon(icon, RfMetrics.tileGlyph, theme.text)
+        if (icon == "loader-circle") {
+            KitLoaderMark(RfMetrics.tileGlyph, theme.primary)
+        } else {
+            KitIcon(icon, RfMetrics.tileGlyph, theme.text)
+        }
     }
 }
 
@@ -415,6 +421,8 @@ fun KitConversationRow(
     pinned: Boolean = false,
     read: Boolean = false,
     badge: String? = null,
+    unreadDot: Boolean = false,
+    unreadDotLabel: String? = null,
     enabled: Boolean = true,
     tag: String? = null,
     ai: Boolean = false,
@@ -424,7 +432,7 @@ fun KitConversationRow(
     val theme = LocalRFTheme.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val hasUnread = !badge.isNullOrEmpty()
+    val hasUnread = !badge.isNullOrEmpty() || unreadDot
     Row(
         modifier
             .fillMaxWidth()
@@ -528,6 +536,15 @@ fun KitConversationRow(
                     ) {
                         KitText(badge, style = kitStyle(theme.size_meta, FontWeight.SemiBold, theme.on_badge, RfMetrics.lineTitle))
                     }
+                } else if (unreadDot) {
+                    Box(
+                        Modifier
+                            .size(dp(RfMetrics.unreadDot))
+                            .clip(CircleShape)
+                            .background(theme.badge)
+                            .semantics { unreadDotLabel?.let { contentDescription = it } }
+                            .kitTag(tag?.let { "$it-unread-dot" })
+                    )
                 }
                 if (pinned) KitIcon("pin", RfMetrics.metaIcon, theme.secondary)
             }

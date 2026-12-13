@@ -4,11 +4,9 @@
 package org.ramflux.feature.mlsgroups
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,6 +31,7 @@ import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitConversationRow
 import org.ramflux.designsystem.kit.KitEmpty
+import org.ramflux.designsystem.kit.KitHeaderAction
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitTipBar
@@ -40,7 +39,7 @@ import org.ramflux.designsystem.kit.LocalKitFloatingBarClearance
 import org.ramflux.feature.mlsgroups.impl.R
 
 private const val PREFETCH = 10
-private const val AVATAR = 40f
+private const val AVATAR = 52f
 
 /**
  * The MLS groups list: loading, offline, error with retry, empty (New group, Join with a link), the pending-join rows and the
@@ -59,35 +58,18 @@ fun MlsGroupsScreen(
     val theme = LocalRFTheme.current
     Box(modifier.fillMaxSize().background(theme.bg)) {
         Column(Modifier.fillMaxSize()) {
+            val createLabel = stringResource(R.string.group_list_create)
+            val joinLabel = stringResource(R.string.group_list_join)
             KitPageHeader(
                 stringResource(R.string.group_list_title),
                 large = rooted,
                 onBack = if (rooted) null else ({ onAction(MlsGroupsAction.Back) }),
+                actions = listOf(
+                    KitHeaderAction("link", joinLabel, tag = "mls-join-open") { onAction(MlsGroupsAction.OpenJoin) },
+                    KitHeaderAction("plus", createLabel, tag = "mls-group-create") { onAction(MlsGroupsAction.NewGroup) }
+                ),
                 tag = "mls-groups-header"
             )
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
-                horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
-            ) {
-                Box(Modifier.weight(1f)) {
-                    KitButton(
-                        stringResource(R.string.group_list_create),
-                        { onAction(MlsGroupsAction.NewGroup) },
-                        Modifier.fillMaxWidth(),
-                        kind = KitButtonKind.Secondary,
-                        tag = "mls-group-create"
-                    )
-                }
-                Box(Modifier.weight(1f)) {
-                    KitButton(
-                        stringResource(R.string.group_list_join),
-                        { onAction(MlsGroupsAction.OpenJoin) },
-                        Modifier.fillMaxWidth(),
-                        kind = KitButtonKind.Secondary,
-                        tag = "mls-join-open"
-                    )
-                }
-            }
             PullToRefreshBox(
                 isRefreshing = state.loading && state.rows.isNotEmpty(),
                 onRefresh = { onAction(MlsGroupsAction.Refresh) },

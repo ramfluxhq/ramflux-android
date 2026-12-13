@@ -154,6 +154,7 @@ fun ConversationsScreen(
                         }
                         items(rows, key = { "conversation:" + it.id }, contentType = { "conversation" }) { row ->
                             if (rooted) {
+                                val hasUnreadCount = row.hasUnread && row.unread.isNotEmpty() && row.unread != "0"
                                 KitConversationRow(
                                     row.shownTitle,
                                     row.summary.render(),
@@ -172,7 +173,9 @@ fun ConversationsScreen(
                                     },
                                     { onAction(ConversationsAction.Open(row.id)) },
                                     muted = row.muted,
-                                    badge = row.unread.takeIf { row.hasUnread },
+                                    badge = if (hasUnreadCount) row.unread else null,
+                                    unreadDot = row.hasUnread && !hasUnreadCount,
+                                    unreadDotLabel = stringResource(org.ramflux.core.designsystem.R.string.marked_unread),
                                     tag = "conversation-" + row.id,
                                     ai = row.ai,
                                     warning = if (row.peer != null && row.peer in state.changedPeers) {

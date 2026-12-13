@@ -59,7 +59,7 @@ import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
 
-data class KitHeaderAction(val icon: String, val label: String = icon, val onClick: () -> Unit)
+data class KitHeaderAction(val icon: String, val label: String = icon, val tag: String? = null, val onClick: () -> Unit)
 
 data class KitTab(val icon: String, val label: String, val latin: Boolean = false, val badge: String? = null)
 
@@ -179,7 +179,16 @@ fun KitPageHeader(
                 KitText(actionLabel, style = kitStyle(theme.size_body, FontWeight.SemiBold, theme.text, RfMetrics.lineBody))
             }
         }
-        actions.forEach { action -> IconHit(action.icon, RfMetrics.iconAction, theme.text, action.onClick, label = action.label) }
+        actions.forEach { action ->
+            IconHit(
+                action.icon,
+                RfMetrics.iconAction,
+                theme.text,
+                action.onClick,
+                label = action.label,
+                tag = action.tag
+            )
+        }
     }
 }
 
@@ -202,11 +211,17 @@ fun KitChatHeader(
     ai: Boolean = false
 ) {
     val theme = LocalRFTheme.current
+    val dark = theme.bg.luminance() < DARK_LUMINANCE_THRESHOLD
+    val headerSurface = if (dark) {
+        theme.surface.copy(alpha = RfMetrics.chromeGlassDarkAlpha)
+    } else {
+        theme.surface_white.copy(alpha = RfMetrics.chromeGlassLightAlpha)
+    }
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = dp(RfMetrics.header))
-            .background(theme.bg)
+            .background(headerSurface)
             .kitHairline(theme.line)
             .kitTag(tag)
             .padding(horizontal = dp(RfMetrics.gutter), vertical = dp(RfMetrics.headerPadV)),
@@ -227,7 +242,21 @@ fun KitChatHeader(
         Row(
             Modifier
                 .weight(1f)
-                .then(if (onTitleClick != null) Modifier.clickableNoRipple(true, onTitleClick) else Modifier),
+                .then(
+                    if (onTitleClick != null) {
+                        val titleInteraction = remember { MutableInteractionSource() }
+                        Modifier
+                            .clip(shapeOf(theme.radius_md))
+                            .clickable(
+                                interactionSource = titleInteraction,
+                                indication = ripple(bounded = true, color = theme.primary),
+                                role = Role.Button,
+                                onClick = onTitleClick
+                            )
+                    } else {
+                        Modifier
+                    }
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
         ) {
@@ -546,14 +575,22 @@ internal fun IconHit(
     vector: ImageVector? = null,
     enabled: Boolean = true
 ) {
+    val theme = LocalRFTheme.current
     val hit = dp(RfMetrics.hit)
     val slot = dp(RfMetrics.iconButton)
+    val interaction = remember { MutableInteractionSource() }
     Layout(modifier = modifier, content = {
         Box(
             Modifier
                 .size(hit)
                 .semantics { contentDescription = label }
-                .clickableNoRipple(enabled, onClick)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = ripple(bounded = false, radius = dp(RfMetrics.hit / 2f), color = theme.primary),
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick
+                )
                 .kitTag(tag),
             contentAlignment = Alignment.Center
         ) {
@@ -585,9 +622,11 @@ internal fun HitOverlap(
     tag: String? = null,
     content: @Composable () -> Unit
 ) {
+    val theme = LocalRFTheme.current
     val hit = dp(RfMetrics.hit)
     val width = slotWidth?.let { dp(it) }
     val height = slotHeight?.let { dp(it) }
+    val interaction = remember { MutableInteractionSource() }
     Layout(modifier = modifier, content = {
         Box(contentAlignment = Alignment.Center) { content() }
         Box(
@@ -595,7 +634,13 @@ internal fun HitOverlap(
                 .semantics {
                     if (label != null) contentDescription = label
                 }
-                .clickableNoRipple(enabled, onClick)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = ripple(bounded = false, radius = dp(RfMetrics.hit / 2f), color = theme.primary),
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick
+                )
                 .kitTag(tag)
         )
     }) { measurables, constraints ->

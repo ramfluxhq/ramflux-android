@@ -83,7 +83,7 @@ internal fun SplashScreen(modifier: Modifier = Modifier) {
             KitFluxMark(Modifier.absolutePadding(left = dimensionResource(R.dimen.startup_splash_mark_shift)))
             Spacer(Modifier.height(dimensionResource(R.dimen.startup_splash_loader_gap)))
             Row(horizontalArrangement = Arrangement.spacedBy((theme.gap / 2).dp), verticalAlignment = Alignment.CenterVertically) {
-                KitLoaderMark(theme.size_title, theme.secondary)
+                KitLoaderMark(theme.size_title, theme.primary)
                 Text(
                     stringResource(R.string.startup_starting),
                     style = MaterialTheme.typography.bodyLarge.copy(

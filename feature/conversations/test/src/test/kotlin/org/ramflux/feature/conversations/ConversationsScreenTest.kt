@@ -107,4 +107,23 @@ class ConversationsScreenTest {
         assertEquals(header, compose.onNodeWithTag("conversations-header").getUnclippedBoundsInRoot())
         compose.onAllNodesWithContentDescription("Marked unread").onFirst().assertExists()
     }
+
+    @Test fun rootedManuallyUnreadRowShowsDotInsteadOfZeroBadge() {
+        val rows = listOf(
+            ConversationItem("c-manual", "Manual Unread", UiText.Data("Latest note"), "0", true, UiText.Data("10:30")),
+            ConversationItem("c-count", "Count Unread", UiText.Data("Two messages"), "2", true, UiText.Data("10:31"))
+        ).toPersistentList()
+        compose.setContent {
+            RamfluxTheme {
+                ConversationsScreen(
+                    ConversationsState(accountId = "a", accountLabel = "Work", loaded = true, rows = rows),
+                    {},
+                    rooted = true
+                )
+            }
+        }
+        compose.onNodeWithTag("conversation-c-manual-unread-dot", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("0", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("2", useUnmergedTree = true).assertExists()
+    }
 }
