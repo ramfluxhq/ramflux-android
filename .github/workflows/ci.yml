@@ -140,7 +140,7 @@ jobs:
           restore-keys: cargo-mobile-v1-${{ runner.os }}-${{ runner.arch }}-ndk4.1.2-
       - name: Install the SDK Rust toolchain and cargo-ndk
         run: |
-          rustup toolchain install 1.99.0 --profile minimal --target aarch64-linux-android
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android
           if [[ "$(cargo ndk --version 2>/dev/null || true)" != "cargo-ndk 4.1.2" ]]; then
             cargo install cargo-ndk --version 4.1.2 --locked --force
           fi
