@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Release `0.2.7` (`versionCode=9`) & Core pin (`f63c577c56cd`): bumped `version.properties` (`versionName=0.2.7`, `versionCode=9`) and the pinned SDK contract (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`) to Core `f63c577c56cd36dd152c29a6b0c08d021807cd1d` (`cas-pin/f63c577c56cd`, no C ABI header, method manifest, descriptor schema, or card fixture content changes), fixing offline 1:1 DM loss when the sender re-signs their device record more than 300 seconds after sending (such as during new device pairing or the ~12-hour automatic re-sign) before the recipient comes online.
+  - **Release notes warning**: Messages already lost on earlier versions cannot be recovered and must be resent by the sender.
+  - **Release notes warning**: Upgrade all devices on the same account before pairing new devices or syncing history; older devices syncing history will permanently skip affected messages.
+
 - Live Public Beta endpoints (`core/data/src/main/assets/builtin-nodes.json`, `AndroidAppPlugin`): updated the checked-in built-in onboarding preset node and `BuiltinNodesTest` to `https://node.ramflux.org` (`"Ramflux official node"`, operator pin `x_AtpDTRzkXMiGpcy7qdUQzFf_A1hDdSaatA4HTBwlc`), and updated the default username-directory trust pin in `AndroidAppPlugin` to `https://central.ramflux.org:59484` (`central.ramflux.org`, public key `sEP574F1CJ8KhfWo15eXFah7tOPxP3wU9Bx5mWzq4RI`, generation `1`).
 
 - Brand & launcher icons (`app/src/main/res`): replaced the placeholder launcher and notification icons with the new Ramflux vector logo across Android adaptive launcher icons (`mipmap-anydpi/ic_launcher{,_round}.xml`, foreground, background, and Material You monochrome), legacy `mipmap-{mdpi..xxxhdpi}` PNGs, and the 24dp monochrome status-bar `ic_notification.xml`.
