@@ -173,4 +173,13 @@ class SettingsScreenTest {
         compose.onNodeWithText("深色").assertExists()
         compose.runOnIdle { assertEquals(0, actions) }
     }
+
+    @Test fun loadedSettingsRefreshDoesNotShowLoadingBanner() {
+        var state by mutableStateOf(SettingsState(loading = true, accountLabel = null))
+        compose.setContent { RamfluxTheme { SettingsScreen(state, {}) } }
+        compose.onNodeWithText("Reading account state…").assertExists()
+        compose.runOnIdle { state = SettingsState(loading = true, accountLabel = "Work") }
+        compose.onNodeWithText("Reading account state…").assertDoesNotExist()
+        compose.onNodeWithTag("settings-own-avatar").assertExists()
+    }
 }

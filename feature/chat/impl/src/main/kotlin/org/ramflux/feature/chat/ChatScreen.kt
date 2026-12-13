@@ -426,7 +426,9 @@ private fun ChatHeader(
         title,
         null,
         {
-            if (initial == null || group) {
+            if (group) {
+                KitAvatar(initial.orEmpty(), AVATAR, KitAvatarKind.Channel, imagePath = state.peerAvatarPath)
+            } else if (initial == null) {
                 KitAvatar("", AVATAR, KitAvatarKind.Channel)
             } else {
                 KitAvatar(initial, AVATAR, KitAvatarKind.Person, imagePath = state.peerAvatarPath)

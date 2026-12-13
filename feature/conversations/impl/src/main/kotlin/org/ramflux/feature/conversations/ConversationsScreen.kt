@@ -30,6 +30,7 @@ import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitConversationRow
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitHeaderAction
+import org.ramflux.designsystem.kit.KitHeaderMenuItem
 import org.ramflux.designsystem.kit.KitIconAvatar
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitSearchField
@@ -161,7 +162,12 @@ fun ConversationsScreen(
                                     row.timestamp.render(),
                                     {
                                         if (row.group) {
-                                            KitIconAvatar("users", AVATAR)
+                                            val groupAvatar = row.groupId?.let { state.groupAvatarPaths[it] }
+                                            if (groupAvatar != null) {
+                                                KitAvatar(row.title.take(1), AVATAR, KitAvatarKind.Channel, imagePath = groupAvatar)
+                                            } else {
+                                                KitIconAvatar("users", AVATAR)
+                                            }
                                         } else {
                                             KitAvatar(
                                                 row.title.take(1),
@@ -248,6 +254,9 @@ private fun ConversationsHeader(state: ConversationsState, onAction: (Conversati
     val theme = LocalRFTheme.current
     if (rooted) {
         val compose = stringResource(R.string.ui_new_message)
+        val contactsLabel = stringResource(R.string.conversations_menu_contacts)
+        val strangersLabel = stringResource(R.string.conversations_menu_strangers)
+        val menuLabel = stringResource(R.string.conversations_menu)
         KitPageHeader(
             stringResource(R.string.ui_messages),
             large = true,
@@ -261,6 +270,20 @@ private fun ConversationsHeader(state: ConversationsState, onAction: (Conversati
             } else {
                 emptyList()
             },
+            menuItems = if (state.accountId != null) {
+                listOf(
+                    KitHeaderMenuItem("mail", strangersLabel, tag = "conversations-menu-strangers") {
+                        onAction(ConversationsAction.OpenStrangers)
+                    },
+                    KitHeaderMenuItem("contact-round", contactsLabel, tag = "conversations-menu-contacts") {
+                        onAction(ConversationsAction.OpenContacts)
+                    }
+                )
+            } else {
+                emptyList()
+            },
+            menuLabel = menuLabel,
+            menuTag = "conversations-menu",
             tag = "conversations-header"
         )
     } else {

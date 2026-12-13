@@ -126,4 +126,25 @@ class ConversationsScreenTest {
         compose.onNodeWithText("0", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("2", useUnmergedTree = true).assertExists()
     }
+
+    @Test fun rootedHeaderMenuOpensStrangersAndContacts() {
+        val actions = mutableListOf<ConversationsAction>()
+        compose.setContent {
+            RamfluxTheme {
+                ConversationsScreen(
+                    ConversationsState(accountId = "a", accountLabel = "Work", loaded = true),
+                    actions::add,
+                    rooted = true
+                )
+            }
+        }
+        compose.onNodeWithTag("conversations-menu").performClick()
+        compose.onNodeWithTag("conversations-menu-strangers").assertExists().performClick()
+        compose.runOnIdle { assertEquals(listOf(ConversationsAction.OpenStrangers), actions) }
+        compose.onNodeWithTag("conversations-menu").performClick()
+        compose.onNodeWithTag("conversations-menu-contacts").assertExists().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(ConversationsAction.OpenStrangers, ConversationsAction.OpenContacts), actions)
+        }
+    }
 }

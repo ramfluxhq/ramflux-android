@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -33,7 +31,9 @@ import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitModalSheet
 import org.ramflux.designsystem.kit.KitPageHeader
+import org.ramflux.designsystem.kit.KitSheetBody
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.UntrustedText
 import org.ramflux.feature.mlsgroups.impl.R
@@ -98,87 +98,75 @@ fun MlsTransferScreen(state: MlsTransferUi, onAction: (MlsTransferAction) -> Uni
     }
 }
 
-/** Owner Leave choice overlay: "Transfer ownership first" or "Dissolve group". */
+/** Owner Leave choice modal sheet: "Transfer ownership first" or "Dissolve group". */
 @Composable
 fun MlsOwnerLeaveDialog(onTransfer: () -> Unit, onDissolve: () -> Unit, onDismiss: () -> Unit) {
-    val theme = LocalRFTheme.current
-    Box(
-        Modifier.fillMaxSize().background(theme.bg.copy(alpha = SCRIM)).clickable(onClick = onDismiss).testTag("mls-owner-leave-sheet"),
-        contentAlignment = Alignment.BottomCenter
+    KitModalSheet(
+        onDismissRequest = onDismiss,
+        tag = "mls-owner-leave-sheet",
+        title = stringResource(R.string.group_owner_leave_title),
+        titleTag = "mls-owner-leave-title"
     ) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = theme.radius_card.dp, topEnd = theme.radius_card.dp))
-                .background(theme.bg).clickable(enabled = false) {}.padding(theme.gap.dp),
-            verticalArrangement = Arrangement.spacedBy((theme.gap * .75f).dp)
-        ) {
-            KitMeta(stringResource(R.string.group_owner_leave_title), tag = "mls-owner-leave-title")
-            KitMeta(stringResource(R.string.group_owner_leave_body))
-            KitButton(
-                stringResource(R.string.group_owner_leave_transfer),
-                onTransfer,
-                Modifier.fillMaxWidth(),
-                tag = "mls-owner-leave-transfer"
-            )
-            KitButton(
-                stringResource(R.string.group_owner_leave_dissolve),
-                onDissolve,
-                Modifier.fillMaxWidth(),
-                kind = KitButtonKind.Destructive,
-                tag = "mls-owner-leave-dissolve"
-            )
-            KitButton(
-                stringResource(R.string.group_invite_cancel),
-                onDismiss,
-                Modifier.fillMaxWidth(),
-                kind = KitButtonKind.Secondary,
-                tag = "mls-owner-leave-cancel"
-            )
-        }
+        KitSheetBody(stringResource(R.string.group_owner_leave_body))
+        KitButton(
+            stringResource(R.string.group_owner_leave_transfer),
+            onTransfer,
+            Modifier.fillMaxWidth(),
+            tag = "mls-owner-leave-transfer"
+        )
+        KitButton(
+            stringResource(R.string.group_owner_leave_dissolve),
+            onDissolve,
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Destructive,
+            tag = "mls-owner-leave-dissolve"
+        )
+        KitButton(
+            stringResource(R.string.group_invite_cancel),
+            onDismiss,
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Secondary,
+            tag = "mls-owner-leave-cancel"
+        )
     }
 }
 
-/** 2-step dissolve confirmation: owner must type the exact group name before "Dissolve group" enables. */
+/** 2-step dissolve confirmation sheet with IME padding + scroll so the keyboard never covers the input. */
 @Composable
 fun MlsDissolveDialog(groupName: String, dissolving: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    val theme = LocalRFTheme.current
     var typed by remember(groupName) { mutableStateOf("") }
     val matches = typed.trim() == groupName.trim() && groupName.isNotBlank()
-    Box(
-        Modifier.fillMaxSize().background(theme.bg.copy(alpha = SCRIM)).clickable(onClick = onDismiss).testTag("mls-dissolve-sheet"),
-        contentAlignment = Alignment.BottomCenter
+    KitModalSheet(
+        onDismissRequest = onDismiss,
+        tag = "mls-dissolve-sheet",
+        title = stringResource(R.string.group_dissolve_title),
+        titleTag = "mls-dissolve-title"
     ) {
-        Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = theme.radius_card.dp, topEnd = theme.radius_card.dp))
-                .background(theme.bg).clickable(enabled = false) {}.padding(theme.gap.dp),
-            verticalArrangement = Arrangement.spacedBy((theme.gap * .75f).dp)
-        ) {
-            KitMeta(stringResource(R.string.group_dissolve_title), tag = "mls-dissolve-title")
-            KitMeta(stringResource(R.string.group_dissolve_body))
-            KitTextField(
-                value = typed,
-                onValue = { typed = it },
-                label = stringResource(R.string.group_dissolve_field),
-                modifier = Modifier.fillMaxWidth().testTag("mls-dissolve-input")
-            )
-            KitButton(
-                stringResource(R.string.group_dissolve_confirm),
-                onConfirm,
-                Modifier.fillMaxWidth(),
-                enabled = matches && !dissolving,
-                loading = dissolving,
-                kind = KitButtonKind.Destructive,
-                tag = "mls-dissolve-confirm"
-            )
-            KitButton(
-                stringResource(R.string.group_invite_cancel),
-                onDismiss,
-                Modifier.fillMaxWidth(),
-                kind = KitButtonKind.Secondary,
-                tag = "mls-dissolve-cancel"
-            )
-        }
+        KitSheetBody(stringResource(R.string.group_dissolve_body))
+        KitTextField(
+            value = typed,
+            onValue = { typed = it },
+            label = stringResource(R.string.group_dissolve_field),
+            modifier = Modifier.fillMaxWidth(),
+            tag = "mls-dissolve-input"
+        )
+        KitButton(
+            stringResource(R.string.group_dissolve_confirm),
+            onConfirm,
+            Modifier.fillMaxWidth(),
+            enabled = matches && !dissolving,
+            loading = dissolving,
+            kind = KitButtonKind.Destructive,
+            tag = "mls-dissolve-confirm"
+        )
+        KitButton(
+            stringResource(R.string.group_invite_cancel),
+            onDismiss,
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Secondary,
+            tag = "mls-dissolve-cancel"
+        )
     }
 }
 
 private const val HALF = .5f
-private const val SCRIM = .65f

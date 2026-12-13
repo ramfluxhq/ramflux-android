@@ -260,6 +260,7 @@ data class MlsInfoUi(
     val avatarPath: String? = null,
     val avatarSaving: Boolean = false,
     val avatarInvalid: Boolean = false,
+    val avatarFailure: MlsFailure? = null,
     val syncing: Boolean = false
 ) {
     override fun toString() = "MlsInfoUi(<redacted>)"

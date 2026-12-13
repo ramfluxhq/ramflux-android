@@ -21,13 +21,31 @@ import org.ramflux.designsystem.uiText
 import org.ramflux.feature.conversations.impl.R
 
 @HiltViewModel
-class ConversationsViewModel @Inject constructor(
+class ConversationsViewModel private constructor(
     private val directory: ConversationDirectoryRepository,
     private val accounts: AccountAccessRepository,
     private val session: ClientSessionRepository,
-    private val identity: ContactIdentityRepository = UnavailableContactIdentity,
-    private val avatars: AvatarRepository = NoOpAvatarRepository
+    private val identity: ContactIdentityRepository,
+    private val avatars: AvatarRepository,
+    private val mlsGroups: MlsGroupSession?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit
 ) : ViewModel() {
+    @Inject constructor(
+        directory: ConversationDirectoryRepository,
+        accounts: AccountAccessRepository,
+        session: ClientSessionRepository,
+        identity: ContactIdentityRepository,
+        avatars: AvatarRepository,
+        mlsGroups: MlsGroupSession
+    ) : this(directory, accounts, session, identity, avatars, mlsGroups, Unit)
+
+    constructor(
+        directory: ConversationDirectoryRepository,
+        accounts: AccountAccessRepository,
+        session: ClientSessionRepository,
+        identity: ContactIdentityRepository = UnavailableContactIdentity,
+        avatars: AvatarRepository = NoOpAvatarRepository
+    ) : this(directory, accounts, session, identity, avatars, null, Unit)
     private val local = MutableStateFlow(ConversationsState())
     private val channel = Channel<ConversationsEvent>(Channel.BUFFERED)
     val events = channel.receiveAsFlow()
@@ -73,6 +91,8 @@ class ConversationsViewModel @Inject constructor(
             ConversationsAction.LoadMore -> if (request?.isActive != true && cursor != null) read(true)
             ConversationsAction.Compose -> viewModelScope.launch { channel.send(ConversationsEvent.Compose) }
             ConversationsAction.OpenRequests -> viewModelScope.launch { channel.send(ConversationsEvent.Requests) }
+            ConversationsAction.OpenContacts -> viewModelScope.launch { channel.send(ConversationsEvent.Contacts) }
+            ConversationsAction.OpenStrangers -> viewModelScope.launch { channel.send(ConversationsEvent.Strangers) }
             is ConversationsAction.Visible -> {
                 visible = action.visible
                 if (visible) local.value.accountId?.takeIf { local.value.loaded }?.let(::startWatch) else stopWatch()
@@ -156,6 +176,7 @@ class ConversationsViewModel @Inject constructor(
                             rows = rows, loaded = true, hasMore = cursor != null, autoLoad = added > 0, requests = requests,
                             changedPeers = previous.changedPeers,
                             avatarPaths = previous.avatarPaths,
+                            groupAvatarPaths = previous.groupAvatarPaths,
                             unavailable = if (more) previous.unavailable else null,
                             unavailableReason = if (more) previous.unavailableReason else null
                         )
@@ -173,7 +194,12 @@ class ConversationsViewModel @Inject constructor(
     }
     private fun loadAvatars(account: String, rows: List<ConversationItem>) {
         val peers = rows.asSequence().filter { !it.group }.mapNotNull { it.peer }.distinct().toList()
-        if (peers.isEmpty()) return
+        val groupIds = if (mlsGroups != null) {
+            rows.asSequence().filter { it.group }.mapNotNull { it.groupId }.distinct().toList()
+        } else {
+            emptyList()
+        }
+        if (peers.isEmpty() && groupIds.isEmpty()) return
         avatarJob?.cancel()
         avatarJob = viewModelScope.launch {
             val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
@@ -184,8 +210,24 @@ class ConversationsViewModel @Inject constructor(
                     if (path != null) loaded[peer] = path else loaded.remove(peer)
                 }
             }
+            val loadedGroups = LinkedHashMap<String, String>(local.value.groupAvatarPaths)
+            val mls = mlsGroups
+            if (mls != null) {
+                for (groupId in groupIds) {
+                    val res = mls.loadAvatar(account, groupId)
+                    if (res is ClientResult.Ready) {
+                        val path = res.value.path
+                        if (path != null) loadedGroups[groupId] = path else loadedGroups.remove(groupId)
+                    }
+                }
+            }
             if (local.value.accountId == account) {
-                local.update { it.copy(avatarPaths = loaded.toPersistentMap()) }
+                local.update {
+                    it.copy(
+                        avatarPaths = loaded.toPersistentMap(),
+                        groupAvatarPaths = loadedGroups.toPersistentMap()
+                    )
+                }
             }
         }
     }

@@ -35,4 +35,5 @@
     <string name="kit_markdown_copy">复制</string>
     <string name="kit_markdown_copied">已复制</string>
     <string name="kit_markdown_code">代码</string>
+    <string name="kit_more_options">更多选项</string>
 </resources>

@@ -45,4 +45,7 @@
     <string name="conversations_search_empty_title">No matching conversations</string>
     <string name="conversations_search_empty_body">Try a different search term or clear the search.</string>
     <string name="conversations_search_clear">Clear search</string>
+    <string name="conversations_menu">More options</string>
+    <string name="conversations_menu_contacts">Contacts</string>
+    <string name="conversations_menu_strangers">Strangers</string>
 </resources>

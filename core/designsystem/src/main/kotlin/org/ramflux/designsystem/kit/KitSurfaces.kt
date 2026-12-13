@@ -8,13 +8,21 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,10 +30,75 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import org.ramflux.designsystem.CoverAwareModalBottomSheet
 import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
 
 enum class KitWarningTone { Warning, Danger }
+
+/**
+ * Canonical titled section card surface shared across settings, group info, and sub-pages.
+ */
+@Composable
+fun KitSectionCard(modifier: Modifier = Modifier, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val theme = LocalRFTheme.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))) {
+        if (!title.isNullOrEmpty()) {
+            KitText(
+                title,
+                modifier = Modifier.padding(horizontal = dp(RfMetrics.gutter)),
+                style = kitStyle(theme.size_button, FontWeight.Medium, theme.secondary, RfMetrics.lineTitle)
+            )
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .background(theme.surface_white),
+            content = content
+        )
+    }
+}
+
+/**
+ * Standardized app-lock-gated modal bottom sheet with [KitSheetHandle], optional [KitSheetTitle],
+ * navigation bar + IME insets, and vertical scrolling so form inputs stay visible above the keyboard.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KitModalSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    tag: String? = null,
+    title: String? = null,
+    titleTag: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    CoverAwareModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        containerColor = theme.overlay,
+        dragHandle = { KitSheetHandle(Modifier.padding(top = dp(RfMetrics.sheetPadTop))) }
+    ) {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .kitTag(tag)
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = dp(RfMetrics.sheetPadH), vertical = dp(RfMetrics.sheetGap)),
+            verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.sheetGap))
+        ) {
+            if (!title.isNullOrEmpty()) {
+                KitSheetTitle(title, tag = titleTag)
+            }
+            content()
+        }
+    }
+}
 
 /** The drag handle at the top of a bottom sheet or confirmation panel. */
 @Composable

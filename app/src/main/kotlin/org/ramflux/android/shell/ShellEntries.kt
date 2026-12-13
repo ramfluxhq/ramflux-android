@@ -23,6 +23,7 @@ import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.chat.api.MediaStorageRoute
 import org.ramflux.feature.contacts.ContactsNavigation
 import org.ramflux.feature.contacts.api.ContactsRoute
+import org.ramflux.feature.contacts.api.StrangersRoute
 import org.ramflux.feature.conversations.ConversationsNavigation
 import org.ramflux.feature.conversations.api.ConversationsRoute
 import org.ramflux.feature.mlsgroups.MlsGroupBansNavigation
@@ -83,7 +84,9 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             },
             rooted = true,
             onCompose = { shell.navigate(ContactsRoute) },
-            onRequests = { shell.navigate(ContactsRoute) }
+            onRequests = { shell.navigate(StrangersRoute) },
+            onContacts = { shell.navigate(ContactsRoute) },
+            onStrangers = { shell.navigate(StrangersRoute) }
         )
     }
     entry<MlsGroupsRoute>(metadata = pane(PaneRole.LIST)) {
@@ -202,6 +205,14 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
     }
     entry<ContactsRoute> {
         ContactsNavigation(shell::back, setup, onChat = { account, conversation -> shell.openDetail(ChatRoute(account, conversation)) })
+    }
+    entry<StrangersRoute> {
+        ContactsNavigation(
+            shell::back,
+            setup,
+            onChat = { account, conversation -> shell.openDetail(ChatRoute(account, conversation)) },
+            initialStrangers = true
+        )
     }
     entry<CallsRoute> {
         CallsNavigation(shell::back, setup, onOpenCall = { account, call -> shell.navigate(CallRoute(account, callId = call)) })

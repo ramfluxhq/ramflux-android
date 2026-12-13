@@ -28,12 +28,15 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,10 +59,52 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import kotlin.math.max
 import org.ramflux.core.designsystem.R
+import org.ramflux.designsystem.CoverAwareDropdownMenu
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
 
 data class KitHeaderAction(val icon: String, val label: String = icon, val tag: String? = null, val onClick: () -> Unit)
+
+/** One action inside an anchored [KitHeaderMenu] dropdown. */
+data class KitHeaderMenuItem(val icon: String, val label: String, val tag: String? = null, val onClick: () -> Unit)
+
+/** Anchored top-right overflow menu inside [KitPageHeader], gated by the app-lock cover. */
+@Composable
+fun KitHeaderMenu(
+    items: List<KitHeaderMenuItem>,
+    label: String,
+    modifier: Modifier = Modifier,
+    icon: String = "ellipsis",
+    tag: String? = null
+) {
+    val theme = LocalRFTheme.current
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        IconHit(icon, RfMetrics.iconAction, theme.text, { expanded = true }, label = label, tag = tag)
+        CoverAwareDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.background(theme.overlay)
+        ) {
+            items.forEach { item ->
+                DropdownMenuItem(
+                    text = {
+                        KitText(
+                            item.label,
+                            style = kitStyle(theme.size_body, FontWeight.Normal, theme.text, RfMetrics.lineBody)
+                        )
+                    },
+                    leadingIcon = { KitIcon(item.icon, RfMetrics.menuIcon, theme.text) },
+                    onClick = {
+                        expanded = false
+                        item.onClick()
+                    },
+                    modifier = Modifier.kitTag(item.tag)
+                )
+            }
+        }
+    }
+}
 
 data class KitTab(val icon: String, val label: String, val latin: Boolean = false, val badge: String? = null)
 
@@ -112,6 +157,9 @@ fun KitPageHeader(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     actions: List<KitHeaderAction> = emptyList(),
+    menuItems: List<KitHeaderMenuItem> = emptyList(),
+    menuLabel: String? = null,
+    menuTag: String? = null,
     divider: Boolean = true,
     tag: String? = null
 ) {
@@ -187,6 +235,13 @@ fun KitPageHeader(
                 action.onClick,
                 label = action.label,
                 tag = action.tag
+            )
+        }
+        if (menuItems.isNotEmpty()) {
+            KitHeaderMenu(
+                items = menuItems,
+                label = menuLabel ?: stringResource(R.string.kit_more_options),
+                tag = menuTag
             )
         }
     }

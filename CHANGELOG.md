@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Wave 1 sub-page UX fixes: shared Kit primitives, Settings resume loading, Messages overflow menu, group avatars, and keyboard-safe MLS modal sheets (`:app`, `:core:designsystem`, `:feature:settings`, `:feature:conversations`, `:feature:contacts`, `:feature:mlsgroups`, `:feature:chat`):
+  - Promoted `SettingsGroup` into reusable `KitSectionCard` in `:core:designsystem`, added app-lock-gated `KitHeaderMenu` (`CoverAwareDropdownMenu`) support to `KitPageHeader`, and standardized `KitModalSheet` (`CoverAwareModalBottomSheet` + `KitSheetHandle` + `.navigationBarsPadding().imePadding().verticalScroll()`).
+  - Eliminated the post-avatar-upload / `ON_RESUME` full loading banner in `SettingsScreen` so `KitEmpty("loader-circle")` only renders on initial cold load (`accountLabel == null && problem == null && unavailable == null && !accountRequired`), scoped `KitPullRefresh.refreshing` to `SettingsPage.DEVICES && state.loading`, and kept avatar upload progress strictly inline on the profile avatar button.
+  - Added an anchored top-right overflow menu (`KitHeaderMenu`) on rooted `ConversationsHeader` exposing `Strangers` (`StrangersRoute`) and `Contacts` (`ContactsRoute`) across all 6 shipped locales (`en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`), and wired real MLS group avatar paths into `ConversationsViewModel` / `ConversationsScreen` and `MlsGroupChatViewModel` / `ChatScreen` headers.
+  - Surfaced non-codec SDK errors during MLS group avatar upload and clear (`MlsInfoViewModel.avatarFailure`) via `KitTipBar` in `MlsInfoScreen` instead of silently dropping failures.
+  - Migrated `MlsOwnerLeaveDialog` and `MlsDissolveDialog` (`MlsTransferScreen`) to `KitModalSheet` (fixing `KitTextField` tag wiring and keeping the dissolve confirmation input above the software keyboard) and added `.imePadding()` to `MlsSettingsScreen`.
+  - Added unit and Compose UI tests in `SettingsScreenTest`, `ConversationsScreenTest`, and `MlsInfoAvatarAndSheetTest`.
+
 - Grok Titanium & Smoked-Glass palette (`:core:designsystem`):
   - Replaced Vermilion across all 54 light and dark design tokens in `core/designsystem/mobile-kit-tokens.json`, `RFTokens.kt`, `core/designsystem/src/main/assets/ramflux/themes/{light,dark}.json`, and `scripts/check-mobile-tokens.py` (`DESIGN_SHA256 = 83eaed83c18ae3191e8673b6de7b6910982fbd11ffbb555f09865b279965413b`) with the cool alabaster / `#0F1115` titanium ink Light palette and pitch obsidian `#0A0B0E` / `#F5F7FA` platinum Dark palette (reserving red strictly for `danger` semantics; all 16 WCAG AA+ contrast pairs `>= 5.41:1`).
   - Refined `KitTabBar` and `KitNavigationRail` active capsule fills to smoked-fog / smoked-titanium glass (`theme.primary` at `9%` light / `14%` dark) with matching specular capsule borders (`15%` light / `22%` dark) and `78%` inactive icon/label alpha, verified with `compare-kit-previews.py` (`OVER 0`) and updated `KitLayoutTest`.

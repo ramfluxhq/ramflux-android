@@ -105,8 +105,18 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
                             }
                         }
                     }
-                    if (state.avatarInvalid) {
-                        KitMeta(stringResource(R.string.group_avatar_invalid), title, tone = theme.danger, tag = "mls-info-avatar-error")
+                    val avatarErrorText = when {
+                        state.avatarInvalid -> stringResource(R.string.group_avatar_invalid)
+                        state.avatarFailure != null -> failureText(state.avatarFailure, adminAction = true)
+                        else -> null
+                    }
+                    if (avatarErrorText != null) {
+                        KitTipBar(
+                            avatarErrorText,
+                            "circle-alert",
+                            Modifier.padding(horizontal = theme.gap.dp),
+                            tag = "mls-info-avatar-error"
+                        )
                     }
                 }
                 state.removal?.let { MlsRemovalNotice(it, title) }

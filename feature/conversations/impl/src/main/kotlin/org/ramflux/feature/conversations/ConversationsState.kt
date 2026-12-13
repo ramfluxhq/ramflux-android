@@ -49,5 +49,7 @@ import org.ramflux.designsystem.UiText
     /** Contacts whose identity is changed and not accepted (the list shows a warning glyph on their direct rows). */
     val changedPeers: ImmutableSet<String> = persistentSetOf(),
     /** Cached local PNG paths for direct contact avatars, keyed by peer principal. */
-    val avatarPaths: ImmutableMap<String, String> = persistentMapOf()
+    val avatarPaths: ImmutableMap<String, String> = persistentMapOf(),
+    /** Cached local PNG paths for MLS group avatars, keyed by group id. */
+    val groupAvatarPaths: ImmutableMap<String, String> = persistentMapOf()
 )

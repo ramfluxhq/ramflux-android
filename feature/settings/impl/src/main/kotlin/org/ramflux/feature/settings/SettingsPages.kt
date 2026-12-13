@@ -46,19 +46,10 @@ import org.ramflux.designsystem.*
 import org.ramflux.designsystem.kit.*
 import org.ramflux.feature.settings.impl.R
 
-/** A titled group of rows on one card, as the settings board (MOB-G02) groups them. */
+/** A titled group of rows on one card, delegating to the shared [KitSectionCard]. */
 @Composable
 internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val theme = LocalRFTheme.current
-    Column(verticalArrangement = Arrangement.spacedBy((theme.gap / 2).dp)) {
-        Text(
-            title,
-            color = theme.secondary,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = theme.gap.dp)
-        )
-        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(theme.surface_white), content = content)
-    }
+    KitSectionCard(title = title, content = content)
 }
 
 internal fun LazyListScope.generalPage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
@@ -131,6 +122,7 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                             Modifier.weight(1f),
                             kind = KitButtonKind.Secondary,
                             enabled = !state.avatar.working,
+                            loading = state.avatar.working,
                             tag = "settings-avatar-change"
                         )
                         if (state.avatar.hasAvatar) {

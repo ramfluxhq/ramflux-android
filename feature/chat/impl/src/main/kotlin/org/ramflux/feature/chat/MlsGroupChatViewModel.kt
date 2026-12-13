@@ -39,6 +39,7 @@ import org.ramflux.data.admin
 import org.ramflux.data.downloadAttachment
 import org.ramflux.data.epoch
 import org.ramflux.data.hideWarning
+import org.ramflux.data.loadAvatar
 import org.ramflux.data.resetGroupAgent
 import org.ramflux.data.sendAttachment
 import org.ramflux.data.skipCatchUp
@@ -96,6 +97,8 @@ class MlsGroupChatViewModel(
 
     private val ids = MutableStateFlow<Ids?>(null)
     private var lockWatch: Job? = null
+    private var avatarWatch: Job? = null
+    private val groupAvatarPath = MutableStateFlow<String?>(null)
     private val local = MutableStateFlow(Local())
     private val channel = MlsScreenEvents<ChatEvent>()
     val events = channel.flow
@@ -123,10 +126,11 @@ class MlsGroupChatViewModel(
         }
     }
 
-    val state: StateFlow<ChatState> = combine(ids, remote, local) { ids, remote, local -> build(ids, remote, local) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), ChatState())
+    val state: StateFlow<ChatState> = combine(ids, remote, local, groupAvatarPath) { ids, remote, local, avatarPath ->
+        build(ids, remote, local, avatarPath)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), ChatState())
 
-    private fun build(ids: Ids?, remote: Remote, local: Local): ChatState {
+    private fun build(ids: Ids?, remote: Remote, local: Local, avatarPath: String?): ChatState {
         if (ids == null) return ChatState()
         val t = remote.timeline
         val surfaces = surfaces(remote, local)
@@ -158,6 +162,7 @@ class MlsGroupChatViewModel(
             conversationId = ids.group,
             groupId = ids.group,
             title = ids.title?.let { UiText.Data(it) } ?: remote.info.group?.name?.let { UiText.Data(it) },
+            peerAvatarPath = avatarPath,
             rows = rows,
             loading = t.loading,
             loaded = t.loaded,
@@ -488,13 +493,33 @@ class MlsGroupChatViewModel(
         channel.reopened()
         local.value = Local()
         lockWatch?.cancel()
+        avatarWatch?.cancel()
+        groupAvatarPath.value = null
         // The app lock engaged or the account went away: every dialog, sheet and draft of this chat is dropped and the chat closes
         // (a chat not on screen keeps no Back, so it does not close at once when opened again after the unlock).
         lockWatch = viewModelScope.launch {
             session.epoch(action.accountId).drop(1).collect {
+                avatarWatch?.cancel()
+                groupAvatarPath.value = null
                 local.value = Local()
                 ids.value = null
                 channel.lockBack(ChatEvent.Back)
+            }
+        }
+        avatarWatch = viewModelScope.launch {
+            var loadedId: String? = null
+            session.info(action.accountId, group).collect { info ->
+                val avatarId = info.group?.avatar?.avatarId
+                if (avatarId == null) {
+                    loadedId = null
+                    groupAvatarPath.value = null
+                } else if (avatarId != loadedId) {
+                    loadedId = avatarId
+                    val file = (session.loadAvatar(action.accountId, group) as? ClientResult.Ready)?.value
+                    if (ids.value?.account == action.accountId && ids.value?.group == group) {
+                        groupAvatarPath.value = file?.path
+                    }
+                }
             }
         }
         session.watch(action.accountId)

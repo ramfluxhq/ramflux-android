@@ -34,4 +34,7 @@
     <string name="conversations_search_empty_title">一致する会話がありません</string>
     <string name="conversations_search_empty_body">別のキーワードを試すか、検索をクリアしてください。</string>
     <string name="conversations_search_clear">検索をクリア</string>
+    <string name="conversations_menu">その他のオプション</string>
+    <string name="conversations_menu_contacts">連絡先</string>
+    <string name="conversations_menu_strangers">不明</string>
 </resources>

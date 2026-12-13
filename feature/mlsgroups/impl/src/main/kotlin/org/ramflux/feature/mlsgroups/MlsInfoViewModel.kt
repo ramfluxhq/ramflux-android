@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 import org.ramflux.data.ClientResult
 import org.ramflux.data.MlsAdminRules
 import org.ramflux.data.MlsAdminState
+import org.ramflux.data.MlsFailure
 import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSession
@@ -53,7 +54,8 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         val dissolving: Boolean = false,
         val avatarPath: String? = null,
         val avatarSaving: Boolean = false,
-        val avatarInvalid: Boolean = false
+        val avatarInvalid: Boolean = false,
+        val avatarFailure: MlsFailure? = null
     )
 
     private val dialogs = MutableStateFlow(Dialogs())
@@ -74,7 +76,8 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             dissolving = dlg.dissolving,
             avatarPath = dlg.avatarPath,
             avatarSaving = dlg.avatarSaving,
-            avatarInvalid = dlg.avatarInvalid
+            avatarInvalid = dlg.avatarInvalid,
+            avatarFailure = dlg.avatarFailure
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsInfoUi())
 
@@ -118,36 +121,51 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             MlsInfoAction.Settings -> target?.let { channel.send(MlsInfoEvent.Settings(it.account, it.group)) }
             is MlsInfoAction.Push -> target?.let { session.setPush(it.account, it.group, action.push) }
             MlsInfoAction.PickAvatar -> if (target != null && remote.value.admin.settingsEntry && !remote.value.readOnly) {
-                dialogs.value = dialogs.value.copy(avatarInvalid = false)
+                dialogs.value = dialogs.value.copy(avatarInvalid = false, avatarFailure = null)
                 channel.send(MlsInfoEvent.PickAvatar)
             }
             is MlsInfoAction.UploadAvatar -> if (target != null && remote.value.admin.settingsEntry && !remote.value.readOnly) {
-                dialogs.value = dialogs.value.copy(avatarSaving = true, avatarInvalid = false)
+                dialogs.value = dialogs.value.copy(avatarSaving = true, avatarInvalid = false, avatarFailure = null)
                 viewModelScope.launch {
                     val png = withContext(Dispatchers.Default) { MlsGroupAvatarCodec.encodeSquarePng(action.bytes) }
                     if (png == null) {
-                        dialogs.value = dialogs.value.copy(avatarSaving = false, avatarInvalid = true)
+                        dialogs.value = dialogs.value.copy(avatarSaving = false, avatarInvalid = true, avatarFailure = null)
                         return@launch
                     }
-                    val res = session.uploadAvatar(target.account, target.group, png)
-                    if (res is ClientResult.Ready) {
-                        val file = (session.loadAvatar(target.account, target.group) as? ClientResult.Ready)?.value
-                        loadedAvatarId = res.value.avatar?.avatarId
-                        dialogs.value = dialogs.value.copy(avatarPath = file?.path, avatarSaving = false, avatarInvalid = false)
-                    } else {
-                        dialogs.value = dialogs.value.copy(avatarSaving = false)
+                    when (val res = session.uploadAvatar(target.account, target.group, png)) {
+                        is ClientResult.Ready -> {
+                            val file = (session.loadAvatar(target.account, target.group) as? ClientResult.Ready)?.value
+                            loadedAvatarId = res.value.avatar?.avatarId
+                            dialogs.value = dialogs.value.copy(
+                                avatarPath = file?.path,
+                                avatarSaving = false,
+                                avatarInvalid = false,
+                                avatarFailure = null
+                            )
+                        }
+                        is ClientResult.Failed -> {
+                            dialogs.value = dialogs.value.copy(avatarSaving = false, avatarFailure = MlsFailure.of(res.problem))
+                        }
+                        is ClientResult.Unavailable -> {
+                            dialogs.value = dialogs.value.copy(avatarSaving = false, avatarFailure = MlsFailure.UNAVAILABLE)
+                        }
                     }
                 }
             }
             MlsInfoAction.ClearAvatar -> if (target != null && remote.value.admin.settingsEntry && !remote.value.readOnly) {
-                dialogs.value = dialogs.value.copy(avatarSaving = true, avatarInvalid = false)
+                dialogs.value = dialogs.value.copy(avatarSaving = true, avatarInvalid = false, avatarFailure = null)
                 viewModelScope.launch {
-                    val res = session.clearAvatar(target.account, target.group)
-                    if (res is ClientResult.Ready) {
-                        loadedAvatarId = null
-                        dialogs.value = dialogs.value.copy(avatarPath = null, avatarSaving = false)
-                    } else {
-                        dialogs.value = dialogs.value.copy(avatarSaving = false)
+                    when (val res = session.clearAvatar(target.account, target.group)) {
+                        is ClientResult.Ready -> {
+                            loadedAvatarId = null
+                            dialogs.value = dialogs.value.copy(avatarPath = null, avatarSaving = false, avatarFailure = null)
+                        }
+                        is ClientResult.Failed -> {
+                            dialogs.value = dialogs.value.copy(avatarSaving = false, avatarFailure = MlsFailure.of(res.problem))
+                        }
+                        is ClientResult.Unavailable -> {
+                            dialogs.value = dialogs.value.copy(avatarSaving = false, avatarFailure = MlsFailure.UNAVAILABLE)
+                        }
                     }
                 }
             }

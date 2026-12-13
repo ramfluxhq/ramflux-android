@@ -64,7 +64,7 @@ fun SettingsScreen(
                 )
                 KitPullRefresh(
                     enabled = state.page == SettingsPage.DEVICES,
-                    refreshing = state.loading,
+                    refreshing = state.page == SettingsPage.DEVICES && state.loading,
                     onRefresh = { onAction(SettingsAction.Refresh) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
@@ -72,7 +72,12 @@ fun SettingsScreen(
                         Modifier.fillMaxSize().padding(horizontal = theme.gap.dp),
                         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                     ) {
-                        if (state.loading) {
+                        val initialLoading = state.loading &&
+                            state.accountLabel == null &&
+                            state.problem == null &&
+                            state.unavailable == null &&
+                            !state.accountRequired
+                        if (initialLoading) {
                             item("loading") {
                                 KitEmpty("loader-circle", stringResource(R.string.settings_loading), "")
                             }

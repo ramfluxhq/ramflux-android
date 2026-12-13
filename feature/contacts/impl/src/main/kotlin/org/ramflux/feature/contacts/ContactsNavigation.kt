@@ -16,12 +16,16 @@ fun ContactsNavigation(
     onSetupAccount: () -> Unit,
     modifier: Modifier = Modifier,
     onChat: (account: String, conversation: String) -> Unit = { _, _ -> },
+    initialStrangers: Boolean = false,
     vm: ContactsViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val back by rememberUpdatedState(onBack)
     val setup by rememberUpdatedState(onSetupAccount)
     val chat by rememberUpdatedState(onChat)
+    LaunchedEffect(initialStrangers) {
+        if (initialStrangers) vm.onAction(ContactsAction.Tab(ContactsTab.STRANGERS))
+    }
     BackHandler { vm.onAction(ContactsAction.Back) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ContactsAction.Refresh) }
     LifecycleStartEffect(vm) {

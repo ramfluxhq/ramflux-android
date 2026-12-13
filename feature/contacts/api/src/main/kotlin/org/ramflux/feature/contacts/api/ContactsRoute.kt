@@ -6,3 +6,5 @@ import androidx.navigation3.runtime.NavKey
 import org.ramflux.navigation.AccountScoped
 import kotlinx.serialization.Serializable
 @Serializable data object ContactsRoute : NavKey, AccountScoped
+
+@Serializable data object StrangersRoute : NavKey, AccountScoped

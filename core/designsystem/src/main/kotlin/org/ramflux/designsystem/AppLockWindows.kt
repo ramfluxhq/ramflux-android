@@ -162,6 +162,7 @@ fun CoverAwareModalBottomSheet(
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(),
     containerColor: Color = BottomSheetDefaults.ContainerColor,
+    dragHandle: (@Composable () -> Unit)? = { BottomSheetDefaults.DragHandle() },
     onCovered: () -> Unit = onDismissRequest,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -171,6 +172,7 @@ fun CoverAwareModalBottomSheet(
             modifier = modifier,
             sheetState = sheetState,
             containerColor = containerColor,
+            dragHandle = dragHandle,
             properties = ModalBottomSheetProperties(securePolicy = policy)
         ) {
             CoverWindowMark()

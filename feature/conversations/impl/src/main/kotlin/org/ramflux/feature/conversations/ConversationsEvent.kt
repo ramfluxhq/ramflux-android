@@ -7,6 +7,8 @@ sealed interface ConversationsEvent {
     data object SetupAccount : ConversationsEvent
     data object Compose : ConversationsEvent
     data object Requests : ConversationsEvent
+    data object Contacts : ConversationsEvent
+    data object Strangers : ConversationsEvent
     data class OpenChat(
         val accountId: String,
         val conversationId: String,

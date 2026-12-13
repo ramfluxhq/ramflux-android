@@ -34,4 +34,7 @@
     <string name="conversations_search_empty_title">일치하는 대화가 없습니다</string>
     <string name="conversations_search_empty_body">다른 검색어를 입력하거나 검색을 지워 보세요.</string>
     <string name="conversations_search_clear">검색 지우기</string>
+    <string name="conversations_menu">더보기</string>
+    <string name="conversations_menu_contacts">연락처</string>
+    <string name="conversations_menu_strangers">모르는 사람</string>
 </resources>
