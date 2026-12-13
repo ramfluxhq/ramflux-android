@@ -147,7 +147,21 @@ fun ChatNavigation(
         }
     }
     BackHandler(enabled = state.selectedId != null) { vm.onAction(ChatAction.Dismiss) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ChatAction.Refresh) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        vm.onAction(ChatAction.Refresh)
+        when (DirectDetailsHandoff.consume(accountId, conversationId)) {
+            DirectDetailsReturnAction.GALLERY -> vm.onAction(ChatAction.OpenGallery)
+            DirectDetailsReturnAction.REVIEW -> vm.onAction(ChatAction.ReviewIdentity)
+            null -> Unit
+        }
+    }
+    LaunchedEffect(vm, accountId, conversationId) {
+        when (DirectDetailsHandoff.consume(accountId, conversationId)) {
+            DirectDetailsReturnAction.GALLERY -> vm.onAction(ChatAction.OpenGallery)
+            DirectDetailsReturnAction.REVIEW -> vm.onAction(ChatAction.ReviewIdentity)
+            null -> Unit
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.onAction(ChatAction.Pause) }
     LaunchedEffect(vm, accountId, conversationId, groupId) { vm.onAction(ChatAction.Load(accountId, conversationId, groupId, title)) }
     // Agent cards draw in the app's locale and theme; a change is sent to the card runtime (present).

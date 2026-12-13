@@ -5,15 +5,19 @@ package org.ramflux.feature.chat
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,7 +25,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -47,12 +53,16 @@ import org.ramflux.data.UnavailableMediaRepository
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.kit.KitAiMarker
+import org.ramflux.designsystem.kit.KitAvatar
+import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
+import org.ramflux.designsystem.kit.KitSectionCard
+import org.ramflux.designsystem.kit.KitSkeletonRow
 import org.ramflux.designsystem.kit.KitSwitch
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.render
@@ -217,9 +227,57 @@ class DirectDetailsViewModel @Inject constructor(
         target == opened && session.status.value.phase == ClientPhase.OPEN && session.status.value.generation == opened.generation
 }
 
+/** One-shot action requested when returning from pushed [DirectDetailsNavigation] to [ChatNavigation]. */
+internal enum class DirectDetailsReturnAction { GALLERY, REVIEW }
+
+internal object DirectDetailsHandoff {
+    private val pending = MutableStateFlow<Triple<String, String, DirectDetailsReturnAction>?>(null)
+
+    fun request(account: String, conversation: String, action: DirectDetailsReturnAction) {
+        pending.value = Triple(account, conversation, action)
+    }
+
+    fun consume(account: String, conversation: String): DirectDetailsReturnAction? {
+        val current = pending.value ?: return null
+        if (current.first != account || current.second != conversation) return null
+        pending.value = null
+        return current.third
+    }
+}
+
+/** Navigation3 destination for direct conversation details, supporting native predictive back. */
+@Composable
+fun DirectDetailsNavigation(
+    accountId: String,
+    conversationId: String,
+    title: String?,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    vm: DirectDetailsViewModel = hiltViewModel()
+) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    LaunchedEffect(vm, accountId, conversationId, title) {
+        vm.open(accountId, conversationId, title)
+    }
+    DirectDetailsScreen(
+        state = state,
+        onAction = vm::onAction,
+        onGallery = {
+            DirectDetailsHandoff.request(accountId, conversationId, DirectDetailsReturnAction.GALLERY)
+            onBack()
+        },
+        onReview = {
+            DirectDetailsHandoff.request(accountId, conversationId, DirectDetailsReturnAction.REVIEW)
+            onBack()
+        },
+        onClose = onBack,
+        modifier = modifier
+    )
+}
+
 /**
- * The direct-conversation details over the chat (no mobile board exists yet; built from the Kit and the group
- * details and storage boards). Facts the SDK does not return are said to be unavailable.
+ * Legacy [BoxScope] overlay wrapper kept for standalone gallery previews; production navigation routes
+ * through [DirectDetailsNavigation].
  */
 @Composable
 fun BoxScope.DirectDetails(
@@ -229,69 +287,130 @@ fun BoxScope.DirectDetails(
     onReview: () -> Unit,
     onClose: () -> Unit
 ) {
-    val theme = LocalRFTheme.current
     BackHandler { onClose() }
-    Column(Modifier.matchParentSize().background(theme.bg).testTag("direct-details")) {
+    DirectDetailsScreen(state, onAction, onGallery, onReview, onClose, Modifier.matchParentSize())
+}
+
+/** Carded direct-conversation details page built from [KitPageHeader] and [KitSectionCard]s. */
+@Composable
+fun DirectDetailsScreen(
+    state: DirectDetailsState,
+    onAction: (DirectDetailsAction) -> Unit,
+    onGallery: () -> Unit,
+    onReview: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val theme = LocalRFTheme.current
+    Column(modifier.fillMaxSize().background(theme.bg).testTag("direct-details")) {
         KitPageHeader(stringResource(R.string.chat_conversation_details), onBack = onClose, tag = "direct-details-header")
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(theme.gap.dp)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(theme.gap.dp),
+            verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        ) {
             if (state.name.isNotEmpty()) {
-                KitRow(state.name, {}, icon = "user-round", trailing = KitRowTrailing.None, peer = true, testTag = "direct-details-name")
+                KitSectionCard {
+                    KitRow(
+                        state.name,
+                        {},
+                        leading = { KitAvatar(state.name.take(1), DETAILS_AVATAR, KitAvatarKind.Person) },
+                        trailing = KitRowTrailing.None,
+                        locked = true,
+                        peer = true,
+                        divider = false,
+                        testTag = "direct-details-name"
+                    )
+                }
             }
-            if (state.loading) KitMeta(stringResource(R.string.direct_details_loading), Modifier.fillMaxWidth())
-            state.problem?.let { KitTipBar(it.render(), "circle-alert", Modifier.padding(vertical = theme.gap.dp)) }
+            if (state.loading) {
+                KitSectionCard {
+                    repeat(DETAILS_SKELETONS) { KitSkeletonRow(it) }
+                }
+            }
+            state.problem?.let { KitTipBar(it.render(), "circle-alert") }
             if (!state.loading) {
                 val muted = state.muted
                 if (muted != null) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = (theme.gap / 2).dp), verticalAlignment = Alignment.CenterVertically) {
-                        KitMeta(stringResource(R.string.direct_details_mute), Modifier.weight(1f))
-                        KitSwitch(
-                            muted,
-                            { onAction(DirectDetailsAction.SetMuted(it)) },
-                            enabled = !state.muting,
-                            label = stringResource(R.string.direct_details_mute),
-                            tag = "direct-details-mute"
+                    KitSectionCard {
+                        KitRow(
+                            stringResource(R.string.direct_details_mute),
+                            { if (!state.muting) onAction(DirectDetailsAction.SetMuted(!muted)) },
+                            icon = "bell-off",
+                            trailing = KitRowTrailing.None,
+                            trailingContent = {
+                                KitSwitch(
+                                    muted,
+                                    { onAction(DirectDetailsAction.SetMuted(it)) },
+                                    enabled = !state.muting,
+                                    label = stringResource(R.string.direct_details_mute)
+                                )
+                            },
+                            divider = false,
+                            testTag = "direct-details-mute"
                         )
                     }
                 }
                 EncryptionSection(state, onReview)
             }
-            KitRow(stringResource(R.string.gallery_title), onGallery, icon = "images", testTag = "direct-details-gallery")
-            state.storageBytes?.let { bytes ->
-                val size = sizeText(LocalContext.current, bytes)
+            KitSectionCard {
+                val bytes = state.storageBytes
                 KitRow(
-                    stringResource(R.string.direct_details_storage),
-                    {},
-                    icon = "hard-drive",
-                    value = size,
-                    trailing = KitRowTrailing.None,
-                    testTag = "direct-details-storage"
+                    stringResource(R.string.gallery_title),
+                    onGallery,
+                    icon = "images",
+                    divider = bytes != null,
+                    testTag = "direct-details-gallery"
                 )
-                if (bytes > 0L) {
-                    if (state.confirmClear) {
-                        KitMeta(stringResource(R.string.storage_clear_body), Modifier.fillMaxWidth())
-                        Row(Modifier.fillMaxWidth().padding(vertical = theme.gap.dp)) {
-                            KitButton(
-                                stringResource(R.string.ui_cancel),
-                                { onAction(DirectDetailsAction.ClearCancelled) },
-                                Modifier.weight(1f),
-                                kind = KitButtonKind.Secondary,
-                                tag = "direct-details-clear-cancel"
-                            )
-                            KitButton(
-                                stringResource(R.string.storage_clear),
-                                { onAction(DirectDetailsAction.ClearConfirmed) },
-                                Modifier.weight(1f).padding(start = theme.gap.dp),
-                                kind = KitButtonKind.Destructive,
-                                tag = "direct-details-clear-confirm"
+                if (bytes != null) {
+                    val size = sizeText(LocalContext.current, bytes)
+                    KitRow(
+                        stringResource(R.string.direct_details_storage),
+                        {},
+                        icon = "hard-drive",
+                        value = size,
+                        trailing = KitRowTrailing.None,
+                        locked = true,
+                        divider = bytes > 0L,
+                        testTag = "direct-details-storage"
+                    )
+                    if (bytes > 0L) {
+                        if (state.confirmClear) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(theme.gap.dp),
+                                verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                            ) {
+                                KitMeta(stringResource(R.string.storage_clear_body), Modifier.fillMaxWidth())
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                                    KitButton(
+                                        stringResource(R.string.ui_cancel),
+                                        { onAction(DirectDetailsAction.ClearCancelled) },
+                                        Modifier.weight(1f),
+                                        kind = KitButtonKind.Secondary,
+                                        tag = "direct-details-clear-cancel"
+                                    )
+                                    KitButton(
+                                        stringResource(R.string.storage_clear),
+                                        { onAction(DirectDetailsAction.ClearConfirmed) },
+                                        Modifier.weight(1f),
+                                        kind = KitButtonKind.Destructive,
+                                        tag = "direct-details-clear-confirm"
+                                    )
+                                }
+                            }
+                        } else {
+                            KitRow(
+                                stringResource(R.string.storage_clear_title),
+                                { onAction(DirectDetailsAction.ClearRequested) },
+                                icon = "trash-2",
+                                labelTone = theme.danger,
+                                divider = false,
+                                testTag = "direct-details-clear"
                             )
                         }
-                    } else {
-                        KitRow(
-                            stringResource(R.string.storage_clear_title),
-                            { onAction(DirectDetailsAction.ClearRequested) },
-                            icon = "trash-2",
-                            testTag = "direct-details-clear"
-                        )
                     }
                 }
             }
@@ -306,43 +425,58 @@ fun BoxScope.DirectDetails(
 @Composable
 private fun EncryptionSection(state: DirectDetailsState, onReview: () -> Unit) {
     val theme = LocalRFTheme.current
-    Column(Modifier.fillMaxWidth().padding(top = theme.gap.dp).testTag("security-section")) {
-        KitMeta(stringResource(R.string.security_section_title), Modifier.fillMaxWidth())
+    KitSectionCard(
+        modifier = Modifier.testTag("security-section"),
+        title = stringResource(R.string.security_section_title)
+    ) {
         val security = state.security
-        if (security != null) {
-            val line = when (security.state) {
-                SecurityState.OK -> R.string.security_state_ok
-                SecurityState.PENDING -> R.string.security_state_pending
-                SecurityState.RE_ESTABLISHED -> R.string.security_state_re_established
-                SecurityState.UNKNOWN -> null
+        val hasChanged = state.peerKnown && state.identity == IdentityState.CHANGED
+        Column(
+            Modifier.fillMaxWidth().padding(theme.gap.dp),
+            verticalArrangement = Arrangement.spacedBy((theme.gap / 2).dp)
+        ) {
+            if (security != null) {
+                val line = when (security.state) {
+                    SecurityState.OK -> R.string.security_state_ok
+                    SecurityState.PENDING -> R.string.security_state_pending
+                    SecurityState.RE_ESTABLISHED -> R.string.security_state_re_established
+                    SecurityState.UNKNOWN -> null
+                }
+                if (line != null) KitMeta(stringResource(line), Modifier.fillMaxWidth().testTag("security-state"))
+                if (security.peerDevices > 0) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        KitMeta(
+                            pluralStringResource(R.plurals.security_devices, security.peerDevices, security.peerDevices),
+                            Modifier.testTag("security-devices")
+                        )
+                        if (security.anyAi) KitAiMarker(Modifier.padding(start = (theme.gap / 2).dp))
+                    }
+                }
             }
-            if (line != null) KitMeta(stringResource(line), Modifier.fillMaxWidth().testTag("security-state"))
-            if (security.peerDevices > 0) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    KitMeta(
-                        pluralStringResource(R.plurals.security_devices, security.peerDevices, security.peerDevices),
-                        Modifier.testTag("security-devices")
+            if (state.peerKnown && !hasChanged) {
+                when (state.identity) {
+                    IdentityState.VERIFIED -> KitMeta(
+                        stringResource(R.string.identity_state_verified),
+                        Modifier.fillMaxWidth().testTag("identity-state")
                     )
-                    if (security.anyAi) KitAiMarker(Modifier.padding(start = (theme.gap / 2).dp))
+                    IdentityState.TOFU, IdentityState.UNKNOWN ->
+                        KitMeta(stringResource(R.string.identity_state_tofu), Modifier.fillMaxWidth().testTag("identity-state"))
+                    IdentityState.CHANGED -> Unit
                 }
             }
         }
-        if (state.peerKnown) {
-            when (state.identity) {
-                IdentityState.VERIFIED -> KitMeta(
-                    stringResource(R.string.identity_state_verified),
-                    Modifier.fillMaxWidth().testTag("identity-state")
-                )
-                IdentityState.CHANGED -> KitRow(
-                    stringResource(R.string.identity_state_changed),
-                    onReview,
-                    icon = "triangle-alert",
-                    value = stringResource(R.string.identity_changed_review),
-                    testTag = "identity-review"
-                )
-                IdentityState.TOFU, IdentityState.UNKNOWN ->
-                    KitMeta(stringResource(R.string.identity_state_tofu), Modifier.fillMaxWidth().testTag("identity-state"))
-            }
+        if (hasChanged) {
+            KitRow(
+                stringResource(R.string.identity_state_changed),
+                onReview,
+                icon = "triangle-alert",
+                value = stringResource(R.string.identity_changed_review),
+                divider = false,
+                testTag = "identity-review"
+            )
         }
     }
 }
+
+private const val DETAILS_AVATAR = 44f
+private const val DETAILS_SKELETONS = 3

@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,23 +27,28 @@ import androidx.compose.ui.unit.dp
 import org.ramflux.data.MlsFailure
 import org.ramflux.data.MlsRequestPhase
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.kit.KitAvatar
+import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitButtonSize
+import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
+import org.ramflux.designsystem.kit.KitSectionCard
+import org.ramflux.designsystem.kit.KitSkeletonRow
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.mlsgroups.impl.R
 
 private const val PREFETCH = 20
+private const val AVATAR_ROW = 36f
+private const val SKELETON_ROWS = 4
 
 /**
- * The join requests of an approval group, oldest first: virtualized, a row per request with the name (peer data,
- * "Unnamed person" when there is none), the AI marker, when it was asked and when it expires, Approve and Decline (each opens a
- * confirmation), the in-flight phase of a row, the first-page and later-page errors with "Try again", the empty state and the
- * approval-off notice. An expired row keeps its buttons disabled; nothing is called by the clock.
+ * The join requests of an approval group, oldest first: virtualized cards with requester avatars,
+ * AI markers, timestamps, Approve and Decline confirmations, skeleton loading, and Kit empty states.
  */
 @Composable
 fun MlsRequestsScreen(state: MlsRequestsUi, onAction: (MlsRequestsAction) -> Unit, modifier: Modifier = Modifier) {
@@ -95,36 +101,40 @@ fun MlsRequestsScreen(state: MlsRequestsUi, onAction: (MlsRequestsAction) -> Uni
                 )
             }
             when {
-                state.approvalOff -> KitMeta(
+                state.approvalOff -> KitEmpty(
+                    "shield-check",
                     stringResource(R.string.group_requests_approval_off),
-                    Modifier.fillMaxWidth().padding(theme.gap.dp),
-                    centered = true,
-                    tag = "mls-requests-approval-off"
+                    "",
+                    Modifier.testTag("mls-requests-approval-off")
                 )
                 // "Try again" cannot help a version that has no groups: that refusal offers no action.
                 state.loadFailure != null && state.rows.isEmpty() -> ErrorBar(
                     if (state.loadFailure.unavailable) {
-                        failureText(
-                            state.loadFailure
-                        )
+                        failureText(state.loadFailure)
                     } else {
                         stringResource(R.string.group_requests_load_error)
                     },
                     if (state.loadFailure.unavailable) null else ({ onAction(MlsRequestsAction.Retry) })
                 )
-                !state.loaded && state.rows.isEmpty() -> KitMeta(
-                    stringResource(R.string.group_members_loading),
-                    Modifier.fillMaxWidth().padding(theme.gap.dp),
-                    centered = true,
-                    tag = "mls-requests-loading"
-                )
-                state.loaded && state.rows.isEmpty() -> KitMeta(
+                !state.loaded && state.rows.isEmpty() -> Column(
+                    Modifier.fillMaxWidth().padding(theme.gap.dp).testTag("mls-requests-loading")
+                ) {
+                    KitSectionCard {
+                        repeat(SKELETON_ROWS) { KitSkeletonRow(it) }
+                    }
+                }
+                state.loaded && state.rows.isEmpty() -> KitEmpty(
+                    "user-plus",
                     stringResource(R.string.group_requests_empty),
-                    Modifier.fillMaxWidth().padding(theme.gap.dp),
-                    centered = true,
-                    tag = "mls-requests-empty"
+                    "",
+                    Modifier.testTag("mls-requests-empty")
                 )
-                else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("mls-requests-list"), state = listState) {
+                else -> LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().testTag("mls-requests-list"),
+                    state = listState,
+                    contentPadding = PaddingValues(theme.gap.dp),
+                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                ) {
                     itemsIndexed(state.rows, key = { _, row -> row.requestId }) { index, row ->
                         RequestRow(index, row, state, onAction)
                     }
@@ -154,16 +164,20 @@ fun MlsRequestsScreen(state: MlsRequestsUi, onAction: (MlsRequestsAction) -> Uni
 @Composable
 private fun RequestRow(index: Int, row: MlsRequestRowUi, state: MlsRequestsUi, onAction: (MlsRequestsAction) -> Unit) {
     val theme = LocalRFTheme.current
+    val name = row.display ?: stringResource(R.string.group_member_unnamed)
     val asked = row.requestedAt?.let { stringResource(R.string.group_requests_requested, timeText(it)) }
     val expires = when {
         row.expired -> stringResource(R.string.group_requests_expired)
         row.expiresAt != null -> stringResource(R.string.group_requests_expires, timeText(row.expiresAt))
         else -> null
     }
-    Column(Modifier.fillMaxWidth()) {
+    KitSectionCard {
         KitRow(
-            label = row.display ?: stringResource(R.string.group_member_unnamed),
+            label = name,
             onClick = {},
+            leading = {
+                KitAvatar(name.take(1), AVATAR_ROW, if (row.ai) KitAvatarKind.Agent else KitAvatarKind.Person)
+            },
             value = dotted(listOfNotNull(asked, expires)).ifEmpty { null },
             trailing = KitRowTrailing.None,
             peer = row.display != null,
@@ -187,11 +201,16 @@ private fun RequestRow(index: Int, row: MlsRequestRowUi, state: MlsRequestsUi, o
             )
         }
         if (phaseText != null) {
-            KitMeta(phaseText, Modifier.padding(horizontal = theme.gap.dp), tag = "mls-request-phase-$index")
+            KitMeta(
+                phaseText,
+                Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
+                tag = "mls-request-phase-$index"
+            )
         } else {
-            Row(Modifier.padding(horizontal = theme.gap.dp), horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                // Each button takes half of the row: a kit button fills its width, so without weights Approve took the whole row and
-                // Decline was laid out with no width.
+            Row(
+                Modifier.padding(start = theme.gap.dp, end = theme.gap.dp, bottom = theme.gap.dp),
+                horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+            ) {
                 KitButton(
                     stringResource(R.string.group_requests_approve),
                     { onAction(MlsRequestsAction.AskApprove(row.requestId)) },

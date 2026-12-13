@@ -28,11 +28,16 @@ import org.ramflux.data.MlsGroupRole
 import org.ramflux.designsystem.Bidi
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
+import org.ramflux.designsystem.kit.KitAvatar
+import org.ramflux.designsystem.kit.KitAvatarKind
+import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSearchField
+import org.ramflux.designsystem.kit.KitSectionCard
+import org.ramflux.designsystem.kit.KitSkeletonRow
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.mlsgroups.impl.R
 
@@ -158,17 +163,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.MembersBody(
         )
     }
     when {
-        !state.loaded && state.loading -> KitMeta(
-            stringResource(R.string.group_members_loading),
-            Modifier.fillMaxWidth().padding(theme.gap.dp),
-            centered = true
-        )
+        !state.loaded && state.loading -> Column(Modifier.fillMaxWidth().padding(theme.gap.dp)) {
+            KitSectionCard {
+                repeat(SKELETON_ROWS) { KitSkeletonRow(it) }
+            }
+        }
         !state.loaded && state.failure != null -> ErrorRow(state, onAction)
-        state.loaded && state.rows.isEmpty() && state.query.isNotBlank() -> KitMeta(
+        state.loaded && state.rows.isEmpty() && state.query.isNotBlank() -> KitEmpty(
+            "search-x",
             stringResource(R.string.group_members_no_results),
-            Modifier.fillMaxWidth().padding(theme.gap.dp),
-            centered = true,
-            tag = "mls-members-empty"
+            "",
+            Modifier.testTag("mls-members-empty")
         )
         else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("mls-members-list"), state = listState) {
             items(listed, key = { it.key }, contentType = { if (it is Entry.Header) "header" else "member" }) { entry ->
@@ -198,12 +203,16 @@ private fun MemberRow(row: MlsMemberUi, index: Int, onAction: (MlsMembersAction)
     val value = dotted(
         listOfNotNull(if (row.me) stringResource(R.string.group_members_you) else null, updating ?: deviceText)
     ).ifEmpty { null }
+    val label = row.display ?: stringResource(R.string.group_member_unnamed)
     val canAct = row.actions.isNotEmpty() && !row.updating
     KitRow(
-        label = row.display ?: stringResource(R.string.group_member_unnamed),
+        label = label,
         onClick = { if (canAct) onAction(MlsMembersAction.OpenMenu(row.anchor)) },
+        leading = {
+            KitAvatar(label.take(1), AVATAR_ROW, if (row.ai) KitAvatarKind.Agent else KitAvatarKind.Person)
+        },
         value = value,
-        trailing = KitRowTrailing.None,
+        trailing = if (canAct) KitRowTrailing.Chevron else KitRowTrailing.None,
         peer = row.display != null,
         ai = row.ai,
         testTag = if (canAct) "mls-member-menu-$index" else "mls-member-row"
@@ -283,5 +292,7 @@ private fun doneText(done: MlsMemberDoneUi): String {
 }
 
 private const val HALF = .5f
+private const val AVATAR_ROW = 36f
+private const val SKELETON_ROWS = 4
 private const val NODE_DISPLAY = 128
 private const val NAME_DISPLAY = 64

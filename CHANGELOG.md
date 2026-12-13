@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- Wave 2 MLS group sub-pages and direct chat details overhaul (`:app`, `:core:designsystem`, `:feature:mlsgroups`, `:feature:chat`):
+  - Overhauled `MlsInfoScreen` and `MlsPushPicker` into grouped `KitSectionCard` sections (`Hero` with avatar and `KitButton` actions, `Details`, `Notifications`, `Administration`, `Danger Zone`), added `KitSkeletonRow` initial loading, refined header/inline refresh actions, and localized new section headings (`group_info_section_details`, `group_info_section_admin`, `group_info_section_danger`) across all 6 shipped locales (`en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`).
+  - Migrated `MlsInviteScreen` contact picker and host-visibility confirmation from hand-rolled scrim overlays to `KitModalSheet` with `KitAvatar`, `KitCheckbox`, and bounded scrollable list height, and carded invite link/preset/history blocks into `KitSectionCard`s.
+  - Upgraded `MlsCreateScreen` with grouped `KitSectionCard`s and switched the initial-member contact selector from `KitSwitch` to `KitCheckbox` + `KitAvatar`.
+  - Upgraded `MlsTransferScreen`, `MlsRequestsScreen`, `MlsMembersScreen`, and `MlsBansScreen` with `KitSectionCard`, `KitRow`, `KitAvatar`, `KitSkeletonRow` loading states, `KitEmpty` empty/search states, and a busy-aware `KitConfirmDialog` (`busy: Boolean`) in `:core:designsystem`.
+  - Promoted `DirectDetails` from a `BoxScope` overlay into a carded `DirectDetailsScreen` backed by Navigation3 `DirectDetailsRoute` (`DirectDetailsNavigation` + `DirectDetailsHandoff` wired in `ShellEntries` and `ChatNavigation`) for native predictive back while preserving the `BoxScope.DirectDetails` wrapper for gallery previews.
+  - Added Wave 2 Compose UI unit tests in `MlsWave2UiTest`.
+
 - Wave 1 sub-page UX fixes: shared Kit primitives, Settings resume loading, Messages overflow menu, group avatars, and keyboard-safe MLS modal sheets (`:app`, `:core:designsystem`, `:feature:settings`, `:feature:conversations`, `:feature:contacts`, `:feature:mlsgroups`, `:feature:chat`):
   - Promoted `SettingsGroup` into reusable `KitSectionCard` in `:core:designsystem`, added app-lock-gated `KitHeaderMenu` (`CoverAwareDropdownMenu`) support to `KitPageHeader`, and standardized `KitModalSheet` (`CoverAwareModalBottomSheet` + `KitSheetHandle` + `.navigationBarsPadding().imePadding().verticalScroll()`).
   - Eliminated the post-avatar-upload / `ON_RESUME` full loading banner in `SettingsScreen` so `KitEmpty("loader-circle")` only renders on initial cold load (`accountLabel == null && problem == null && unavailable == null && !accountRequired`), scoped `KitPullRefresh.refreshing` to `SettingsPage.DEVICES && state.loading`, and kept avatar upload progress strictly inline on the profile avatar button.

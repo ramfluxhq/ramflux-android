@@ -516,10 +516,12 @@ fun KitConfirmDialog(
     onDismiss: () -> Unit,
     tag: String? = null,
     /** The confirm action cannot be undone (delete, erase): it takes the destructive style. */
-    destructive: Boolean = false
+    destructive: Boolean = false,
+    /** Disables buttons and shows a spinner on the confirm CTA while the confirmed action is running. */
+    busy: Boolean = false
 ) {
-    org.ramflux.designsystem.HostConfirmationDialog(onDismissRequest = onDismiss) {
-        KitConfirmPanel(title, body, confirm, dismiss, onConfirm, onDismiss, tag, destructive)
+    org.ramflux.designsystem.HostConfirmationDialog(onDismissRequest = { if (!busy) onDismiss() }) {
+        KitConfirmPanel(title, body, confirm, dismiss, onConfirm, onDismiss, tag, destructive, busy)
     }
 }
 
@@ -533,7 +535,8 @@ internal fun KitConfirmPanel(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     tag: String? = null,
-    destructive: Boolean = false
+    destructive: Boolean = false,
+    busy: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     Column(
@@ -556,6 +559,7 @@ internal fun KitConfirmPanel(
                 modifier = if (destructive) Modifier.initialFocus(start) else Modifier,
                 kind = KitButtonKind.Text,
                 size = KitButtonSize.Compact,
+                enabled = !busy,
                 tag = tag?.let { "$it-dismiss" },
                 wrapping = true
             )
@@ -564,6 +568,8 @@ internal fun KitConfirmPanel(
                 onConfirm,
                 kind = if (destructive) KitButtonKind.Destructive else KitButtonKind.Primary,
                 size = KitButtonSize.Compact,
+                enabled = !busy,
+                loading = busy,
                 tag = tag?.let { "$it-confirm" },
                 wrapping = true
             )

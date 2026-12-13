@@ -284,4 +284,7 @@
         <item quantity="other">연락처 %d명에게 초대를 보냈어요</item>
     </plurals>
     <string name="group_state_syncing">참여 / 동기화 중…</string>
+    <string name="group_info_section_details">세부 정보</string>
+    <string name="group_info_section_admin">관리</string>
+    <string name="group_info_section_danger">위험 작업</string>
 </resources>

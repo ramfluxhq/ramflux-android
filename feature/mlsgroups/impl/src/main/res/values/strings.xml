@@ -303,4 +303,7 @@
         <item quantity="other">Invite sent to %d contacts</item>
     </plurals>
     <string name="group_state_syncing">Joining / Syncing…</string>
+    <string name="group_info_section_details">Details</string>
+    <string name="group_info_section_admin">Administration</string>
+    <string name="group_info_section_danger">Danger zone</string>
 </resources>

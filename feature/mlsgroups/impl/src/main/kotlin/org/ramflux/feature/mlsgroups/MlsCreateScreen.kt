@@ -16,18 +16,28 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.ramflux.data.MlsNameError
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.kit.KitAvatar
+import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
+import org.ramflux.designsystem.kit.KitCheckbox
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
+import org.ramflux.designsystem.kit.KitRow
+import org.ramflux.designsystem.kit.KitRowTrailing
+import org.ramflux.designsystem.kit.KitSectionCard
 import org.ramflux.designsystem.kit.KitSwitch
 import org.ramflux.designsystem.kit.KitTextField
+import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.mlsgroups.impl.R
 
-/** The create form: the name (1 to 64 characters), approval (on by default) with its help, the size line and Create. */
+private const val CONTACT_AVATAR = 36f
+
+/** The create form: the name (1 to 64 characters), approval (on by default), contact picker with checkboxes, and Create. */
 @Composable
 fun MlsCreateScreen(state: MlsCreateUi, onAction: (MlsCreateAction) -> Unit, modifier: Modifier = Modifier) {
     val theme = LocalRFTheme.current
@@ -37,55 +47,71 @@ fun MlsCreateScreen(state: MlsCreateUi, onAction: (MlsCreateAction) -> Unit, mod
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(theme.gap.dp),
             verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
         ) {
-            KitTextField(
-                value = state.name,
-                onValue = { onAction(MlsCreateAction.Name(it)) },
-                label = stringResource(R.string.group_create_name),
-                error = when (state.nameError) {
-                    MlsNameError.REQUIRED -> stringResource(R.string.group_create_name_required)
-                    MlsNameError.TOO_LONG -> stringResource(R.string.group_create_name_too_long)
-                    null -> null
-                },
-                enabled = !state.creating,
-                tag = "mls-create-name"
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                KitMeta(stringResource(R.string.group_create_approval), Modifier.weight(1f))
-                KitSwitch(
-                    state.approval,
-                    { onAction(MlsCreateAction.Approval(it)) },
-                    enabled = !state.creating,
-                    label = stringResource(R.string.group_create_approval),
-                    tag = "mls-create-approval"
-                )
-            }
-            KitMeta(
-                if (state.approval) {
-                    stringResource(
-                        R.string.group_create_approval_on_help
+            KitSectionCard {
+                Column(
+                    Modifier.fillMaxWidth().padding(theme.gap.dp),
+                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                ) {
+                    KitTextField(
+                        value = state.name,
+                        onValue = { onAction(MlsCreateAction.Name(it)) },
+                        label = stringResource(R.string.group_create_name),
+                        error = when (state.nameError) {
+                            MlsNameError.REQUIRED -> stringResource(R.string.group_create_name_required)
+                            MlsNameError.TOO_LONG -> stringResource(R.string.group_create_name_too_long)
+                            null -> null
+                        },
+                        enabled = !state.creating,
+                        tag = "mls-create-name"
                     )
-                } else {
-                    stringResource(R.string.group_create_approval_off_help)
-                },
-                tag = "mls-create-help"
-            )
-            KitMeta(stringResource(R.string.group_create_size), tag = "mls-create-size")
-            if (state.contacts.isNotEmpty()) {
-                KitMeta(stringResource(R.string.group_invite_contacts), tag = "mls-create-contacts-title")
-                state.contacts.forEach { contact ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                        KitMeta(contact.name, Modifier.weight(1f))
+                        KitMeta(stringResource(R.string.group_create_approval), Modifier.weight(1f))
                         KitSwitch(
-                            contact.selected,
-                            { onAction(MlsCreateAction.ToggleContact(contact.id)) },
+                            state.approval,
+                            { onAction(MlsCreateAction.Approval(it)) },
                             enabled = !state.creating,
+                            label = stringResource(R.string.group_create_approval),
+                            tag = "mls-create-approval"
+                        )
+                    }
+                    KitMeta(
+                        if (state.approval) {
+                            stringResource(R.string.group_create_approval_on_help)
+                        } else {
+                            stringResource(R.string.group_create_approval_off_help)
+                        },
+                        tag = "mls-create-help"
+                    )
+                    KitMeta(stringResource(R.string.group_create_size), tag = "mls-create-size")
+                }
+            }
+            if (state.contacts.isNotEmpty()) {
+                KitSectionCard(
+                    modifier = Modifier.testTag("mls-create-contacts-title"),
+                    title = stringResource(R.string.group_invite_contacts)
+                ) {
+                    state.contacts.forEachIndexed { index, contact ->
+                        KitRow(
                             label = contact.name,
-                            tag = "mls-create-contact-" + contact.id
+                            onClick = { if (!state.creating) onAction(MlsCreateAction.ToggleContact(contact.id)) },
+                            leading = { KitAvatar(contact.name.take(1), CONTACT_AVATAR, KitAvatarKind.Person) },
+                            trailing = KitRowTrailing.None,
+                            trailingContent = {
+                                KitCheckbox(
+                                    checked = contact.selected,
+                                    onChecked = { onAction(MlsCreateAction.ToggleContact(contact.id)) },
+                                    enabled = !state.creating,
+                                    label = contact.name
+                                )
+                            },
+                            peer = true,
+                            divider = index < state.contacts.lastIndex,
+                            testTag = "mls-create-contact-" + contact.id
                         )
                     }
                 }
             }
-            state.failure?.let { KitMeta(failureText(it), tone = theme.danger, tag = "mls-create-error") }
+            state.failure?.let { KitTipBar(failureText(it), "circle-alert", tag = "mls-create-error") }
             KitButton(
                 if (state.creating) stringResource(R.string.group_create_creating) else stringResource(R.string.group_create_submit),
                 { onAction(MlsCreateAction.Submit) },

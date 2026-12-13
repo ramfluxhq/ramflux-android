@@ -284,4 +284,7 @@
         <item quantity="other">%d 件の連絡先に招待を送信しました</item>
     </plurals>
     <string name="group_state_syncing">参加 / 同期中…</string>
+    <string name="group_info_section_details">詳細</string>
+    <string name="group_info_section_admin">管理</string>
+    <string name="group_info_section_danger">危険な操作</string>
 </resources>

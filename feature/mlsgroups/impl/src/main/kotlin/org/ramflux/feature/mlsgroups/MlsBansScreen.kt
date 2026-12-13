@@ -7,27 +7,30 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
-import org.ramflux.designsystem.kit.KitAiMarker
+import org.ramflux.designsystem.kit.KitAvatar
+import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitEmpty
-import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
-import org.ramflux.designsystem.kit.UntrustedText
+import org.ramflux.designsystem.kit.KitRow
+import org.ramflux.designsystem.kit.KitRowTrailing
+import org.ramflux.designsystem.kit.KitSectionCard
+import org.ramflux.designsystem.kit.KitSkeletonRow
+import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.mlsgroups.impl.R
 
 /** Banned members screen (`group.bans.list`) with explicit unban confirmation (`group.member.unban`). */
@@ -42,45 +45,62 @@ fun MlsBansScreen(state: MlsBansUi, onAction: (MlsBansAction) -> Unit, modifier:
                 tag = "mls-bans-header"
             )
             state.failure?.let {
-                KitMeta(
+                KitTipBar(
                     failureText(it),
+                    "circle-alert",
                     Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
-                    tone = theme.danger,
                     tag = "mls-bans-error"
                 )
             }
             when {
-                state.loading && !state.loaded -> KitEmpty("loader-circle", stringResource(R.string.group_info_loading), "")
+                state.loading && !state.loaded -> Column(Modifier.fillMaxWidth().padding(theme.gap.dp)) {
+                    KitSectionCard {
+                        repeat(SKELETON_ROWS) { KitSkeletonRow(it) }
+                    }
+                }
                 state.rows.isEmpty() -> KitEmpty(
                     "shield-check",
                     stringResource(R.string.group_bans_empty),
                     "",
                     Modifier.testTag("mls-bans-empty")
                 )
-                else -> LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                    items(state.rows, key = { it.anchor }) { row ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
-                                ) {
-                                    UntrustedText(row.display ?: stringResource(R.string.group_member_unnamed))
-                                    if (row.aiFlag) KitAiMarker()
-                                }
+                else -> LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(theme.gap.dp),
+                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                ) {
+                    item(key = "bans-card") {
+                        KitSectionCard {
+                            state.rows.forEachIndexed { index, row ->
+                                val label = row.display ?: stringResource(R.string.group_member_unnamed)
+                                KitRow(
+                                    label = label,
+                                    onClick = {},
+                                    leading = {
+                                        KitAvatar(
+                                            label.take(1),
+                                            AVATAR_ROW,
+                                            if (row.aiFlag) KitAvatarKind.Agent else KitAvatarKind.Person
+                                        )
+                                    },
+                                    trailing = KitRowTrailing.None,
+                                    trailingContent = {
+                                        KitButton(
+                                            stringResource(R.string.group_bans_unban),
+                                            { onAction(MlsBansAction.AskUnban(row)) },
+                                            enabled = !row.unbanning,
+                                            loading = row.unbanning,
+                                            kind = KitButtonKind.Secondary,
+                                            size = KitButtonSize.Compact,
+                                            tag = "mls-unban-" + row.anchor
+                                        )
+                                    },
+                                    peer = row.display != null,
+                                    ai = row.aiFlag,
+                                    locked = true,
+                                    divider = index < state.rows.lastIndex
+                                )
                             }
-                            KitButton(
-                                stringResource(R.string.group_bans_unban),
-                                { onAction(MlsBansAction.AskUnban(row)) },
-                                enabled = !row.unbanning,
-                                loading = row.unbanning,
-                                kind = KitButtonKind.Secondary,
-                                tag = "mls-unban-" + row.anchor
-                            )
                         }
                     }
                 }
@@ -102,3 +122,5 @@ fun MlsBansScreen(state: MlsBansUi, onAction: (MlsBansAction) -> Unit, modifier:
 }
 
 private const val HALF = .5f
+private const val AVATAR_ROW = 36f
+private const val SKELETON_ROWS = 4

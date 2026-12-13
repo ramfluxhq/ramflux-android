@@ -4,38 +4,38 @@
 package org.ramflux.feature.mlsgroups
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
-import org.ramflux.designsystem.kit.KitAiMarker
+import org.ramflux.designsystem.kit.KitAvatar
+import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitEmpty
-import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitModalSheet
 import org.ramflux.designsystem.kit.KitPageHeader
+import org.ramflux.designsystem.kit.KitRow
+import org.ramflux.designsystem.kit.KitSectionCard
 import org.ramflux.designsystem.kit.KitSheetBody
+import org.ramflux.designsystem.kit.KitSkeletonRow
 import org.ramflux.designsystem.kit.KitTextField
-import org.ramflux.designsystem.kit.UntrustedText
+import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.mlsgroups.impl.R
 
 /** 2-step ownership transfer screen (`group.owner.transfer`). */
@@ -50,33 +50,53 @@ fun MlsTransferScreen(state: MlsTransferUi, onAction: (MlsTransferAction) -> Uni
                 tag = "mls-transfer-header"
             )
             state.failure?.let {
-                KitMeta(
+                KitTipBar(
                     failureText(it),
+                    "circle-alert",
                     Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp),
-                    tone = theme.danger,
                     tag = "mls-transfer-error"
                 )
             }
             when {
-                state.loading && state.candidates.isEmpty() -> KitEmpty("loader-circle", stringResource(R.string.group_info_loading), "")
+                state.loading && state.candidates.isEmpty() -> Column(
+                    Modifier.fillMaxWidth().padding(theme.gap.dp)
+                ) {
+                    KitSectionCard {
+                        repeat(SKELETON_ROWS) { KitSkeletonRow(it) }
+                    }
+                }
                 state.candidates.isEmpty() -> KitEmpty(
                     "users",
                     stringResource(R.string.group_transfer_empty),
                     "",
                     Modifier.testTag("mls-transfer-empty")
                 )
-                else -> LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                    items(state.candidates, key = { it.anchor }) { candidate ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable(enabled = !state.transferring) { onAction(MlsTransferAction.Pick(candidate)) }
-                                .padding(horizontal = theme.gap.dp, vertical = (theme.gap * .75f).dp)
-                                .testTag("mls-transfer-" + candidate.anchor),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
-                        ) {
-                            UntrustedText(candidate.display ?: stringResource(R.string.group_member_unnamed))
-                            if (candidate.aiFlag) KitAiMarker()
+                else -> LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(theme.gap.dp),
+                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                ) {
+                    item(key = "candidates-card") {
+                        KitSectionCard {
+                            state.candidates.forEachIndexed { index, candidate ->
+                                val label = candidate.display ?: stringResource(R.string.group_member_unnamed)
+                                KitRow(
+                                    label = label,
+                                    onClick = { onAction(MlsTransferAction.Pick(candidate)) },
+                                    enabled = !state.transferring,
+                                    leading = {
+                                        KitAvatar(
+                                            label.take(1),
+                                            AVATAR_ROW,
+                                            if (candidate.aiFlag) KitAvatarKind.Agent else KitAvatarKind.Person
+                                        )
+                                    },
+                                    peer = candidate.display != null,
+                                    ai = candidate.aiFlag,
+                                    divider = index < state.candidates.lastIndex,
+                                    testTag = "mls-transfer-" + candidate.anchor
+                                )
+                            }
                         }
                     }
                 }
@@ -92,7 +112,8 @@ fun MlsTransferScreen(state: MlsTransferUi, onAction: (MlsTransferAction) -> Uni
                 onConfirm = { onAction(MlsTransferAction.Confirm) },
                 onDismiss = { onAction(MlsTransferAction.CancelConfirm) },
                 tag = "mls-transfer-confirm",
-                destructive = true
+                destructive = true,
+                busy = state.transferring
             )
         }
     }
@@ -170,3 +191,5 @@ fun MlsDissolveDialog(groupName: String, dissolving: Boolean, onConfirm: () -> U
 }
 
 private const val HALF = .5f
+private const val AVATAR_ROW = 36f
+private const val SKELETON_ROWS = 4

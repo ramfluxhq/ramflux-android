@@ -17,9 +17,11 @@ import org.ramflux.feature.calls.api.CallsRoute
 import org.ramflux.feature.cards.CardsNavigation
 import org.ramflux.feature.cards.api.CardsRoute
 import org.ramflux.feature.chat.ChatNavigation
+import org.ramflux.feature.chat.DirectDetailsNavigation
 import org.ramflux.feature.chat.MediaStorageNavigation
 import org.ramflux.feature.chat.MlsGroupChatNavigation
 import org.ramflux.feature.chat.api.ChatRoute
+import org.ramflux.feature.chat.api.DirectDetailsRoute
 import org.ramflux.feature.chat.api.MediaStorageRoute
 import org.ramflux.feature.contacts.ContactsNavigation
 import org.ramflux.feature.contacts.api.ContactsRoute
@@ -140,7 +142,7 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
                 groupId = null,
                 title = route.title,
                 rooted = LocalPaneRole.current == PaneRole.DETAIL,
-                onDetails = null,
+                onDetails = { shell.navigate(DirectDetailsRoute(route.accountId, route.conversationId, route.title)) },
                 onCall = { shell.navigate(CallRoute(route.accountId, route.conversationId)) },
                 onVideoCall = { shell.navigate(CallRoute(route.accountId, route.conversationId, video = true)) },
                 onCameraPermission = { shell.navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) },
@@ -149,6 +151,14 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
                 bottomInset = LocalShellBottomInset.current
             )
         }
+    }
+    entry<DirectDetailsRoute> { route ->
+        DirectDetailsNavigation(
+            route.accountId,
+            route.conversationId,
+            route.title,
+            onBack = shell::back
+        )
     }
     entry<MlsGroupCreateRoute> { route ->
         MlsGroupCreateNavigation(

@@ -15,6 +15,7 @@ import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
+import org.ramflux.designsystem.kit.KitSectionCard
 import org.ramflux.feature.mlsgroups.impl.R
 
 private val CHOICES = listOf(
@@ -24,26 +25,27 @@ private val CHOICES = listOf(
 )
 
 /**
- * The per-device push picker (D-M3-5): this device's confirmed mode is the checked row, and a choice shows "Saving…" until the
- * reply, never an optimistic value. A failure keeps the old value and says so. It is a device setting, not a group change.
+ * The per-device push picker (D-M3-5): this device's confirmed mode is the checked row inside a [KitSectionCard],
+ * and a choice shows "Saving…" until the reply, never an optimistic value. A failure keeps the old value and says so.
  */
 @Composable
 internal fun MlsPushPicker(push: MlsPushUi, onChoose: (MlsGroupPush) -> Unit, modifier: Modifier = Modifier) {
     val theme = LocalRFTheme.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
-        KitMeta(stringResource(R.string.group_push_title), Modifier.padding(horizontal = theme.gap.dp), tag = "mls-push-title")
-        KitMeta(stringResource(R.string.group_push_help), Modifier.padding(horizontal = theme.gap.dp), tag = "mls-push-help")
-        CHOICES.forEach { (value, tag) ->
-            KitRow(
-                pushLabel(value),
-                { if (value != push.value && push.saving == null) onChoose(value) },
-                trailing = if (value == push.value) KitRowTrailing.Check else KitRowTrailing.None,
-                // The current choice never looks disabled, also while another one is saving.
-                enabled = push.saving == null || value == push.value,
-                divider = false,
-                testTag = "mls-push-$tag"
-            )
+        KitSectionCard(title = stringResource(R.string.group_push_title)) {
+            CHOICES.forEachIndexed { index, (value, tag) ->
+                KitRow(
+                    pushLabel(value),
+                    { if (value != push.value && push.saving == null) onChoose(value) },
+                    trailing = if (value == push.value) KitRowTrailing.Check else KitRowTrailing.None,
+                    // The current choice never looks disabled, also while another one is saving.
+                    enabled = push.saving == null || value == push.value,
+                    divider = index < CHOICES.lastIndex,
+                    testTag = "mls-push-$tag"
+                )
+            }
         }
+        KitMeta(stringResource(R.string.group_push_help), Modifier.padding(horizontal = theme.gap.dp), tag = "mls-push-help")
         if (push.saving != null) {
             KitMeta(
                 stringResource(R.string.group_push_saving),

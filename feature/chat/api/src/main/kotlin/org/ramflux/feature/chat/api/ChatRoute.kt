@@ -12,3 +12,10 @@ import kotlinx.serialization.Serializable
     val groupId: String? = null,
     val title: String? = null
 ) : NavKey, AccountScoped
+
+/** Details page for a 1:1 direct conversation (pushed on Navigation3 with native predictive back). */
+@Serializable data class DirectDetailsRoute(
+    val accountId: String,
+    val conversationId: String,
+    val title: String? = null
+) : NavKey, AccountScoped

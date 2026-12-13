@@ -297,4 +297,7 @@
         <item quantity="other">Invitación enviada a %d contactos</item>
     </plurals>
     <string name="group_state_syncing">Uniéndose / Sincronizando…</string>
+    <string name="group_info_section_details">Detalles</string>
+    <string name="group_info_section_admin">Administración</string>
+    <string name="group_info_section_danger">Zona de peligro</string>
 </resources>

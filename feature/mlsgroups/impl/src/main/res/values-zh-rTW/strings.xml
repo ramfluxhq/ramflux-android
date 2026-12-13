@@ -284,4 +284,7 @@
         <item quantity="other">已向 %d 位聯絡人傳送邀請</item>
     </plurals>
     <string name="group_state_syncing">正在加入 / 同步中…</string>
+    <string name="group_info_section_details">群組詳情</string>
+    <string name="group_info_section_admin">管理</string>
+    <string name="group_info_section_danger">危險操作</string>
 </resources>

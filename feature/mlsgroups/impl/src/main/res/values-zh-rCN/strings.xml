@@ -290,4 +290,7 @@
         <item quantity="other">已向 %d 位联系人发送邀请</item>
     </plurals>
     <string name="group_state_syncing">正在加入 / 同步中…</string>
+    <string name="group_info_section_details">群组详情</string>
+    <string name="group_info_section_admin">管理</string>
+    <string name="group_info_section_danger">危险操作</string>
 </resources>
