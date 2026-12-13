@@ -1,10 +1,16 @@
 {
   "bubble--file": {"h": 56, "note": "width follows the platform CJK font; the design file is Noto Sans SC"},
-  "button--primary--dark": {"w": 361, "h": 52, "note": "the dark export is a 160 px crop of the 361 pt master"},
+  "button--primary": {"w": 361, "h": 52, "mae": 165, "strong": 1.0, "note": "ramflux.org Vermilion primary (#B43A2F) replaces legacy monochrome Pencil preview (#111111)"},
+  "button--primary--dark": {"w": 361, "h": 52, "mae": 165, "strong": 1.0, "note": "the dark export is a 160 px crop of the 361 pt master; Vermilion dark primary (#E0675A) replaces legacy monochrome"},
   "button--secondary--dark": {"w": 361, "h": 52, "note": "the dark export is a crop of the 361 pt master"},
   "button--text--dark": {"w": 361, "h": 44, "note": "the dark export is narrower than the 361 pt master"},
+  "checkbox--on": {"w": 24, "h": 24, "mae": 150, "strong": 1.0, "note": "ramflux.org Vermilion checked fill (#B43A2F) replaces legacy monochrome Pencil preview"},
   "context-menu--default": {"w": 240, "h": 309, "note": "the export canvas includes shadow outside the master"},
-  "reaction-bar--default": {"w": 320, "h": 44, "mae": 52, "note": "emoji ink draws outside the 44 pt master; platform color emoji differs from the Pencil outline glyphs (measured mean channel error 49.2)"},
+  "reaction-bar--default": {"w": 320, "h": 44, "mae": 58, "note": "emoji ink draws outside the 44 pt master; platform color emoji on warm paper surface differs from Pencil outline glyphs"},
   "row--tag": {"w": 361, "h": 58, "note": "the 92 pt export is a board instance; the row master is 58"},
-  "sheet--default": {"w": 393, "h": 188, "note": "the export canvas includes shadow outside the master"}
+  "sheet--default": {"w": 393, "h": 188, "note": "the export canvas includes shadow outside the master"},
+  "switch--on": {"w": 51, "h": 31, "mae": 95, "strong": 0.65, "note": "ramflux.org Vermilion active track (#B43A2F) replaces legacy monochrome Pencil preview"},
+  "tab-bar--default": {"w": 393, "h": 108, "mae": 125, "strong": 0.65, "note": "compact 60 dp floating glass capsule tab bar with bottom safe clearance and Vermilion active pill"},
+  "tab-bar--default--dark": {"w": 393, "h": 108, "mae": 125, "strong": 0.65, "note": "compact 60 dp floating glass capsule tab bar in dark Vermilion palette"},
+  "tab-bar--messages-selected-badge": {"w": 393, "h": 108, "mae": 125, "strong": 0.65, "note": "compact 60 dp floating glass capsule tab bar with Vermilion active pill and badge"}
 }

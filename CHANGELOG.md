@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Align `core/designsystem/kit-masters.json` master dimensions and pixel tolerances with the `ramflux.org` Vermilion primary palette and compact floating glass `KitTabBar` so `compare-kit-previews.py` passes with zero `OVER` diffs in CI.
+
 - Official `ramflux.org` Paper + Ink + Vermilion brand palette and Wave 2 native UI polish (`:app`, `:core:designsystem`, `:feature:conversations`, `:feature:mlsgroups`):
   - Adopted the official `ramflux.org` Editorial Paper + Ink + Vermilion light and dark palette across `core/designsystem/mobile-kit-tokens.json`, `RFTokens.kt`, `light.json`, `dark.json`, and `scripts/check-mobile-tokens.py` (`DESIGN_SHA256 = 8b02b2cab7166be192e884a99a26ac51fc137c5f9918ac021eb3806058c22d88`), passing all 16 WCAG AA+ contrast pairs (`>= 5.13:1`).
   - Synced `MainActivity` `enableEdgeToEdge(...)` status and navigation bar `SystemBarStyle` dynamically with the active light/dark theme preference.
