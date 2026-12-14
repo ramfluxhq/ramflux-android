@@ -29,6 +29,7 @@ def load_allowlist(path):
     services = {}
     for entry in data['services']:
         name, kind, permissions = entry['name'], entry['foregroundServiceType'], entry['permissions']
+        bind_permission = entry.get('bindPermission')
         if not name or '*' in name or name.startswith('.'):
             raise ValueError(f'Allowlisted service needs a fully qualified class: {name!r}')
         kinds = set(kind.split('|'))
@@ -36,9 +37,11 @@ def load_allowlist(path):
             raise ValueError(f'Foreground service type none cannot be combined with another type: {name}')
         if not kinds <= FOREGROUND_TYPES:
             raise ValueError(f'Unknown foreground service type {kind!r} for {name}')
+        if bind_permission is not None and (not isinstance(bind_permission, str) or not bind_permission.startswith('android.permission.')):
+            raise ValueError(f'Invalid bindPermission {bind_permission!r} for {name}')
         if name in services:
             raise ValueError(f'Duplicate allowlisted service {name}')
-        services[name] = (set() if kinds == {'none'} else kinds, set(permissions))
+        services[name] = (set() if kinds == {'none'} else kinds, set(permissions), bind_permission)
     return services
 
 
@@ -54,12 +57,18 @@ def check_manifest(path, services):
         name = service.get(KEY)
         if name not in services:
             raise ValueError(f'Service {name} is not in the service allowlist: {path}')
-        kinds, _ = services[name]
+        kinds, _, bind_permission = services[name]
         actual = set((service.get(ANDROID + 'foregroundServiceType') or '').split('|')) - {''}
         if actual != kinds:
             raise ValueError(f'Service {name} declares type {sorted(actual)}, allowlist says {sorted(kinds)}: {path}')
-        if service.get(ANDROID + 'exported') != 'false':
-            raise ValueError(f'Service {name} must declare android:exported="false": {path}')
+        if bind_permission:
+            if service.get(ANDROID + 'exported') != 'true':
+                raise ValueError(f'Service {name} with bindPermission must declare android:exported="true": {path}')
+            if service.get(ANDROID + 'permission') != bind_permission:
+                raise ValueError(f'Service {name} must declare android:permission="{bind_permission}": {path}')
+        else:
+            if service.get(ANDROID + 'exported') != 'false':
+                raise ValueError(f'Service {name} must declare android:exported="false": {path}')
         declared.add(name)
     return permissions, declared
 

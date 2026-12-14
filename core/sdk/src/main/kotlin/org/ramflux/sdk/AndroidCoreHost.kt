@@ -31,10 +31,28 @@ class AndroidCoreHost internal constructor(private val native: NativeCore, priva
     val state: StateFlow<HostState> = mutableState.asStateFlow()
 
     companion object {
+        internal const val DEFAULT_PUSH_CENTRE_ID = "rfc-prod"
+        internal const val DEFAULT_PUSH_KEYSET_VERIFY_KEYS =
+            "ks-2026-12:XRIQVxgw0gXQu4Mxg7UhRHAZP5Wa-FyzPY2X0OTP5qE"
+
+        /**
+         * Provisions the default public central push centre pin before JNI load / Core open without
+         * overwriting any caller- or environment-supplied value.
+         */
+        internal fun installDefaultPushCentrePin(
+            setenv: (String, String, Boolean) -> Unit = { name, value, overwrite ->
+                android.system.Os.setenv(name, value, overwrite)
+            },
+        ) {
+            runCatching { setenv("RAMFLUX_PUSH_CENTRE_ID", DEFAULT_PUSH_CENTRE_ID, false) }
+            runCatching { setenv("RAMFLUX_PUSH_KEYSET_VERIFY_KEYS", DEFAULT_PUSH_KEYSET_VERIFY_KEYS, false) }
+        }
+
         suspend fun create(context: android.content.Context, expectedDescriptorFingerprint: String, openConfig: CoreOpenConfig = CoreOpenConfig()): CoreResult<AndroidCoreHost> =
             withContext(kotlinx.coroutines.Dispatchers.IO) { when (val root = AndroidStorage.noBackupRoot(context)) {
                 is CoreResult.Failure -> root
                 is CoreResult.Success -> try {
+                    installDefaultPushCentrePin()
                     val native = JniCore.load()
                     HostCustodyBridge.install(context.applicationContext)
                     CoreResult.Success(AndroidCoreHost(native, root.value.absolutePath, expectedDescriptorFingerprint, openConfig))

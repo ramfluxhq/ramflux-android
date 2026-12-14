@@ -94,7 +94,11 @@ class MlsInfoAvatarAndSheetTest {
             groupId: String,
             fileName: String,
             mime: String,
-            bytes: ByteArray
+            bytes: ByteArray,
+            width: Int?,
+            height: Int?,
+            animated: Boolean?,
+            thumbnail: org.ramflux.data.MediaThumbnail?
         ): ClientResult<String> = prepareResult
 
         override suspend fun avatarSet(account: String, groupId: String, prepareId: String): ClientResult<MlsGroupAvatarSet> = uploadResult

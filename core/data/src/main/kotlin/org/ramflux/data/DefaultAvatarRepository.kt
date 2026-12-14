@@ -33,12 +33,15 @@ import org.ramflux.sdk.SubscriptionFilter
 internal class DefaultAvatarRepository(
     private val transport: RepositoryTransport,
     private val cacheRoot: File,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : AvatarRepository, AccountScopedStore, AccountActivityListener {
 
     private data class CacheKey(val account: String, val subject: String, val writerEpoch: String, val seq: ULong)
+    private data class CachedContact(val state: ContactAvatarState, val fetchedAtMs: Long)
 
     private val memoryPaths = ConcurrentHashMap<CacheKey, String>()
     private val subjectKeys = ConcurrentHashMap<Pair<String, String>, CacheKey>()
+    private val contactCache = ConcurrentHashMap<Pair<String, String>, CachedContact>()
 
     override suspend fun getOwn(account: String, includeBytes: Boolean): ClientResult<OwnAvatarState> {
         if (account.isBlank() || account.length > MAX_ACCOUNT) return invalid()
@@ -98,6 +101,20 @@ internal class DefaultAvatarRepository(
         if (account.isBlank() || account.length > MAX_ACCOUNT || contact.isBlank() || contact.length > MAX_CONTACT) {
             return invalid()
         }
+        val subjectKey = account to contact
+        val now = clock()
+        contactCache[subjectKey]?.let { cached ->
+            if (now - cached.fetchedAtMs < CONTACT_CACHE_TTL_MS) {
+                val path = cached.state.localPath
+                val valid = !cached.state.hasAvatar ||
+                    !includeBytes ||
+                    (path != null && File(path).isFile)
+                if (valid) {
+                    return ClientResult.Ready(cached.state)
+                }
+                contactCache.remove(subjectKey, cached)
+            }
+        }
         val body = SecretBody.publicJson(
             "contact.avatar.get",
             buildJsonObject {
@@ -110,7 +127,11 @@ internal class DefaultAvatarRepository(
             is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
             is CoreResult.Success -> when (val parsed = AvatarMetadataReader.contact(reply.value)) {
                 is CoreResult.Failure -> ClientResult.Failed(parsed.error.appProblem())
-                is CoreResult.Success -> ClientResult.Ready(toContactState(account, contact, parsed.value))
+                is CoreResult.Success -> {
+                    val state = toContactState(account, contact, parsed.value)
+                    contactCache[subjectKey] = CachedContact(state, clock())
+                    ClientResult.Ready(state)
+                }
             }
         }
     }
@@ -149,6 +170,7 @@ internal class DefaultAvatarRepository(
         if (account == null) {
             memoryPaths.clear()
             subjectKeys.clear()
+            contactCache.clear()
         } else {
             clearMemory(account)
         }
@@ -165,6 +187,8 @@ internal class DefaultAvatarRepository(
         keys.forEach { memoryPaths.remove(it) }
         val subjects = subjectKeys.keys.filter { it.first != active }
         subjects.forEach { subjectKeys.remove(it) }
+        val contacts = contactCache.keys.filter { it.first != active }
+        contacts.forEach { contactCache.remove(it) }
     }
 
     private fun decodeOwn(account: String, reply: CoreResult<SecretReply>, fallbackBytes: ByteArray? = null): ClientResult<OwnAvatarState> =
@@ -231,6 +255,7 @@ internal class DefaultAvatarRepository(
     }
 
     private fun evictSubject(account: String, subject: String) {
+        contactCache.remove(account to subject)
         subjectKeys.remove(account to subject)?.let { key ->
             memoryPaths.remove(key)?.let { File(it).delete() }
         }
@@ -241,6 +266,7 @@ internal class DefaultAvatarRepository(
     private fun clearMemory(account: String) {
         memoryPaths.keys.filter { it.account == account }.forEach { memoryPaths.remove(it) }
         subjectKeys.keys.filter { it.first == account }.forEach { subjectKeys.remove(it) }
+        contactCache.keys.filter { it.first == account }.forEach { contactCache.remove(it) }
     }
 
     private fun accountDir(account: String): File = File(cacheRoot, sha256Hex(account))
@@ -260,6 +286,7 @@ internal class DefaultAvatarRepository(
         const val OWN_SUBJECT = "__own__"
         const val MAX_ACCOUNT = 4096
         const val MAX_CONTACT = 4096
+        const val CONTACT_CACHE_TTL_MS = 60_000L
         val OPERATION_ID = Regex("[a-z0-9-]{1,128}")
 
         fun sha256Hex(text: String): String =

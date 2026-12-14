@@ -87,6 +87,7 @@ dependencies {
     testImplementation(libs.emoji2.picker)
     debugImplementation(libs.compose.test.manifest)
     implementation(project(":core:data"))
+    implementation(project(":core:media"))
     implementation(project(":feature:settings:impl"))
     implementation(project(":feature:contacts:impl"))
     implementation(project(":feature:chat:impl"))

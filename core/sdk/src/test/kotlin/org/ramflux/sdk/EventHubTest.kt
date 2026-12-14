@@ -300,21 +300,24 @@ class EventHubTest {
         job.cancel(); advanceUntilIdle()
     }
 
-    @Test fun closesInARowWithoutAnEventEndTheCollectorsAfterTheLimit() = runTest(timeout = 5.seconds) {
+    @Test fun closesInARowKeepRetryingWithCappedExponentialBackoffUpTo30sWhileOpen() = runTest(timeout = 5.seconds) {
         val lane = FakeLane(); val hub = hub(lane)
         val sink = mutableListOf<CoreUpdate>()
         val job = collectInto(hub, filter("A", "*"), sink)
         runCurrent()
-        repeat(EventHub.CLOSE_LIMIT) {
+        repeat(EventHub.CLOSE_LIMIT + 3) {
             lane.current.send(sdkClosed()); advanceUntilIdle()
         }
-        assertEquals(EventHub.CLOSE_LIMIT + 1, lane.opened.size)
-        assertTrue(!job.isCompleted)
-        lane.current.send(sdkClosed()); advanceUntilIdle()
-        assertEquals(EventHub.CLOSE_LIMIT + 1, lane.opened.size)
-        assertTrue(sink.last() is CoreUpdate.Failure)
-        assertTrue(job.isCompleted)
-        assertEquals(listOf(250L, 500L, 1_000L, 2_000L, 4_000L, 4_000L, 4_000L), (1..7).map(EventHub::closeBackoffMs))
+        assertEquals(EventHub.CLOSE_LIMIT + 4, lane.opened.size)
+        assertTrue("collectors stay alive across repeated unrequested closes", !job.isCompleted)
+        assertTrue(sink.filterIsInstance<CoreUpdate.Failure>().isEmpty())
+        assertEquals(
+            listOf(250L, 500L, 1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L),
+            (1..9).map(EventHub::closeBackoffMs)
+        )
+        lane.current.send(event("message.received")); runCurrent()
+        assertEquals(listOf("message.received"), sink.topics())
+        job.cancel(); advanceUntilIdle()
     }
 
     @Test fun theResubscribeBackoffReopensACloseAndABacklogOverflowButNeverATerminalClose() = runTest(timeout = 5.seconds) {

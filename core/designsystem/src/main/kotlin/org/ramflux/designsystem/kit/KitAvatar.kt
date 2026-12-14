@@ -3,7 +3,9 @@
 
 package org.ramflux.designsystem.kit
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,12 +29,102 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.ramflux.designsystem.LocalRFTheme
 
 enum class KitAvatarKind { Person, Agent, Channel }
+
+/**
+ * Bounded in-memory LRU cache for decoded, downsampled avatar bitmaps. Avatar cache file paths
+ * include their revision (`subject_epoch_seq.png`), so cache keys need zero main-thread disk `stat()`.
+ */
+object AvatarBitmapCache {
+    private const val MAX_CACHE_BYTES = 8 * 1024 * 1024
+    private const val MIN_TARGET_PX = 64
+
+    private val budget = minOf(
+        MAX_CACHE_BYTES,
+        (Runtime.getRuntime().maxMemory() / 16L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1024 * 1024)
+    )
+
+    private val cache = object : LruCache<String, Bitmap>(budget) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
+    }
+
+    internal fun keyOf(path: String, targetPx: Int): String = path + ":" + targetPx
+
+    /** Pure in-memory lookup; performs zero disk I/O and is safe on the composition/main thread. */
+    fun peek(path: String, targetPx: Int): ImageBitmap? {
+        val bucket = bucketPx(targetPx)
+        return cache.get(keyOf(path, bucket))?.asImageBitmap()
+    }
+
+    /** Decodes and downsamples [path] to at most [targetPx] on [Dispatchers.IO], storing it in the bounded LRU cache. */
+    suspend fun load(path: String, targetPx: Int): ImageBitmap? {
+        val bucket = bucketPx(targetPx)
+        val key = keyOf(path, bucket)
+        cache.get(key)?.let { return it.asImageBitmap() }
+        val decoded = withContext(Dispatchers.IO) { decodeSampled(path, bucket) } ?: return null
+        cache.put(key, decoded)
+        return decoded.asImageBitmap()
+    }
+
+    /** Drops every cached avatar bitmap on memory trim or account lock. */
+    fun clear() {
+        cache.evictAll()
+    }
+
+    internal fun bucketPx(targetPx: Int): Int {
+        val wanted = targetPx.coerceAtLeast(MIN_TARGET_PX)
+        var bucket = MIN_TARGET_PX
+        while (bucket < wanted && bucket < 512) {
+            bucket = bucket shl 1
+        }
+        return bucket
+    }
+
+    internal fun computeSampleSize(srcWidth: Int, srcHeight: Int, targetPx: Int): Int {
+        if (srcWidth <= 0 || srcHeight <= 0 || targetPx <= 0) return 1
+        var sample = 1
+        var halfW = srcWidth / 2
+        var halfH = srcHeight / 2
+        while (halfW >= targetPx && halfH >= targetPx) {
+            sample = sample shl 1
+            halfW /= 2
+            halfH /= 2
+        }
+        return sample
+    }
+
+    private fun decodeSampled(path: String, targetPx: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, targetPx)
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        BitmapFactory.decodeFile(path, options)
+    }.getOrNull()
+}
+
+@Composable
+private fun rememberAvatarBitmap(imagePath: String?, sizeDp: Float): ImageBitmap? {
+    val targetPx = with(LocalDensity.current) { dp(sizeDp).roundToPx().coerceAtLeast(1) }
+    val normalized = imagePath?.takeIf { it.isNotBlank() }
+    val cached = remember(normalized, targetPx) {
+        normalized?.let { AvatarBitmapCache.peek(it, targetPx) }
+    }
+    val loaded by produceState<ImageBitmap?>(cached, normalized, targetPx) {
+        value = when {
+            normalized == null -> null
+            cached != null -> cached
+            else -> AvatarBitmapCache.load(normalized, targetPx)
+        }
+    }
+    return loaded
+}
 
 @Composable
 fun KitAvatar(
@@ -51,16 +144,7 @@ fun KitAvatar(
         KitAvatarKind.Agent -> theme.agent_av
         KitAvatarKind.Channel -> theme.surface
     }
-    val modified = if (imagePath.isNullOrBlank()) 0L else runCatching { File(imagePath).lastModified() }.getOrDefault(0L)
-    val bitmap by produceState<ImageBitmap?>(null, imagePath, modified) {
-        value = if (imagePath.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                runCatching { BitmapFactory.decodeFile(imagePath)?.asImageBitmap() }.getOrNull()
-            }
-        }
-    }
+    val loaded = rememberAvatarBitmap(imagePath, size)
     Box(
         modifier
             .size(dp(size))
@@ -71,7 +155,6 @@ fun KitAvatar(
             .kitTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        val loaded = bitmap
         if (loaded != null) {
             Image(
                 bitmap = loaded,
@@ -113,16 +196,7 @@ fun KitAccountAvatar(
     // The ink is whichever of the text and page tones reads better on the fill, in light and dark themes.
     val ink = if (contrast(fill, theme.text) >= contrast(fill, theme.bg)) theme.text else theme.bg
     val initial = name?.trim()?.takeIf { it.isNotEmpty() }?.let { String(Character.toChars(it.codePointAt(0))) }
-    val modified = if (imagePath.isNullOrBlank()) 0L else runCatching { File(imagePath).lastModified() }.getOrDefault(0L)
-    val bitmap by produceState<ImageBitmap?>(null, imagePath, modified) {
-        value = if (imagePath.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                runCatching { BitmapFactory.decodeFile(imagePath)?.asImageBitmap() }.getOrNull()
-            }
-        }
-    }
+    val loaded = rememberAvatarBitmap(imagePath, size)
     Box(
         modifier
             .size(dp(size))
@@ -132,7 +206,6 @@ fun KitAccountAvatar(
             .kitTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        val loaded = bitmap
         if (loaded != null) {
             Image(
                 bitmap = loaded,

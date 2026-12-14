@@ -35,6 +35,8 @@ internal class DefaultClientSessionRepository(
     private var cardsSuspended = false
     /** [stores] heard the app lock engage and not yet open again; guarded by [transitions]. */
     private var storesHeld = false
+    /** Screen turned off during an active call; defer `device_locked` until the call ends. */
+    @Volatile private var deferredDeviceLock = false
     private val refusals = CoroutineScope(SupervisorJob() + io)
     override val status = mutable.asStateFlow()
 
@@ -49,6 +51,12 @@ internal class DefaultClientSessionRepository(
         driver.onSubscriptionTerminated { account ->
             val current = mutable.value
             if (current.phase == ClientPhase.OPEN && (current.shownAccount == null || current.shownAccount == account)) locked(account)
+        }
+        ActiveCallGuard.onCallEnded {
+            if (deferredDeviceLock) {
+                deferredDeviceLock = false
+                refusals.launch { deviceLocked() }
+            }
         }
     }
 
@@ -77,6 +85,7 @@ internal class DefaultClientSessionRepository(
 
     // Acquire in caller order before dispatching IO, so a late foreground cannot overtake background.
     override suspend fun foreground() {
+        deferredDeviceLock = false
         transitions.withLock {
             withContext(io + NonCancellable) {
                 val current = mutable.value
@@ -171,6 +180,14 @@ internal class DefaultClientSessionRepository(
             withContext(io + NonCancellable) {
                 val current = mutable.value
                 if (current.phase != ClientPhase.OPEN || current.suspended) return@withContext
+                // Never arm or enforce AppLock over an active voice/video call (proximity sensor or power button);
+                // defer the lock check until the call ends.
+                if (ActiveCallGuard.isActive) {
+                    deferredDeviceLock = true
+                    clientDebugEvent("session.device_locked.deferred")
+                    return@withContext
+                }
+                deferredDeviceLock = false
                 driver.appLockLifecycle(APP_LOCK_DEVICE_LOCKED)
                 clientDebugEvent("session.device_locked")
             }

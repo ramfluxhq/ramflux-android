@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sylvode LLC
+
+package org.ramflux.feature.calls
+
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.ramflux.data.ActiveCallGuard
+import org.ramflux.data.CallPhase
+import org.ramflux.data.CallRecord
+import org.ramflux.data.CallSignal
+import org.ramflux.data.ClientResult
+
+/** Process-wide snapshot of the currently live 1:1 call, surviving ViewModel destruction and back navigation. */
+data class ActiveCallSnapshot(
+    val accountId: String,
+    val callId: String,
+    val conversationId: String? = null,
+    val peer: String = "",
+    val stage: CallStage,
+    val videoOffered: Boolean = false,
+    val muted: Boolean = false,
+    val speaker: Boolean = false,
+    val localVideoEnabled: Boolean = false,
+    val mediaStarted: Boolean = false
+) {
+    override fun toString(): String = "ActiveCallSnapshot(<redacted>)"
+}
+
+/**
+ * Process-scoped lifecycle owner for an active 1:1 voice/video call. Keeps [CallMediaEngine] and
+ * [CallSystemController] alive across [CallSessionViewModel.onCleared] / navigation pops, shows an
+ * in-app "Return to call" bar via [activeCall], drives lockscreen [IncomingCallActivity] actions,
+ * and cleans up automatically when the remote peer ends the call while the call screen is closed.
+ */
+@Singleton
+class CallManager internal constructor(
+    private val calls: org.ramflux.data.CallDirectoryRepository,
+    private val engine: CallMediaEngine,
+    private val system: CallSystemController,
+    private val scope: CoroutineScope
+) {
+    @Inject constructor(
+        calls: org.ramflux.data.CallDirectoryRepository,
+        engine: CallMediaEngine,
+        system: CallSystemController
+    ) : this(calls, engine, system, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+
+    private val _activeCall = MutableStateFlow<ActiveCallSnapshot?>(null)
+    val activeCall: StateFlow<ActiveCallSnapshot?> = _activeCall.asStateFlow()
+
+    @Volatile private var uiAttached = false
+    private var detachedWatchJob: Job? = null
+    private var detachedPollJob: Job? = null
+
+    init {
+        scope.launch {
+            CallNotificationBus.actions.collect { action ->
+                if (uiAttached) return@collect
+                when (action.command) {
+                    CallNotificationCommand.DECLINE -> declineIncoming(action.accountId, action.callId)
+                    CallNotificationCommand.HANGUP -> hangUp(action.accountId, action.callId)
+                    CallNotificationCommand.ANSWER, CallNotificationCommand.ANSWER_VIDEO -> Unit
+                }
+            }
+        }
+    }
+
+    /** Called when [CallSessionViewModel] attaches to the active call UI. */
+    fun attachUi() {
+        uiAttached = true
+        stopDetachedWatch()
+    }
+
+    /** Updates the process-wide snapshot from [CallSessionViewModel]. */
+    fun syncFromSession(snapshot: ActiveCallSnapshot?) {
+        if (snapshot == null || snapshot.stage !in ACTIVE_CALL_STAGES) {
+            _activeCall.value = null
+            stopDetachedWatch()
+            return
+        }
+        _activeCall.value = snapshot
+    }
+
+    /**
+     * Called when [CallSessionViewModel.onCleared] runs while a call is still active: detaches video
+     * surfaces and keeps audio, [CallForegroundService], and remote-end monitoring alive in the
+     * application scope until the call ends or the user returns to the call screen.
+     */
+    fun detachUiKeepAlive(snapshot: ActiveCallSnapshot) {
+        uiAttached = false
+        engine.setLocalPreviewSurface(null)
+        engine.setRemoteVideoSurface(null)
+        if (snapshot.stage !in ACTIVE_CALL_STAGES) {
+            teardown()
+            return
+        }
+        _activeCall.value = snapshot
+        startDetachedWatch(snapshot.accountId, snapshot.callId)
+    }
+
+    /** Reports an incoming ringing call detected during a background push wake before any Activity opens. */
+    fun onIncomingCallDetected(accountId: String, record: CallRecord) {
+        if (record.phase != CallPhase.INCOMING_RINGING) return
+        val snapshot = ActiveCallSnapshot(
+            accountId = accountId,
+            callId = record.id,
+            conversationId = record.conversation,
+            peer = record.peer,
+            stage = CallStage.INCOMING,
+            videoOffered = record.video.offered
+        )
+        _activeCall.value = snapshot
+        system.onCallState(
+            accountId = accountId,
+            callId = record.id,
+            stage = CallStage.INCOMING,
+            localVideoActive = false,
+            videoOffered = record.video.offered
+        )
+        if (!uiAttached) {
+            startDetachedWatch(accountId, record.id)
+        }
+    }
+
+    /** Declines an incoming ringing call directly (e.g., from lockscreen [IncomingCallActivity] or notification). */
+    fun declineIncoming(accountId: String, callId: String) {
+        val current = _activeCall.value
+        val resolvedAccount = accountId.ifBlank { current?.accountId.orEmpty() }
+        val resolvedCallId = callId.ifBlank { current?.callId.orEmpty() }
+        if (resolvedAccount.isBlank() || resolvedCallId.isBlank()) {
+            teardown()
+            return
+        }
+        scope.launch {
+            val list = (calls.list(resolvedAccount) as? ClientResult.Ready)?.value
+            val row = list?.firstOrNull { it.id == resolvedCallId }
+            if (row != null && row.phase == CallPhase.INCOMING_RINGING && row.canDecline) {
+                calls.signal(resolvedAccount, CallSignal(UUID.randomUUID().toString(), row, decline = true))
+            }
+            teardown()
+        }
+    }
+
+    /** Hangs up an active call directly when no [CallSessionViewModel] is attached. */
+    fun hangUp(accountId: String, callId: String) {
+        val current = _activeCall.value
+        val resolvedAccount = accountId.ifBlank { current?.accountId.orEmpty() }
+        val resolvedCallId = callId.ifBlank { current?.callId.orEmpty() }
+        if (resolvedAccount.isBlank() || resolvedCallId.isBlank()) {
+            teardown()
+            return
+        }
+        scope.launch {
+            val list = (calls.list(resolvedAccount) as? ClientResult.Ready)?.value
+            val row = list?.firstOrNull { it.id == resolvedCallId }
+            if (row != null && row.canHangup && row.phase != CallPhase.ENDED) {
+                calls.signal(resolvedAccount, CallSignal(UUID.randomUUID().toString(), row, decline = false))
+            }
+            teardown()
+        }
+    }
+
+    /** Stops media engine, foreground service, Telecom connection, and clears active call state. */
+    fun teardown() {
+        stopDetachedWatch()
+        _activeCall.value = null
+        ActiveCallGuard.setActive(false)
+        engine.setPeerVideoEnabled(false)
+        engine.stop()
+        system.stop()
+    }
+
+    private fun startDetachedWatch(accountId: String, callId: String) {
+        stopDetachedWatch()
+        detachedWatchJob = scope.launch {
+            calls.updates(accountId).collect {
+                pollDetachedCall(accountId, callId)
+            }
+        }
+        detachedPollJob = scope.launch {
+            while (isActive && !uiAttached && _activeCall.value?.callId == callId) {
+                delay(DETACHED_POLL_MS)
+                if (!uiAttached && _activeCall.value?.callId == callId) {
+                    pollDetachedCall(accountId, callId)
+                }
+            }
+        }
+    }
+
+    private suspend fun pollDetachedCall(accountId: String, callId: String) {
+        val list = (calls.list(accountId) as? ClientResult.Ready)?.value ?: return
+        val row = list.firstOrNull { it.id == callId }
+        if (row == null || row.phase == CallPhase.ENDED) {
+            teardown()
+            return
+        }
+        val nextStage = when (row.phase) {
+            CallPhase.OUTGOING_RINGING -> CallStage.OUTGOING
+            CallPhase.INCOMING_RINGING -> CallStage.INCOMING
+            CallPhase.CONNECTING -> CallStage.CONNECTING
+            CallPhase.ACTIVE -> CallStage.IN_CALL
+            CallPhase.ENDED -> CallStage.ENDED
+            CallPhase.UNKNOWN -> CallStage.FAILED
+        }
+        if (nextStage !in ACTIVE_CALL_STAGES) {
+            teardown()
+        } else {
+            _activeCall.value = _activeCall.value?.copy(stage = nextStage)
+            system.onCallState(
+                accountId = accountId,
+                callId = callId,
+                stage = nextStage,
+                localVideoActive = false,
+                videoOffered = row.video.offered
+            )
+        }
+    }
+
+    private fun stopDetachedWatch() {
+        detachedWatchJob?.cancel()
+        detachedWatchJob = null
+        detachedPollJob?.cancel()
+        detachedPollJob = null
+    }
+
+    private companion object {
+        const val DETACHED_POLL_MS = 2_000L
+    }
+}

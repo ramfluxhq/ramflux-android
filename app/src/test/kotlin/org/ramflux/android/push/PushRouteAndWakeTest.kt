@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sylvode LLC
+
+package org.ramflux.android.push
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import java.util.Base64
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.ramflux.data.AccountAccessRepository
+import org.ramflux.data.AccountCatalog
+import org.ramflux.data.AccountSetupAction
+import org.ramflux.data.AccountSummary
+import org.ramflux.data.ActiveCallGuard
+import org.ramflux.data.AppLockPhase
+import org.ramflux.data.CallDirection
+import org.ramflux.data.CallDirectoryRepository
+import org.ramflux.data.CallPhase
+import org.ramflux.data.CallRecord
+import org.ramflux.data.CallSignal
+import org.ramflux.data.CallVideoState
+import org.ramflux.data.ClientFeature
+import org.ramflux.data.ClientPhase
+import org.ramflux.data.ClientResult
+import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.ClientSnapshot
+import org.ramflux.data.ConversationDirectoryRepository
+import org.ramflux.data.ConversationPage
+import org.ramflux.data.DeviceDirectoryRepository
+import org.ramflux.data.DeviceSummary
+import org.ramflux.feature.calls.CallManager
+import org.ramflux.feature.calls.CallStage
+import org.ramflux.feature.calls.NoOpCallSystemController
+import org.ramflux.feature.calls.RefusingCallMediaEngine
+import org.ramflux.push.api.DeliveryChannel
+import org.ramflux.push.api.ProviderState
+import org.ramflux.push.api.PushProvider
+import org.ramflux.push.api.PushToken
+import org.ramflux.push.api.WakeClass
+import org.ramflux.push.api.WakeSignal
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class PushRouteAndWakeTest {
+    @After fun clearGuard() {
+        ActiveCallGuard.setActive(false)
+    }
+
+    @Test fun pushRouteCoordinatorRegistersFcmRouteWithOpaque16ByteRouteTagAndDeduplicates() = runTest(timeout = 5.seconds) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test-route-tags", Context.MODE_PRIVATE).apply { edit().clear().commit() }
+        val routeTags = RouteTagStore(prefs)
+        val session = FakePushSession(
+            ClientSnapshot(phase = ClientPhase.OPEN, appLock = AppLockPhase.OPEN, shownAccount = "acct-1")
+        )
+        val accounts = FakePushAccounts(listOf(AccountSummary("acct-1", "Alice", unlocked = true, state = "unlocked")))
+        val devices = RecordingPushDevices()
+        val provider = FakePushProvider(tokenValue = "tok-initial")
+
+        val coordinator = PushRouteCoordinator(
+            appId = "org.ramflux.android",
+            session = session,
+            accounts = accounts,
+            devices = devices,
+            provider = provider,
+            routeTags = routeTags,
+            scope = backgroundScope
+        )
+
+        assertTrue(coordinator.syncOnce())
+        assertEquals(1, devices.registrations.size)
+        val first = devices.registrations.single()
+        assertEquals("acct-1", first.account)
+        assertEquals("fcm", first.provider)
+        assertEquals("tok-initial", first.token)
+        assertEquals("org.ramflux.android", first.appId)
+        assertEquals("production", first.environment)
+        assertEquals("alert", first.capability)
+        val decodedTag = Base64.getUrlDecoder().decode(first.routeTag)
+        assertEquals("route_tag must decode to 16 bytes", 16, decodedTag.size)
+
+        // Second sync with unchanged token + tag is deduplicated.
+        assertTrue(coordinator.syncOnce())
+        assertEquals(1, devices.registrations.size)
+
+        // Rotated token registers again with the same account route_tag.
+        coordinator.onNewToken(PushToken("tok-rotated"))
+        assertTrue(coordinator.syncOnce())
+        assertEquals(2, devices.registrations.size)
+        assertEquals("tok-rotated", devices.registrations.last().token)
+        assertEquals(first.routeTag, devices.registrations.last().routeTag)
+    }
+
+    @Test fun appWakeSinkHandlesMessageClearAndCallWakesWithBoundedWakeLock() = runTest(timeout = 5.seconds) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test-wake-tags", Context.MODE_PRIVATE).apply { edit().clear().commit() }
+        val session = FakePushSession(
+            ClientSnapshot(phase = ClientPhase.OPEN, suspended = true, appLock = AppLockPhase.OPEN, shownAccount = "acct-1")
+        )
+        val accounts = FakePushAccounts(listOf(AccountSummary("acct-1", "Alice", unlocked = true, state = "unlocked")))
+        val conversations = FakePushConversations()
+        val calls = FakePushCalls()
+        val callManager = CallManager(calls, RefusingCallMediaEngine(), NoOpCallSystemController)
+        val coordinator = PushRouteCoordinator(
+            appId = "org.ramflux.android",
+            session = session,
+            accounts = accounts,
+            devices = RecordingPushDevices(),
+            provider = FakePushProvider("tok-1"),
+            routeTags = RouteTagStore(prefs),
+            scope = backgroundScope
+        )
+        val hooks = FakeWakeHooks()
+        val sink = AppWakeSink(session, accounts, conversations, calls, callManager, coordinator, null, hooks)
+
+        // 1. Message wake: acquires wake lock, wakes core, posts generic notification, re-suspends, releases wake lock.
+        sink.onWake(WakeSignal(WakeClass.MESSAGE, "tag-m", "w1", highPriority = true, downgraded = false), hooks.now + 5_000L)
+        assertEquals(1, hooks.wakeLocksAcquired)
+        assertEquals(1, hooks.wakeLocksReleased)
+        assertTrue(hooks.lastWakeLockTimeoutMs <= 15_000L)
+        assertEquals(listOf("tag-m"), hooks.postedMessages)
+        assertEquals(1, session.foregrounds)
+        assertEquals(1, session.backgrounds)
+
+        // 2. Clear wake: cancels notification for the route tag and releases wake lock.
+        sink.onWake(WakeSignal(WakeClass.CLEAR, "tag-m", "w2", highPriority = false, downgraded = false), hooks.now + 5_000L)
+        assertEquals(listOf("tag-m"), hooks.cancelledMessages)
+        assertEquals(2, hooks.wakeLocksAcquired)
+        assertEquals(2, hooks.wakeLocksReleased)
+
+        // 3. Call wake with an incoming ringing call: starts foreground call service and populates CallManager.
+        calls.records = listOf(
+            CallRecord(
+                id = "call-42",
+                conversation = "conv-1",
+                peer = "Bob",
+                direction = CallDirection.INCOMING,
+                phase = CallPhase.INCOMING_RINGING,
+                sequence = 1uL,
+                mediaGeneration = 1uL,
+                created = 100L,
+                answered = null,
+                ended = null,
+                endReason = null,
+                failure = null,
+                peerReason = null,
+                video = CallVideoState(offered = true)
+            )
+        )
+        sink.onWake(WakeSignal(WakeClass.CALL, "tag-call", "w3", highPriority = true, downgraded = false), hooks.now + 8_000L)
+        assertEquals(listOf("tag-call"), hooks.startedCallServices)
+        assertEquals(3, hooks.wakeLocksAcquired)
+        assertEquals(3, hooks.wakeLocksReleased)
+        assertNotNull(callManager.activeCall.value)
+        assertEquals("call-42", callManager.activeCall.value!!.callId)
+        assertEquals(CallStage.INCOMING, callManager.activeCall.value!!.stage)
+        assertTrue(callManager.activeCall.value!!.videoOffered)
+
+        // 4. Call wake when caller already hung up: tears down and clears activeCall.
+        callManager.teardown()
+        calls.records = emptyList()
+        sink.onWake(WakeSignal(WakeClass.CALL, "tag-call-2", "w4", highPriority = true, downgraded = false), hooks.now + 1_000L)
+        assertNull(callManager.activeCall.value)
+        assertFalse(ActiveCallGuard.isActive)
+        assertEquals(4, hooks.wakeLocksReleased)
+    }
+
+    private data class RecordedPushRoute(
+        val account: String,
+        val provider: String,
+        val token: String,
+        val routeTag: String,
+        val appId: String,
+        val environment: String,
+        val capability: String
+    )
+
+    private class RecordingPushDevices : DeviceDirectoryRepository {
+        val registrations = mutableListOf<RecordedPushRoute>()
+
+        override suspend fun list(account: String): ClientResult<List<DeviceSummary>> = ClientResult.Ready(emptyList())
+
+        override suspend fun revoke(account: String, device: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+
+        override suspend fun setPushRoute(
+            account: String,
+            provider: String,
+            token: String,
+            routeTag: String,
+            appId: String,
+            environment: String,
+            capability: String
+        ): ClientResult<Unit> {
+            registrations += RecordedPushRoute(account, provider, token, routeTag, appId, environment, capability)
+            return ClientResult.Ready(Unit)
+        }
+    }
+
+    private class FakePushProvider(var tokenValue: String?) : PushProvider {
+        override val channel: DeliveryChannel = DeliveryChannel.FCM
+        override val state: StateFlow<ProviderState> = MutableStateFlow(ProviderState.Ready)
+        override fun refreshState() = Unit
+        override suspend fun token(): PushToken? = tokenValue?.let(::PushToken)
+        override suspend fun rotate(): PushToken? = token()
+        override suspend fun delete() = Unit
+    }
+
+    private class FakePushSession(initial: ClientSnapshot) : ClientSessionRepository {
+        override val status = MutableStateFlow(initial)
+        var foregrounds = 0
+        var backgrounds = 0
+
+        override suspend fun foreground() {
+            foregrounds++
+            status.value = status.value.copy(phase = ClientPhase.OPEN, suspended = false)
+        }
+
+        override suspend fun background() {
+            backgrounds++
+            status.value = status.value.copy(suspended = true)
+        }
+
+        override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
+    }
+
+    private class FakePushAccounts(private val rows: List<AccountSummary>) : AccountAccessRepository {
+        override val revisions = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+        override suspend fun list(): ClientResult<AccountCatalog> = ClientResult.Ready(AccountCatalog(rows, rows.firstOrNull()?.id))
+
+        override suspend fun select(id: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun setup(action: AccountSetupAction): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun lock(id: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun unlock(id: String, code: CharArray): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun signOut(id: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+        override suspend fun removeLocal(id: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+    }
+
+    private class FakePushConversations : ConversationDirectoryRepository {
+        override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> =
+            ClientResult.Ready(ConversationPage(emptyList(), null))
+
+        override suspend fun searchAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
+
+        override suspend fun openAvailability(account: String, conversation: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+    }
+
+    private class FakePushCalls : CallDirectoryRepository {
+        var records: List<CallRecord> = emptyList()
+
+        override suspend fun list(account: String): ClientResult<List<CallRecord>> = ClientResult.Ready(records)
+        override fun pending(account: String): CallSignal? = null
+        override suspend fun signal(account: String, attempt: CallSignal): ClientResult<CallRecord> =
+            ClientResult.Ready(attempt.expected.copy(phase = CallPhase.ENDED))
+
+        override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
+
+        override fun updates(account: String): Flow<ClientResult<Unit>> = emptyFlow()
+    }
+
+    private class FakeWakeHooks : WakePlatformHooks {
+        var now = 100_000L
+        var foreground = false
+        var wakeLocksAcquired = 0
+        var wakeLocksReleased = 0
+        var lastWakeLockTimeoutMs = 0L
+        val postedMessages = mutableListOf<String>()
+        val cancelledMessages = mutableListOf<String>()
+        val startedCallServices = mutableListOf<String>()
+
+        override fun acquireWakeLock(timeoutMs: Long): AutoCloseable {
+            wakeLocksAcquired++
+            lastWakeLockTimeoutMs = timeoutMs
+            return AutoCloseable { wakeLocksReleased++ }
+        }
+
+        override fun isForeground(): Boolean = foreground
+        override fun postGenericMessage(routeTag: String) {
+            postedMessages += routeTag
+        }
+
+        override fun cancelGenericMessage(routeTag: String) {
+            cancelledMessages += routeTag
+        }
+
+        override fun startIncomingCallService(routeTag: String) {
+            startedCallServices += routeTag
+        }
+
+        override fun nowMs(): Long = now
+    }
+}

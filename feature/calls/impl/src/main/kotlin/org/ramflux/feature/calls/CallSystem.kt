@@ -35,6 +35,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -43,34 +44,78 @@ import org.ramflux.feature.calls.impl.R
 
 /**
  * Self-managed system call integration: the phone shows Ramflux calls in its call surfaces and gives them
- * priority audio routing. Nothing here signals the call; the call view model stays the only caller of
+ * priority audio routing. Nothing here signals the call; the call manager stays the only caller of
  * `call.*`. [CallTelecom.declared] keeps every entry point inert unless declared.
  */
 class RamfluxConnectionService : ConnectionService() {
-    override fun onCreateOutgoingConnection(account: PhoneAccountHandle?, request: ConnectionRequest?): Connection =
-        CallConnection().apply {
+    override fun onCreateOutgoingConnection(account: PhoneAccountHandle?, request: ConnectionRequest?): Connection {
+        val extras = request?.extras
+        val accountId = extras?.getString(EXTRA_ACCOUNT).orEmpty()
+        val callId = extras?.getString(EXTRA_CALL_ID).orEmpty()
+        return CallConnection(accountId, callId).apply {
             setDialing()
+            activeConnection.set(this)
+        }
+    }
+
+    override fun onCreateIncomingConnection(account: PhoneAccountHandle?, request: ConnectionRequest?): Connection {
+        val extras = request?.extras
+        val accountId = extras?.getString(EXTRA_ACCOUNT).orEmpty()
+        val callId = extras?.getString(EXTRA_CALL_ID).orEmpty()
+        return CallConnection(accountId, callId).apply {
+            setRinging()
+            activeConnection.set(this)
+        }
+    }
+
+    companion object {
+        internal const val EXTRA_ACCOUNT = "org.ramflux.feature.calls.telecom.account"
+        internal const val EXTRA_CALL_ID = "org.ramflux.feature.calls.telecom.call_id"
+
+        private val activeConnection = AtomicReference<CallConnection?>(null)
+
+        internal fun markActive() {
+            runCatching { activeConnection.get()?.setActive() }
         }
 
-    override fun onCreateIncomingConnection(account: PhoneAccountHandle?, request: ConnectionRequest?): Connection =
-        CallConnection().apply {
-            setRinging()
+        internal fun endActive(cause: Int = DisconnectCause.LOCAL) {
+            val connection = activeConnection.getAndSet(null) ?: return
+            runCatching {
+                connection.setDisconnected(DisconnectCause(cause))
+                connection.destroy()
+            }
         }
+
+        internal fun clearIfSame(connection: CallConnection) {
+            activeConnection.compareAndSet(connection, null)
+        }
+    }
 }
 
-/** One system call; it only mirrors what the call screen decided. */
-class CallConnection : Connection() {
+/** One system call; it only mirrors what the call session decided and forwards system disconnect/reject back. */
+class CallConnection(
+    private val accountId: String = "",
+    private val callId: String = ""
+) : Connection() {
     init {
         connectionProperties = PROPERTY_SELF_MANAGED
         audioModeIsVoip = true
     }
 
     override fun onDisconnect() {
+        RamfluxConnectionService.clearIfSame(this)
+        if (accountId.isNotBlank() && callId.isNotBlank()) {
+            CallNotificationBus.emit(accountId, callId, CallNotificationCommand.HANGUP)
+        }
         setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
         destroy()
     }
 
     override fun onReject() {
+        RamfluxConnectionService.clearIfSame(this)
+        if (accountId.isNotBlank() && callId.isNotBlank()) {
+            CallNotificationBus.emit(accountId, callId, CallNotificationCommand.DECLINE)
+        }
         setDisconnected(DisconnectCause(DisconnectCause.REJECTED))
         destroy()
     }
@@ -79,40 +124,71 @@ class CallConnection : Connection() {
 class CallTelecom(private val context: Context) {
     private val handle = PhoneAccountHandle(ComponentName(context, RamfluxConnectionService::class.java), ACCOUNT_ID)
 
+    @Volatile private var registered = false
+
     fun declared(): Boolean = try {
         context.packageManager.getServiceInfo(ComponentName(context, RamfluxConnectionService::class.java), 0)
         context.checkSelfPermission(MANAGE_OWN_CALLS) == PackageManager.PERMISSION_GRANTED
     } catch (_: PackageManager.NameNotFoundException) {
         false
+    } catch (_: RuntimeException) {
+        false
     }
 
-    /** Registers the self-managed account once the service is declared; a no-op before that. */
+    /** Registers the self-managed account once the service is declared; fails gracefully if Telecom rejects. */
     fun register() {
-        if (!declared()) return
-        val account = PhoneAccount.builder(handle, context.getString(R.string.call_system_label))
-            .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
-            .build()
-        context.getSystemService(TelecomManager::class.java).registerPhoneAccount(account)
-    }
-
-    @SuppressLint("MissingPermission")
-    fun placeOutgoing(conversation: String) {
-        if (!declared()) return
-        val extras = Bundle().apply { putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle) }
-        // The permission can be revoked between the check in declared() and this call.
-        try {
-            context.getSystemService(TelecomManager::class.java).placeCall(
-                Uri.fromParts(SCHEME, conversation.hashCode().toString(), null),
-                extras
-            )
-        } catch (_: SecurityException) {
-            return
+        if (registered || !declared()) return
+        runCatching {
+            val telecom = context.getSystemService(TelecomManager::class.java) ?: return
+            val account = PhoneAccount.builder(handle, context.getString(R.string.call_system_label))
+                .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
+                .build()
+            telecom.registerPhoneAccount(account)
+            registered = true
         }
     }
 
-    fun reportIncoming() {
+    @SuppressLint("MissingPermission")
+    fun placeOutgoing(conversation: String, accountId: String = "", callId: String = "") {
         if (!declared()) return
-        context.getSystemService(TelecomManager::class.java).addNewIncomingCall(handle, Bundle())
+        register()
+        val extras = Bundle().apply {
+            putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+            putBundle(
+                TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS,
+                Bundle().apply {
+                    putString(RamfluxConnectionService.EXTRA_ACCOUNT, accountId)
+                    putString(RamfluxConnectionService.EXTRA_CALL_ID, callId)
+                }
+            )
+        }
+        // The permission or Telecom binding can be rejected on restricted devices; fall back gracefully.
+        runCatching {
+            context.getSystemService(TelecomManager::class.java)?.placeCall(
+                Uri.fromParts(SCHEME, conversation.hashCode().toString(), null),
+                extras
+            )
+        }
+    }
+
+    fun reportIncoming(accountId: String = "", callId: String = "") {
+        if (!declared()) return
+        register()
+        val extras = Bundle().apply {
+            putString(RamfluxConnectionService.EXTRA_ACCOUNT, accountId)
+            putString(RamfluxConnectionService.EXTRA_CALL_ID, callId)
+        }
+        runCatching {
+            context.getSystemService(TelecomManager::class.java)?.addNewIncomingCall(handle, extras)
+        }
+    }
+
+    fun markActive() {
+        RamfluxConnectionService.markActive()
+    }
+
+    fun endActive() {
+        RamfluxConnectionService.endActive()
     }
 
     private companion object {
@@ -124,6 +200,7 @@ class CallTelecom(private val context: Context) {
 
 enum class CallNotificationCommand {
     ANSWER,
+    ANSWER_VIDEO,
     DECLINE,
     HANGUP
 }
@@ -314,9 +391,11 @@ class CallForegroundService : Service() {
 
         ensureCallsChannel(this)
         val incoming = intent?.getBooleanExtra(EXTRA_INCOMING, false) == true
+        val videoOffered = intent?.getBooleanExtra(EXTRA_VIDEO_OFFERED, false) == true
+        val routeTag = intent?.getStringExtra(EXTRA_ROUTE_TAG).orEmpty()
         val cameraActive = intent?.getBooleanExtra(EXTRA_CAMERA_ACTIVE, false) == true
         val micActive = intent?.getBooleanExtra(EXTRA_MIC_ACTIVE, false) == true
-        val notification = buildNotification(this, accountId, callId, incoming)
+        val notification = buildNotification(this, accountId, callId, incoming, videoOffered, routeTag)
 
         val started = startForegroundWithFallback(notification, cameraActive, micActive)
         if (!started) {
@@ -383,11 +462,14 @@ class CallForegroundService : Service() {
         const val CHANNEL_CALLS = "calls"
         const val ACTION_START = "org.ramflux.feature.calls.action.start"
         const val ACTION_ANSWER = "org.ramflux.feature.calls.action.answer"
+        const val ACTION_ANSWER_VIDEO = "org.ramflux.feature.calls.action.answer_video"
         const val ACTION_DECLINE = "org.ramflux.feature.calls.action.decline"
         const val ACTION_HANGUP = "org.ramflux.feature.calls.action.hangup"
         const val EXTRA_ACCOUNT = "org.ramflux.feature.calls.extra.account"
         const val EXTRA_CALL_ID = "org.ramflux.feature.calls.extra.call_id"
         const val EXTRA_INCOMING = "org.ramflux.feature.calls.extra.incoming"
+        const val EXTRA_VIDEO_OFFERED = "org.ramflux.feature.calls.extra.video_offered"
+        const val EXTRA_ROUTE_TAG = "org.ramflux.feature.calls.extra.route_tag"
         const val EXTRA_CAMERA_ACTIVE = "org.ramflux.feature.calls.extra.camera_active"
         const val EXTRA_MIC_ACTIVE = "org.ramflux.feature.calls.extra.mic_active"
         const val EXTRA_CALL_ACTION = "org.ramflux.feature.calls.extra.action"
@@ -397,6 +479,29 @@ class CallForegroundService : Service() {
         private const val REQ_ANSWER = 2
         private const val REQ_DECLINE = 3
         private const val REQ_HANGUP = 4
+        private const val REQ_FULL_SCREEN = 5
+
+        /** Starts the incoming call foreground service immediately on a push call wake so full-screen ring appears right away. */
+        fun startIncomingWake(context: Context, routeTag: String) {
+            val app = context.applicationContext
+            val shouldStart = CallForegroundState.gate.requestStart()
+            val intent = Intent(app, CallForegroundService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_INCOMING, true)
+                putExtra(EXTRA_ROUTE_TAG, routeTag)
+            }
+            try {
+                if (shouldStart || !CallForegroundState.gate.isActiveOrStarting()) {
+                    ContextCompat.startForegroundService(app, intent)
+                } else {
+                    app.startService(intent)
+                }
+            } catch (_: IllegalStateException) {
+                CallForegroundState.gate.refused()
+            } catch (_: SecurityException) {
+                CallForegroundState.gate.refused()
+            }
+        }
 
         private fun ensureCallsChannel(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -407,54 +512,84 @@ class CallForegroundService : Service() {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setSound(
-                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
+                // CallTonePlayer owns incoming ringtone so channel + CallTonePlayer never play two ringtones at once.
+                setSound(null, null)
                 enableVibration(true)
             }
             runCatching { manager.createNotificationChannel(channel) }
         }
 
-        internal fun buildNotification(context: Context, accountId: String, callId: String, incoming: Boolean): Notification {
+        fun buildNotification(
+            context: Context,
+            accountId: String,
+            callId: String,
+            incoming: Boolean,
+            videoOffered: Boolean = false,
+            routeTag: String = ""
+        ): Notification {
             val caller = Person.Builder()
                 .setName(context.getString(R.string.call_system_label))
                 .setImportant(true)
                 .build()
-            val openPending = activityPendingIntent(context, REQ_OPEN, accountId, callId, callAction = null)
+            val openPending = if (incoming) {
+                incomingActivityPendingIntent(context, REQ_OPEN, accountId, callId, videoOffered, routeTag)
+            } else {
+                activityPendingIntent(context, REQ_OPEN, accountId, callId, callAction = null)
+            }
             val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
                 .setSmallIcon(if (incoming) android.R.drawable.sym_call_incoming else android.R.drawable.sym_call_outgoing)
                 .setOngoing(true)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+                // Single ringtone owner: CallTonePlayer plays the ringtone respecting device ringer mode,
+                // so the notification itself stays silent and never causes a double ringtone.
+                .setSilent(true)
+                .setOnlyAlertOnce(true)
             if (openPending != null) {
                 builder.setContentIntent(openPending)
             }
             if (incoming) {
+                val fullScreenPending = incomingActivityPendingIntent(context, REQ_FULL_SCREEN, accountId, callId, videoOffered, routeTag)
                 val answerPending = activityPendingIntent(context, REQ_ANSWER, accountId, callId, callAction = ACTION_ANSWER)
                 val declinePending = servicePendingIntent(context, REQ_DECLINE, ACTION_DECLINE, accountId, callId)
                 builder.setContentTitle(context.getString(R.string.call_stage_incoming))
-                if (openPending != null) {
-                    builder.setFullScreenIntent(openPending, true)
+                if (fullScreenPending != null) {
+                    builder.setFullScreenIntent(fullScreenPending, true)
                 }
                 if (answerPending != null) {
                     builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePending, answerPending))
                 }
-                return builder.build().apply {
-                    flags = flags or Notification.FLAG_INSISTENT
-                }
+                return builder.build()
             }
             val hangupPending = servicePendingIntent(context, REQ_HANGUP, ACTION_HANGUP, accountId, callId)
             builder
                 .setContentTitle(context.getString(R.string.call_ongoing))
-                .setSilent(true)
-                .setOnlyAlertOnce(true)
                 .setStyle(NotificationCompat.CallStyle.forOngoingCall(caller, hangupPending))
             return builder.build()
+        }
+
+        private fun incomingActivityPendingIntent(
+            context: Context,
+            requestCode: Int,
+            accountId: String,
+            callId: String,
+            videoOffered: Boolean,
+            routeTag: String
+        ): PendingIntent? {
+            val intent = Intent(context, IncomingCallActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                if (accountId.isNotBlank()) putExtra(EXTRA_ACCOUNT, accountId)
+                if (callId.isNotBlank()) putExtra(EXTRA_CALL_ID, callId)
+                putExtra(EXTRA_VIDEO_OFFERED, videoOffered)
+                if (routeTag.isNotBlank()) putExtra(EXTRA_ROUTE_TAG, routeTag)
+            }
+            return PendingIntent.getActivity(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
         }
 
         private fun activityPendingIntent(
@@ -501,40 +636,61 @@ class CallForegroundService : Service() {
     }
 }
 
-/** Coordinates foreground call service, call notifications, tones, and [ActiveCallGuard]. */
+/** Coordinates foreground call service, call notifications, Telecom, tones, and [ActiveCallGuard]. */
 interface CallSystemController {
-    fun onCallState(accountId: String, callId: String, stage: CallStage, localVideoActive: Boolean)
+    fun onCallState(accountId: String, callId: String, stage: CallStage, localVideoActive: Boolean, videoOffered: Boolean = false)
     fun stop()
 }
 
 object NoOpCallSystemController : CallSystemController {
-    override fun onCallState(accountId: String, callId: String, stage: CallStage, localVideoActive: Boolean) = Unit
+    override fun onCallState(accountId: String, callId: String, stage: CallStage, localVideoActive: Boolean, videoOffered: Boolean) = Unit
     override fun stop() = Unit
 }
 
 internal class AndroidCallSystemController(context: Context) : CallSystemController {
     private val app = context.applicationContext
     private val tones = CallTonePlayer(app)
+    private val telecom = CallTelecom(app)
     private val gate = CallForegroundState.gate
     private var lastSignature: ServiceSignature? = null
+    private var telecomCallId: String? = null
 
     private data class ServiceSignature(
         val accountId: String,
         val callId: String,
         val incoming: Boolean,
+        val videoOffered: Boolean,
         val cameraActive: Boolean,
         val micActive: Boolean
     )
 
-    override fun onCallState(accountId: String, callId: String, stage: CallStage, localVideoActive: Boolean) {
+    override fun onCallState(accountId: String, callId: String, stage: CallStage, localVideoActive: Boolean, videoOffered: Boolean) {
         val live = stage in ACTIVE_CALL_STAGES
         ActiveCallGuard.setActive(live)
         when (stage) {
-            CallStage.INCOMING -> tones.startIncomingRing()
-            CallStage.OUTGOING -> tones.startOutgoingRingback()
+            CallStage.INCOMING -> {
+                tones.startIncomingRing()
+                if (callId.isNotBlank() && telecomCallId != callId) {
+                    telecomCallId = callId
+                    telecom.reportIncoming(accountId, callId)
+                }
+            }
+            CallStage.OUTGOING -> {
+                tones.startOutgoingRingback()
+                if (callId.isNotBlank() && telecomCallId != callId) {
+                    telecomCallId = callId
+                    telecom.placeOutgoing(callId, accountId, callId)
+                }
+            }
+            CallStage.IN_CALL -> {
+                tones.stopAll()
+                telecom.markActive()
+            }
             else -> tones.stopAll()
         }
         if (!live) {
+            telecomCallId = null
+            telecom.endActive()
             stopService()
             return
         }
@@ -543,6 +699,7 @@ internal class AndroidCallSystemController(context: Context) : CallSystemControl
             accountId = accountId,
             callId = callId,
             incoming = stage == CallStage.INCOMING,
+            videoOffered = videoOffered,
             cameraActive = localVideoActive,
             micActive = stage == CallStage.CONNECTING || stage == CallStage.IN_CALL
         )
@@ -554,6 +711,7 @@ internal class AndroidCallSystemController(context: Context) : CallSystemControl
             putExtra(CallForegroundService.EXTRA_ACCOUNT, accountId)
             putExtra(CallForegroundService.EXTRA_CALL_ID, callId)
             putExtra(CallForegroundService.EXTRA_INCOMING, signature.incoming)
+            putExtra(CallForegroundService.EXTRA_VIDEO_OFFERED, signature.videoOffered)
             putExtra(CallForegroundService.EXTRA_CAMERA_ACTIVE, signature.cameraActive)
             putExtra(CallForegroundService.EXTRA_MIC_ACTIVE, signature.micActive)
         }
@@ -574,6 +732,8 @@ internal class AndroidCallSystemController(context: Context) : CallSystemControl
 
     override fun stop() {
         ActiveCallGuard.setActive(false)
+        telecomCallId = null
+        telecom.endActive()
         tones.stopAll()
         stopService()
     }

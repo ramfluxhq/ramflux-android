@@ -145,10 +145,17 @@ class ChatViewModel @Inject constructor(
 
     /** The locale and theme the cards draw with, as the screen reports them. */
     private var cardLook = CardLook("en", false)
+    private var needsResumeRefresh = false
 
     init {
         // A card that changed (signed update, lifecycle, sync) redraws the timeline.
         viewModelScope.launch { cards.revision.drop(1).collect { if (target != null) publish() } }
+        // Network handover / return online immediately retries queued sends in the visible chat too.
+        viewModelScope.launch {
+            network.networkChanges.collect {
+                if (target != null && outboxRestored == target && workable()) resendQueued()
+            }
+        }
     }
 
     /** Staged items of the open send preview, in the order they will be sent. */
@@ -248,7 +255,8 @@ class ChatViewModel @Inject constructor(
      */
     private val resumer = viewModelScope.launch {
         var wasWorkable = workable()
-        session.status.collect {
+        session.status.collect { status ->
+            if (status.suspended || status.phase != ClientPhase.OPEN) needsResumeRefresh = true
             val now = workable()
             if (now && !wasWorkable && target != null && outboxRestored == target) resendQueued()
             wasWorkable = now
@@ -334,7 +342,18 @@ class ChatViewModel @Inject constructor(
                     read()
                 }
             }
-            ChatAction.Refresh -> if (request?.isActive != true) read()
+            ChatAction.Refresh -> if (request?.isActive != true) {
+                needsResumeRefresh = false
+                read()
+            }
+            ChatAction.Resume -> {
+                val currentTarget = target
+                if (currentTarget != null) ensureWatch(currentTarget)
+                if (request?.isActive != true && (!local.value.loaded || watch?.isActive != true || needsResumeRefresh)) {
+                    needsResumeRefresh = false
+                    read()
+                }
+            }
             is ChatAction.Draft -> if (!local.value.sending && target != null && session.status.value.phase == ClientPhase.OPEN) {
                 val text = action.text.take(65536)
                 local.update { it.copy(draft = text) }
@@ -589,16 +608,15 @@ class ChatViewModel @Inject constructor(
                     history.groupHeader(currentTarget.account, it, currentTarget.conversation)
                 }
                 current(expected, generation, currentTarget)
-                if (!validate(expected, generation, currentTarget)) return@launch
                 if (currentTarget.group != null &&
                     (groupHeader !is ClientResult.Ready || groupHeader.value.groupId != currentTarget.group)
                 ) {
+                    if (!validate(expected, generation, currentTarget)) return@launch
                     local.value = ChatState(problem = uiText(R.string.ui_conversation_details_unavailable), draft = local.value.draft)
                     return@launch
                 }
                 val result = history.page(currentTarget.account, currentTarget.conversation, null)
                 current(expected, generation, currentTarget)
-                if (!validate(expected, generation, currentTarget)) return@launch
                 val header = groupHeader ?: history.header(currentTarget.account, currentTarget.conversation)
                 current(expected, generation, currentTarget)
                 if (!validate(expected, generation, currentTarget)) return@launch
@@ -2160,21 +2178,41 @@ class ChatViewModel @Inject constructor(
         watch?.cancel()
         watchTarget = current
         watch = viewModelScope.launch {
-            var again = true
-            while (again && currentCoroutineContext().isActive) {
-                again = false
-                history.updates(current.account).collect { result ->
-                    if (target != current || session.status.value.phase != ClientPhase.OPEN) return@collect
-                    if (result is ClientResult.Ready) {
-                        result.value.peerTyping?.let { typing -> applyPeerTyping(current, typing) }
-                        result.value.erase?.let { step -> applyErase(current, step) }
-                        result.value.sendChanged?.let { changed -> applySendChanged(current, changed) }
-                        if (result.value.refresh) {
-                            if (request?.isActive == true) needsRefresh = true else read()
+            var backoffMs = WATCH_RETRY_INITIAL_MS
+            while (currentCoroutineContext().isActive && target == current) {
+                var immediate = false
+                var delivered = false
+                try {
+                    history.updates(current.account).collect { result ->
+                        if (target != current || session.status.value.phase != ClientPhase.OPEN) return@collect
+                        if (result is ClientResult.Ready) {
+                            delivered = true
+                            backoffMs = WATCH_RETRY_INITIAL_MS
+                            result.value.peerTyping?.let { typing -> applyPeerTyping(current, typing) }
+                            result.value.erase?.let { step -> applyErase(current, step) }
+                            result.value.sendChanged?.let { changed -> applySendChanged(current, changed) }
+                            val matchesConversation = result.value.conversationId == null ||
+                                result.value.conversationId == current.conversation
+                            if (result.value.refresh && matchesConversation) {
+                                if (request?.isActive == true) needsRefresh = true else read()
+                            }
+                            if (result.value.resubscribe) immediate = true
                         }
-                        if (result.value.resubscribe) again = true
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Retry with capped backoff instead of letting the event watcher die permanently.
                 }
+                if (!currentCoroutineContext().isActive || target != current) break
+                if (session.status.value.phase != ClientPhase.OPEN) break
+                if (immediate) {
+                    backoffMs = WATCH_RETRY_INITIAL_MS
+                    continue
+                }
+                if (delivered) backoffMs = WATCH_RETRY_INITIAL_MS
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(WATCH_RETRY_MAX_MS)
             }
         }
     }
@@ -3653,6 +3691,8 @@ private fun failedNotice(problem: ClientProblem): UiText? = when {
 
 private const val AUTHORITY_UNAVAILABLE = "authority_unavailable"
 private const val UNSUPPORTED_FOR_GROUP = "unsupported_for_group"
+private const val WATCH_RETRY_INITIAL_MS = 250L
+private const val WATCH_RETRY_MAX_MS = 30_000L
 
 private fun typingNotice(result: ClientResult<Unit>): UiText? = when (result) {
     is ClientResult.Ready -> null

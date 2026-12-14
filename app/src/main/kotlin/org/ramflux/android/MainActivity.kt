@@ -14,9 +14,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,9 +34,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,19 +86,25 @@ import org.ramflux.designsystem.AppLockFocusGuard
 import org.ramflux.designsystem.LocalAppLockCoverFocus
 import org.ramflux.designsystem.LocalAppLockCoverReader
 import org.ramflux.designsystem.LocalAppLockCovered
+import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.LocalSecureWindows
 import org.ramflux.designsystem.ThemeCatalog
 import org.ramflux.designsystem.focusBlockedWhileCovered
 import org.ramflux.designsystem.hiddenWhileCovered
+import org.ramflux.designsystem.kit.KitIcon
+import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.LocalAccountDialogSecure
+import org.ramflux.designsystem.kit.kitStyle
 import org.ramflux.feature.appshell.AppShellNavigation
 import org.ramflux.feature.appshell.ShellPage
 import org.ramflux.feature.appshell.api.ShellHome
 import org.ramflux.feature.calls.CallForegroundService
+import org.ramflux.feature.calls.CallManager
 import org.ramflux.feature.calls.CallNotificationBus
 import org.ramflux.feature.calls.CallNotificationCommand
 import org.ramflux.feature.calls.CallSessionNavigation
 import org.ramflux.feature.calls.api.CallRoute
+import org.ramflux.feature.calls.impl.R as CallsR
 import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.onboarding.AppLockCover
 import org.ramflux.feature.onboarding.AppLockViewModel
@@ -119,10 +138,12 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var calls: CallDirectoryRepository
 
+    @Inject lateinit var callManager: CallManager
+
     /** Incoming `ramflux://group/join?l=...` deep link held in memory only until the active account unlocks; never logged. */
     private val pendingGroupLink = MutableStateFlow<String?>(null)
 
-    private data class PendingCallIntent(val accountId: String, val callId: String, val answer: Boolean)
+    private data class PendingCallIntent(val accountId: String, val callId: String, val answer: Boolean, val video: Boolean = false)
 
     /** Incoming call notification tap held in memory until the shell is unlocked. */
     private val pendingCallIntent = MutableStateFlow<PendingCallIntent?>(null)
@@ -231,10 +252,15 @@ class MainActivity : FragmentActivity() {
                                                     navigate(CallRoute(target.accountId, callId = target.callId))
                                                 }
                                                 if (target.answer) {
+                                                    val command = if (target.video) {
+                                                        CallNotificationCommand.ANSWER_VIDEO
+                                                    } else {
+                                                        CallNotificationCommand.ANSWER
+                                                    }
                                                     CallNotificationBus.emit(
                                                         target.accountId,
                                                         target.callId,
-                                                        CallNotificationCommand.ANSWER
+                                                        command
                                                     )
                                                 }
                                             }
@@ -264,19 +290,49 @@ class MainActivity : FragmentActivity() {
                                             }
                                             val shellBadges: ShellBadgeModel = hiltViewModel()
                                             val badges by shellBadges.badges.collectAsStateWithLifecycle()
+                                            val activeCall by callManager.activeCall.collectAsStateWithLifecycle()
                                             var pendingJoinLink by remember { mutableStateOf<String?>(null) }
-                                            RamfluxShell(
-                                                tabs,
-                                                SHELL_ROUTE_POLICY,
-                                                navigate,
-                                                badges = badges,
-                                                onJoinGroupLink = { _, link ->
-                                                    pendingJoinLink = link
-                                                    tabs.select(1)
-                                                },
-                                                pendingJoinLink = pendingJoinLink,
-                                                onConsumeJoinLink = { pendingJoinLink = null }
-                                            )
+                                            Column(Modifier.fillMaxSize()) {
+                                                val liveCall = activeCall
+                                                val onCallScreen = liveCall != null && (
+                                                    rootStack.any { (it as? CallRoute)?.callId == liveCall.callId } ||
+                                                        (tabs.current.lastOrNull() as? CallRoute)?.callId == liveCall.callId
+                                                    )
+                                                if (liveCall != null && !onCallScreen) {
+                                                    val theme = LocalRFTheme.current
+                                                    Row(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .background(theme.primary)
+                                                            .statusBarsPadding()
+                                                            .clickable { navigate(CallRoute(liveCall.accountId, callId = liveCall.callId)) }
+                                                            .padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                                                            .testTag("return-to-call-bar"),
+                                                        horizontalArrangement = Arrangement.spacedBy((theme.gap / 2).dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        KitIcon("phone", theme.size_body, theme.on_primary)
+                                                        KitText(
+                                                            stringResource(CallsR.string.calls_return_to_call),
+                                                            style = kitStyle(theme.size_body, FontWeight.SemiBold, theme.on_primary, 1.3f)
+                                                        )
+                                                    }
+                                                }
+                                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                                    RamfluxShell(
+                                                        tabs,
+                                                        SHELL_ROUTE_POLICY,
+                                                        navigate,
+                                                        badges = badges,
+                                                        onJoinGroupLink = { _, link ->
+                                                            pendingJoinLink = link
+                                                            tabs.select(1)
+                                                        },
+                                                        pendingJoinLink = pendingJoinLink,
+                                                        onConsumeJoinLink = { pendingJoinLink = null }
+                                                    )
+                                                }
+                                            }
                                             DeliverySheetHost(onSetUp = { navigate(DeliveryRoute) })
                                         }, lockPage = { add -> AppLockCover(lock, asPage = true, onAddAccount = add) })
                                     }
@@ -384,8 +440,10 @@ class MainActivity : FragmentActivity() {
     private fun captureCallIntent(intent: Intent?) {
         val accountId = intent?.getStringExtra(CallForegroundService.EXTRA_ACCOUNT)?.takeIf { it.isNotBlank() } ?: return
         val callId = intent.getStringExtra(CallForegroundService.EXTRA_CALL_ID)?.takeIf { it.isNotBlank() } ?: return
-        val answer = intent.getStringExtra(CallForegroundService.EXTRA_CALL_ACTION) == CallForegroundService.ACTION_ANSWER
-        pendingCallIntent.value = PendingCallIntent(accountId, callId, answer)
+        val action = intent.getStringExtra(CallForegroundService.EXTRA_CALL_ACTION)
+        val video = action == CallForegroundService.ACTION_ANSWER_VIDEO
+        val answer = action == CallForegroundService.ACTION_ANSWER || video
+        pendingCallIntent.value = PendingCallIntent(accountId, callId, answer, video)
         intent.removeExtra(CallForegroundService.EXTRA_ACCOUNT)
         intent.removeExtra(CallForegroundService.EXTRA_CALL_ID)
         intent.removeExtra(CallForegroundService.EXTRA_CALL_ACTION)

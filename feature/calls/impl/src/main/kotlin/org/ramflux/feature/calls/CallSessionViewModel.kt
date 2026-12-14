@@ -121,20 +121,29 @@ class CallSessionViewModel @Inject constructor(
     private val session: ClientSessionRepository,
     private val engine: CallMediaEngine,
     private val avatars: AvatarRepository,
-    private val system: CallSystemController
+    private val system: CallSystemController,
+    private val callManager: CallManager
 ) : ViewModel() {
     constructor(
         calls: CallDirectoryRepository,
         session: ClientSessionRepository,
         engine: CallMediaEngine
-    ) : this(calls, session, engine, NoOpAvatarRepository, NoOpCallSystemController)
+    ) : this(calls, session, engine, NoOpAvatarRepository, NoOpCallSystemController, CallManager(calls, engine, NoOpCallSystemController))
 
     constructor(
         calls: CallDirectoryRepository,
         session: ClientSessionRepository,
         engine: CallMediaEngine,
         avatars: AvatarRepository
-    ) : this(calls, session, engine, avatars, NoOpCallSystemController)
+    ) : this(calls, session, engine, avatars, NoOpCallSystemController, CallManager(calls, engine, NoOpCallSystemController))
+
+    constructor(
+        calls: CallDirectoryRepository,
+        session: ClientSessionRepository,
+        engine: CallMediaEngine,
+        avatars: AvatarRepository,
+        system: CallSystemController
+    ) : this(calls, session, engine, avatars, system, CallManager(calls, engine, system))
 
     private val stateMutex = Mutex()
     private var account: String? = null
@@ -159,6 +168,7 @@ class CallSessionViewModel @Inject constructor(
     val events = channel.receiveAsFlow()
 
     init {
+        callManager.attachUi()
         viewModelScope.launch {
             CallNotificationBus.actions.collect { notificationAction ->
                 val currentAccount = account ?: return@collect
@@ -166,6 +176,7 @@ class CallSessionViewModel @Inject constructor(
                 if (notificationAction.accountId != currentAccount || notificationAction.callId != currentCallId) return@collect
                 when (notificationAction.command) {
                     CallNotificationCommand.ANSWER -> onAction(CallSessionAction.Answer)
+                    CallNotificationCommand.ANSWER_VIDEO -> onAction(CallSessionAction.AnswerWithVideo)
                     CallNotificationCommand.DECLINE -> onAction(CallSessionAction.Decline)
                     CallNotificationCommand.HANGUP -> onAction(CallSessionAction.HangUp)
                 }
@@ -206,12 +217,35 @@ class CallSessionViewModel @Inject constructor(
         ::EngineSnapshot
     )
 
+    /** Bounded 2 s fallback poll active strictly while the call screen is subscribed and a call is live. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val activeFallbackPollFlow: Flow<Unit> = local
+        .map { it.stage in ACTIVE_CALL_STAGES }
+        .distinctUntilChanged()
+        .flatMapLatest { active ->
+            if (!active) {
+                flowOf(Unit)
+            } else {
+                flow {
+                    emit(Unit)
+                    while (true) {
+                        delay(ACTIVE_FALLBACK_POLL_MS)
+                        val id = account
+                        if (id != null && local.value.stage in ACTIVE_CALL_STAGES) {
+                            refresh(id)
+                        }
+                    }
+                }
+            }
+        }
+
     val state = combine(
         local,
         session.status,
         engineFlow,
-        elapsedFlow
-    ) { screen, status, eng, elapsed ->
+        elapsedFlow,
+        activeFallbackPollFlow
+    ) { screen, status, eng, elapsed, _ ->
         val mediaDown = screen.mediaUnavailable ||
             (eng.mediaFailed && (screen.stage == CallStage.CONNECTING || screen.stage == CallStage.IN_CALL))
         val withMedia = if (mediaDown != screen.mediaUnavailable) {
@@ -257,17 +291,33 @@ class CallSessionViewModel @Inject constructor(
                 }
                 if (changed) {
                     teardownRequested = false
-                    mediaStarted = false
+                    val existingLive = callManager.activeCall.value?.takeIf {
+                        it.accountId == action.accountId &&
+                            action.callId != null &&
+                            it.callId == action.callId &&
+                            it.stage in ACTIVE_CALL_STAGES
+                    }
+                    mediaStarted = existingLive?.mediaStarted == true
                     account = action.accountId
-                    conversation = action.conversationId
+                    conversation = action.conversationId ?: existingLive?.conversationId
                     callId = action.callId
                     record = null
                     videoRequested = action.videoRequested
-                    localVideoWanted = action.videoRequested && action.callId == null
+                    localVideoWanted = (action.videoRequested && action.callId == null) || existingLive?.localVideoEnabled == true
                     pendingAnswerVideo = null
                     pendingOutgoingVideoPermission = false
                     avatarJob?.cancel()
                     loadedAvatarPeer = null
+                    if (existingLive != null) {
+                        local.value = CallSessionState(
+                            stage = existingLive.stage,
+                            peer = existingLive.peer,
+                            muted = existingLive.muted,
+                            speaker = existingLive.speaker,
+                            videoOffered = existingLive.videoOffered,
+                            localVideoEnabled = existingLive.localVideoEnabled
+                        )
+                    }
                     start()
                 } else if (local.value.stage == CallStage.PERMISSION && microphone) {
                     start()
@@ -327,8 +377,7 @@ class CallSessionViewModel @Inject constructor(
                     pendingAnswerVideo = null
                     pendingOutgoingVideoPermission = false
                     localVideoWanted = false
-                    engine.stop()
-                    system.stop()
+                    callManager.teardown()
                     viewModelScope.launch { channel.send(CallSessionEvent.Close) }
                 }
             }
@@ -548,9 +597,7 @@ class CallSessionViewModel @Inject constructor(
             pendingOutgoingVideoPermission = false
             localVideoWanted = false
             localVideoOn = false
-            engine.setPeerVideoEnabled(false)
-            engine.stop()
-            system.stop()
+            callManager.teardown()
             if (effective.endReason == "answered_elsewhere") {
                 local.value = CallSessionState(
                     stage = CallStage.ENDED,
@@ -564,7 +611,23 @@ class CallSessionViewModel @Inject constructor(
                 return
             }
         } else {
-            system.onCallState(id, effective.id, finalStage, localVideoActive = localVideoOn)
+            val offeredForSystem = effective.video.offered ||
+                (finalStage in setOf(CallStage.STARTING, CallStage.OUTGOING) && videoRequested)
+            system.onCallState(id, effective.id, finalStage, localVideoActive = localVideoOn, videoOffered = offeredForSystem)
+            callManager.syncFromSession(
+                ActiveCallSnapshot(
+                    accountId = id,
+                    callId = effective.id,
+                    conversationId = effective.conversation,
+                    peer = effective.peer,
+                    stage = finalStage,
+                    videoOffered = offeredForSystem,
+                    muted = local.value.muted,
+                    speaker = local.value.speaker,
+                    localVideoEnabled = localVideoOn,
+                    mediaStarted = mediaStarted
+                )
+            )
         }
         val endNotice = if (finalStage == CallStage.ENDED) {
             (effective.failure ?: effective.endReason)?.let(::localizedCallReason)
@@ -681,16 +744,37 @@ class CallSessionViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        teardownRequested = true
-        localVideoWanted = false
         avatarJob?.cancel()
         watch?.cancel()
-        engine.stop()
-        system.stop()
+        val currentAccount = account
+        val currentCallId = callId ?: record?.id
+        val stateNow = local.value
+        if (!teardownRequested && currentAccount != null && currentCallId != null && stateNow.stage in ACTIVE_CALL_STAGES) {
+            // Active call survives ViewModel destruction / navigation pops via the process-wide CallManager.
+            callManager.detachUiKeepAlive(
+                ActiveCallSnapshot(
+                    accountId = currentAccount,
+                    callId = currentCallId,
+                    conversationId = conversation ?: record?.conversation,
+                    peer = stateNow.peer,
+                    stage = stateNow.stage,
+                    videoOffered = stateNow.videoOffered,
+                    muted = stateNow.muted,
+                    speaker = stateNow.speaker,
+                    localVideoEnabled = false,
+                    mediaStarted = mediaStarted
+                )
+            )
+        } else {
+            teardownRequested = true
+            localVideoWanted = false
+            callManager.teardown()
+        }
     }
 }
 
 private const val TIMER_TICK_MS = 1_000L
+private const val ACTIVE_FALLBACK_POLL_MS = 2_000L
 
 internal val ACTIVE_CALL_STAGES = setOf(
     CallStage.IN_CALL,

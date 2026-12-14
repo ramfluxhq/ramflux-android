@@ -19,4 +19,7 @@ class WakeSignal(
 interface WakeSink {
     /** Called on the provider's thread; the work must finish by [deadlineMs]. */
     fun onWake(signal: WakeSignal, deadlineMs: Long)
+
+    /** Called when the push provider issues or rotates a registration token. Never logged. */
+    fun onNewToken(token: PushToken) {}
 }

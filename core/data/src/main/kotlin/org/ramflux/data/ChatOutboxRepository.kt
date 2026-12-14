@@ -98,6 +98,9 @@ interface ChatOutboxRepository : MediaDeleteJournal {
     /** Removes every queued send of [account], for logout and account removal. */
     suspend fun clearAccount(account: String)
 
+    /** Conversation ids of [account] that currently have queued sends stored in this outbox. */
+    suspend fun pendingConversations(account: String): Set<String> = emptySet()
+
     /** Changes the stored sends of one conversation in one step, whether or not its chat is open. */
     suspend fun update(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>): ClientResult<Unit> =
         when (val edited = edit(account, conversation) { change(it) }) {
@@ -333,6 +336,8 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
         val index = indexFile(account, ISSUED)?.let { readIndex(it, indexAssociated(account, ISSUED)) }.orEmpty()
         index.values.fold(HashMap<String, Long>()) { all, prepares -> all.apply { putAll(prepares) } }
     }
+
+    override suspend fun pendingConversations(account: String): Set<String> = emptySet()
 
     private fun write(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> {
         if (account in sealed) return ClientResult.Failed(LOCKED)

@@ -124,11 +124,13 @@ data class SendChanged(
     }
 }
 
-/** What one event frame tells the chat; all fields are null for every other event. */
+/** What one event frame tells the chat; [conversationId] scopes reloads when present and [transient] suppresses history reloads. */
 data class EventSignal(
     val typing: PeerTyping? = null,
     val erase: HistoryErase? = null,
     val sendChanged: SendChanged? = null,
+    val conversationId: String? = null,
+    val transient: Boolean = false,
 )
 
 data class PeerTyping(val conversationId: String, val active: Boolean, val expiresAtMs: Long) {
@@ -234,24 +236,70 @@ object MessageHistoryMetadataReader {
     /** Null when the frame is not a `conversation.send.changed` event. Never fails the subscription. */
     fun sendChanged(reply: SecretReply): SendChanged? = signal(reply, 0L).sendChanged
 
-    /** Reads one event frame once: typing, PRX history erase (`prx.history.erase.changed`), or send change (`conversation.send.changed`). */
+    /** Reads one event frame once: typing, PRX history erase (`prx.history.erase.changed`), send change (`conversation.send.changed`), or conversation scope. */
     fun signal(reply: SecretReply, nowMs: Long): EventSignal = try {
         reply.useOnce { raw ->
             val fields = DisplayFields(raw)
-            when (fields.text(fields.root, "method")) {
-                HistoryErase.TOPIC -> return@useOnce EventSignal(erase = historyErase(fields))
-                SendChanged.TOPIC -> return@useOnce EventSignal(sendChanged = sendChanged(fields))
+            val method = fields.text(fields.root, "method")
+            when (method) {
+                HistoryErase.TOPIC -> {
+                    val erase = historyErase(fields)
+                    return@useOnce EventSignal(erase = erase, conversationId = erase?.conversationId)
+                }
+                SendChanged.TOPIC -> {
+                    val changed = sendChanged(fields)
+                    return@useOnce EventSignal(sendChanged = changed, conversationId = changed?.conversationId)
+                }
             }
-            val typing = findTyping(fields, fields.root, 0) ?: return@useOnce EventSignal()
-            val conversation = conversationOf(fields) ?: return@useOnce EventSignal()
-            val expiresAtMs = expiresMillis(fields, typing)
-            val active = fields.optionalBoolean(typing, "active") == true && expiresAtMs > nowMs
-            EventSignal(typing = PeerTyping(conversation, active, expiresAtMs))
+            val isTransient = method == "message.transient"
+            val typing = findTyping(fields, fields.root, 0)
+            if (typing != null) {
+                val conversation = conversationOf(fields)
+                if (conversation != null) {
+                    val expiresAtMs = expiresMillis(fields, typing)
+                    val active = fields.optionalBoolean(typing, "active") == true && expiresAtMs > nowMs
+                    return@useOnce EventSignal(
+                        typing = PeerTyping(conversation, active, expiresAtMs),
+                        conversationId = conversation,
+                        transient = true,
+                    )
+                }
+            }
+            EventSignal(
+                conversationId = eventConversationId(fields, method),
+                transient = isTransient,
+            )
         }
     } catch (_: Exception) {
         EventSignal()
     } finally {
         reply.close()
+    }
+
+    /** Extracts the affected conversation id from standard journal event frames (`message.received`, `message.updated`, `conversation.changed`, etc.). */
+    private fun eventConversationId(fields: DisplayFields, method: String?): String? {
+        val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 } ?: return null
+        boundedText(fields, body, "conversation_id")?.let { return it }
+        boundedText(fields, body, "conversationId")?.let { return it }
+        val message = fields.field(body, "message")?.takeIf { it.kind == 123 }
+        if (message != null) {
+            boundedText(fields, message, "conversation_id")?.let { return it }
+            boundedText(fields, message, "conversationId")?.let { return it }
+        }
+        val conversation = fields.field(body, "conversation")?.takeIf { it.kind == 123 }
+        if (conversation != null) {
+            boundedText(fields, conversation, "id")?.let { return it }
+            boundedText(fields, conversation, "conversation_id")?.let { return it }
+        }
+        val identity = fields.field(body, "identity")?.takeIf { it.kind == 123 }
+        if (identity != null) {
+            boundedText(fields, identity, "conversationId")?.let { return it }
+            boundedText(fields, identity, "conversation_id")?.let { return it }
+        }
+        if (method == "conversation.changed") {
+            boundedText(fields, body, "id")?.let { return it }
+        }
+        return null
     }
 
     /** Reads a `conversation.send.changed` event body; malformed frames return null without failing the subscription. */

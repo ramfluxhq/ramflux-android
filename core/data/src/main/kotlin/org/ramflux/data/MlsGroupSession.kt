@@ -193,16 +193,55 @@ class MlsGroupSession(
         )
     }
 
-    /** Follows the `group.event` topic of [account] while a surface needs it. One subscription per account. */
+    /** Follows the `group.event` topic of [account] while a surface needs it. One active subscription per account, retrying with capped backoff on transient ends. */
     fun watch(account: String) {
         seen.add(account)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val epoch = epochOf(account)
             val started = guard.withLock {
-                if (account in data.value.purged || watchers.containsKey(account)) {
+                val existing = watchers[account]
+                if (account in data.value.purged || existing?.isActive == true) {
                     false
                 } else {
-                    watchers[account] = scope.launch { repository.events(account).collect { handle(account, epoch, it) } }
+                    if (existing != null) watchers.remove(account)
+                    lateinit var job: Job
+                    job = scope.launch {
+                        try {
+                            var backoffMs = WATCH_RETRY_INITIAL_MS
+                            while (epochOf(account) == epoch && account !in data.value.purged) {
+                                var delivered = false
+                                try {
+                                    repository.events(account).collect { signal ->
+                                        delivered = true
+                                        backoffMs = WATCH_RETRY_INITIAL_MS
+                                        handle(account, epoch, signal)
+                                    }
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    // Retry with capped backoff until purged or epoch advances.
+                                }
+                                if (epochOf(account) != epoch || account in data.value.purged) break
+                                if (delivered) backoffMs = WATCH_RETRY_INITIAL_MS
+                                delay(backoffMs)
+                                backoffMs = (backoffMs * 2L).coerceAtMost(WATCH_RETRY_MAX_MS)
+                            }
+                        } finally {
+                            withContext(NonCancellable) {
+                                guard.withLock {
+                                    if (watchers[account] === job) watchers.remove(account)
+                                }
+                            }
+                        }
+                    }
+                    job.invokeOnCompletion {
+                        scope.launch {
+                            guard.withLock {
+                                if (watchers[account] === job) watchers.remove(account)
+                            }
+                        }
+                    }
+                    watchers[account] = job
                     true
                 }
             }
@@ -1665,6 +1704,8 @@ class MlsGroupSession(
         const val MENTIONS_MAX = 50
         const val REFRESH_MIN_GAP = 5_000L
         const val INFO_MIN_GAP = 1_000L
+        internal const val WATCH_RETRY_INITIAL_MS = 250L
+        internal const val WATCH_RETRY_MAX_MS = 30_000L
         private const val IGNORED = 0
         private const val LOCAL = -1
 

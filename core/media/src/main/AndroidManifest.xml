@@ -1,11 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!--
-  Media3 declares a wake-lock permission for screen-off playback. This app plays only app-private files in
-  the foreground and never sets a wake mode, so it is removed from the merged manifest. The network-state
-  permission is kept: the delivery page reads the data saver setting with it, and Firebase messaging expects
-  it. The permission guard does not count removal markers.
+  The network-state permission is kept: the delivery page reads the data saver setting with it, and Firebase
+  messaging expects it. WAKE_LOCK is declared by the allowlisted Firebase messaging service for bounded Doze
+  wake handling.
 -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
-</manifest>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

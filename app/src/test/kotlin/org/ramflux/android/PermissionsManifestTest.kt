@@ -37,7 +37,8 @@ class PermissionsManifestTest {
                 FOREGROUND_SERVICE_CAMERA,
                 Manifest.permission.MANAGE_OWN_CALLS,
                 // Brought by the allowlisted messaging service of the Firebase module.
-                "com.google.android.c2dm.permission.RECEIVE"
+                "com.google.android.c2dm.permission.RECEIVE",
+                Manifest.permission.WAKE_LOCK
             ),
             requireNotNull(info.requestedPermissions).toSet() - privateReceiver
         )
@@ -52,13 +53,17 @@ class PermissionsManifestTest {
             setOf(
                 "org.ramflux.feature.chat.MediaTransferService",
                 "org.ramflux.push.international.fcm.RamfluxMessagingService",
-                "org.ramflux.feature.calls.CallForegroundService"
+                "org.ramflux.feature.calls.CallForegroundService",
+                "org.ramflux.feature.calls.RamfluxConnectionService"
             ),
             services.keys
         )
         assertEquals(false, services.getValue("org.ramflux.feature.chat.MediaTransferService").exported)
         assertEquals(false, services.getValue("org.ramflux.push.international.fcm.RamfluxMessagingService").exported)
         assertEquals(false, services.getValue("org.ramflux.feature.calls.CallForegroundService").exported)
+        val telecom = services.getValue("org.ramflux.feature.calls.RamfluxConnectionService")
+        assertEquals(true, telecom.exported)
+        assertEquals(Manifest.permission.BIND_TELECOM_CONNECTION_SERVICE, telecom.permission)
     }
 
     private companion object {

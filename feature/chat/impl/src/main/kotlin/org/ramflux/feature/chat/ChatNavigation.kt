@@ -148,7 +148,7 @@ fun ChatNavigation(
     }
     BackHandler(enabled = state.selectedId != null) { vm.onAction(ChatAction.Dismiss) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        vm.onAction(ChatAction.Refresh)
+        vm.onAction(ChatAction.Resume)
         when (DirectDetailsHandoff.consume(accountId, conversationId)) {
             DirectDetailsReturnAction.GALLERY -> vm.onAction(ChatAction.OpenGallery)
             DirectDetailsReturnAction.REVIEW -> vm.onAction(ChatAction.ReviewIdentity)

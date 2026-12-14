@@ -66,9 +66,52 @@ class AndroidMessageNotifier(private val context: Context, private val secret: B
         }
     }
 
+    /** Posts a generic privacy-safe "New message" notification keyed by opaque [routeTag] for background push wakes. */
+    fun postWake(routeTag: String) {
+        if (routeTag.isBlank() || !allowed()) return
+        val title = context.getString(R.string.notification_new_message)
+        val open = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val id = wakeNotificationId(routeTag)
+        val tap = PendingIntent.getActivity(
+            context,
+            id,
+            open,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val public = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .build()
+        val notification = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentIntent(tap)
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setVisibility(if (secret) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE)
+            .apply { if (!secret) setPublicVersion(public) }
+            .build()
+        try {
+            manager?.notify(id, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked between check and post.
+        }
+    }
+
+    /** Cancels the generic wake message notification associated with [routeTag] (`c == "x"` clear wake). */
+    fun cancelWake(routeTag: String) {
+        if (routeTag.isBlank()) return
+        runCatching { manager?.cancel(wakeNotificationId(routeTag)) }
+    }
+
     companion object {
         /** The message channel created with the permission flow's labels (`AndroidOsPermissionsRepository`). */
         const val CHANNEL = "messages"
         const val EXTRA_TOKEN = "org.ramflux.notification.token"
+        private const val WAKE_ID_MASK = 0x3FFFFFFF
+        private const val WAKE_ID_BASE = 0x20000000
+
+        internal fun wakeNotificationId(routeTag: String): Int = WAKE_ID_BASE or (routeTag.hashCode() and WAKE_ID_MASK)
     }
 }

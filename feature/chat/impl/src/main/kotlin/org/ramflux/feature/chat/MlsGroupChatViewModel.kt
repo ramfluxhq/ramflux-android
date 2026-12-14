@@ -375,6 +375,12 @@ class MlsGroupChatViewModel(
                 if (!state.value.loaded || state.value.problem != null) session.reloadGroup(it.account, it.group)
                 session.refreshGroup(it.account, it.group)
             }
+            ChatAction.Resume -> target?.let {
+                if (!state.value.loaded || state.value.problem != null) {
+                    session.reloadGroup(it.account, it.group)
+                    session.refreshGroup(it.account, it.group)
+                }
+            }
             is ChatAction.Shown -> if (target != null && action.id.startsWith(MlsGroupChatMapping.POSTED)) {
                 action.id.removePrefix(
                     MlsGroupChatMapping.POSTED

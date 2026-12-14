@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sylvode LLC
+
+package org.ramflux.android.push
+
+import android.content.Context
+import android.os.PowerManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import org.ramflux.android.BuildConfig
+import org.ramflux.android.notify.AndroidMessageNotifier
+import org.ramflux.data.AccountAccessRepository
+import org.ramflux.data.ActiveCallGuard
+import org.ramflux.data.CallDirection
+import org.ramflux.data.CallDirectoryRepository
+import org.ramflux.data.CallPhase
+import org.ramflux.data.CallRecord
+import org.ramflux.data.ClientPhase
+import org.ramflux.data.ClientResult
+import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.ConversationDirectoryRepository
+import org.ramflux.data.clientDebugEvent
+import org.ramflux.feature.calls.CallForegroundService
+import org.ramflux.feature.calls.CallManager
+import org.ramflux.push.api.PushToken
+import org.ramflux.push.api.WakeClass
+import org.ramflux.push.api.WakeSignal
+import org.ramflux.push.api.WakeSink
+import org.ramflux.push.store.DeliveryLocalStore
+
+/** Platform hooks for [AppWakeSink] so unit tests can exercise wake handling cleanly on the JVM. */
+internal interface WakePlatformHooks {
+    fun acquireWakeLock(timeoutMs: Long): AutoCloseable
+    fun isForeground(): Boolean
+    fun postGenericMessage(routeTag: String)
+    fun cancelGenericMessage(routeTag: String)
+    fun startIncomingCallService(routeTag: String)
+    fun nowMs(): Long = System.currentTimeMillis()
+}
+
+private class AndroidWakePlatformHooks(context: Context) : WakePlatformHooks {
+    private val app = context.applicationContext
+    private val notifier = AndroidMessageNotifier(app, secret = !BuildConfig.DEBUG)
+
+    override fun acquireWakeLock(timeoutMs: Long): AutoCloseable {
+        val power = app.getSystemService(PowerManager::class.java) ?: return AutoCloseable {}
+        val lock = runCatching {
+            power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
+                setReferenceCounted(false)
+                acquire(timeoutMs)
+            }
+        }.getOrNull() ?: return AutoCloseable {}
+        return AutoCloseable {
+            runCatching { if (lock.isHeld) lock.release() }
+        }
+    }
+
+    override fun isForeground(): Boolean = runCatching {
+        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    }.getOrDefault(false)
+
+    override fun postGenericMessage(routeTag: String) = notifier.postWake(routeTag)
+
+    override fun cancelGenericMessage(routeTag: String) = notifier.cancelWake(routeTag)
+
+    override fun startIncomingCallService(routeTag: String) = CallForegroundService.startIncomingWake(app, routeTag)
+
+    private companion object {
+        const val WAKE_LOCK_TAG = "ramflux:push_wake"
+    }
+}
+
+/**
+ * Handles zero-content FCM wakes (`m`, `call`, `x`, `t`) and token rotations with a bounded
+ * `PARTIAL_WAKE_LOCK` (max 15 s, always released in `finally`).
+ */
+@Singleton
+class AppWakeSink internal constructor(
+    private val session: ClientSessionRepository,
+    private val accounts: AccountAccessRepository,
+    private val conversations: ConversationDirectoryRepository,
+    private val calls: CallDirectoryRepository,
+    private val callManager: CallManager,
+    private val coordinator: PushRouteCoordinator,
+    private val deliveryStore: DeliveryLocalStore?,
+    private val platform: WakePlatformHooks
+) : WakeSink {
+    @Inject constructor(
+        @ApplicationContext context: Context,
+        session: ClientSessionRepository,
+        accounts: AccountAccessRepository,
+        conversations: ConversationDirectoryRepository,
+        calls: CallDirectoryRepository,
+        callManager: CallManager,
+        coordinator: PushRouteCoordinator,
+        deliveryStore: DeliveryLocalStore
+    ) : this(
+        session = session,
+        accounts = accounts,
+        conversations = conversations,
+        calls = calls,
+        callManager = callManager,
+        coordinator = coordinator,
+        deliveryStore = deliveryStore,
+        platform = AndroidWakePlatformHooks(context)
+    )
+
+    override fun onNewToken(token: PushToken) {
+        coordinator.onNewToken(token)
+    }
+
+    override fun onWake(signal: WakeSignal, deadlineMs: Long) {
+        val now = platform.nowMs()
+        deliveryStore?.recordWake(now)
+        val lockBudgetMs = (deadlineMs - now).coerceIn(MIN_WAKE_MS, MAX_WAKE_LOCK_MS)
+        val wakeLock = platform.acquireWakeLock(lockBudgetMs)
+        try {
+            when (signal.wakeClass) {
+                WakeClass.CLEAR -> {
+                    clientDebugEvent("push.wake.clear")
+                    platform.cancelGenericMessage(signal.routeTag)
+                }
+                WakeClass.MESSAGE, WakeClass.TEST -> handleMessageWake(signal, deadlineMs)
+                WakeClass.CALL -> handleCallWake(signal, deadlineMs)
+                WakeClass.UNKNOWN -> Unit
+            }
+        } finally {
+            runCatching { wakeLock.close() }
+        }
+    }
+
+    private fun handleMessageWake(signal: WakeSignal, deadlineMs: Long) {
+        clientDebugEvent("push.wake.message")
+        if (platform.isForeground()) return
+        val budgetMs = (deadlineMs - platform.nowMs()).coerceIn(MIN_WAKE_MS, MESSAGE_DRAIN_MS)
+        runBlocking {
+            val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
+            try {
+                withTimeoutOrNull(budgetMs) {
+                    session.foreground()
+                    val catalog = (accounts.list() as? ClientResult.Ready)?.value
+                    val active = catalog?.accounts?.firstOrNull { it.id == catalog.activeId && it.unlocked }
+                        ?: catalog?.accounts?.firstOrNull { it.unlocked }
+                    if (active != null) {
+                        // Trigger a short pull/drain pass so incoming envelopes are applied locally.
+                        conversations.page(active.id, null)
+                        delay(DRAIN_SETTLE_MS.coerceAtMost(budgetMs / 2L))
+                        conversations.page(active.id, null)
+                    }
+                }
+                if (!platform.isForeground()) {
+                    platform.postGenericMessage(signal.routeTag)
+                }
+            } finally {
+                if (wasSuspendedOrClosed && !platform.isForeground() && !ActiveCallGuard.isActive) {
+                    session.background()
+                }
+            }
+        }
+    }
+
+    private fun handleCallWake(signal: WakeSignal, deadlineMs: Long) {
+        clientDebugEvent("push.wake.call")
+        // Start foreground call service + full-screen IncomingCallActivity immediately before network sync finishes.
+        ActiveCallGuard.setActive(true)
+        platform.startIncomingCallService(signal.routeTag)
+        val budgetMs = (deadlineMs - platform.nowMs()).coerceIn(MIN_WAKE_MS, CALL_SYNC_MS)
+        runBlocking {
+            val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
+            var matched: Pair<String, CallRecord>? = null
+            withTimeoutOrNull(budgetMs) {
+                session.foreground()
+                val startMs = platform.nowMs()
+                while (platform.nowMs() - startMs < budgetMs) {
+                    val catalog = (accounts.list() as? ClientResult.Ready)?.value
+                    val unlocked = catalog?.accounts?.filter { it.unlocked }.orEmpty()
+                    for (account in unlocked) {
+                        val list = (calls.list(account.id) as? ClientResult.Ready)?.value.orEmpty()
+                        val ringing = list.firstOrNull {
+                            it.direction == CallDirection.INCOMING && it.phase == CallPhase.INCOMING_RINGING
+                        }
+                        if (ringing != null) {
+                            matched = account.id to ringing
+                            break
+                        }
+                    }
+                    if (matched != null) break
+                    delay(CALL_POLL_STEP_MS)
+                }
+            }
+            val found = matched
+            if (found != null) {
+                callManager.onIncomingCallDetected(found.first, found.second)
+            } else {
+                callManager.teardown()
+                if (wasSuspendedOrClosed && !platform.isForeground()) {
+                    session.background()
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val MIN_WAKE_MS = 1_000L
+        const val MAX_WAKE_LOCK_MS = 15_000L
+        const val MESSAGE_DRAIN_MS = 5_000L
+        const val DRAIN_SETTLE_MS = 1_500L
+        const val CALL_SYNC_MS = 8_000L
+        const val CALL_POLL_STEP_MS = 500L
+    }
+}

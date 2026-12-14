@@ -97,6 +97,29 @@ class SessionLifecycleTest {
         }
     }
 
+    @Test fun deviceLockedSkipsLockDuringActiveCallAndDefersUntilCallEnds() = runTest(timeout = 5.seconds) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val session = RecordingSession(
+                ClientSnapshot(phase = ClientPhase.OPEN, appLock = AppLockPhase.OPEN, appLockEnabled = true, shownAccount = "acct-1")
+            )
+            val lifecycle = SessionLifecycle(session)
+
+            ActiveCallGuard.setActive(true)
+            try {
+                lifecycle.deviceLocked()
+                runCurrent()
+                assertEquals(0, session.deviceLocks)
+            } finally {
+                ActiveCallGuard.setActive(false)
+            }
+            runCurrent()
+            assertEquals(1, session.deviceLocks)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     private class DummyOwner : LifecycleOwner {
         private val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
         override val lifecycle: Lifecycle get() = registry
@@ -106,6 +129,7 @@ class SessionLifecycleTest {
         override val status = MutableStateFlow(initial)
         var foregrounds = 0
         var backgrounds = 0
+        var deviceLocks = 0
 
         override suspend fun foreground() {
             foregrounds++
@@ -113,6 +137,10 @@ class SessionLifecycleTest {
 
         override suspend fun background() {
             backgrounds++
+        }
+
+        override suspend fun deviceLocked() {
+            deviceLocks++
         }
 
         override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)

@@ -35,4 +35,52 @@ internal class DefaultDeviceDirectoryRepository(transport: RepositoryTransport) 
             }
         }
     }
+
+    override suspend fun setPushRoute(
+        account: String,
+        provider: String,
+        token: String,
+        routeTag: String,
+        appId: String,
+        environment: String,
+        capability: String,
+    ): ClientResult<Unit> {
+        if (account.isBlank() || account.length > 4096 ||
+            provider.isBlank() || token.isBlank() || token.length > 4096 ||
+            routeTag.isBlank() || routeTag.length > 64 || appId.isBlank() || appId.length > 256
+        ) {
+            return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        }
+        val body = SecretBody.fields {
+            publicObject("registration") {
+                publicText("provider", provider)
+                chars("token", token.toCharArray())
+                publicText("route_tag", routeTag)
+                publicText("environment", environment)
+                publicText("capability", capability)
+                publicText("app", appId)
+            }
+        }
+        return when (val result = source.push_routeSet(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(result.appProblem())
+            is CoreResult.Success -> {
+                result.value.close()
+                ClientResult.Ready(Unit)
+            }
+        }
+    }
+
+    override suspend fun clearPushRoute(account: String): ClientResult<Unit> {
+        if (account.isBlank() || account.length > 4096) {
+            return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        }
+        val body = SecretBody.fields { publicNull("registration") }
+        return when (val result = source.push_routeSet(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(result.appProblem())
+            is CoreResult.Success -> {
+                result.value.close()
+                ClientResult.Ready(Unit)
+            }
+        }
+    }
 }

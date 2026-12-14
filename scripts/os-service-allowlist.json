@@ -1,5 +1,5 @@
 {
-  "comment": "Every <service> a production manifest may declare. Each entry names the exact class, its foreground service type and the permissions that service brings; nothing else may declare a service. Services must not be exported. Add an entry only with a reviewed reason.",
+  "comment": "Every <service> a production manifest may declare. Each entry names the exact class, its foreground service type and the permissions that service brings; nothing else may declare a service. Services must not be exported unless an entry explicitly names a platform bindPermission (for example BIND_TELECOM_CONNECTION_SERVICE). Add an entry only with a reviewed reason.",
   "services": [
     {
       "name": "org.ramflux.feature.chat.MediaTransferService",
@@ -14,9 +14,10 @@
       "name": "org.ramflux.push.international.fcm.RamfluxMessagingService",
       "foregroundServiceType": "none",
       "permissions": [
-        "com.google.android.c2dm.permission.RECEIVE"
+        "com.google.android.c2dm.permission.RECEIVE",
+        "android.permission.WAKE_LOCK"
       ],
-      "reason": "Receives Firebase callbacks (a rotated token, a data message) for the wake path. It is not a foreground service, is not exported, and brings only the permission that lets the Firebase receiver accept messages from Google Play services."
+      "reason": "Receives Firebase callbacks (a rotated token, a zero-content data wake) for the wake path. It is not a foreground service, is not exported, and brings only the Firebase receive permission and bounded WAKE_LOCK for Doze wake fetch."
     },
     {
       "name": "org.ramflux.feature.calls.CallForegroundService",
@@ -29,6 +30,15 @@
         "android.permission.MANAGE_OWN_CALLS"
       ],
       "reason": "Keeps a live 1:1 voice or video call in the foreground with an incoming or ongoing call notification and runtime-gated microphone/camera service types; not exported and stops as soon as the call ends."
+    },
+    {
+      "name": "org.ramflux.feature.calls.RamfluxConnectionService",
+      "foregroundServiceType": "none",
+      "bindPermission": "android.permission.BIND_TELECOM_CONNECTION_SERVICE",
+      "permissions": [
+        "android.permission.MANAGE_OWN_CALLS"
+      ],
+      "reason": "Self-managed Android Telecom ConnectionService for 1:1 voice and video calls. Exported solely to the platform Telecom service via signature|privileged BIND_TELECOM_CONNECTION_SERVICE."
     }
   ]
 }

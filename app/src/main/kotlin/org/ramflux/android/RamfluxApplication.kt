@@ -9,14 +9,33 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import org.ramflux.android.notify.MessageNotificationService
+import org.ramflux.android.push.PushRouteCoordinator
+import org.ramflux.data.ChatOutboxCoordinator
+import org.ramflux.data.ChatOutboxRepository
+import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.MessageHistoryRepository
+import org.ramflux.data.NetworkConnectivity
 import org.ramflux.data.clientDebugEvent
 import org.ramflux.data.installProcessDebugTrace
+import org.ramflux.designsystem.kit.AvatarBitmapCache
+import org.ramflux.media.MediaImages
 
 @HiltAndroidApp
 class RamfluxApplication : Application() {
     @Inject lateinit var sessionLifecycle: SessionLifecycle
 
     @Inject lateinit var notifications: MessageNotificationService
+
+    @Inject lateinit var pushRoutes: PushRouteCoordinator
+
+    @Inject lateinit var outbox: ChatOutboxRepository
+
+    @Inject lateinit var connectivity: NetworkConnectivity
+
+    @Inject lateinit var session: ClientSessionRepository
+
+    @Inject lateinit var history: MessageHistoryRepository
+
     override fun onCreate() {
         // Debug builds only. The log line is kept for an attached logcat; the file is what a phone that drops an app's
         // own log lines still keeps (see DebugTraceFile).
@@ -34,6 +53,22 @@ class RamfluxApplication : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(sessionLifecycle)
         DeviceLockReceiver.register(this) { sessionLifecycle.deviceLocked() }
         notifications.start()
+        pushRoutes.start()
+        (outbox as? ChatOutboxCoordinator)?.startNetworkFlush(connectivity, session, history)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        MediaImages.clear()
+        AvatarBitmapCache.clear()
+    }
+
+    @Deprecated("deprecated")
+    override fun onLowMemory() {
+        @Suppress("DEPRECATION")
+        super.onLowMemory()
+        MediaImages.clear()
+        AvatarBitmapCache.clear()
     }
 }
 

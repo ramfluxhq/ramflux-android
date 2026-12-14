@@ -12,7 +12,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import org.ramflux.data.*
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.UntrustedKind
@@ -65,6 +67,7 @@ class ConversationsViewModel private constructor(
     private var visible = false
     private var watch: Job? = null
     private var watchedAccount: String? = null
+    private var needsResumeRefresh = false
     private val lifecycle = viewModelScope.launch {
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             request?.cancel()
@@ -72,9 +75,15 @@ class ConversationsViewModel private constructor(
             stopWatch()
             ticket++
             cursor = null
+            needsResumeRefresh = false
             windowLock.withLock { window.clear() }
             local.value = ConversationsState()
             if (phase == ClientPhase.OPEN) read(more = false, userRefresh = false)
+        }
+    }
+    private val suspendWatch = viewModelScope.launch {
+        session.status.map { it.suspended || it.phase != ClientPhase.OPEN }.distinctUntilChanged().collect { paused ->
+            if (paused) needsResumeRefresh = true
         }
     }
     fun onAction(action: ConversationsAction) {
@@ -88,7 +97,13 @@ class ConversationsViewModel private constructor(
                 }
             }
             ConversationsAction.Refresh -> if (request?.isActive != true) read(more = false, userRefresh = true)
-            ConversationsAction.Resume -> if (request?.isActive != true) read(more = false, userRefresh = false)
+            ConversationsAction.Resume -> {
+                // Skip redundant full-page reload when the live event subscription is already synced and not returning from suspension.
+                if (request?.isActive != true && (!local.value.loaded || watch?.isActive != true || needsResumeRefresh)) {
+                    needsResumeRefresh = false
+                    read(more = false, userRefresh = false)
+                }
+            }
             ConversationsAction.LoadMore -> if (request?.isActive != true && cursor != null) read(more = true, userRefresh = false)
             ConversationsAction.Compose -> viewModelScope.launch { channel.send(ConversationsEvent.Compose) }
             ConversationsAction.OpenRequests -> viewModelScope.launch { channel.send(ConversationsEvent.Requests) }
@@ -218,18 +233,31 @@ class ConversationsViewModel private constructor(
         avatarJob?.cancel()
         avatarJob = viewModelScope.launch {
             val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
-            for (peer in peers) {
-                val res = avatars.getContact(account, peer, includeBytes = true)
+            val loadedGroups = LinkedHashMap<String, String>(local.value.groupAvatarPaths)
+            val limiter = Semaphore(AVATAR_CONCURRENCY)
+            val peerResults = coroutineScope {
+                peers.map { peer ->
+                    async {
+                        limiter.withPermit { peer to avatars.getContact(account, peer, includeBytes = true) }
+                    }
+                }.awaitAll()
+            }
+            for ((peer, res) in peerResults) {
                 if (res is ClientResult.Ready) {
                     val path = res.value.localPath
                     if (path != null) loaded[peer] = path else loaded.remove(peer)
                 }
             }
-            val loadedGroups = LinkedHashMap<String, String>(local.value.groupAvatarPaths)
             val mls = mlsGroups
-            if (mls != null) {
-                for (groupId in groupIds) {
-                    val res = mls.loadAvatar(account, groupId)
+            if (mls != null && groupIds.isNotEmpty()) {
+                val groupResults = coroutineScope {
+                    groupIds.map { groupId ->
+                        async {
+                            limiter.withPermit { groupId to mls.loadAvatar(account, groupId) }
+                        }
+                    }.awaitAll()
+                }
+                for ((groupId, res) in groupResults) {
                     if (res is ClientResult.Ready) {
                         val path = res.value.path
                         if (path != null) loadedGroups[groupId] = path else loadedGroups.remove(groupId)
@@ -245,6 +273,10 @@ class ConversationsViewModel private constructor(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val AVATAR_CONCURRENCY = 4
     }
 
     private fun open(id: String) {

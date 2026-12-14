@@ -62,16 +62,10 @@ class AndroidOsPermissionsRepository(context: Context) : OsPermissionsRepository
                 NotificationChannel("messages", labels.messages, NotificationManager.IMPORTANCE_HIGH).apply {
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 },
-                // The incoming-call ring: ringtone sound and vibration, shown on the lock screen as a generic call.
+                // The incoming-call channel stays silent so CallTonePlayer is the single ringtone owner (no double ringtone).
                 NotificationChannel("calls", labels.calls, NotificationManager.IMPORTANCE_HIGH).apply {
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                    setSound(
-                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
+                    setSound(null, null)
                     enableVibration(true)
                 },
                 NotificationChannel("missed_calls", labels.missedCalls, NotificationManager.IMPORTANCE_DEFAULT).apply {

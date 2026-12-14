@@ -3,7 +3,6 @@
 
 package org.ramflux.data
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import org.ramflux.sdk.*
@@ -71,12 +70,12 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
     override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
 
     /**
-     * Subscribes to `call.changed` journal events and merges a periodic fallback
-     * refresh while a call screen collects this flow; stops with the collector.
+     * Subscribes to `call.changed` journal events without unconditional background polling;
+     * stops with the collector. Bounded fallback polling runs only inside the active call session.
      */
     override fun updates(account: String): Flow<ClientResult<Unit>> {
         if (account.isBlank() || account.length > 4096) return flowOf(invalid())
-        val events = source.updates(
+        return source.updates(
             SubscriptionFilter(
                 account,
                 buildJsonObject {
@@ -93,13 +92,6 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
                 is CoreUpdate.Failure -> null
             }
         }
-        val poll = flow {
-            while (true) {
-                delay(POLL_MS)
-                emit(ClientResult.Ready(Unit))
-            }
-        }
-        return merge(events, poll)
     }
 
     override suspend fun mediaOpen(account: String, callId: String, expectedSeq: ULong): ClientResult<CallMediaState> {
@@ -372,7 +364,6 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
     private fun CallRecord.sameCall(other: CallRecord) = id == other.id && conversation == other.conversation && peer == other.peer && direction == other.direction
     private fun CallRecord.sameCallIdentity(other: CallRecord) = id == other.id && conversation == other.conversation && peer == other.peer
     private companion object {
-        const val POLL_MS = 2_000L
         const val MEDIA_SET_VIDEO_METHOD = "call.media.set_video"
     }
     private fun invalid() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))

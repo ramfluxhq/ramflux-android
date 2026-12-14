@@ -42,6 +42,9 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
     private val devices = DefaultDeviceDirectoryRepository(transport)
     private val readers = HashMap<String, String>()
     private val directory = PeerDirectory(DefaultContactDirectoryRepository(transport))
+    private data class CachedHeader(val header: ConversationHeader, val cachedAtMs: Long)
+    private val headerCache = LinkedHashMap<Pair<String, String>, CachedHeader>(64, 0.75f, true)
+    internal var clock: () -> Long = System::currentTimeMillis
 
     override fun repositoryTransport(): RepositoryTransport = transport
 
@@ -154,6 +157,14 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
 
     override suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader> {
         if (!identity(account) || !identity(conversation)) return invalid()
+        val cacheKey = account to conversation
+        val now = clock()
+        synchronized(headerCache) {
+            val cached = headerCache[cacheKey]
+            if (cached != null && now - cached.cachedAtMs < HEADER_CACHE_TTL_MS) {
+                return ClientResult.Ready(cached.header)
+            }
+        }
         var cursor: String? = null
         val seen = mutableSetOf<String>()
         repeat(10) {
@@ -172,15 +183,34 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                 val keys = it.directPeerKeys()
                 val peers = directory.peers(account, keys.toSet())
                 val known = keys.firstNotNullOfOrNull { key -> peers[key] }
-                return ClientResult.Ready(
-                    ConversationHeader(it.title ?: it.peerName ?: known?.name, unread = unread, peer = it.peer, muted = it.muted, ai = known?.ai == true)
-                )
+                val resolved = ConversationHeader(it.title ?: it.peerName ?: known?.name, unread = unread, peer = it.peer, muted = it.muted, ai = known?.ai == true)
+                putCachedHeader(cacheKey, resolved)
+                return ClientResult.Ready(resolved)
             }
             val next = page.nextCursor ?: return ClientResult.Ready(ConversationHeader(null))
             if (next.length > 8192 || !seen.add(next)) return invalid()
             cursor = next
         }
         return invalid()
+    }
+
+    private fun putCachedHeader(key: Pair<String, String>, header: ConversationHeader) {
+        synchronized(headerCache) {
+            headerCache[key] = CachedHeader(header, clock())
+            while (headerCache.size > HEADER_CACHE_LIMIT) {
+                headerCache.remove(headerCache.keys.first())
+            }
+        }
+    }
+
+    private fun invalidateHeader(account: String, conversation: String?) {
+        synchronized(headerCache) {
+            if (conversation == null) {
+                headerCache.keys.removeAll { it.first == account }
+            } else {
+                headerCache.remove(account to conversation)
+            }
+        }
     }
 
     override suspend fun setMuted(account: String, conversation: String, muted: Boolean): ClientResult<Boolean> {
@@ -193,6 +223,7 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
             is CoreResult.Success -> {
                 reply.value.close()
+                invalidateHeader(account, conversation)
                 ClientResult.Ready(muted)
             }
         }
@@ -345,13 +376,18 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
         source.updates(filter).collect { update ->
             when (update) {
                 is CoreUpdate.Events -> {
-                    val signal = MessageHistoryMetadataReader.signal(update.body, System.currentTimeMillis())
+                    val signal = MessageHistoryMetadataReader.signal(update.body, clock())
                     val typing = signal.typing
                     val erase = signal.erase
                     val sendChanged = signal.sendChanged
+                    val conversationId = signal.conversationId ?: typing?.conversationId ?: erase?.conversationId ?: sendChanged?.conversationId
                     if (sendChanged != null) recordSendChanged(account, sendChanged)
+                    val shouldRefresh = !signal.transient && typing == null && erase == null && sendChanged == null
+                    if (shouldRefresh) {
+                        invalidateHeader(account, conversationId)
+                    }
                     emit(ClientResult.Ready(ChatSignal(
-                        refresh = erase == null && sendChanged == null,
+                        refresh = shouldRefresh,
                         peerTyping = typing?.let { PeerTyping(it.conversationId, it.active, it.expiresAtMs) },
                         erase = erase?.let { HistoryEraseStep(it.conversationId, it.agentId, it.attempt, HistoryEraseState.of(it.state)) },
                         sendChanged = sendChanged?.let {
@@ -366,10 +402,12 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                                 partial = it.partial,
                             )
                         },
+                        conversationId = conversationId,
                     )))
                 }
                 is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
                 is CoreUpdate.Terminal -> {
+                    invalidateHeader(account, null)
                     if (update.kind == "resync_required") {
                         transport.resetEvents(update.subscriptionGeneration)
                         emit(ClientResult.Ready(ChatSignal(refresh = true, resubscribe = true)))
@@ -623,6 +661,8 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
 
     internal companion object {
         private const val PAGE = 100
+        private const val HEADER_CACHE_LIMIT = 128
+        private const val HEADER_CACHE_TTL_MS = 30_000L
         fun subscriptionTopics(): List<String> = TOPICS
 
         /** `group.event` (MLS group posts and changes) is delivered on every account subscription even when not listed. */

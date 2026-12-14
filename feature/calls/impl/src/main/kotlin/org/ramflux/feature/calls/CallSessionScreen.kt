@@ -141,7 +141,8 @@ fun CallSessionNavigation(
     }
     BackHandler {
         if (activeCall) {
-            confirmEnd = true
+            // Active call survives navigation pop via singleton CallManager and surfaces the in-app Return to call bar.
+            close()
         } else {
             vm.onAction(CallSessionAction.Close)
         }

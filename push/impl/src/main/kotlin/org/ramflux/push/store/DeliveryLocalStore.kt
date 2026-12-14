@@ -47,6 +47,10 @@ class DeliveryLocalStore @Inject constructor(@ApplicationContext context: Contex
 
     fun lastWakeMs(): Long = preferences.getLong("wake.last", 0L)
 
+    fun recordWake(nowMs: Long) {
+        preferences.edit { putLong("wake.last", nowMs) }
+    }
+
     fun markSheetShown(nowMs: Long) {
         preferences.edit { putLong("sheet.g1.shown", nowMs) }
     }

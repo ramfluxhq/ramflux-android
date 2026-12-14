@@ -6,8 +6,12 @@ package org.ramflux.data
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -52,14 +56,18 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
     private val guard = Mutex()
     private val refused = LinkedHashSet<Key>()
     private val inflight = HashMap<Key, Deferred<ClientResult<SendReceipt>>>()
+    private val knownConversations = HashMap<String, LinkedHashSet<String>>()
+    private var flushJob: Job? = null
 
     /**
      * The rows of the conversation under the lock. A row is blocked when it is stored blocked or its operation was refused in
      * this process. Blocked rows seed the refused set.
      */
     override suspend fun load(account: String, conversation: String): List<QueuedSend> = guard.withLock {
-        store.load(account, conversation).also { rows -> rows.filter { it.blocked }.forEach { remember(Key(account, conversation, it.operation)) } }
-            .let { rows -> applyRefused(account, conversation, rows) }
+        store.load(account, conversation).also { rows ->
+            trackConversationLocked(account, conversation, rows.isNotEmpty())
+            rows.filter { it.blocked }.forEach { remember(Key(account, conversation, it.operation)) }
+        }.let { rows -> applyRefused(account, conversation, rows) }
     }
 
     /**
@@ -71,20 +79,131 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         val merged = applyRefused(account, conversation, sends).map { send ->
             if (!send.blocked && stored.any { it.id == send.id && it.operation == send.operation && it.blocked }) send.copy(blocked = true) else send
         }
-        store.save(account, conversation, merged)
+        store.save(account, conversation, merged).also {
+            if (it is ClientResult.Ready) trackConversationLocked(account, conversation, merged.isNotEmpty())
+        }
     }
 
     override suspend fun update(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>): ClientResult<Unit> =
-        guard.withLock { store.update(account, conversation) { applyRefused(account, conversation, change(it)) } }
+        guard.withLock {
+            var nextEmpty = false
+            store.update(account, conversation) {
+                val updated = applyRefused(account, conversation, change(it))
+                nextEmpty = updated.isEmpty()
+                updated
+            }.also {
+                if (it is ClientResult.Ready) trackConversationLocked(account, conversation, !nextEmpty)
+            }
+        }
 
     override suspend fun edit(account: String, conversation: String, change: (List<QueuedSend>) -> List<QueuedSend>?): ClientResult<Boolean> =
-        guard.withLock { store.edit(account, conversation) { list -> change(list)?.let { applyRefused(account, conversation, it) } } }
+        guard.withLock {
+            var changedToEmpty: Boolean? = null
+            store.edit(account, conversation) { list ->
+                change(list)?.let {
+                    val updated = applyRefused(account, conversation, it)
+                    changedToEmpty = updated.isEmpty()
+                    updated
+                }
+            }.also {
+                val empty = changedToEmpty
+                if (it is ClientResult.Ready && it.value && empty != null) {
+                    trackConversationLocked(account, conversation, !empty)
+                }
+            }
+        }
 
     /** Removes the stored sends of [account] and forgets its refused operations. */
     override suspend fun clearAccount(account: String) {
         guard.withLock {
             store.clearAccount(account)
             refused.removeAll { it.account == account }
+            knownConversations.remove(account)
+        }
+    }
+
+    override suspend fun pendingConversations(account: String): Set<String> {
+        val persisted = store.pendingConversations(account)
+        val tracked = guard.withLock { knownConversations[account]?.toSet().orEmpty() }
+        return persisted + tracked
+    }
+
+    /**
+     * Subscribes process-wide to [connectivity.networkChanges] (and open/resumed session transitions) so queued text
+     * sends across every conversation flush automatically as soon as the phone regains connectivity.
+     */
+    fun startNetworkFlush(
+        connectivity: NetworkConnectivity,
+        session: ClientSessionRepository,
+        history: MessageHistoryRepository,
+    ): Job {
+        flushJob?.cancel()
+        val job = scope.launch {
+            launch {
+                connectivity.networkChanges.collect {
+                    val snapshot = session.status.value
+                    val account = snapshot.shownAccount
+                    if (account != null &&
+                        snapshot.phase == ClientPhase.OPEN &&
+                        !snapshot.suspended &&
+                        snapshot.appLock == AppLockPhase.OPEN &&
+                        connectivity.isOnline()
+                    ) {
+                        flushAllQueued(account, history)
+                    }
+                }
+            }
+            launch {
+                session.status
+                    .map { Triple(it.phase == ClientPhase.OPEN && !it.suspended && it.appLock == AppLockPhase.OPEN, it.shownAccount, it.generation) }
+                    .distinctUntilChanged()
+                    .collect { (ready, account, _) ->
+                        if (ready && account != null && connectivity.isOnline()) {
+                            flushAllQueued(account, history)
+                        }
+                    }
+            }
+        }
+        flushJob = job
+        return job
+    }
+
+    /**
+     * Reconciles and retries every eligible `QUEUED` text send across ALL conversations of [account], not only the
+     * currently visible chat. Refused, blocked, paused, cancelled, deleting, definite-failed, and media-backed entries
+     * are untouched (media uploads are driven by [MediaTransfers]).
+     */
+    suspend fun flushAllQueued(account: String, history: MessageHistoryRepository): Int {
+        if (!readable(account)) return 0
+        val fromSdk = (history.pendingSends(account) as? ClientResult.Ready)?.value?.sends
+            ?.mapTo(LinkedHashSet()) { it.conversationId }.orEmpty()
+        val conversations = pendingConversations(account) + fromSdk
+        if (conversations.isEmpty()) return 0
+        var attempted = 0
+        for (conversation in conversations) {
+            if (!readable(account)) break
+            val reconciled = reconcileDetailed(account, conversation, history)
+            for (row in reconciled.sends) {
+                if (row.blocked || row.cancelled || row.deleting || row.paused || row.stopped || row.definite) continue
+                if (row.media.isNotEmpty() || row.prepares.isNotEmpty()) continue
+                if (reconciled.states[row.operation] != ReconciledSendState.QUEUED) continue
+                attempted++
+                send(account, conversation, row.id, row.operation) {
+                    history.send(account, conversation, row.text, row.operation)
+                }
+            }
+        }
+        return attempted
+    }
+
+    private fun trackConversationLocked(account: String, conversation: String, hasRows: Boolean) {
+        if (hasRows) {
+            knownConversations.getOrPut(account) { LinkedHashSet() }.add(conversation)
+        } else {
+            knownConversations[account]?.let { set ->
+                set.remove(conversation)
+                if (set.isEmpty()) knownConversations.remove(account)
+            }
         }
     }
 

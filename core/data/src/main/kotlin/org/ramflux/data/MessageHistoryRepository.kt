@@ -139,6 +139,7 @@ data class ChatSignal(
     val resubscribe: Boolean = false,
     val erase: HistoryEraseStep? = null,
     val sendChanged: SendChangedSignal? = null,
+    val conversationId: String? = null,
 )
 enum class MessageDeleteScope { LOCAL, EVERYONE }
 

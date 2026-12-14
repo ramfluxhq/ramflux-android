@@ -24,9 +24,23 @@ class SessionLifecycle @Inject constructor(private val session: ClientSessionRep
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var foreground: Job? = null
     private var background: Job? = null
+
+    @Volatile private var deferredDeviceLock = false
+
+    init {
+        ActiveCallGuard.onCallEnded {
+            if (deferredDeviceLock) {
+                deferredDeviceLock = false
+                scope.launch { session.deviceLocked() }
+            }
+        }
+    }
+
     override fun onStart(owner: LifecycleOwner) {
+        deferredDeviceLock = false
         foreground = scope.launch { session.foreground() }
     }
+
     override fun onStop(owner: LifecycleOwner) {
         // Keep active voice/video calls alive in the background without suspending core or raising the app-lock cover.
         if (ActiveCallGuard.isActive) {
@@ -49,8 +63,16 @@ class SessionLifecycle @Inject constructor(private val session: ClientSessionRep
         }
     }
 
-    /** The screen went off (the device locks): the open accounts' app-lock deadlines are armed. Never blocks the caller. */
+    /**
+     * The screen went off (the device locks): the open accounts' app-lock deadlines are armed. Never blocks the caller.
+     * Skipped while a voice/video call is active (proximity sensor or power button) and deferred until the call ends.
+     */
     fun deviceLocked() {
+        if (ActiveCallGuard.isActive) {
+            deferredDeviceLock = true
+            return
+        }
+        deferredDeviceLock = false
         scope.launch { session.deviceLocked() }
     }
 

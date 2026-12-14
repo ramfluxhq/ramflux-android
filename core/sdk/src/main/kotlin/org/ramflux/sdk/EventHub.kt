@@ -42,10 +42,10 @@ import kotlinx.serialization.json.contentOrNull
  * - A subscription the SDK closed without being asked (status 26 `Closed`, or a native stream that
  *   ended without a terminal while the client is not closing) is not terminal either: the SDK can drop
  *   an unread subscription with a large backlog without a `stream.lagged` first. The hub waits a
- *   bounded backoff ([closeBackoffMs]), tells every collector `resync_required` and opens a fresh
- *   subscription from the journal head. It never locks an account and is not the app lock (the terminal
- *   close below is never reopened by this backoff). After [CLOSE_LIMIT] such reopens without a delivered event the collectors
- *   end with the failure. A client that is closing ([closing]) still ends its collectors at once.
+ *   capped exponential backoff ([closeBackoffMs], up to 30 s), tells every collector `resync_required`
+ *   and opens a fresh subscription from the journal head. It never locks an account and is not the app
+ *   lock (the terminal close below is never reopened by this backoff). A client that is closing
+ *   ([closing]) still ends its collectors at once.
  * - A collector whose topics are not yet covered reopens the shared subscription with the union;
  *   the existing collectors get `resync_required` because the reopen starts at the journal head.
  * - The subscription follows one account. A collector for another account replaces it; collectors
@@ -319,12 +319,9 @@ class EventHub internal constructor(
                 return
             } else {
                 // The SDK closed the subscription by itself ("local bus closed", status 26, or a plain end): reopen from the
-                // head after a bounded backoff, and every collector reloads. Never a lock.
-                closes++
-                if (closes > CLOSE_LIMIT) {
-                    broadcastAndClose(closed ?: CoreUpdate.Failure(CoreError.Native(SdkStatus.CLOSED.code, Effect.NONE)), self)
-                    return
-                }
+                // head after a capped exponential backoff (up to 30 s) while foregrounded, and every collector reloads.
+                // Never a lock and never permanently kills foreground collectors while the client stays open.
+                closes = (closes + 1).coerceAtMost(CLOSE_BACKOFF_CAP_STEP)
                 delay(closeBackoffMs(closes))
                 if (!isActive || closing()) { closeAll(self); return }
                 synchronized(lock) { if (pump === self) subscribers.forEach { offer(it, resync()) } }
@@ -419,11 +416,13 @@ class EventHub internal constructor(
 
     companion object {
         const val SUBSCRIBER_CAPACITY = 64
-        /** Reopens in a row after the SDK closed the subscription, with no event delivered between them. */
+        /** Retained for compatibility with diagnostics/tests; unrequested closes now keep retrying up to 30 s. */
         const val CLOSE_LIMIT = 6
+        private const val CLOSE_BACKOFF_CAP_STEP = 16
+        const val MAX_CLOSE_BACKOFF_MS = 30_000L
 
-        /** The wait before reopen [attempt] (1-based) after the SDK closed the subscription: 250 ms doubling, at most 4 s. */
-        fun closeBackoffMs(attempt: Int): Long = (250L shl (attempt - 1).coerceIn(0, 4)).coerceAtMost(4_000L)
+        /** The wait before reopen [attempt] (1-based) after the SDK closed the subscription: 250 ms doubling, capped at 30 s. */
+        fun closeBackoffMs(attempt: Int): Long = (250L shl (attempt - 1).coerceIn(0, 7)).coerceAtMost(MAX_CLOSE_BACKOFF_MS)
         private const val RESYNC = "resync_required"
         private const val LAGGED = "stream.lagged"
         private const val TERMINAL_REASON = "app_locked"
