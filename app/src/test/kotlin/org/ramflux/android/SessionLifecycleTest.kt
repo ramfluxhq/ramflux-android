@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.ramflux.data.ActiveCallGuard
 import org.ramflux.data.AppLockPhase
 import org.ramflux.data.ClientFeature
 import org.ramflux.data.ClientPhase
@@ -65,6 +66,32 @@ class SessionLifecycleTest {
                 runCurrent()
                 assertEquals(1, session.backgrounds)
             }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun onStopSkipsBackgroundWhileCallIsActive() = runTest(timeout = 5.seconds) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val session = RecordingSession(
+                ClientSnapshot(phase = ClientPhase.OPEN, appLock = AppLockPhase.OPEN, appLockEnabled = true, shownAccount = "acct-1")
+            )
+            val lifecycle = SessionLifecycle(session)
+            val owner = DummyOwner()
+
+            ActiveCallGuard.setActive(true)
+            try {
+                lifecycle.onStop(owner)
+                runCurrent()
+                assertEquals(0, session.backgrounds)
+            } finally {
+                ActiveCallGuard.setActive(false)
+            }
+
+            lifecycle.onStop(owner)
+            runCurrent()
+            assertEquals(1, session.backgrounds)
         } finally {
             Dispatchers.resetMain()
         }

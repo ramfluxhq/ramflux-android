@@ -357,6 +357,25 @@ internal class AppLockRefusalTransport(
     override fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
         inner.mediaRender(mediaToken, ioGeneration, pcm, samples)
 
+    override fun videoSubmit(
+        account: ByteArray,
+        callId: ByteArray,
+        frameId: Long,
+        ptsUs: Long,
+        trackRevision: Int,
+        configRevision: Int,
+        rotation: Int,
+        flags: Int,
+        au: ByteArray,
+        auLen: Int,
+    ): Int = inner.videoSubmit(account, callId, frameId, ptsUs, trackRevision, configRevision, rotation, flags, au, auLen)
+
+    override fun videoTake(account: ByteArray, callId: ByteArray, metaOut: LongArray, auOut: ByteArray): Int =
+        inner.videoTake(account, callId, metaOut, auOut)
+
+    override fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int =
+        inner.videoStatus(account, callId, statusOut)
+
     private fun <T> CoreResult<T>.noteRefusal() {
         if (this is CoreResult.Failure && error.appProblem().isAppLocked()) onRefused()
     }

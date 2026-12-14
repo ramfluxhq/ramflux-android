@@ -43,7 +43,7 @@ class CallSessionScreenTest {
         compose.setContent {
             RamfluxTheme {
                 CallSessionScreen(
-                    CallSessionState(CallStage.INCOMING, "Dana", incoming = true, videoNegotiated = true),
+                    CallSessionState(CallStage.INCOMING, "Dana", incoming = true, videoOffered = true),
                     { actions.add(it) }
                 )
             }
@@ -59,16 +59,16 @@ class CallSessionScreenTest {
         }
     }
 
-    @Test fun switchCameraAppearsOnlyWhenLocalCameraIsEnabled() {
+    @Test fun switchCameraAppearsOnlyWhenLocalCameraIsEnabledAndCameraIsDisabledOnVoiceOnlyCall() {
         compose.setContent {
             RamfluxTheme {
                 CallSessionScreen(
-                    CallSessionState(CallStage.IN_CALL, "Dana", localVideoEnabled = false),
+                    CallSessionState(CallStage.IN_CALL, "Dana", videoOffered = false, localVideoEnabled = false),
                     {}
                 )
             }
         }
-        compose.onNodeWithTag("call-camera").assertExists()
+        compose.onNodeWithTag("call-camera").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         compose.onNodeWithTag("call-switch-camera").assertDoesNotExist()
     }
 }

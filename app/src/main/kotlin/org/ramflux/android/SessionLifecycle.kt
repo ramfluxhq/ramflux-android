@@ -8,6 +8,7 @@ import androidx.lifecycle.LifecycleOwner
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.*
+import org.ramflux.data.ActiveCallGuard
 import org.ramflux.data.AppLockPhase
 import org.ramflux.data.AttendedAccountCode
 import org.ramflux.data.ClientSessionRepository
@@ -27,6 +28,10 @@ class SessionLifecycle @Inject constructor(private val session: ClientSessionRep
         foreground = scope.launch { session.foreground() }
     }
     override fun onStop(owner: LifecycleOwner) {
+        // Keep active voice/video calls alive in the background without suspending core or raising the app-lock cover.
+        if (ActiveCallGuard.isActive) {
+            return
+        }
         // When an OS BiometricPrompt / CredentialManager sheet temporarily covers the activity during
         // fresh-install onboarding (no open account, no app lock), keep the Core ceremony alive.
         val current = session.status.value

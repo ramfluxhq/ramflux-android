@@ -30,4 +30,21 @@ class CallMetadataTest {
         assertFalse(row1.localVideoEnabled)
         assertTrue(row1.peerVideoEnabled)
     }
+
+    @Test fun nestedVideoObjectParsesAllFieldsWithoutConflatingOfferedAndNegotiated() {
+        val raw = """{"calls":[{"call_id":"v2","conversation_id":"c","peer_id":"peer","direction":"incoming","state":"incoming_ringing","seq":5,"media_generation":2,"created_at":1700000000,"answered_at":null,"ended_at":null,"end_reason":null,"video":{"offered":true,"negotiated":false,"local_enabled":false,"peer_enabled":true,"local_receive_enabled":true,"peer_receive_enabled":false,"local_revision":7,"peer_revision":11,"max_rung":3}}]}""".toByteArray()
+        val row = (CallMetadataReader.list(SecretReply(SecretBytes.take(raw))) as CoreResult.Success).value.single()
+        assertTrue(row.video.offered)
+        assertTrue(row.videoOffered)
+        assertFalse(row.video.negotiated)
+        assertFalse(row.videoNegotiated)
+        assertFalse(row.video.localEnabled)
+        assertTrue(row.video.peerEnabled)
+        assertTrue(row.video.localReceiveEnabled)
+        assertFalse(row.video.peerReceiveEnabled)
+        assertEquals(7, row.video.localRevision)
+        assertEquals(11, row.video.peerRevision)
+        assertEquals(3, row.video.maxRung)
+        assertTrue(raw.all { it == 0.toByte() })
+    }
 }

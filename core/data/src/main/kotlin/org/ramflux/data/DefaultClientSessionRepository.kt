@@ -127,6 +127,8 @@ internal class DefaultClientSessionRepository(
             withContext(io + NonCancellable) {
                 val current = mutable.value
                 if (current.phase != ClientPhase.OPEN || current.suspended) return@withContext
+                // Keep live calls uninterrupted in the background without raising the app-lock cover.
+                if (ActiveCallGuard.isActive) return@withContext
                 val held = holdsLock(current)
                 // Only raise the unknown cover when an account or lock exists; fresh-install onboarding has nothing to cover.
                 if (held || current.shownAccount != null) {
@@ -142,16 +144,19 @@ internal class DefaultClientSessionRepository(
                     wait(pause)
                     suspended = driver.suspend()
                 }
+                val stillBusy = (suspended as? ClientResult.Failed)?.problem?.code == ACCOUNT_BUSY
                 mutable.update {
                     when (suspended) {
                         is ClientResult.Ready -> it.copy(suspended = true)
-                        // Still busy after every retry: the client stays open and resumes as it is; no error is shown.
-                        is ClientResult.Failed -> if (suspended.problem.code == ACCOUNT_BUSY) it
+                        // Still busy after every retry (an active call keeps core open): restore the prior appLock
+                        // phase so the unknown cover is not left raised over the live call.
+                        is ClientResult.Failed -> if (stillBusy) it.copy(appLock = current.appLock)
                             else it.copy(phase = ClientPhase.FAILED, problem = suspended.problem, lockHeld = held)
                         is ClientResult.Unavailable -> it.copy(phase = ClientPhase.FAILED, lockHeld = held,
                             problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
                     }
                 }
+                if (stillBusy) resumeCards()
                 clientDebugEvent("session.suspend:" + (if (mutable.value.suspended) "ok" else "failed." + mutable.value.problem?.code))
             }
         }

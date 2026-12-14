@@ -31,6 +31,11 @@ class PermissionsManifestTest {
                 // Brought by the allowlisted media transfer service (scripts/os-service-allowlist.json).
                 Manifest.permission.FOREGROUND_SERVICE,
                 FOREGROUND_SERVICE_DATA_SYNC,
+                // Brought by the allowlisted foreground call service (scripts/os-service-allowlist.json).
+                FOREGROUND_SERVICE_PHONE_CALL,
+                FOREGROUND_SERVICE_MICROPHONE,
+                FOREGROUND_SERVICE_CAMERA,
+                Manifest.permission.MANAGE_OWN_CALLS,
                 // Brought by the allowlisted messaging service of the Firebase module.
                 "com.google.android.c2dm.permission.RECEIVE"
             ),
@@ -44,15 +49,23 @@ class PermissionsManifestTest {
         // Libraries add services of their own (Firebase); the app's own are the allowlisted ones.
         val services = requireNotNull(info.services).filter { it.name.startsWith("org.ramflux.") }.associateBy { it.name }
         assertEquals(
-            setOf("org.ramflux.feature.chat.MediaTransferService", "org.ramflux.push.international.fcm.RamfluxMessagingService"),
+            setOf(
+                "org.ramflux.feature.chat.MediaTransferService",
+                "org.ramflux.push.international.fcm.RamfluxMessagingService",
+                "org.ramflux.feature.calls.CallForegroundService"
+            ),
             services.keys
         )
         assertEquals(false, services.getValue("org.ramflux.feature.chat.MediaTransferService").exported)
         assertEquals(false, services.getValue("org.ramflux.push.international.fcm.RamfluxMessagingService").exported)
+        assertEquals(false, services.getValue("org.ramflux.feature.calls.CallForegroundService").exported)
     }
 
     private companion object {
-        /** Manifest.permission.FOREGROUND_SERVICE_DATA_SYNC is API 34; the manifest names it on every level. */
+        /** API 34 foreground-service permissions; the manifest names them on every level. */
         const val FOREGROUND_SERVICE_DATA_SYNC = "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+        const val FOREGROUND_SERVICE_PHONE_CALL = "android.permission.FOREGROUND_SERVICE_PHONE_CALL"
+        const val FOREGROUND_SERVICE_MICROPHONE = "android.permission.FOREGROUND_SERVICE_MICROPHONE"
+        const val FOREGROUND_SERVICE_CAMERA = "android.permission.FOREGROUND_SERVICE_CAMERA"
     }
 }

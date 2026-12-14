@@ -5,6 +5,9 @@ package org.ramflux.data
 
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -14,14 +17,21 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.ramflux.sdk.CoreClient
+import org.ramflux.sdk.CoreError
+import org.ramflux.sdk.CoreRequest
 import org.ramflux.sdk.CoreResult
+import org.ramflux.sdk.CoreUpdate
 import org.ramflux.sdk.FakeAbi
 import org.ramflux.sdk.NativeCore
 import org.ramflux.sdk.NativeReply
+import org.ramflux.sdk.SecretReply
+import org.ramflux.sdk.SecretRequest
+import org.ramflux.sdk.SubscriptionFilter
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallMediaRepositoryTest {
@@ -166,5 +176,99 @@ class CallMediaRepositoryTest {
         } finally {
             client.close()
         }
+    }
+
+    @Test fun appLockRefusalTransportForwardsAudioAndVideoNativeBridgeCalls() {
+        var captureCalls = 0
+        var renderCalls = 0
+        var submitCalls = 0
+        var takeCalls = 0
+        var statusCalls = 0
+        var lastTrackRevision = -1
+        val inner = object : RepositoryTransport {
+            override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> = CoreResult.Failure(CoreError.Closed())
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> = CoreResult.Failure(CoreError.Closed())
+            override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = flowOf()
+            override fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int {
+                captureCalls++
+                return 0
+            }
+            override fun mediaRender(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int {
+                renderCalls++
+                return 0
+            }
+            override fun videoSubmit(
+                account: ByteArray,
+                callId: ByteArray,
+                frameId: Long,
+                ptsUs: Long,
+                trackRevision: Int,
+                configRevision: Int,
+                rotation: Int,
+                flags: Int,
+                au: ByteArray,
+                auLen: Int,
+            ): Int {
+                submitCalls++
+                lastTrackRevision = trackRevision
+                return 0
+            }
+            override fun videoTake(account: ByteArray, callId: ByteArray, metaOut: LongArray, auOut: ByteArray): Int {
+                takeCalls++
+                metaOut[0] = 42L
+                metaOut[6] = 4L
+                return 0
+            }
+            override fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int {
+                statusCalls++
+                statusOut[0] = 500_000
+                statusOut[1] = 3
+                return 0
+            }
+        }
+        val wrapped = AppLockRefusalTransport(inner) {}
+        val pcm = ShortArray(960)
+        assertEquals(0, wrapped.mediaCapture(1L, 2L, pcm, 960))
+        assertEquals(0, wrapped.mediaRender(1L, 2L, pcm, 960))
+        assertEquals(
+            0,
+            wrapped.videoSubmit(
+                "acct".toByteArray(),
+                "call-1".toByteArray(),
+                1L,
+                33_333L,
+                7,
+                2,
+                1,
+                3,
+                byteArrayOf(0, 0, 0, 1),
+                4
+            )
+        )
+        val meta = LongArray(7)
+        val auOut = ByteArray(16)
+        assertEquals(0, wrapped.videoTake("acct".toByteArray(), "call-1".toByteArray(), meta, auOut))
+        val statusOut = IntArray(3)
+        assertEquals(0, wrapped.videoStatus("acct".toByteArray(), "call-1".toByteArray(), statusOut))
+
+        assertEquals(1, captureCalls)
+        assertEquals(1, renderCalls)
+        assertEquals(1, submitCalls)
+        assertEquals(7, lastTrackRevision)
+        assertEquals(1, takeCalls)
+        assertEquals(42L, meta[0])
+        assertEquals(1, statusCalls)
+        assertArrayEquals(intArrayOf(500_000, 3, 0), statusOut)
+    }
+
+    @Test fun mediaUpdatesEmitsResyncOnTerminalStreamReset() = runTest(timeout = 5.seconds) {
+        val transport = object : RepositoryTransport {
+            override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> = CoreResult.Failure(CoreError.Closed())
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> = CoreResult.Failure(CoreError.Closed())
+            override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = flowOf(CoreUpdate.Terminal("stream.lagged", null, 1uL))
+        }
+        val repo = DefaultCallDirectoryRepository(transport)
+        val emitted = repo.mediaUpdates("acct").toList()
+        assertEquals(listOf(CallMediaUpdate.Resync), emitted)
     }
 }

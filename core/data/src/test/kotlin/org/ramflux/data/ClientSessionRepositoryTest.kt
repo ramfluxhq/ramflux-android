@@ -534,6 +534,47 @@ class ClientSessionRepositoryTest {
         assertEquals(generation, repository.status.value.generation)
         assertFalse(repository.status.value.appLockCovers())
     }
+
+    @Test fun backgroundDuringLiveCallOrAccountBusyDoesNotRaiseAppLockCover() = runTest(timeout = 5.seconds) {
+        var suspends = 0
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> {
+                suspends++
+                return ClientResult.Failed(ClientProblem(ClientFailureKind.SHUTDOWN_PENDING, 18, ClientOutcome.REFUSED))
+            }
+            override suspend fun appLockRead(): AppLockReading =
+                AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+        }
+        val cards = RecordingCards()
+        val repository = DefaultClientSessionRepository(
+            driver,
+            StandardTestDispatcher(testScheduler),
+            cards,
+            busyWaits = listOf(1L),
+            wait = {}
+        )
+        repository.foreground()
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+
+        // When ActiveCallGuard is active, background() returns without touching suspend or raising cover.
+        ActiveCallGuard.setActive(true)
+        try {
+            repository.background()
+            assertEquals(0, suspends)
+            assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+            assertFalse(repository.status.value.appLockCovers())
+        } finally {
+            ActiveCallGuard.setActive(false)
+        }
+
+        // Even if ActiveCallGuard was false and Core rejects suspend with ACCOUNT_BUSY (18), cover is restored OPEN.
+        repository.background()
+        assertTrue(suspends > 0)
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+        assertFalse(repository.status.value.appLockCovers())
+        assertFalse(repository.status.value.suspended)
+    }
 }
 
 /** Records the card lifecycle calls and the app lock phase the screens showed when the cards were suspended. */

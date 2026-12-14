@@ -44,9 +44,24 @@ class FakeCalls : CallDirectoryRepository {
         return ClientResult.Ready(call.copy(phase = CallPhase.CONNECTING, sequence = call.sequence + 1u))
     }
     val videoToggles = mutableListOf<Pair<String, Boolean>>()
-    override suspend fun setVideo(account: String, callId: String, enabled: Boolean): ClientResult<Unit> {
+    var setVideoHandler: (suspend (String, Boolean) -> ClientResult<CallRecord>)? = null
+    override suspend fun setVideo(account: String, callId: String, enabled: Boolean): ClientResult<CallRecord> {
         videoToggles.add(callId to enabled)
-        return ClientResult.Ready(Unit)
+        setVideoHandler?.let { return it(callId, enabled) }
+        val current = (reading() as? ClientResult.Ready)?.value?.firstOrNull { it.id == callId }
+            ?: callRecord(phase = CallPhase.ACTIVE)
+        val nextRev = if (enabled) current.video.localRevision + 1 else current.video.localRevision
+        val updated = current.copy(
+            sequence = current.sequence + 1u,
+            video = current.video.copy(
+                offered = true,
+                negotiated = true,
+                localEnabled = enabled,
+                peerReceiveEnabled = true,
+                localRevision = nextRev
+            )
+        )
+        return ClientResult.Ready(updated)
     }
     override fun pending(account: String): CallSignal? = null
     override fun updates(account: String) = invalidations

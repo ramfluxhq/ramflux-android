@@ -17,8 +17,8 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
         val result = decode(source.list(RepositoryContext(account), buildJsonObject {}), CallMetadataReader::list) { rows -> rows.map { it.app() } }
         val attempt = synchronized(journal) { journal[account] }
         if (attempt != null && pending(account) != null && result is ClientResult.Ready) {
-            result.value.find { it.sameCall(attempt.signal.expected) && it.phase == CallPhase.ENDED && it.sequence >= attempt.signal.expected.sequence }?.let { row ->
-                synchronized(journal) { if(journal[account] === attempt) attempt.result = ClientResult.Ready(row) }
+            result.value.find { it.sameCallIdentity(attempt.signal.expected) && it.phase == CallPhase.ENDED }?.let { row ->
+                synchronized(journal) { if (journal[account] === attempt) attempt.result = ClientResult.Ready(row) }
             }
         }
         return result
@@ -26,6 +26,7 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
     override fun pending(account: String): CallSignal? = synchronized(journal) { journal[account]?.takeIf {
         it.result == null || (it.result as? ClientResult.Failed)?.problem?.outcome == ClientOutcome.UNKNOWN
     }?.signal }
+    private fun inFlight(account: String): Boolean = synchronized(journal) { journal[account]?.result == null && account in journal }
     override suspend fun signal(account: String, attempt: CallSignal): ClientResult<CallRecord> {
         if (account.isBlank() || account.length > 4096 || !Regex("[a-z0-9-]{1,128}").matches(attempt.operationId) ||
             !attempt.expected.canHangup || (attempt.decline && !attempt.expected.canDecline)) return invalid()
@@ -34,25 +35,32 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
             if (old.signal != attempt) return invalid()
             return old.result ?: unknown()
         }
-        if (pending(account) != null) return unknown()
+        // Only an actively in-flight request blocks; an explicit user retry with a fresh operationId
+        // supersedes a previous settled UNKNOWN outcome instead of permanently wedging hangup.
+        if (inFlight(account)) return unknown()
         val current = list(account)
-        if(current !is ClientResult.Ready) return current.failure()
+        if (current !is ClientResult.Ready) return current.failure()
         val row = current.value.find { it.id == attempt.expected.id } ?: return invalid()
-        if (!row.sameCall(attempt.expected)) return invalid()
-        if (row.phase == CallPhase.ENDED && row.sequence >= attempt.expected.sequence) return ClientResult.Ready(row)
-        if (row != attempt.expected) return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 18, ClientOutcome.NONE))
+        if (!row.sameCallIdentity(attempt.expected)) return invalid()
+        if (row.phase == CallPhase.ENDED) return ClientResult.Ready(row)
+        if (attempt.decline && (row.direction != CallDirection.INCOMING || row.phase != CallPhase.INCOMING_RINGING)) {
+            return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 18, ClientOutcome.NONE))
+        }
+        if (!attempt.decline && !row.canHangup) {
+            return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 18, ClientOutcome.NONE))
+        }
         val entry = Attempt(attempt, null)
         val reserved = synchronized(journal) {
-            if(pending(account) != null || (journal.size >= 32 && account !in journal)) false else { journal[account] = entry; true }
+            if (inFlight(account) || (journal.size >= 32 && account !in journal)) false else { journal[account] = entry; true }
         }
         if (!reserved) return unknown()
         try {
             val body = SecretBody.fields { publicText("call_id", attempt.expected.id) }
             val context = RepositoryContext(account, attempt.operationId)
-            val reply = if(attempt.decline) source.reject(context, body) else source.hangup(context, body)
+            val reply = if (attempt.decline) source.reject(context, body) else source.hangup(context, body)
             val result = decode(reply, CallMetadataReader::record) {
                 val actual = it.app()
-                require(actual.sameCall(attempt.expected) && actual.phase == CallPhase.ENDED && actual.sequence >= attempt.expected.sequence)
+                require(actual.sameCallIdentity(attempt.expected) && actual.phase == CallPhase.ENDED)
                 actual
             }
             synchronized(journal) { entry.result = result }
@@ -222,7 +230,7 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
         )
     }
 
-    override suspend fun setVideo(account: String, callId: String, enabled: Boolean): ClientResult<Unit> {
+    override suspend fun setVideo(account: String, callId: String, enabled: Boolean): ClientResult<CallRecord> {
         if (account.isBlank() || account.length > 4096 || callId.isBlank() || callId.length > 256) return invalid()
         val body = SecretBody.fields {
             publicText("call_id", callId)
@@ -230,10 +238,7 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
         }
         val reply = transport.executeSecret(SecretRequest(MEDIA_SET_VIDEO_METHOD, "call", account, null, body, 0))
         return when (reply) {
-            is CoreResult.Success -> {
-                reply.value.close()
-                ClientResult.Ready(Unit)
-            }
+            is CoreResult.Success -> decode(reply, CallMetadataReader::record) { it.app() }
             is CoreResult.Failure -> when (reply.error) {
                 is CoreError.UnsupportedVersion ->
                     ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
@@ -242,7 +247,7 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
         }
     }
 
-    override fun mediaUpdates(account: String): Flow<CallMediaState> {
+    override fun mediaUpdates(account: String): Flow<CallMediaUpdate> {
         if (account.isBlank() || account.length > 4096) return emptyFlow()
         return source.updates(
             SubscriptionFilter(
@@ -252,10 +257,12 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
                 }
             )
         ).mapNotNull { update ->
-            if (update is CoreUpdate.Events) {
-                (CallMetadataReader.event(update.body) as? CallEventDisplay.MediaChanged)?.media?.app()
-            } else {
-                null
+            when (update) {
+                is CoreUpdate.Events ->
+                    (CallMetadataReader.event(update.body) as? CallEventDisplay.MediaChanged)?.media?.app()
+                        ?.let { CallMediaUpdate.Row(it) }
+                is CoreUpdate.Terminal -> CallMediaUpdate.Resync
+                is CoreUpdate.Failure -> null
             }
         }
     }
@@ -350,11 +357,20 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
         endReason = endReason,
         failure = failure,
         peerReason = peerReason,
-        videoNegotiated = videoNegotiated,
-        localVideoEnabled = localVideoEnabled,
-        peerVideoEnabled = peerVideoEnabled,
+        video = CallVideoState(
+            offered = video.offered,
+            negotiated = video.negotiated,
+            localEnabled = video.localEnabled,
+            peerEnabled = video.peerEnabled,
+            localReceiveEnabled = video.localReceiveEnabled,
+            peerReceiveEnabled = video.peerReceiveEnabled,
+            localRevision = video.localRevision,
+            peerRevision = video.peerRevision,
+            maxRung = video.maxRung,
+        ),
     )
     private fun CallRecord.sameCall(other: CallRecord) = id == other.id && conversation == other.conversation && peer == other.peer && direction == other.direction
+    private fun CallRecord.sameCallIdentity(other: CallRecord) = id == other.id && conversation == other.conversation && peer == other.peer
     private companion object {
         const val POLL_MS = 2_000L
         const val MEDIA_SET_VIDEO_METHOD = "call.media.set_video"

@@ -4,8 +4,10 @@
 package org.ramflux.feature.calls
 
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -24,6 +26,7 @@ import org.junit.Before
 import org.junit.Test
 import org.ramflux.data.CallDirection
 import org.ramflux.data.CallPhase
+import org.ramflux.data.CallVideoState
 import org.ramflux.data.ClientFailureKind
 import org.ramflux.data.ClientOutcome
 import org.ramflux.data.ClientPhase
@@ -184,13 +187,17 @@ class CallSessionViewModelTest {
     @Test fun peerVideoEnabledNeverActivatesLocalCamera() = runTest(timeout = 5.seconds) {
         val calls = FakeCalls()
         val localVideoCalls = mutableListOf<Boolean>()
+        val peerVideoUpdates = mutableListOf<Boolean>()
         val engine = object : CallMediaEngine {
             override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
             override fun setMuted(muted: Boolean) = Unit
             override fun setSpeaker(on: Boolean) = Unit
-            override fun setLocalVideo(enabled: Boolean): Boolean {
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
                 localVideoCalls.add(enabled)
                 return enabled
+            }
+            override fun setPeerVideoEnabled(enabled: Boolean) {
+                peerVideoUpdates.add(enabled)
             }
             override fun switchCamera() = Unit
             override fun stop() = Unit
@@ -199,9 +206,13 @@ class CallSessionViewModelTest {
         observe(vm)
         val activeAudio = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
             direction = CallDirection.OUTGOING,
-            videoNegotiated = true,
-            localVideoEnabled = false,
-            peerVideoEnabled = false
+            video = CallVideoState(
+                offered = true,
+                negotiated = true,
+                localEnabled = false,
+                peerEnabled = false,
+                peerReceiveEnabled = true
+            )
         )
         calls.reading = { ClientResult.Ready(listOf(activeAudio)) }
         vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true, cameraGranted = true))
@@ -211,7 +222,7 @@ class CallSessionViewModelTest {
         assertTrue(localVideoCalls.isEmpty())
 
         // Peer turns on video: remote video updates, but local camera MUST remain OFF!
-        val peerOn = activeAudio.copy(sequence = 9u, peerVideoEnabled = true)
+        val peerOn = activeAudio.copy(sequence = 9u, video = activeAudio.video.copy(peerEnabled = true))
         calls.reading = { ClientResult.Ready(listOf(peerOn)) }
         calls.invalidations.tryEmit(ClientResult.Ready(Unit))
         runCurrent()
@@ -219,24 +230,54 @@ class CallSessionViewModelTest {
         assertFalse(vm.state.value.localVideoEnabled)
         assertTrue(localVideoCalls.isEmpty())
         assertTrue(calls.videoToggles.isEmpty())
+        assertEquals(true, peerVideoUpdates.last())
+
+        // Peer turns off video: engine is notified to clear stale remote video.
+        val peerOff = activeAudio.copy(sequence = 10u, video = activeAudio.video.copy(peerEnabled = false))
+        calls.reading = { ClientResult.Ready(listOf(peerOff)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertFalse(vm.state.value.peerVideoEnabled)
+        assertEquals(false, peerVideoUpdates.last())
     }
 
     @Test fun outgoingVideoCallOpensCameraOnlyAfterActiveAndAppLockReleasesIt() = runTest(timeout = 5.seconds) {
         val calls = FakeCalls()
-        val localVideoCalls = mutableListOf<Boolean>()
+        val trace = mutableListOf<String>()
+        val localVideoCalls = mutableListOf<Pair<Boolean, Int>>()
         var switchCount = 0
         val engine = object : CallMediaEngine {
             override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
             override fun setMuted(muted: Boolean) = Unit
             override fun setSpeaker(on: Boolean) = Unit
-            override fun setLocalVideo(enabled: Boolean): Boolean {
-                localVideoCalls.add(enabled)
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
+                trace.add("camera:$enabled:$trackRevision")
+                localVideoCalls.add(enabled to trackRevision)
                 return enabled
             }
             override fun switchCamera() {
                 switchCount++
             }
             override fun stop() = Unit
+        }
+        val active = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
+            direction = CallDirection.OUTGOING,
+            video = CallVideoState(
+                offered = true,
+                negotiated = true,
+                localEnabled = false,
+                peerReceiveEnabled = true,
+                localRevision = 4
+            )
+        )
+        calls.setVideoHandler = { callId, enabled ->
+            trace.add("setVideo:$enabled")
+            ClientResult.Ready(
+                active.copy(
+                    sequence = active.sequence + 1u,
+                    video = active.video.copy(localEnabled = enabled, localRevision = if (enabled) 5 else 5)
+                )
+            )
         }
         val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
         observe(vm)
@@ -257,16 +298,13 @@ class CallSessionViewModelTest {
         assertFalse(vm.state.value.localVideoEnabled)
         assertTrue(localVideoCalls.isEmpty())
 
-        // Call becomes active -> local camera activates because caller explicitly placed a video call.
-        val active = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
-            direction = CallDirection.OUTGOING,
-            videoNegotiated = true
-        )
+        // Call becomes active -> calls.setVideo(true) FIRST, then camera opens with Core's localRevision (5).
         calls.reading = { ClientResult.Ready(listOf(active)) }
         calls.invalidations.tryEmit(ClientResult.Ready(Unit))
         runCurrent()
         assertTrue(vm.state.value.localVideoEnabled)
-        assertEquals(listOf(true), localVideoCalls)
+        assertEquals(listOf("setVideo:true", "camera:true:5"), trace)
+        assertEquals(listOf(true to 5), localVideoCalls)
         assertEquals(listOf("call" to true), calls.videoToggles)
 
         // Front/back camera switch works while local camera is on.
@@ -274,23 +312,25 @@ class CallSessionViewModelTest {
         runCurrent()
         assertEquals(1, switchCount)
 
-        // App lock immediately turns off local camera.
+        // App lock immediately turns off local camera BEFORE calling setVideo(false).
         vm.onAction(CallSessionAction.AppLocked)
         runCurrent()
         assertFalse(vm.state.value.localVideoEnabled)
-        assertEquals(listOf(true, false), localVideoCalls)
+        assertEquals(listOf("setVideo:true", "camera:true:5", "camera:false:0", "setVideo:false"), trace)
     }
 
     @Test fun incomingVideoCallAudioOnlyAnswerKeepsCameraOffAndDeniedPermissionStaysAudioOnly() = runTest(timeout = 5.seconds) {
         val calls = FakeCalls()
-        val incomingVideo = callRecord(sequence = 7u, phase = CallPhase.INCOMING_RINGING).copy(videoNegotiated = true)
+        val incomingVideo = callRecord(sequence = 7u, phase = CallPhase.INCOMING_RINGING).copy(
+            video = CallVideoState(offered = true, negotiated = false)
+        )
         calls.reading = { ClientResult.Ready(listOf(incomingVideo)) }
         val localVideoCalls = mutableListOf<Boolean>()
         val engine = object : CallMediaEngine {
             override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
             override fun setMuted(muted: Boolean) = Unit
             override fun setSpeaker(on: Boolean) = Unit
-            override fun setLocalVideo(enabled: Boolean): Boolean {
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
                 localVideoCalls.add(enabled)
                 return enabled
             }
@@ -301,7 +341,8 @@ class CallSessionViewModelTest {
         observe(vm)
         vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true, cameraGranted = false))
         runCurrent()
-        assertTrue(vm.state.value.videoNegotiated)
+        assertTrue(vm.state.value.videoOffered)
+        assertFalse(vm.state.value.videoNegotiated)
 
         // Answer with video without camera permission -> does not open camera, sets denied notice.
         vm.onAction(CallSessionAction.AnswerWithVideo)
@@ -316,6 +357,131 @@ class CallSessionViewModelTest {
         assertEquals(listOf(false), calls.answerVideos)
         assertFalse(vm.state.value.localVideoEnabled)
         assertTrue(localVideoCalls.isEmpty())
+    }
+
+    @Test fun cameraToggleRequiresVideoOfferedAndCoreConsentBeforeStartingCamera() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val localVideoCalls = mutableListOf<Pair<Boolean, Int>>()
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
+                localVideoCalls.add(enabled to trackRevision)
+                return enabled
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val voiceOnly = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
+            direction = CallDirection.OUTGOING,
+            video = CallVideoState(offered = false, negotiated = false)
+        )
+        calls.reading = { ClientResult.Ready(listOf(voiceOnly)) }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true, cameraGranted = true))
+        runCurrent()
+        assertFalse(vm.state.value.videoOffered)
+        vm.onAction(CallSessionAction.ToggleCamera)
+        runCurrent()
+        assertTrue("voice-only call must never call setVideo", calls.videoToggles.isEmpty())
+        assertTrue("voice-only call must never open camera", localVideoCalls.isEmpty())
+
+        // Now test video-offered call where peerReceiveEnabled is false -> camera stays OFF until Core enables peerReceiveEnabled.
+        val offeredNotReady = voiceOnly.copy(
+            sequence = 9u,
+            video = CallVideoState(offered = true, negotiated = true, localEnabled = false, peerReceiveEnabled = false, localRevision = 1)
+        )
+        calls.reading = { ClientResult.Ready(listOf(offeredNotReady)) }
+        calls.setVideoHandler = { _, enabled ->
+            ClientResult.Ready(
+                offeredNotReady.copy(
+                    sequence = 10u,
+                    video = offeredNotReady.video.copy(localEnabled = enabled, localRevision = 2)
+                )
+            )
+        }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertTrue(vm.state.value.videoOffered)
+        vm.onAction(CallSessionAction.ToggleCamera)
+        runCurrent()
+        assertEquals(listOf("call" to true), calls.videoToggles)
+        assertTrue("camera must stay off while peerReceiveEnabled is false", localVideoCalls.isEmpty())
+        assertFalse(vm.state.value.localVideoEnabled)
+
+        // Peer grants receive consent -> camera starts with Core's localRevision (2).
+        val peerReady = offeredNotReady.copy(
+            sequence = 11u,
+            video = offeredNotReady.video.copy(localEnabled = true, peerReceiveEnabled = true, localRevision = 2)
+        )
+        calls.reading = { ClientResult.Ready(listOf(peerReady)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(listOf(true to 2), localVideoCalls)
+        assertTrue(vm.state.value.localVideoEnabled)
+    }
+
+    @Test fun midCallMediaFailureSurfacesMediaUnavailableAndEndingDuringStartTearsDownEngine() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val failedFlow = MutableStateFlow(false)
+        val startGate = CompletableDeferred<CallMediaResult>()
+        var stops = 0
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean): CallMediaResult =
+                startGate.await()
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun switchCamera() = Unit
+            override val mediaFailed = failedFlow
+            override fun stop() {
+                stops++
+            }
+        }
+        val active = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(direction = CallDirection.OUTGOING)
+        calls.reading = { ClientResult.Ready(listOf(active)) }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+
+        // Complete start and verify mid-call media failure surfaces mediaUnavailable.
+        startGate.complete(CallMediaResult.Started)
+        runCurrent()
+        assertFalse(vm.state.value.mediaUnavailable)
+        failedFlow.value = true
+        runCurrent()
+        assertTrue(vm.state.value.mediaUnavailable)
+
+        // Test terminal hangup arriving while start is in flight tears down engine cleanly.
+        val calls2 = FakeCalls()
+        val startGate2 = CompletableDeferred<CallMediaResult>()
+        var stops2 = 0
+        val engine2 = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean): CallMediaResult =
+                startGate2.await()
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun switchCamera() = Unit
+            override fun stop() {
+                stops2++
+            }
+        }
+        calls2.reading = { ClientResult.Ready(listOf(active)) }
+        val vm2 = CallSessionViewModel(calls2, FakeCallSession(), engine2)
+        observe(vm2)
+        vm2.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true))
+        runCurrent()
+        // While engine2.start() is suspended, peer ends the call and updates arrive.
+        val ended = active.copy(sequence = 9u, phase = CallPhase.ENDED, endReason = "hangup")
+        calls2.reading = { ClientResult.Ready(listOf(ended)) }
+        calls2.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        startGate2.complete(CallMediaResult.Started)
+        runCurrent()
+        assertEquals(CallStage.ENDED, vm2.state.value.stage)
+        assertTrue("engine must stop cleanly after ENDED arrives during start", stops2 >= 1)
     }
 
     @Test fun relayUnavailableRendersLocalizedNoticeOnEndedCall() = runTest(timeout = 5.seconds) {
@@ -358,7 +524,7 @@ class CallSessionViewModelTest {
             override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
             override fun setMuted(muted: Boolean) = Unit
             override fun setSpeaker(on: Boolean) = Unit
-            override fun setLocalVideo(enabled: Boolean): Boolean = enabled
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean = enabled
             override fun switchCamera() = Unit
             override fun stop() = Unit
         }

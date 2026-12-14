@@ -11,6 +11,7 @@ import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -18,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Range
 import android.view.Surface
 import androidx.core.content.ContextCompat
 import java.util.concurrent.atomic.AtomicBoolean
@@ -47,9 +49,14 @@ internal class CallVideoController(
     private val statusLock = Any()
     private val running = AtomicBoolean(false)
     private val localVideoEnabled = AtomicBoolean(false)
+    private val peerVideoEnabled = AtomicBoolean(false)
     private val facingFront = AtomicBoolean(true)
     private val frameId = AtomicLong(0L)
-    private val trackRevision = AtomicInteger(0)
+    private val lastSubmittedPtsUs = AtomicLong(-1L)
+    private val lastAdmittedWallUs = AtomicLong(0L)
+
+    /** Core-owned track revision from `CallRecord.video.localRevision`; never fabricated or incremented locally. */
+    private val coreTrackRevision = AtomicInteger(0)
     private val configRevision = AtomicInteger(0)
     private val captureRotation = AtomicInteger(0)
     private val statusTracker = VideoStatusTracker()
@@ -70,6 +77,8 @@ internal class CallVideoController(
 
     @Volatile private var cachedConfigNalus: List<ByteArray> = emptyList()
 
+    @Volatile private var targetFpsRange: Range<Int> = Range(MIN_VIDEO_FPS, VIDEO_FPS)
+
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
     private var cameraDevice: CameraDevice? = null
@@ -88,12 +97,26 @@ internal class CallVideoController(
     fun startSession(account: String, callId: String) {
         activeAccount = account
         activeCallId = callId
+        lastSubmittedPtsUs.set(-1L)
+        lastAdmittedWallUs.set(0L)
         if (running.getAndSet(true)) return
         decodeThread = Thread(::runDecodeLoop, "rf-video-decode").apply { start() }
     }
 
-    /** Explicit local user action to enable or disable local camera capture and encoding. */
-    fun setLocalVideo(enabled: Boolean): Boolean {
+    /** Updates remote peer video signaling state; turning off flushes/releases the decoder and clears stale video. */
+    fun setPeerVideoEnabled(enabled: Boolean) {
+        val wasEnabled = peerVideoEnabled.getAndSet(enabled)
+        if (!enabled && (wasEnabled || _remoteVideoActive.value)) {
+            _remoteVideoActive.value = false
+            _remoteRotation.value = 0
+            synchronized(decoderLock) {
+                releaseDecoderLocked()
+            }
+        }
+    }
+
+    /** Explicit local user action to enable or disable local camera capture and encoding using Core's [trackRevision]. */
+    fun setLocalVideo(enabled: Boolean, trackRevision: Int = coreTrackRevision.get()): Boolean {
         if (!enabled) {
             stopLocalCamera()
             return false
@@ -104,11 +127,12 @@ internal class CallVideoController(
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (!granted) return false
+        coreTrackRevision.set(trackRevision)
         if (localVideoEnabled.get()) return true
         return startLocalCamera()
     }
 
-    /** Switches between front and back cameras when local camera capture is active. */
+    /** Switches between front and back cameras when local camera capture is active without changing Core's track revision. */
     fun switchCamera() {
         if (!localVideoEnabled.get()) return
         facingFront.set(!facingFront.get())
@@ -141,6 +165,7 @@ internal class CallVideoController(
 
     fun stop() {
         running.set(false)
+        peerVideoEnabled.set(false)
         stopLocalCamera()
         decodeThread?.let { runCatching { it.join(THREAD_JOIN_MS) } }
         decodeThread = null
@@ -149,6 +174,8 @@ internal class CallVideoController(
         }
         _remoteVideoActive.value = false
         _remoteRotation.value = 0
+        lastSubmittedPtsUs.set(-1L)
+        lastAdmittedWallUs.set(0L)
         activeAccount = null
         activeCallId = null
     }
@@ -161,7 +188,7 @@ internal class CallVideoController(
             val characteristics = runCatching { manager.getCameraCharacteristics(selectedId) }.getOrNull() ?: return false
             val sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             captureRotation.set((((sensorOrientation % 360) + 360) % 360) / 90)
-            trackRevision.incrementAndGet()
+            targetFpsRange = selectTargetFpsRange(characteristics)
             configRevision.incrementAndGet()
             cachedConfigNalus = emptyList()
             synchronized(statusLock) { statusTracker.reset() }
@@ -247,6 +274,7 @@ internal class CallVideoController(
                 }
                 runCatching {
                     val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+                    builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, targetFpsRange)
                     for (surface in surfaces) {
                         if (surface.isValid) builder.addTarget(surface)
                     }
@@ -342,13 +370,27 @@ internal class CallVideoController(
                         avcc.bytes.fill(0)
                         continue
                     }
+                    val nowWallUs = monotonicUs()
+                    val lastWallUs = lastAdmittedWallUs.get()
+                    if (lastWallUs > 0L) {
+                        val deltaUs = nowWallUs - lastWallUs
+                        if (deltaUs < MIN_PTS_STEP_US) {
+                            val waitMs = ((MIN_PTS_STEP_US - deltaUs) + 999L) / 1_000L
+                            if (waitMs > 0L) sleepQuietly(waitMs)
+                        }
+                    }
+                    val rawPts = info.presentationTimeUs.coerceAtLeast(0L)
+                    val prevPts = lastSubmittedPtsUs.get()
+                    val pacedPts = if (prevPts < 0L) rawPts else maxOf(rawPts, prevPts + MIN_PTS_STEP_US)
+                    lastSubmittedPtsUs.set(pacedPts)
+
                     val nextId = frameId.incrementAndGet()
                     val submitCode = calls.videoSubmit(
                         account = account,
                         callId = callId,
                         frameId = nextId,
-                        ptsUs = info.presentationTimeUs.coerceAtLeast(0L),
-                        trackRevision = trackRevision.get(),
+                        ptsUs = pacedPts,
+                        trackRevision = coreTrackRevision.get(),
                         configRevision = configRevision.get(),
                         rotation = captureRotation.get() and 3,
                         flags = avcc.flags,
@@ -356,6 +398,9 @@ internal class CallVideoController(
                         auLen = avcc.bytes.size
                     )
                     avcc.bytes.fill(0)
+                    if (submitCode == CallVideoResult.ADMITTED.code) {
+                        lastAdmittedWallUs.set(monotonicUs())
+                    }
                     val reaction = synchronized(statusLock) { statusTracker.onSubmitResult(submitCode) }
                     if (reaction.stopPump) {
                         localVideoEnabled.set(false)
@@ -529,20 +574,53 @@ internal class CallVideoController(
         return matched ?: ids.firstOrNull()
     }
 
-    private fun createAvcEncoder(): MediaCodec? = runCatching {
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, VIDEO_WIDTH, VIDEO_HEIGHT).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, INITIAL_BITRATE_BPS)
-            setInteger(MediaFormat.KEY_FRAME_RATE, VIDEO_FPS)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+    private fun selectTargetFpsRange(characteristics: CameraCharacteristics): Range<Int> {
+        val preferred = Range(MIN_VIDEO_FPS, VIDEO_FPS)
+        val ranges = runCatching {
+            characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        }.getOrNull() ?: return preferred
+        if (preferred in ranges) return preferred
+        return ranges
+            .filter { it.upper <= VIDEO_FPS && it.upper >= MIN_VIDEO_FPS }
+            .maxByOrNull { it.upper * 100 + it.lower }
+            ?: preferred
+    }
+
+    private fun createAvcEncoder(): MediaCodec? {
+        fun buildFormat(profile: Int?): MediaFormat =
+            MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, VIDEO_WIDTH, VIDEO_HEIGHT).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, INITIAL_BITRATE_BPS)
+                setInteger(MediaFormat.KEY_FRAME_RATE, VIDEO_FPS)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
+                if (profile != null) {
+                    setInteger(MediaFormat.KEY_PROFILE, profile)
+                    setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
             }
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                add(buildFormat(MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline))
+            }
+            add(buildFormat(MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline))
+            add(buildFormat(null))
         }
-        MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
-            configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        for (format in candidates) {
+            val codec = runCatching {
+                MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
+                    configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                }
+            }.getOrNull()
+            if (codec != null) return codec
         }
-    }.getOrNull()
+        return null
+    }
 
     private fun createAvcDecoder(surface: Surface): MediaCodec? = runCatching {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, VIDEO_WIDTH, VIDEO_HEIGHT).apply {
@@ -558,6 +636,8 @@ internal class CallVideoController(
 
     private fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
 
+    private fun monotonicUs(): Long = System.nanoTime() / 1_000L
+
     private fun sleepQuietly(ms: Long) {
         try {
             Thread.sleep(ms)
@@ -569,7 +649,9 @@ internal class CallVideoController(
     private companion object {
         const val VIDEO_WIDTH = 640
         const val VIDEO_HEIGHT = 480
+        const val MIN_VIDEO_FPS = 15
         const val VIDEO_FPS = 30
+        const val MIN_PTS_STEP_US = 25_000L
         const val INITIAL_BITRATE_BPS = 500_000
         const val I_FRAME_INTERVAL_SEC = 2
         const val CODEC_TIMEOUT_US = 20_000L

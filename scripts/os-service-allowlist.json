@@ -17,6 +17,18 @@
         "com.google.android.c2dm.permission.RECEIVE"
       ],
       "reason": "Receives Firebase callbacks (a rotated token, a data message) for the wake path. It is not a foreground service, is not exported, and brings only the permission that lets the Firebase receiver accept messages from Google Play services."
+    },
+    {
+      "name": "org.ramflux.feature.calls.CallForegroundService",
+      "foregroundServiceType": "phoneCall|microphone|camera",
+      "permissions": [
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_CAMERA",
+        "android.permission.MANAGE_OWN_CALLS"
+      ],
+      "reason": "Keeps a live 1:1 voice or video call in the foreground with an incoming or ongoing call notification and runtime-gated microphone/camera service types; not exported and stops as soon as the call ends."
     }
   ]
 }

@@ -3,6 +3,20 @@
 
 package org.ramflux.sdk
 
+data class CallVideoDisplay(
+    val offered: Boolean = false,
+    val negotiated: Boolean = false,
+    val localEnabled: Boolean = false,
+    val peerEnabled: Boolean = false,
+    val localReceiveEnabled: Boolean = false,
+    val peerReceiveEnabled: Boolean = false,
+    val localRevision: Int = 0,
+    val peerRevision: Int = 0,
+    val maxRung: Int = 0,
+) {
+    override fun toString() = "CallVideoDisplay(<redacted>)"
+}
+
 data class CallDisplay(
     val id: String,
     val conversation: String,
@@ -17,10 +31,12 @@ data class CallDisplay(
     val endReason: String?,
     val failure: String?,
     val peerReason: String?,
-    val videoNegotiated: Boolean = false,
-    val localVideoEnabled: Boolean = false,
-    val peerVideoEnabled: Boolean = false,
+    val video: CallVideoDisplay = CallVideoDisplay(),
 ) {
+    val videoOffered: Boolean get() = video.offered
+    val videoNegotiated: Boolean get() = video.negotiated
+    val localVideoEnabled: Boolean get() = video.localEnabled
+    val peerVideoEnabled: Boolean get() = video.peerEnabled
     override fun toString() = "CallDisplay(<redacted>)"
 }
 
@@ -94,13 +110,27 @@ object CallMetadataReader {
         val sequence = if (f.field(row, "seq")?.takeIf { it.kind != 110 } != null) f.unsigned(row, "seq") else 0uL
         val generation = if (f.field(row, "media_generation")?.takeIf { it.kind != 110 } != null) f.unsigned(row, "media_generation") else 0uL
         val videoObj = f.field(row, "video")?.takeIf { it.kind == 123 }
-        val videoNegotiated = videoObj?.let {
-            (f.optionalBoolean(it, "negotiated") == true) || (f.optionalBoolean(it, "offered") == true)
-        } ?: (f.optionalBoolean(row, "video_negotiated") ?: false)
-        val localVideoEnabled = videoObj?.let { f.optionalBoolean(it, "local_enabled") }
-            ?: (f.optionalBoolean(row, "local_video_enabled") ?: false)
-        val peerVideoEnabled = videoObj?.let { f.optionalBoolean(it, "peer_enabled") }
-            ?: (f.optionalBoolean(row, "peer_video_enabled") ?: false)
+        val video = if (videoObj != null) {
+            CallVideoDisplay(
+                offered = f.optionalBoolean(videoObj, "offered") ?: false,
+                negotiated = f.optionalBoolean(videoObj, "negotiated") ?: false,
+                localEnabled = f.optionalBoolean(videoObj, "local_enabled") ?: false,
+                peerEnabled = f.optionalBoolean(videoObj, "peer_enabled") ?: false,
+                localReceiveEnabled = f.optionalBoolean(videoObj, "local_receive_enabled") ?: false,
+                peerReceiveEnabled = f.optionalBoolean(videoObj, "peer_receive_enabled") ?: false,
+                localRevision = f.optionalUnsigned(videoObj, "local_revision")?.toInt() ?: 0,
+                peerRevision = f.optionalUnsigned(videoObj, "peer_revision")?.toInt() ?: 0,
+                maxRung = f.optionalUnsigned(videoObj, "max_rung")?.toInt() ?: 0,
+            )
+        } else {
+            val negotiated = f.optionalBoolean(row, "video_negotiated") ?: false
+            CallVideoDisplay(
+                offered = negotiated,
+                negotiated = negotiated,
+                localEnabled = f.optionalBoolean(row, "local_video_enabled") ?: false,
+                peerEnabled = f.optionalBoolean(row, "peer_video_enabled") ?: false,
+            )
+        }
         return CallDisplay(
             id = text("call_id"),
             conversation = text("conversation_id"),
@@ -115,9 +145,7 @@ object CallMetadataReader {
             endReason = f.text(row, "end_reason"),
             failure = f.text(row, "failure_reason"),
             peerReason = f.text(row, "peer_reason"),
-            videoNegotiated = videoNegotiated,
-            localVideoEnabled = localVideoEnabled,
-            peerVideoEnabled = peerVideoEnabled,
+            video = video,
         )
     }
     private fun mediaRow(f: DisplayFields, row: ByteJson.Node): CallMediaDisplay {

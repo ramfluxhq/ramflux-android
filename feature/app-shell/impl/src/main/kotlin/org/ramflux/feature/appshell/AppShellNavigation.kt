@@ -46,10 +46,11 @@ fun AppShellNavigation(
     tabs: TopLevelNavigator? = null,
     /** The unlocked account the shell shows, or null; screens parked at a lock come back only for the same account. */
     sessionAccount: String? = null,
+    rootStack: NavBackStack<NavKey> = rememberNavBackStack(ShellHome),
     featureEntries: EntryProviderScope<NavKey>.(onBack: () -> Unit, navigate: (NavKey) -> Unit) -> Unit = { _, _ -> }
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    val stack = rememberNavBackStack(ShellHome)
+    val stack = rootStack
     val window = LocalActivity.current?.window
     val dark = ThemeCatalog.find(state.namedTheme)?.dark ?: when (state.appearance) {
         Appearance.SYSTEM -> isSystemInDarkTheme()

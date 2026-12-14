@@ -39,13 +39,56 @@ class CallDirectoryDataTest {
             val count = native.abi.submitted.size
             assertTrue(repo.audioAvailability() is ClientResult.Ready)
             assertEquals(count, native.abi.submitted.size)
+            // Advancing sequence on a live call must NOT block hangup or decline when identity and phase remain valid.
             native.sequence = 8u
-            assertTrue(repo.signal("account", CallSignal("stale-op", expected, true)) is ClientResult.Failed)
-            assertFalse(native.abi.submitted.any { it["method"]?.jsonPrimitive?.content != "call.list" })
+            val advancedDecline = (repo.signal("account", CallSignal("advanced-seq-decline", expected, true)) as ClientResult.Ready).value
+            assertEquals(CallPhase.ENDED, advancedDecline.phase)
+            // Already-ended call returns the authoritative ended row without submitting a second mutation.
             native.state = "ended"
+            val beforeAlreadyEnded = native.abi.submitted.size
             val actual = (repo.signal("account", CallSignal("already-ended", expected, true)) as ClientResult.Ready).value
             assertEquals("missed", actual.endReason)
             assertEquals(CallPhase.ENDED, actual.phase)
+            assertEquals(beforeAlreadyEnded + 1, native.abi.submitted.size) // only call.list
+        } finally { client.close() }
+    }
+
+    @Test fun hangupSucceedsAfterSequenceAndPhaseAdvanceAndSupersedesUnknownRetry() = runTest(timeout = 5.seconds) {
+        val native = Oracle()
+        val client = (CoreClient.open(native, "/test/call-hangup-retry", "a".repeat(64), StandardTestDispatcher(testScheduler)) as CoreResult.Success).value
+        try {
+            val repo = DefaultCallDirectoryRepository(SdkRepositoryTransport { client })
+            native.state = "connecting"
+            native.sequence = 7u
+            val expected = (repo.list("account") as ClientResult.Ready).value.single()
+
+            // First hangup attempt gets a malformed acknowledgement -> settled UNKNOWN outcome.
+            native.state = "active"
+            native.sequence = 12u
+            native.generation = 9u
+            native.wrongReply = true
+            val first = repo.signal("account", CallSignal("hangup-1", expected, false))
+            assertEquals(ClientOutcome.UNKNOWN, (first as ClientResult.Failed).problem.outcome)
+            assertEquals("hangup-1", repo.pending("account")?.operationId)
+
+            // Same operationId replays UNKNOWN, whereas an explicit retry with a fresh operationId supersedes it.
+            val sameOp = repo.signal("account", CallSignal("hangup-1", expected, false))
+            assertEquals(ClientOutcome.UNKNOWN, (sameOp as ClientResult.Failed).problem.outcome)
+
+            native.state = "active"
+            native.sequence = 15u
+            native.wrongReply = false
+            val retried = repo.signal("account", CallSignal("hangup-2", expected, false)) as ClientResult.Ready
+            assertEquals(CallPhase.ENDED, retried.value.phase)
+            assertNull(repo.pending("account"))
+
+            // Decline is rejected once the call is no longer incoming_ringing.
+            native.state = "incoming_ringing"
+            native.sequence = 20u
+            val ringing = (repo.list("account") as ClientResult.Ready).value.single()
+            native.state = "active"
+            native.sequence = 21u
+            assertTrue(repo.signal("account", CallSignal("late-decline", ringing, true)) is ClientResult.Failed)
         } finally { client.close() }
     }
     @Test fun publishedTerminalReasonsSurviveHistorySignalAndReadbackThroughRealBridge() = runTest(timeout = 5.seconds) {
@@ -132,11 +175,13 @@ class CallDirectoryDataTest {
             assertEquals(CallPhase.ENDED, ended.phase)
             val live = rows[1]
             assertEquals("live-1", live.id)
-            assertTrue(live.videoNegotiated)
+            assertTrue(live.video.offered)
+            assertFalse(live.videoNegotiated)
             assertFalse(live.localVideoEnabled)
             assertTrue(live.peerVideoEnabled)
             val answered = (repo.answer("account", live, "ans-1", video = true) as ClientResult.Ready).value
             assertEquals(CallPhase.INCOMING_RINGING, answered.phase)
+            assertTrue(answered.videoNegotiated)
             assertTrue(answered.localVideoEnabled)
         } finally { client.close() }
     }

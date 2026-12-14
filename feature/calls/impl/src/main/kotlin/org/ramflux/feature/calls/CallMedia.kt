@@ -8,6 +8,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -20,21 +21,32 @@ import android.os.Build
 import android.os.Process
 import android.view.Surface
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.ramflux.data.CallAecState
 import org.ramflux.data.CallAudioRoute
 import org.ramflux.data.CallDirectoryRepository
+import org.ramflux.data.CallMediaState
+import org.ramflux.data.CallMediaUpdate
 import org.ramflux.data.CallMicPermission
+import org.ramflux.data.CallPhase
 import org.ramflux.data.CallRecord
+import org.ramflux.data.ClientProblem
 import org.ramflux.data.ClientResult
 
 /** Why the media engine cannot carry a call. */
@@ -58,12 +70,14 @@ interface CallMediaEngine {
     suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult
     fun setMuted(muted: Boolean)
     fun setSpeaker(on: Boolean)
-    fun setLocalVideo(enabled: Boolean): Boolean = false
+    fun setLocalVideo(enabled: Boolean, trackRevision: Int = 0): Boolean = false
+    fun setPeerVideoEnabled(enabled: Boolean) = Unit
     fun switchCamera()
     fun setLocalPreviewSurface(surface: Surface?) = Unit
     fun setRemoteVideoSurface(surface: Surface?) = Unit
     val remoteRotation: StateFlow<Int> get() = MutableStateFlow(0)
     val remoteVideoActive: StateFlow<Boolean> get() = MutableStateFlow(false)
+    val mediaFailed: StateFlow<Boolean> get() = MutableStateFlow(false)
     fun stop()
 }
 
@@ -77,66 +91,495 @@ class RefusingCallMediaEngine : CallMediaEngine {
     override fun stop() = Unit
 }
 
+/** Internal audio I/O seam so JVM tests can exercise mediaOpen/hold/resync/route/close logic without hardware codecs. */
+internal interface CallMediaPlatformHooks {
+    fun hasMicPermission(): Boolean
+    fun acquireAudio(onRouteChanged: () -> Unit): Boolean
+    fun setSpeaker(on: Boolean)
+    fun currentRoute(speakerRequested: Boolean): CallAudioRoute
+    fun releaseAudio()
+    fun startAudioIo(token: ULong, ioGeneration: AtomicLong, running: AtomicBoolean): AudioIoHandle?
+    fun startVideoSession(account: String, callId: String)
+    fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean
+    fun setPeerVideoEnabled(enabled: Boolean)
+    fun switchCamera()
+    fun setLocalPreviewSurface(surface: Surface?)
+    fun setRemoteVideoSurface(surface: Surface?)
+    val remoteRotation: StateFlow<Int>
+    val remoteVideoActive: StateFlow<Boolean>
+    fun stopVideo()
+}
+
+internal interface AudioIoHandle {
+    val aecActive: Boolean
+    fun stopAndRelease()
+}
+
 /**
  * In-process 1:1 voice media engine driven by `call.media.*` and the real-time SPSC PCM bridge
  * (`ramflux_v2_media_capture` / `ramflux_v2_media_render`, 48 kHz mono s16 native-endian, 960 samples).
  */
-class InProcessCallMediaEngine(
-    private val context: Context,
-    private val calls: CallDirectoryRepository
+class InProcessCallMediaEngine internal constructor(
+    private val calls: CallDirectoryRepository,
+    private val platform: CallMediaPlatformHooks,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val holdPollMs: Long = HOLD_POLL_MS
 ) : CallMediaEngine {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val callAudio = CallAudio(context)
-    private val videoController = CallVideoController(context, calls)
+    constructor(context: Context, calls: CallDirectoryRepository) : this(
+        calls = calls,
+        platform = AndroidCallMediaPlatformHooks(context, calls)
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val lifecycleMutex = Mutex()
+    private val controlMutex = Mutex()
+    private val resourceLock = Any()
+
     private val running = AtomicBoolean(false)
-    private val activating = AtomicBoolean(false)
+    private val audioActive = AtomicBoolean(false)
     private val mediaToken = AtomicLong(0L)
     private val ioGeneration = AtomicLong(0L)
     private val routeGeneration = AtomicLong(0L)
+
+    private val _mediaFailed = MutableStateFlow(false)
+    override val mediaFailed: StateFlow<Boolean> = _mediaFailed.asStateFlow()
 
     @Volatile private var activeAccount: String? = null
 
     @Volatile private var currentSpeaker: Boolean = false
 
+    @Volatile private var lastReportedRoute: CallAudioRoute? = null
+
     @Volatile private var aecActive: Boolean = false
 
-    private var record: AudioRecord? = null
-    private var aec: AcousticEchoCanceler? = null
-    private var track: AudioTrack? = null
-    private var captureThread: Thread? = null
-    private var renderThread: Thread? = null
+    @Volatile private var pendingStopJob: Job? = null
+
+    private var audioHandle: AudioIoHandle? = null
     private var updatesJob: Job? = null
+    private var statusPollJob: Job? = null
 
-    @SuppressLint("MissingPermission")
-    override suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult = withContext(Dispatchers.IO) {
-        if (running.get()) return@withContext CallMediaResult.Started
-        val micGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!micGranted) return@withContext CallMediaResult.Refused(CallMediaRefusal.PERMISSION_DENIED)
+    override suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult = withContext(ioDispatcher) {
+        // Serialize mediaOpen strictly after any in-flight asynchronous mediaClose/teardown.
+        pendingStopJob?.join()
+        lifecycleMutex.withLock {
+            if (running.get()) return@withContext CallMediaResult.Started
+            _mediaFailed.value = false
+            audioActive.set(false)
+            lastReportedRoute = null
 
-        val opened = when (val result = calls.mediaOpen(account, call.id, call.sequence)) {
-            is ClientResult.Ready -> result.value
-            else -> return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            if (!platform.hasMicPermission()) {
+                return@withContext CallMediaResult.Refused(CallMediaRefusal.PERMISSION_DENIED)
+            }
+
+            val opened = openWithEditConflictRetry(account, call)
+                ?: return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            if (opened.mediaToken == 0uL) return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+
+            if (!platform.acquireAudio { onAudioRouteChanged() }) {
+                calls.mediaClose(account, opened.mediaToken)
+                return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            }
+
+            mediaToken.set(opened.mediaToken.toLong())
+            ioGeneration.set(opened.ioGeneration.toLong())
+            routeGeneration.set(opened.routeGeneration.toLong())
+            audioActive.set(opened.audioActive)
+            running.set(true)
+
+            val handle = platform.startAudioIo(opened.mediaToken, ioGeneration, running)
+            if (handle == null) {
+                running.set(false)
+                mediaToken.set(0L)
+                platform.releaseAudio()
+                calls.mediaClose(account, opened.mediaToken)
+                return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            }
+
+            aecActive = handle.aecActive
+            synchronized(resourceLock) {
+                audioHandle = handle
+                activeAccount = account
+                currentSpeaker = false
+            }
+
+            val route = platform.currentRoute(speakerRequested = false)
+            val aecState = aecFor(route, aecActive)
+            val routed = controlMutex.withLock {
+                executeWithStaleIoRetryLocked(account, opened.mediaToken) { ioGen ->
+                    val nextRouteGen = routeGeneration.incrementAndGet().toULong()
+                    calls.mediaAudioRoute(
+                        account = account,
+                        mediaToken = opened.mediaToken,
+                        ioGeneration = ioGen,
+                        routeGeneration = nextRouteGen,
+                        route = route,
+                        aec = aecState,
+                        microphonePermission = CallMicPermission.GRANTED
+                    )
+                }
+            }
+            if (routed !is ClientResult.Ready || routed.value.phase == "closed" || routed.value.phase == "failed") {
+                teardownResourcesLocked(
+                    snapshotResources(clearRunning = true),
+                    closeInCore = true
+                )
+                return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            }
+            lastReportedRoute = route
+
+            // Subscribe to `call.media.changed` (and terminal resync signals) before attempting activation so
+            // gateway_hold -> authorized transitions and io_generation rotations are never missed.
+            val newUpdatesJob = scope.launch {
+                calls.mediaUpdates(account).collect { update ->
+                    if (!running.get()) return@collect
+                    when (update) {
+                        is CallMediaUpdate.Row -> handleMediaRow(account, update.state)
+                        CallMediaUpdate.Resync -> syncMediaStatus(account, opened.mediaToken)
+                    }
+                }
+            }
+            val newPollJob = scope.launch {
+                // Immediately read status right after subscribing to close any gap between route and subscribe.
+                syncMediaStatus(account, opened.mediaToken)
+                while (isActive && running.get()) {
+                    delay(holdPollMs)
+                    if (running.get() && !audioActive.get()) {
+                        syncMediaStatus(account, opened.mediaToken)
+                    }
+                }
+            }
+            synchronized(resourceLock) {
+                updatesJob?.cancel()
+                statusPollJob?.cancel()
+                updatesJob = newUpdatesJob
+                statusPollJob = newPollJob
+            }
+
+            // Core holds media (`authorized == false`, e.g. `gateway_hold`) until gateway CallResolved lands.
+            // Never tear down the session on a transient hold; `updatesJob` and `statusPollJob` re-arm
+            // audio_active as soon as Core publishes `authorized == true`.
+            if (routed.value.authorized && !routed.value.audioActive) {
+                val activeReply = controlMutex.withLock {
+                    executeWithStaleIoRetryLocked(account, opened.mediaToken) { ioGen ->
+                        calls.mediaAudioActive(
+                            account = account,
+                            mediaToken = opened.mediaToken,
+                            ioGeneration = ioGen,
+                            active = true
+                        )
+                    }
+                }
+                if (activeReply !is ClientResult.Ready) {
+                    val status = calls.mediaStatus(account, opened.mediaToken)
+                    if (status !is ClientResult.Ready || status.value.phase == "closed" || status.value.phase == "failed") {
+                        teardownResourcesLocked(
+                            snapshotResources(clearRunning = true),
+                            closeInCore = true
+                        )
+                        return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+                    }
+                    syncGenerationsFrom(status.value)
+                }
+            }
+
+            // Start remote video receive/decode loop; local camera stays OFF until explicit local user opt-in.
+            platform.startVideoSession(account, call.id)
+            CallMediaResult.Started
         }
-        if (opened.mediaToken == 0uL) return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+    }
 
-        if (!callAudio.acquire()) {
-            calls.mediaClose(account, opened.mediaToken)
-            return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+    private suspend fun openWithEditConflictRetry(account: String, call: CallRecord): CallMediaState? {
+        val first = calls.mediaOpen(account, call.id, call.sequence)
+        if (first is ClientResult.Ready) return first.value
+        val problem = (first as? ClientResult.Failed)?.problem
+        if (problem == null || !problem.isEditConflict()) return null
+        val listed = (calls.list(account) as? ClientResult.Ready)?.value ?: return null
+        val fresh = listed.firstOrNull { it.id == call.id } ?: return null
+        if (fresh.phase == CallPhase.ENDED) return null
+        return (calls.mediaOpen(account, fresh.id, fresh.sequence) as? ClientResult.Ready)?.value
+    }
+
+    private suspend fun syncMediaStatus(account: String, token: ULong) {
+        if (!running.get() || mediaToken.get().toULong() != token) return
+        val status = calls.mediaStatus(account, token)
+        if (status is ClientResult.Ready) {
+            handleMediaRow(account, status.value)
         }
+    }
 
+    private suspend fun handleMediaRow(account: String, row: CallMediaState) {
+        if (row.mediaToken.toLong() != mediaToken.get()) return
+        syncGenerationsFrom(row)
+        if (row.phase == "closed" || row.phase == "failed") {
+            if (running.get()) {
+                _mediaFailed.value = true
+                stop()
+            }
+            return
+        }
+        if (row.phase == "ready" && row.authorized && !row.audioActive && running.get()) {
+            tryActivateAudio(account, row.mediaToken)
+        }
+    }
+
+    private fun syncGenerationsFrom(row: CallMediaState) {
+        ioGeneration.updateAndGet { current -> maxOf(current.toULong(), row.ioGeneration).toLong() }
+        routeGeneration.updateAndGet { current -> maxOf(current.toULong(), row.routeGeneration).toLong() }
+        audioActive.set(row.audioActive)
+    }
+
+    private suspend fun tryActivateAudio(account: String, token: ULong) {
+        controlMutex.withLock {
+            if (!running.get() || mediaToken.get().toULong() != token || audioActive.get()) return
+            executeWithStaleIoRetryLocked(account, token) { ioGen ->
+                calls.mediaAudioActive(
+                    account = account,
+                    mediaToken = token,
+                    ioGeneration = ioGen,
+                    active = true
+                )
+            }
+        }
+    }
+
+    private suspend fun executeWithStaleIoRetryLocked(
+        account: String,
+        token: ULong,
+        call: suspend (ULong) -> ClientResult<CallMediaState>
+    ): ClientResult<CallMediaState> {
+        val triedIo = ioGeneration.get().toULong()
+        val first = call(triedIo)
+        if (first is ClientResult.Ready) {
+            syncGenerationsFrom(first.value)
+            return first
+        }
+        if (first is ClientResult.Failed) {
+            val status = calls.mediaStatus(account, token)
+            if (status is ClientResult.Ready) {
+                syncGenerationsFrom(status.value)
+                if (status.value.phase == "closed" || status.value.phase == "failed") {
+                    if (running.get()) {
+                        _mediaFailed.value = true
+                        stop()
+                    }
+                    return first
+                }
+                if (status.value.ioGeneration != triedIo) {
+                    val retried = call(status.value.ioGeneration)
+                    if (retried is ClientResult.Ready) {
+                        syncGenerationsFrom(retried.value)
+                    }
+                    return retried
+                }
+            }
+        }
+        return first
+    }
+
+    override fun setMuted(muted: Boolean) {
+        val account = activeAccount ?: return
+        val token = mediaToken.get().toULong()
+        if (token == 0uL || !running.get()) return
+        scope.launch {
+            controlMutex.withLock {
+                if (!running.get() || mediaToken.get().toULong() != token) return@withLock
+                executeWithStaleIoRetryLocked(account, token) { ioGen ->
+                    calls.mediaSetMuted(account, token, ioGen, muted)
+                }
+            }
+        }
+    }
+
+    override fun setSpeaker(on: Boolean) {
+        currentSpeaker = on
+        platform.setSpeaker(on)
+        val account = activeAccount ?: return
+        val token = mediaToken.get().toULong()
+        if (token == 0uL || !running.get()) return
+        scope.launch {
+            applyAudioRoute(account, token, speakerRequested = on, forceReport = true)
+        }
+    }
+
+    private fun onAudioRouteChanged() {
+        val account = activeAccount ?: return
+        val token = mediaToken.get().toULong()
+        if (token == 0uL || !running.get()) return
+        val speakerOn = currentSpeaker
+        if (!speakerOn) {
+            // Re-evaluate BT/wired preference when a headset connects or disconnects while speaker is off.
+            platform.setSpeaker(false)
+        }
+        scope.launch {
+            applyAudioRoute(account, token, speakerRequested = speakerOn, forceReport = false)
+        }
+    }
+
+    private suspend fun applyAudioRoute(account: String, token: ULong, speakerRequested: Boolean, forceReport: Boolean) {
+        controlMutex.withLock {
+            if (!running.get() || mediaToken.get().toULong() != token) return@withLock
+            val route = platform.currentRoute(speakerRequested = speakerRequested)
+            if (!forceReport && route == lastReportedRoute) return@withLock
+            val aecState = aecFor(route, aecActive)
+            val routed = executeWithStaleIoRetryLocked(account, token) { ioGen ->
+                val nextRouteGen = routeGeneration.incrementAndGet().toULong()
+                calls.mediaAudioRoute(
+                    account = account,
+                    mediaToken = token,
+                    ioGeneration = ioGen,
+                    routeGeneration = nextRouteGen,
+                    route = route,
+                    aec = aecState,
+                    microphonePermission = CallMicPermission.GRANTED
+                )
+            }
+            if (routed is ClientResult.Ready) {
+                lastReportedRoute = route
+                if (routed.value.phase == "closed" || routed.value.phase == "failed") {
+                    if (running.get()) {
+                        _mediaFailed.value = true
+                        stop()
+                    }
+                    return@withLock
+                }
+                // Check `authorized` before re-activating audio; if held (`gateway_hold`), updatesJob/poll activates later.
+                if (routed.value.authorized && running.get()) {
+                    executeWithStaleIoRetryLocked(account, token) { ioGen ->
+                        calls.mediaAudioActive(account, token, ioGen, active = true)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
+        if (enabled && !running.get()) return false
+        return platform.setLocalVideo(enabled, trackRevision)
+    }
+
+    override fun setPeerVideoEnabled(enabled: Boolean) {
+        platform.setPeerVideoEnabled(enabled)
+    }
+
+    override fun switchCamera() {
+        if (!running.get()) return
+        platform.switchCamera()
+    }
+
+    override fun setLocalPreviewSurface(surface: Surface?) {
+        platform.setLocalPreviewSurface(surface)
+    }
+
+    override fun setRemoteVideoSurface(surface: Surface?) {
+        platform.setRemoteVideoSurface(surface)
+    }
+
+    override val remoteRotation: StateFlow<Int>
+        get() = platform.remoteRotation
+
+    override val remoteVideoActive: StateFlow<Boolean>
+        get() = platform.remoteVideoActive
+
+    override fun stop() {
+        val snapshot = snapshotResources(clearRunning = true)
+        if (!snapshot.hasWork()) return
+        // Non-blocking on Main Thread: thread joins, codec release, and mediaClose run serialized on Dispatchers.IO.
+        val previousStop = pendingStopJob
+        pendingStopJob = scope.launch {
+            previousStop?.join()
+            lifecycleMutex.withLock {
+                teardownResourcesLocked(snapshot, closeInCore = true)
+            }
+        }
+    }
+
+    private data class TeardownSnapshot(
+        val wasRunning: Boolean,
+        val handle: AudioIoHandle?,
+        val account: String?,
+        val token: ULong
+    ) {
+        fun hasWork(): Boolean = wasRunning ||
+            handle != null ||
+            (account != null && token != 0uL)
+    }
+
+    private fun snapshotResources(clearRunning: Boolean): TeardownSnapshot {
+        val wasRunning = if (clearRunning) running.getAndSet(false) else running.get()
+        audioActive.set(false)
+        lastReportedRoute = null
+        return synchronized(resourceLock) {
+            updatesJob?.cancel()
+            updatesJob = null
+            statusPollJob?.cancel()
+            statusPollJob = null
+            val snap = TeardownSnapshot(
+                wasRunning = wasRunning,
+                handle = audioHandle,
+                account = activeAccount,
+                token = mediaToken.getAndSet(0L).toULong()
+            )
+            audioHandle = null
+            activeAccount = null
+            ioGeneration.set(0L)
+            snap
+        }
+    }
+
+    private suspend fun teardownResourcesLocked(snapshot: TeardownSnapshot, closeInCore: Boolean) {
+        platform.stopVideo()
+        snapshot.handle?.stopAndRelease()
+        if (snapshot.wasRunning || snapshot.handle != null) {
+            platform.releaseAudio()
+        }
+        if (closeInCore && snapshot.account != null && snapshot.token != 0uL) {
+            calls.mediaClose(snapshot.account, snapshot.token)
+        }
+    }
+
+    private companion object {
+        const val HOLD_POLL_MS = 2_000L
+        const val EDIT_CONFLICT_CODE = 7
+
+        fun ClientProblem.isEditConflict(): Boolean =
+            code == EDIT_CONFLICT_CODE || statusName == "edit_conflict" || check == "edit_conflict"
+
+        fun aecFor(route: CallAudioRoute, aecEnabled: Boolean): CallAecState = when (route) {
+            CallAudioRoute.WIRED -> CallAecState.BYPASSED
+            CallAudioRoute.RECEIVER, CallAudioRoute.SPEAKER -> if (aecEnabled) CallAecState.ENABLED else CallAecState.UNAVAILABLE
+            CallAudioRoute.UNAVAILABLE -> CallAecState.UNAVAILABLE
+        }
+    }
+}
+
+private class AndroidCallMediaPlatformHooks(
+    private val context: Context,
+    private val calls: CallDirectoryRepository
+) : CallMediaPlatformHooks {
+    private val callAudio = CallAudio(context)
+    private val videoController = CallVideoController(context, calls)
+
+    override fun hasMicPermission(): Boolean = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECORD_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
+
+    override fun acquireAudio(onRouteChanged: () -> Unit): Boolean = callAudio.acquire(onRouteChanged)
+
+    override fun setSpeaker(on: Boolean) = callAudio.speaker(on)
+
+    override fun currentRoute(speakerRequested: Boolean): CallAudioRoute = callAudio.currentRoute(speakerRequested)
+
+    override fun releaseAudio() = callAudio.release()
+
+    override fun startAudioIo(token: ULong, ioGeneration: AtomicLong, running: AtomicBoolean): AudioIoHandle? {
         val audioRecord = createAudioRecord()
         val audioTrack = createAudioTrack()
         if (audioRecord == null || audioTrack == null) {
             audioRecord?.release()
             audioTrack?.release()
-            callAudio.release()
-            calls.mediaClose(account, opened.mediaToken)
-            return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            return null
         }
-
         val echoCanceler = if (AcousticEchoCanceler.isAvailable()) {
             runCatching {
                 AcousticEchoCanceler.create(audioRecord.audioSessionId)?.apply { enabled = true }
@@ -145,214 +588,8 @@ class InProcessCallMediaEngine(
             null
         }
         // VOICE_COMMUNICATION applies platform AEC on Android even when explicit AcousticEchoCanceler is null.
-        aecActive = echoCanceler?.enabled ?: true
-        record = audioRecord
-        aec = echoCanceler
-        track = audioTrack
-        activeAccount = account
-        currentSpeaker = false
-        mediaToken.set(opened.mediaToken.toLong())
-        ioGeneration.set(opened.ioGeneration.toLong())
-        routeGeneration.set(opened.routeGeneration.toLong())
-
-        val route = callAudio.currentRoute(speakerRequested = false)
-        val aecState = aecFor(route, aecActive)
-        val nextRouteGen = routeGeneration.incrementAndGet().toULong()
-        val routed = when (
-            val r = calls.mediaAudioRoute(
-                account = account,
-                mediaToken = opened.mediaToken,
-                ioGeneration = ioGeneration.get().toULong(),
-                routeGeneration = nextRouteGen,
-                route = route,
-                aec = aecState,
-                microphonePermission = CallMicPermission.GRANTED
-            )
-        ) {
-            is ClientResult.Ready -> r.value
-            else -> {
-                stop()
-                return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
-            }
-        }
-        if (routed.phase == "closed" || routed.phase == "failed") {
-            stop()
-            return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
-        }
-        // Core rotates io_generation on accepted audio_route: propagate before starting threads & activating!
-        ioGeneration.set(routed.ioGeneration.toLong())
-
-        running.set(true)
-        startThreads(audioRecord, audioTrack)
-
-        // Subscribe to `call.media.changed` before attempting activation so gateway_hold -> authorized
-        // transitions and io_generation rotations are never missed.
-        updatesJob?.cancel()
-        updatesJob = scope.launch {
-            calls.mediaUpdates(account).collect { row ->
-                if (row.mediaToken.toLong() != mediaToken.get()) return@collect
-                ioGeneration.updateAndGet { current -> maxOf(current.toULong(), row.ioGeneration).toLong() }
-                if (row.phase == "closed" || row.phase == "failed") {
-                    stop()
-                    return@collect
-                }
-                if (row.phase == "ready" && row.authorized && !row.audioActive && running.get()) {
-                    tryActivateAudio(account, row.mediaToken)
-                }
-            }
-        }
-
-        // Core holds media (`authorized == false`, e.g. `gateway_hold`) until gateway CallResolved lands.
-        // Never tear down the session on a transient hold; `updatesJob` re-arms audio_active as soon as
-        // Core publishes `authorized == true`.
-        if (routed.authorized) {
-            val activeReply = calls.mediaAudioActive(
-                account = account,
-                mediaToken = opened.mediaToken,
-                ioGeneration = ioGeneration.get().toULong(),
-                active = true
-            )
-            when (activeReply) {
-                is ClientResult.Ready -> ioGeneration.set(activeReply.value.ioGeneration.toLong())
-                else -> {
-                    val status = calls.mediaStatus(account, opened.mediaToken)
-                    if (status !is ClientResult.Ready || status.value.phase == "closed" || status.value.phase == "failed") {
-                        stop()
-                        return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
-                    }
-                    ioGeneration.updateAndGet { current -> maxOf(current.toULong(), status.value.ioGeneration).toLong() }
-                }
-            }
-        }
-
-        // Start remote video receive/decode loop; local camera stays OFF until explicit local user opt-in.
-        videoController.startSession(account, call.id)
-        CallMediaResult.Started
-    }
-
-    private suspend fun tryActivateAudio(account: String, token: ULong) {
-        if (!activating.compareAndSet(false, true)) return
-        try {
-            if (!running.get() || mediaToken.get().toULong() != token) return
-            val activated = calls.mediaAudioActive(
-                account = account,
-                mediaToken = token,
-                ioGeneration = ioGeneration.get().toULong(),
-                active = true
-            )
-            if (activated is ClientResult.Ready) {
-                ioGeneration.updateAndGet { current -> maxOf(current.toULong(), activated.value.ioGeneration).toLong() }
-            }
-        } finally {
-            activating.set(false)
-        }
-    }
-
-    override fun setMuted(muted: Boolean) {
-        val account = activeAccount ?: return
-        val token = mediaToken.get().toULong()
-        if (token == 0uL || !running.get()) return
-        scope.launch {
-            val result = calls.mediaSetMuted(account, token, ioGeneration.get().toULong(), muted)
-            if (result is ClientResult.Ready) {
-                ioGeneration.set(result.value.ioGeneration.toLong())
-            }
-        }
-    }
-
-    override fun setSpeaker(on: Boolean) {
-        currentSpeaker = on
-        callAudio.speaker(on)
-        val account = activeAccount ?: return
-        val token = mediaToken.get().toULong()
-        if (token == 0uL || !running.get()) return
-        scope.launch {
-            val route = callAudio.currentRoute(speakerRequested = on)
-            val aecState = aecFor(route, aecActive)
-            val nextRouteGen = routeGeneration.incrementAndGet().toULong()
-            val routed = calls.mediaAudioRoute(
-                account = account,
-                mediaToken = token,
-                ioGeneration = ioGeneration.get().toULong(),
-                routeGeneration = nextRouteGen,
-                route = route,
-                aec = aecState,
-                microphonePermission = CallMicPermission.GRANTED
-            )
-            if (routed is ClientResult.Ready) {
-                val nextIo = routed.value.ioGeneration
-                ioGeneration.set(nextIo.toLong())
-                val activated = calls.mediaAudioActive(account, token, nextIo, active = true)
-                if (activated is ClientResult.Ready) {
-                    ioGeneration.set(activated.value.ioGeneration.toLong())
-                }
-            }
-        }
-    }
-
-    override fun setLocalVideo(enabled: Boolean): Boolean {
-        if (!running.get()) return false
-        return videoController.setLocalVideo(enabled)
-    }
-
-    override fun switchCamera() {
-        if (!running.get()) return
-        videoController.switchCamera()
-    }
-
-    override fun setLocalPreviewSurface(surface: Surface?) {
-        videoController.setLocalPreviewSurface(surface)
-    }
-
-    override fun setRemoteVideoSurface(surface: Surface?) {
-        videoController.setRemoteVideoSurface(surface)
-    }
-
-    override val remoteRotation: StateFlow<Int>
-        get() = videoController.remoteRotation
-
-    override val remoteVideoActive: StateFlow<Boolean>
-        get() = videoController.remoteVideoActive
-
-    override fun stop() {
-        val wasRunning = running.getAndSet(false)
-        videoController.stop()
-        updatesJob?.cancel()
-        updatesJob = null
-
-        val r = record
-        record = null
-        val t = track
-        track = null
-        val c = aec
-        aec = null
-
-        runCatching { r?.stop() }
-        runCatching { t?.stop() }
-        captureThread?.let { runCatching { it.join(THREAD_JOIN_MS) } }
-        renderThread?.let { runCatching { it.join(THREAD_JOIN_MS) } }
-        captureThread = null
-        renderThread = null
-
-        runCatching { c?.release() }
-        runCatching { r?.release() }
-        runCatching { t?.release() }
-        if (wasRunning || r != null || t != null) {
-            callAudio.release()
-        }
-
-        val account = activeAccount
-        activeAccount = null
-        val token = mediaToken.getAndSet(0L).toULong()
-        ioGeneration.set(0L)
-        if (account != null && token != 0uL) {
-            scope.launch { calls.mediaClose(account, token) }
-        }
-    }
-
-    private fun startThreads(audioRecord: AudioRecord, audioTrack: AudioTrack) {
-        val token = mediaToken.get().toULong()
-        captureThread = Thread(
+        val aecEnabled = echoCanceler?.enabled ?: true
+        val captureThread = Thread(
             {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
                 val pcm = ShortArray(FRAME_SAMPLES)
@@ -370,7 +607,7 @@ class InProcessCallMediaEngine(
             "rf-voice-capture"
         ).apply { start() }
 
-        renderThread = Thread(
+        val renderThread = Thread(
             {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
                 val pcm = ShortArray(FRAME_SAMPLES)
@@ -386,7 +623,38 @@ class InProcessCallMediaEngine(
             },
             "rf-voice-render"
         ).apply { start() }
+
+        return object : AudioIoHandle {
+            override val aecActive: Boolean = aecEnabled
+            override fun stopAndRelease() {
+                runCatching { audioRecord.stop() }
+                runCatching { audioTrack.stop() }
+                runCatching { captureThread.join(THREAD_JOIN_MS) }
+                runCatching { renderThread.join(THREAD_JOIN_MS) }
+                runCatching { echoCanceler?.release() }
+                runCatching { audioRecord.release() }
+                runCatching { audioTrack.release() }
+            }
+        }
     }
+
+    override fun startVideoSession(account: String, callId: String) = videoController.startSession(account, callId)
+
+    override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean = videoController.setLocalVideo(enabled, trackRevision)
+
+    override fun setPeerVideoEnabled(enabled: Boolean) = videoController.setPeerVideoEnabled(enabled)
+
+    override fun switchCamera() = videoController.switchCamera()
+
+    override fun setLocalPreviewSurface(surface: Surface?) = videoController.setLocalPreviewSurface(surface)
+
+    override fun setRemoteVideoSurface(surface: Surface?) = videoController.setRemoteVideoSurface(surface)
+
+    override val remoteRotation: StateFlow<Int> get() = videoController.remoteRotation
+
+    override val remoteVideoActive: StateFlow<Boolean> get() = videoController.remoteVideoActive
+
+    override fun stopVideo() = videoController.stop()
 
     @SuppressLint("MissingPermission")
     private fun createAudioRecord(): AudioRecord? {
@@ -441,21 +709,16 @@ class InProcessCallMediaEngine(
         const val FRAME_SAMPLES = 960
         const val FRAME_BYTES = FRAME_SAMPLES * 2
         const val THREAD_JOIN_MS = 500L
-
-        fun aecFor(route: CallAudioRoute, aecEnabled: Boolean): CallAecState = when (route) {
-            CallAudioRoute.WIRED -> CallAecState.BYPASSED
-            CallAudioRoute.RECEIVER, CallAudioRoute.SPEAKER -> if (aecEnabled) CallAecState.ENABLED else CallAecState.UNAVAILABLE
-            CallAudioRoute.UNAVAILABLE -> CallAecState.UNAVAILABLE
-        }
     }
 }
 
 /**
- * Audio focus and routing for a call: voice-communication focus, communication mode, and speaker
- * or earpiece through the communication-device API (Android 12+) or the speakerphone flag before it.
+ * Audio focus and routing for a call: voice-communication focus, communication mode, Bluetooth and
+ * wired headset priority when speaker is off, and hot-plug route observation.
  */
 class CallAudio(context: Context) {
     private val audio = context.applicationContext.getSystemService(AudioManager::class.java)
+    private val callbackLock = Any()
     private val attributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -465,16 +728,33 @@ class CallAudio(context: Context) {
         .setOnAudioFocusChangeListener { }
         .build()
 
-    fun acquire(): Boolean {
+    private var deviceCallback: AudioDeviceCallback? = null
+    private var commDeviceListener: Any? = null
+
+    fun acquire(onRouteChanged: () -> Unit = {}): Boolean {
         val granted = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (granted) audio.mode = AudioManager.MODE_IN_COMMUNICATION
+        if (granted) {
+            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            // Prefer connected Bluetooth or wired headset before earpiece on initial call setup.
+            speaker(false)
+            registerRouteListeners(onRouteChanged)
+        }
         return granted
     }
 
     fun speaker(on: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val wanted = if (on) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-            audio.availableCommunicationDevices.firstOrNull { it.type == wanted }?.let { audio.setCommunicationDevice(it) }
+            val devices = audio.availableCommunicationDevices
+            val chosen = if (on) {
+                devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            } else {
+                selectPreferredNonSpeakerDevice(devices)
+            }
+            if (chosen != null) {
+                runCatching { audio.setCommunicationDevice(chosen) }
+            } else if (!on) {
+                runCatching { audio.clearCommunicationDevice() }
+            }
         } else {
             // The communication-device API exists from Android 12; earlier versions only have this flag.
             @Suppress("DEPRECATION")
@@ -486,33 +766,98 @@ class CallAudio(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val device = audio.communicationDevice
             if (device != null) {
-                return when (device.type) {
-                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> CallAudioRoute.SPEAKER
-                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> CallAudioRoute.RECEIVER
-                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                    AudioDeviceInfo.TYPE_USB_HEADSET,
-                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-                    AudioDeviceInfo.TYPE_BLE_HEADSET -> CallAudioRoute.WIRED
-                    else -> if (speakerRequested) CallAudioRoute.SPEAKER else CallAudioRoute.RECEIVER
-                }
+                return routeForDeviceType(device.type, speakerRequested)
             }
         }
         val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        if (!speakerRequested && outputs.any {
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-            }
-        ) {
+        if (!speakerRequested && outputs.any { isHeadsetOrBluetooth(it.type) }) {
             return CallAudioRoute.WIRED
         }
         return if (speakerRequested) CallAudioRoute.SPEAKER else CallAudioRoute.RECEIVER
     }
 
     fun release() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) audio.clearCommunicationDevice()
+        unregisterRouteListeners()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching { audio.clearCommunicationDevice() }
+        }
         audio.mode = AudioManager.MODE_NORMAL
         audio.abandonAudioFocusRequest(focus)
+    }
+
+    private fun registerRouteListeners(onRouteChanged: () -> Unit) {
+        synchronized(callbackLock) {
+            unregisterRouteListenersLocked()
+            val devCb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+                    onRouteChanged()
+                }
+
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                    onRouteChanged()
+                }
+            }
+            deviceCallback = devCb
+            runCatching { audio.registerAudioDeviceCallback(devCb, null) }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val listener = AudioManager.OnCommunicationDeviceChangedListener {
+                    onRouteChanged()
+                }
+                commDeviceListener = listener
+                val direct = Executor { command -> command.run() }
+                runCatching { audio.addOnCommunicationDeviceChangedListener(direct, listener) }
+            }
+        }
+    }
+
+    private fun unregisterRouteListeners() {
+        synchronized(callbackLock) {
+            unregisterRouteListenersLocked()
+        }
+    }
+
+    private fun unregisterRouteListenersLocked() {
+        deviceCallback?.let { runCatching { audio.unregisterAudioDeviceCallback(it) } }
+        deviceCallback = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (commDeviceListener as? AudioManager.OnCommunicationDeviceChangedListener)?.let {
+                runCatching { audio.removeOnCommunicationDeviceChangedListener(it) }
+            }
+        }
+        commDeviceListener = null
+    }
+
+    internal companion object {
+        fun selectPreferredNonSpeakerDevice(devices: List<AudioDeviceInfo>): AudioDeviceInfo? {
+            for (priorityType in NON_SPEAKER_PRIORITY) {
+                devices.firstOrNull { it.type == priorityType }?.let { return it }
+            }
+            return null
+        }
+
+        fun isHeadsetOrBluetooth(type: Int): Boolean = type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+            type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+
+        fun routeForDeviceType(type: Int, speakerRequested: Boolean): CallAudioRoute = when {
+            type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> CallAudioRoute.SPEAKER
+            type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> CallAudioRoute.RECEIVER
+            isHeadsetOrBluetooth(type) -> CallAudioRoute.WIRED
+            else -> if (speakerRequested) CallAudioRoute.SPEAKER else CallAudioRoute.RECEIVER
+        }
+
+        private val NON_SPEAKER_PRIORITY: List<Int> = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                add(AudioDeviceInfo.TYPE_BLE_HEADSET)
+            }
+            add(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+            add(AudioDeviceInfo.TYPE_USB_HEADSET)
+            add(AudioDeviceInfo.TYPE_WIRED_HEADSET)
+            add(AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
+            add(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+        }
     }
 }

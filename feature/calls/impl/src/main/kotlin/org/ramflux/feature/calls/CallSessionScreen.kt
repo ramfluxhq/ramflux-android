@@ -9,7 +9,9 @@ import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.view.Surface
 import android.view.TextureView
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -106,6 +108,10 @@ fun CallSessionNavigation(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.onAction(CallSessionAction.Load(accountId, conversationId, callId, micGranted(), camGranted(), video))
     }
+    // Immediately release local camera and hardware encoder when moving to the background (audio stays live).
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        vm.onAction(CallSessionAction.AppLocked)
+    }
     // Immediately release local camera and hardware encoder when the app-lock cover rises.
     LaunchedEffect(appLockCovered) {
         if (appLockCovered) vm.onAction(CallSessionAction.AppLocked)
@@ -120,6 +126,15 @@ fun CallSessionNavigation(
         }
     }
     val activeCall = state.stage in ACTIVE_CALL_STAGES
+    val window = LocalActivity.current?.window
+    DisposableEffect(window, activeCall) {
+        if (activeCall) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
     var confirmEnd by remember { mutableStateOf(false) }
     LaunchedEffect(activeCall) {
         if (!activeCall) confirmEnd = false
@@ -322,7 +337,7 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
             wide,
             tag = "call-permission"
         )
-        CallStage.INCOMING -> if (state.videoNegotiated) {
+        CallStage.INCOMING -> if (state.videoOffered || state.videoNegotiated) {
             Column(wide, verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
                 KitButton(
                     stringResource(R.string.call_answer_video),
@@ -406,7 +421,7 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
                     icon = if (state.localVideoEnabled) "video" else "video-off",
                     label = stringResource(if (state.localVideoEnabled) R.string.call_camera_off else R.string.call_camera_on),
                     active = state.localVideoEnabled,
-                    enabled = media,
+                    enabled = media && state.videoOffered,
                     tag = "call-camera",
                     overVideo = overVideo,
                     onClick = { onAction(CallSessionAction.ToggleCamera) }

@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.runtime.rememberNavBackStack
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,6 +80,10 @@ import org.ramflux.designsystem.hiddenWhileCovered
 import org.ramflux.designsystem.kit.LocalAccountDialogSecure
 import org.ramflux.feature.appshell.AppShellNavigation
 import org.ramflux.feature.appshell.ShellPage
+import org.ramflux.feature.appshell.api.ShellHome
+import org.ramflux.feature.calls.CallForegroundService
+import org.ramflux.feature.calls.CallNotificationBus
+import org.ramflux.feature.calls.CallNotificationCommand
 import org.ramflux.feature.calls.CallSessionNavigation
 import org.ramflux.feature.calls.api.CallRoute
 import org.ramflux.feature.chat.api.ChatRoute
@@ -117,6 +122,11 @@ class MainActivity : FragmentActivity() {
     /** Incoming `ramflux://group/join?l=...` deep link held in memory only until the active account unlocks; never logged. */
     private val pendingGroupLink = MutableStateFlow<String?>(null)
 
+    private data class PendingCallIntent(val accountId: String, val callId: String, val answer: Boolean)
+
+    /** Incoming call notification tap held in memory until the shell is unlocked. */
+    private val pendingCallIntent = MutableStateFlow<PendingCallIntent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -125,6 +135,7 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState == null) {
             openNotification(intent)
             captureGroupDeepLink(intent)
+            captureCallIntent(intent)
         }
         setContent {
             val look by appearance.appearance.collectAsStateWithLifecycle()
@@ -156,6 +167,7 @@ class MainActivity : FragmentActivity() {
                     // The tab stacks live here, above the startup gate, so a locked session can drop
                     // account routes from them before the shell is shown again.
                     val tabs = rememberTopLevelNavigator(SHELL_TAB_ROOTS)
+                    val rootStack = rememberNavBackStack(ShellHome)
                     // The banner is not shown for the conversation the user is looking at.
                     LaunchedEffect(tabs) {
                         snapshotFlow { tabs.current.lastOrNull() as? ChatRoute }.collect {
@@ -202,10 +214,30 @@ class MainActivity : FragmentActivity() {
                                     policy = SHELL_ROUTE_POLICY,
                                     tabs = tabs,
                                     sessionAccount = startupUi.activeAccount,
+                                    rootStack = rootStack,
                                     home = { navigate ->
                                         StartupHost(navigate, shell = {
                                             // Shown only for an unlocked session: a tapped notification waits here behind the unlock.
                                             NotificationOpener(notificationRoutes, tabs)
+                                            val pendingCall by pendingCallIntent.collectAsStateWithLifecycle()
+                                            LaunchedEffect(pendingCall, startupUi.activeAccount, covered) {
+                                                val target = pendingCall ?: return@LaunchedEffect
+                                                val activeAccount = startupUi.activeAccount ?: return@LaunchedEffect
+                                                if (covered || target.accountId != activeAccount) return@LaunchedEffect
+                                                pendingCallIntent.value = null
+                                                val alreadyOnRoot = rootStack.any { (it as? CallRoute)?.callId == target.callId }
+                                                val alreadyOnTab = (tabs.current.lastOrNull() as? CallRoute)?.callId == target.callId
+                                                if (!alreadyOnRoot && !alreadyOnTab) {
+                                                    navigate(CallRoute(target.accountId, callId = target.callId))
+                                                }
+                                                if (target.answer) {
+                                                    CallNotificationBus.emit(
+                                                        target.accountId,
+                                                        target.callId,
+                                                        CallNotificationCommand.ANSWER
+                                                    )
+                                                }
+                                            }
                                             // Present incoming ringing 1:1 calls automatically regardless of active tab.
                                             val activeAccount = startupUi.activeAccount
                                             val presentedCallIds = remember { mutableSetOf<String>() }
@@ -221,8 +253,9 @@ class MainActivity : FragmentActivity() {
                                                             it.id !in presentedCallIds
                                                     } ?: return
                                                     presentedCallIds.add(ringing.id)
-                                                    val openCall = tabs.current.lastOrNull() as? CallRoute
-                                                    if (openCall?.callId != ringing.id) {
+                                                    val openOnRoot = rootStack.any { (it as? CallRoute)?.callId == ringing.id }
+                                                    val openOnTab = (tabs.current.lastOrNull() as? CallRoute)?.callId == ringing.id
+                                                    if (!openOnRoot && !openOnTab) {
                                                         navigate(CallRoute(activeAccount, callId = ringing.id))
                                                     }
                                                 }
@@ -344,6 +377,18 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         openNotification(intent)
         captureGroupDeepLink(intent)
+        captureCallIntent(intent)
+    }
+
+    /** Captures a tapped incoming/ongoing call notification intent without logging account or call ids. */
+    private fun captureCallIntent(intent: Intent?) {
+        val accountId = intent?.getStringExtra(CallForegroundService.EXTRA_ACCOUNT)?.takeIf { it.isNotBlank() } ?: return
+        val callId = intent.getStringExtra(CallForegroundService.EXTRA_CALL_ID)?.takeIf { it.isNotBlank() } ?: return
+        val answer = intent.getStringExtra(CallForegroundService.EXTRA_CALL_ACTION) == CallForegroundService.ACTION_ANSWER
+        pendingCallIntent.value = PendingCallIntent(accountId, callId, answer)
+        intent.removeExtra(CallForegroundService.EXTRA_ACCOUNT)
+        intent.removeExtra(CallForegroundService.EXTRA_CALL_ID)
+        intent.removeExtra(CallForegroundService.EXTRA_CALL_ACTION)
     }
 
     /** Captures a `ramflux://group/join?l=...` deep link verbatim without parsing `l` or logging it. */

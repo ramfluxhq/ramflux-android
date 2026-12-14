@@ -64,6 +64,25 @@ data class CallVideoStatus(
     override fun toString() = "CallVideoStatus(<redacted>)"
 }
 
+data class CallVideoState(
+    val offered: Boolean = false,
+    val negotiated: Boolean = false,
+    val localEnabled: Boolean = false,
+    val peerEnabled: Boolean = false,
+    val localReceiveEnabled: Boolean = false,
+    val peerReceiveEnabled: Boolean = false,
+    val localRevision: Int = 0,
+    val peerRevision: Int = 0,
+    val maxRung: Int = 0,
+) {
+    override fun toString() = "CallVideoState(<redacted>)"
+}
+
+sealed interface CallMediaUpdate {
+    data class Row(val state: CallMediaState) : CallMediaUpdate
+    data object Resync : CallMediaUpdate
+}
+
 data class CallRecord(
     val id: String,
     val conversation: String,
@@ -78,10 +97,12 @@ data class CallRecord(
     val endReason: String?,
     val failure: String?,
     val peerReason: String?,
-    val videoNegotiated: Boolean = false,
-    val localVideoEnabled: Boolean = false,
-    val peerVideoEnabled: Boolean = false,
+    val video: CallVideoState = CallVideoState(),
 ) {
+    val videoOffered get() = video.offered
+    val videoNegotiated get() = video.negotiated
+    val localVideoEnabled get() = video.localEnabled
+    val peerVideoEnabled get() = video.peerEnabled
     val canDecline get() = direction == CallDirection.INCOMING && phase == CallPhase.INCOMING_RINGING
     val canHangup get() = phase in setOf(CallPhase.INCOMING_RINGING, CallPhase.OUTGOING_RINGING, CallPhase.CONNECTING, CallPhase.ACTIVE)
     override fun toString() = "CallRecord(<redacted>)"
@@ -114,9 +135,9 @@ interface CallDirectoryRepository {
 
     /**
      * `call.media.set_video`: notify the SDK that local camera video was explicitly toggled by the user.
-     * Forward-compatible: returns [ClientResult.Unavailable] when the pinned core does not yet expose the method.
+     * Returns the updated [CallRecord] (carrying Core's authoritative `video.localRevision` and consent flags).
      */
-    suspend fun setVideo(account: String, callId: String, enabled: Boolean): ClientResult<Unit> =
+    suspend fun setVideo(account: String, callId: String, enabled: Boolean): ClientResult<CallRecord> =
         ClientResult.Unavailable(ClientFeature.CALLS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** `call.media.open`: open the in-process voice media session for [callId] at [expectedSeq]. */
@@ -193,8 +214,8 @@ interface CallDirectoryRepository {
      */
     fun videoStatus(account: String, callId: String, statusOut: IntArray): Int = 1
 
-    /** Emits `call.media.changed` `M` rows for [account] so the engine can track `io_generation` changes. */
-    fun mediaUpdates(account: String): Flow<CallMediaState> = emptyFlow()
+    /** Emits `call.media.changed` `M` rows and terminal resync signals for [account] so the engine tracks `io_generation` and authorization transitions. */
+    fun mediaUpdates(account: String): Flow<CallMediaUpdate> = emptyFlow()
 }
 
 /** Finalized numeric results returned by the native 1:1 video frame bridge (`RamfluxV2VideoResult`). */

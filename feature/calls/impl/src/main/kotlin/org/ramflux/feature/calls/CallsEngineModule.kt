@@ -9,13 +9,19 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
 import org.ramflux.data.CallDirectoryRepository
 
-/** Provides the in-process 1:1 voice media engine driven by `call.media.*` and SPSC PCM. */
+/** Provides the singleton in-process 1:1 voice/video media engine and foreground call controller. */
 @Module
 @InstallIn(SingletonComponent::class)
 object CallsEngineModule {
     @Provides
+    @Singleton
     fun engine(@ApplicationContext context: Context, calls: CallDirectoryRepository): CallMediaEngine =
         InProcessCallMediaEngine(context, calls)
+
+    @Provides
+    @Singleton
+    fun systemController(@ApplicationContext context: Context): CallSystemController = AndroidCallSystemController(context)
 }
