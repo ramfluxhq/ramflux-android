@@ -29,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.ramflux.data.CallAecState
 import org.ramflux.data.CallAudioRoute
 import org.ramflux.data.CallDirectoryRepository
@@ -88,6 +89,7 @@ class InProcessCallMediaEngine(
     private val callAudio = CallAudio(context)
     private val videoController = CallVideoController(context, calls)
     private val running = AtomicBoolean(false)
+    private val activating = AtomicBoolean(false)
     private val mediaToken = AtomicLong(0L)
     private val ioGeneration = AtomicLong(0L)
     private val routeGeneration = AtomicLong(0L)
@@ -106,23 +108,23 @@ class InProcessCallMediaEngine(
     private var updatesJob: Job? = null
 
     @SuppressLint("MissingPermission")
-    override suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult {
-        if (running.get()) return CallMediaResult.Started
+    override suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult = withContext(Dispatchers.IO) {
+        if (running.get()) return@withContext CallMediaResult.Started
         val micGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (!micGranted) return CallMediaResult.Refused(CallMediaRefusal.PERMISSION_DENIED)
+        if (!micGranted) return@withContext CallMediaResult.Refused(CallMediaRefusal.PERMISSION_DENIED)
 
         val opened = when (val result = calls.mediaOpen(account, call.id, call.sequence)) {
             is ClientResult.Ready -> result.value
-            else -> return CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            else -> return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
         }
-        if (opened.mediaToken == 0uL) return CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+        if (opened.mediaToken == 0uL) return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
 
         if (!callAudio.acquire()) {
             calls.mediaClose(account, opened.mediaToken)
-            return CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
         }
 
         val audioRecord = createAudioRecord()
@@ -132,7 +134,7 @@ class InProcessCallMediaEngine(
             audioTrack?.release()
             callAudio.release()
             calls.mediaClose(account, opened.mediaToken)
-            return CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+            return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
         }
 
         val echoCanceler = if (AcousticEchoCanceler.isAvailable()) {
@@ -170,8 +172,12 @@ class InProcessCallMediaEngine(
             is ClientResult.Ready -> r.value
             else -> {
                 stop()
-                return CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+                return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
             }
+        }
+        if (routed.phase == "closed" || routed.phase == "failed") {
+            stop()
+            return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
         }
         // Core rotates io_generation on accepted audio_route: propagate before starting threads & activating!
         ioGeneration.set(routed.ioGeneration.toLong())
@@ -179,33 +185,67 @@ class InProcessCallMediaEngine(
         running.set(true)
         startThreads(audioRecord, audioTrack)
 
-        val activated = when (
-            val r = calls.mediaAudioActive(
+        // Subscribe to `call.media.changed` before attempting activation so gateway_hold -> authorized
+        // transitions and io_generation rotations are never missed.
+        updatesJob?.cancel()
+        updatesJob = scope.launch {
+            calls.mediaUpdates(account).collect { row ->
+                if (row.mediaToken.toLong() != mediaToken.get()) return@collect
+                ioGeneration.updateAndGet { current -> maxOf(current.toULong(), row.ioGeneration).toLong() }
+                if (row.phase == "closed" || row.phase == "failed") {
+                    stop()
+                    return@collect
+                }
+                if (row.phase == "ready" && row.authorized && !row.audioActive && running.get()) {
+                    tryActivateAudio(account, row.mediaToken)
+                }
+            }
+        }
+
+        // Core holds media (`authorized == false`, e.g. `gateway_hold`) until gateway CallResolved lands.
+        // Never tear down the session on a transient hold; `updatesJob` re-arms audio_active as soon as
+        // Core publishes `authorized == true`.
+        if (routed.authorized) {
+            val activeReply = calls.mediaAudioActive(
                 account = account,
                 mediaToken = opened.mediaToken,
                 ioGeneration = ioGeneration.get().toULong(),
                 active = true
             )
-        ) {
-            is ClientResult.Ready -> r.value
-            else -> {
-                stop()
-                return CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
-            }
-        }
-        ioGeneration.set(activated.ioGeneration.toLong())
-
-        updatesJob?.cancel()
-        updatesJob = scope.launch {
-            calls.mediaUpdates(account).collect { row ->
-                if (row.mediaToken.toLong() == mediaToken.get()) {
-                    ioGeneration.updateAndGet { current -> maxOf(current.toULong(), row.ioGeneration).toLong() }
+            when (activeReply) {
+                is ClientResult.Ready -> ioGeneration.set(activeReply.value.ioGeneration.toLong())
+                else -> {
+                    val status = calls.mediaStatus(account, opened.mediaToken)
+                    if (status !is ClientResult.Ready || status.value.phase == "closed" || status.value.phase == "failed") {
+                        stop()
+                        return@withContext CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE)
+                    }
+                    ioGeneration.updateAndGet { current -> maxOf(current.toULong(), status.value.ioGeneration).toLong() }
                 }
             }
         }
+
         // Start remote video receive/decode loop; local camera stays OFF until explicit local user opt-in.
         videoController.startSession(account, call.id)
-        return CallMediaResult.Started
+        CallMediaResult.Started
+    }
+
+    private suspend fun tryActivateAudio(account: String, token: ULong) {
+        if (!activating.compareAndSet(false, true)) return
+        try {
+            if (!running.get() || mediaToken.get().toULong() != token) return
+            val activated = calls.mediaAudioActive(
+                account = account,
+                mediaToken = token,
+                ioGeneration = ioGeneration.get().toULong(),
+                active = true
+            )
+            if (activated is ClientResult.Ready) {
+                ioGeneration.updateAndGet { current -> maxOf(current.toULong(), activated.value.ioGeneration).toLong() }
+            }
+        } finally {
+            activating.set(false)
+        }
     }
 
     override fun setMuted(muted: Boolean) {

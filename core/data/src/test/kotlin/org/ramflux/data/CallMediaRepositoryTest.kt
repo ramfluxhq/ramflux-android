@@ -5,7 +5,9 @@ package org.ramflux.data
 
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -53,6 +55,10 @@ class CallMediaRepositoryTest {
         override fun submit(core: Long, request: ByteArray, ownership: LongArray): NativeReply {
             val frame = Json.parseToJsonElement(request.decodeToString()).jsonObject
             val method = frame.getValue("method").jsonPrimitive.content
+            if (method == "bus.subscribe" || method == "subscription.open") {
+                abi.completionBody = Json.parseToJsonElement("""{"subscription_generation":"1"}""").jsonObject
+                return abi.submit(core, request, ownership)
+            }
             if (method == "call.media.audio_route") ioGen++
             abi.completionBody = if (method == "call.media.close") {
                 Json.parseToJsonElement("""{"media_token":"99","phase":"closed","drained":true}""").jsonObject
@@ -130,6 +136,33 @@ class CallMediaRepositoryTest {
             val closeBody = oracle.abi.submitted.last()["body"]!!.jsonObject
             assertTrue((closeBody["media_token"] as JsonPrimitive).isString)
             assertEquals("99", closeBody["media_token"]!!.jsonPrimitive.content)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test fun updatesAndMediaUpdatesSubscribeToExactCallTopics() = runTest(timeout = 5.seconds) {
+        val oracle = MediaOracle()
+        val client = (CoreClient.open(oracle, "/test/call-topics", "a".repeat(64), StandardTestDispatcher(testScheduler)) as CoreResult.Success).value
+        try {
+            val repo = DefaultCallDirectoryRepository(SdkRepositoryTransport { client })
+            val mediaJob = backgroundScope.launch { repo.mediaUpdates("acct").collect { } }
+            val callJob = backgroundScope.launch { repo.updates("acct").collect { } }
+            runCurrent()
+            val subTopics = oracle.abi.submitted
+                .filter {
+                    val m = it["method"]?.jsonPrimitive?.content
+                    m == "bus.subscribe" || m == "subscription.open"
+                }
+                .flatMap {
+                    val arr = it["body"]?.jsonObject?.get("topics") as? kotlinx.serialization.json.JsonArray
+                    arr?.map { el -> el.jsonPrimitive.content } ?: emptyList()
+                }
+                .toSet()
+            assertTrue("expected call.changed subscription, got $subTopics", "call.changed" in subTopics)
+            assertTrue("expected call.media.changed subscription, got $subTopics", "call.media.changed" in subTopics)
+            callJob.cancel()
+            mediaJob.cancel()
         } finally {
             client.close()
         }

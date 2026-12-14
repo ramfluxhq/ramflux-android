@@ -63,7 +63,7 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
     override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
 
     /**
-     * Subscribes to `call.changed` journal events on the `call` topic and merges a periodic fallback
+     * Subscribes to `call.changed` journal events and merges a periodic fallback
      * refresh while a call screen collects this flow; stops with the collector.
      */
     override fun updates(account: String): Flow<ClientResult<Unit>> {
@@ -72,7 +72,7 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
             SubscriptionFilter(
                 account,
                 buildJsonObject {
-                    putJsonArray("topics") { add(JsonPrimitive("call")) }
+                    putJsonArray("topics") { add(JsonPrimitive("call.changed")) }
                 }
             )
         ).mapNotNull { update ->
@@ -248,7 +248,7 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
             SubscriptionFilter(
                 account,
                 buildJsonObject {
-                    putJsonArray("topics") { add(JsonPrimitive("call")) }
+                    putJsonArray("topics") { add(JsonPrimitive("call.media.changed")) }
                 }
             )
         ).mapNotNull { update ->
