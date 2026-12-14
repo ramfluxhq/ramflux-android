@@ -13,6 +13,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.ramflux.data.*
 import org.ramflux.designsystem.*
+import org.ramflux.designsystem.kit.ContactCardQrKind
+import org.ramflux.designsystem.kit.KitMyContactCardModel
 import org.ramflux.feature.contacts.impl.R
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -98,17 +100,20 @@ class ContactsScreenTest {
         compose.setContent {
             RamfluxTheme { ContactsScreen(ContactsState(loaded = true), actions::add) }
         }
+        compose.onNodeWithTag("contacts-my-card").assertExists()
         compose.onNodeWithTag("contacts-scan").assertExists()
         compose.onNodeWithTag("contacts-add").assertExists()
         compose.onAllNodesWithTag("contacts-add").assertCountEquals(1)
         compose.onNodeWithTag("contacts-empty").assertExists()
         compose.onNodeWithTag("contacts-empty-action").assertDoesNotExist()
+        compose.onNodeWithTag("contacts-my-card").performClick()
         compose.onNodeWithTag("tab:STRANGERS").performClick()
         compose.onNodeWithTag("tab:SENT").performClick()
         compose.onNodeWithTag("tab:BLOCKED").performClick()
         compose.runOnIdle {
             assertEquals(
                 listOf(
+                    ContactsAction.Page(ContactsPage.MY_CARD),
                     ContactsAction.Tab(ContactsTab.STRANGERS),
                     ContactsAction.Tab(ContactsTab.SENT),
                     ContactsAction.Tab(ContactsTab.BLOCKED)
@@ -116,6 +121,38 @@ class ContactsScreenTest {
                 actions
             )
         }
+    }
+
+    @Test fun myCardPageRendersQrCopyShareScanAndCollapsibleFullCardText() {
+        compose.setContent {
+            RamfluxTheme {
+                ContactsScreen(
+                    ContactsState(
+                        page = ContactsPage.MY_CARD,
+                        myCard = KitMyContactCardModel(
+                            loading = false,
+                            displayName = "Alice",
+                            username = "alice",
+                            cardText = "ramflux-card:v3:encodedcarddata",
+                            qrPayload = "@alice",
+                            qrKind = ContactCardQrKind.USERNAME,
+                            qrModules = 21
+                        )
+                    ),
+                    {}
+                )
+            }
+        }
+        compose.onNodeWithTag("my-card-page").assertExists()
+        compose.onNodeWithTag("my-card-username").assertExists()
+        compose.onNodeWithTag("my-card-qr").assertExists()
+        compose.onNodeWithTag("my-card-copy").assertExists()
+        compose.onNodeWithTag("my-card-share").assertExists()
+        compose.onNodeWithTag("my-card-scan").assertExists()
+        compose.onNodeWithTag("my-card-text").assertExists()
+        compose.onNodeWithTag("my-card-text-full").assertDoesNotExist()
+        compose.onNodeWithTag("my-card-text-toggle").performScrollTo().performClick()
+        compose.onNodeWithTag("my-card-text-full").assertExists()
     }
 
     @Test fun addPageExposesScanRowAndOpenUsernameMessageAndRequestActions() {

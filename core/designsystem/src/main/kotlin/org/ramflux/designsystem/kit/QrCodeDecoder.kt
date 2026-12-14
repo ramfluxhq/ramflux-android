@@ -4,6 +4,7 @@
 package org.ramflux.designsystem.kit
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.Immutable
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -14,12 +15,24 @@ import com.google.zxing.ReaderException
 import com.google.zxing.common.GlobalHistogramBinarizer
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import java.util.Base64
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** Which compact form was selected to encode in the user's contact card QR code. */
+enum class ContactCardQrKind { USERNAME, FULL_LINK, PRINCIPAL_ID }
+
+/** Selected QR payload for the user's own contact card and the reason it was chosen. */
+@Immutable
+data class ContactCardQr(
+    val payload: String,
+    val kind: ContactCardQrKind
+)
+
 /**
  * Decodes QR codes from Camera2 YUV_420_888 frames or album [Bitmap] images using ZXing core,
- * and validates contact-card payloads before handing them to the contacts flow.
+ * validates contact-card payloads before handing them to the contacts flow, and selects a compact
+ * scannable QR payload for born-v3 post-quantum contact cards.
  */
 object QrCodeDecoder {
     private val hints: Map<DecodeHintType, Any> = mapOf(
@@ -71,8 +84,8 @@ object QrCodeDecoder {
 
     /**
      * Validates a scanned QR payload as a Ramflux contact target (`ramflux://contact/...`,
-     * `ramflux-card:...`, `@username`, or a principal identifier / commitment). Rejects arbitrary
-     * URLs or unrelated QR codes with `null`.
+     * `ramflux-card:...`, `@username`, born-v3 `principal-...`, or a principal identifier /
+     * commitment). Rejects arbitrary URLs or unrelated QR codes with `null`.
      */
     fun parseContactQr(raw: String): String? {
         val trimmed = raw.trim()
@@ -88,6 +101,13 @@ object QrCodeDecoder {
             val handle = trimmed.substring(1)
             return trimmed.takeIf { handle.length in 1..MAX_USERNAME_LENGTH && handle.all(::isUsernameChar) }
         }
+        if (trimmed.startsWith(BORN_V3_PRINCIPAL_PREFIX)) {
+            val body = trimmed.substring(BORN_V3_PRINCIPAL_PREFIX.length)
+            return trimmed.takeIf {
+                body.length in MIN_PRINCIPAL_BODY..MAX_BORN_V3_PRINCIPAL_BODY &&
+                    body.all(::isBase64UrlChar)
+            }
+        }
         if (trimmed.startsWith(PRINCIPAL_PREFIX)) {
             val body = trimmed.substring(PRINCIPAL_PREFIX.length)
             return trimmed.takeIf { body.length >= MIN_PRINCIPAL_BODY && body.all(::isAsciiLowerAlnum) }
@@ -101,6 +121,61 @@ object QrCodeDecoder {
             return trimmed
         }
         return null
+    }
+
+    /**
+     * Extracts `"body":{"principal_id":"..."}` from a base64url-encoded ContactCardV3 string
+     * (`ramflux://contact/v3/...` or `ramflux-card:v3:...`). Safe against malformed, oversized,
+     * or deeply nested input; returns `null` if unavailable or invalid.
+     */
+    fun extractV3CardPrincipalId(cardOrLink: String): String? {
+        val trimmed = cardOrLink.trim()
+        if (trimmed.isEmpty() || trimmed.length > MAX_CONTACT_PAYLOAD) return null
+        val encoded = when {
+            trimmed.startsWith(CONTACT_LINK_V3_PREFIX) -> trimmed.substring(CONTACT_LINK_V3_PREFIX.length)
+            trimmed.startsWith(CONTACT_CARD_V3_PREFIX) -> trimmed.substring(CONTACT_CARD_V3_PREFIX.length)
+            else -> return null
+        }
+        if (encoded.isEmpty() || encoded.length > MAX_CONTACT_PAYLOAD) return null
+        val decoded = try {
+            Base64.getUrlDecoder().decode(encoded)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (decoded.isEmpty() || decoded.size > MAX_CONTACT_PAYLOAD) return null
+        val candidate = JsonFieldExtractor(String(decoded, Charsets.UTF_8)).extractBodyPrincipalId() ?: return null
+        if (candidate.startsWith(CONTACT_LINK_PREFIX) ||
+            candidate.startsWith(CONTACT_CARD_PREFIX) ||
+            candidate.startsWith(USERNAME_CHAR)
+        ) {
+            return null
+        }
+        return parseContactQr(candidate)
+    }
+
+    /**
+     * Selects the most compact scannable QR payload for the user's own contact card:
+     * 1. Claimed `@username` (QR Version 1-2) when non-blank and valid.
+     * 2. Full `ramflux://contact/...` link when within [COMPACT_QR_LINK_MAX_BYTES] UTF-8 bytes.
+     * 3. Born-v3 `principal_id` extracted from the v3 contact card JSON (~53 bytes, QR Version 3).
+     * 4. Fallback to [link] if none of the above apply.
+     */
+    fun selectContactCardQrPayload(link: String, text: String, username: String?): ContactCardQr {
+        val handle = username?.trim()?.trimStart(USERNAME_CHAR).orEmpty()
+        if (handle.isNotEmpty()) {
+            val normalized = USERNAME_CHAR + handle
+            if (parseContactQr(normalized) != null) {
+                return ContactCardQr(normalized, ContactCardQrKind.USERNAME)
+            }
+        }
+        if (link.toByteArray(Charsets.UTF_8).size <= COMPACT_QR_LINK_MAX_BYTES) {
+            return ContactCardQr(link, ContactCardQrKind.FULL_LINK)
+        }
+        val principalId = extractV3CardPrincipalId(link) ?: extractV3CardPrincipalId(text)
+        if (principalId != null) {
+            return ContactCardQr(principalId, ContactCardQrKind.PRINCIPAL_ID)
+        }
+        return ContactCardQr(link, ContactCardQrKind.FULL_LINK)
     }
 
     private fun decodeSource(source: LuminanceSource): String? {
@@ -128,6 +203,8 @@ object QrCodeDecoder {
     private fun isUsernameChar(ch: Char): Boolean =
         (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '.' || ch == '_' || ch == '-'
 
+    private fun isBase64UrlChar(ch: Char): Boolean = (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '_' || ch == '-'
+
     private fun isAsciiLowerAlnum(ch: Char): Boolean = (ch in 'a'..'z') || (ch in '0'..'9')
 
     private fun isHexChar(ch: Char): Boolean = (ch in '0'..'9') || (ch in 'a'..'f') || (ch in 'A'..'F')
@@ -136,8 +213,10 @@ object QrCodeDecoder {
 
     private const val MAX_DECODE_DIMENSION = 1280
     private const val MAX_CONTACT_PAYLOAD = 64 * 1024
+    private const val COMPACT_QR_LINK_MAX_BYTES = 1500
     private const val MAX_USERNAME_LENGTH = 64
     private const val MIN_PRINCIPAL_BODY = 8
+    private const val MAX_BORN_V3_PRINCIPAL_BODY = 128
     private const val HEX_COMMITMENT_LENGTH = 64
     private const val BASE32_UNPADDED_LENGTH = 52
     private const val BASE32_PADDED_LENGTH = 56
@@ -145,6 +224,157 @@ object QrCodeDecoder {
     private const val DEL_CHAR = 0x7F
     private const val USERNAME_CHAR = '@'
     private const val CONTACT_LINK_PREFIX = "ramflux://contact/"
+    private const val CONTACT_LINK_V3_PREFIX = "ramflux://contact/v3/"
     private const val CONTACT_CARD_PREFIX = "ramflux-card:"
+    private const val CONTACT_CARD_V3_PREFIX = "ramflux-card:v3:"
+    private const val BORN_V3_PRINCIPAL_PREFIX = "principal-"
     private const val PRINCIPAL_PREFIX = "rfp1"
+    private const val JSON_BODY_KEY = "body"
+    private const val JSON_PRINCIPAL_ID_KEY = "principal_id"
+    private const val MAX_JSON_DEPTH = 16
+    private const val QUOTE_CHAR = '\u0022'
+
+    /**
+     * Minimal, allocation-light, bounded recursive-descent JSON reader that extracts the string value
+     * at top-level `body.principal_id` without relying on Android-only `org.json` stubs.
+     */
+    private class JsonFieldExtractor(private val src: String) {
+        private var pos = 0
+
+        fun extractBodyPrincipalId(): String? {
+            skipWhitespace()
+            if (!consume('{')) return null
+            skipWhitespace()
+            if (peek() == '}') return null
+            while (pos < src.length) {
+                val key = readString() ?: return null
+                skipWhitespace()
+                if (!consume(':')) return null
+                skipWhitespace()
+                if (key == JSON_BODY_KEY) {
+                    return extractStringFieldFromObject(JSON_PRINCIPAL_ID_KEY)
+                }
+                if (!skipValue(0)) return null
+                skipWhitespace()
+                if (consume(',')) {
+                    skipWhitespace()
+                } else {
+                    break
+                }
+            }
+            return null
+        }
+
+        private fun extractStringFieldFromObject(targetKey: String): String? {
+            if (!consume('{')) return null
+            skipWhitespace()
+            if (peek() == '}') return null
+            while (pos < src.length) {
+                val key = readString() ?: return null
+                skipWhitespace()
+                if (!consume(':')) return null
+                skipWhitespace()
+                if (key == targetKey) {
+                    return readString()
+                }
+                if (!skipValue(0)) return null
+                skipWhitespace()
+                if (consume(',')) {
+                    skipWhitespace()
+                } else {
+                    break
+                }
+            }
+            return null
+        }
+
+        private fun skipValue(depth: Int): Boolean {
+            if (depth > MAX_JSON_DEPTH || pos >= src.length) return false
+            return when (src[pos]) {
+                QUOTE_CHAR -> readString() != null
+                '{' -> skipContainer('{', '}', depth + 1, isObject = true)
+                '[' -> skipContainer('[', ']', depth + 1, isObject = false)
+                else -> skipPrimitive()
+            }
+        }
+
+        private fun skipContainer(open: Char, close: Char, depth: Int, isObject: Boolean): Boolean {
+            if (!consume(open)) return false
+            skipWhitespace()
+            if (consume(close)) return true
+            while (pos < src.length) {
+                if (isObject) {
+                    if (readString() == null) return false
+                    skipWhitespace()
+                    if (!consume(':')) return false
+                    skipWhitespace()
+                }
+                if (!skipValue(depth)) return false
+                skipWhitespace()
+                if (consume(',')) {
+                    skipWhitespace()
+                } else {
+                    return consume(close)
+                }
+            }
+            return false
+        }
+
+        private fun skipPrimitive(): Boolean {
+            val start = pos
+            while (pos < src.length) {
+                val ch = src[pos]
+                if (ch == ',' || ch == '}' || ch == ']' || ch.isWhitespace()) break
+                pos++
+            }
+            return pos > start
+        }
+
+        private fun readString(): String? {
+            if (!consume(QUOTE_CHAR)) return null
+            val out = StringBuilder()
+            while (pos < src.length) {
+                val ch = src[pos++]
+                when {
+                    ch == QUOTE_CHAR -> return out.toString()
+                    ch == '\\' -> {
+                        if (pos >= src.length) return null
+                        val esc = src[pos++]
+                        when (esc) {
+                            QUOTE_CHAR, '\\', '/' -> out.append(esc)
+                            'b' -> out.append('\b')
+                            'f' -> out.append('\u000C')
+                            'n' -> out.append('\n')
+                            'r' -> out.append('\r')
+                            't' -> out.append('\t')
+                            'u' -> {
+                                if (pos + 4 > src.length) return null
+                                val code = src.substring(pos, pos + 4).toIntOrNull(16) ?: return null
+                                out.append(code.toChar())
+                                pos += 4
+                            }
+                            else -> return null
+                        }
+                    }
+                    ch.code < MIN_PRINTABLE -> return null
+                    else -> out.append(ch)
+                }
+            }
+            return null
+        }
+
+        private fun skipWhitespace() {
+            while (pos < src.length && src[pos].isWhitespace()) pos++
+        }
+
+        private fun peek(): Char? = if (pos < src.length) src[pos] else null
+
+        private fun consume(expected: Char): Boolean {
+            if (pos < src.length && src[pos] == expected) {
+                pos++
+                return true
+            }
+            return false
+        }
+    }
 }

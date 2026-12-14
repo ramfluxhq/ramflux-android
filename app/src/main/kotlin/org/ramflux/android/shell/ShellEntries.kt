@@ -25,6 +25,7 @@ import org.ramflux.feature.chat.api.DirectDetailsRoute
 import org.ramflux.feature.chat.api.MediaStorageRoute
 import org.ramflux.feature.contacts.ContactsNavigation
 import org.ramflux.feature.contacts.api.ContactsRoute
+import org.ramflux.feature.contacts.api.ContactsScanRoute
 import org.ramflux.feature.contacts.api.StrangersRoute
 import org.ramflux.feature.conversations.ConversationsNavigation
 import org.ramflux.feature.conversations.api.ConversationsRoute
@@ -224,6 +225,14 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             initialStrangers = true
         )
     }
+    entry<ContactsScanRoute> {
+        ContactsNavigation(
+            shell::back,
+            setup,
+            onChat = { account, conversation -> shell.openDetail(ChatRoute(account, conversation)) },
+            initialScan = true
+        )
+    }
     entry<CallsRoute> {
         CallsNavigation(shell::back, setup, onOpenCall = { account, call -> shell.navigate(CallRoute(account, callId = call)) })
     }
@@ -245,7 +254,8 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             onDelivery = { shell.navigate(DeliveryRoute) },
             onBackup = { shell.navigate(BackupRoute()) },
             onStorage = { account -> shell.navigate(MediaStorageRoute(account)) },
-            onRecover = { account -> shell.navigate(OnboardingRoute(recoverId = account)) }
+            onRecover = { account -> shell.navigate(OnboardingRoute(recoverId = account)) },
+            onScanContact = { shell.navigate(ContactsScanRoute) }
         )
     }
 }

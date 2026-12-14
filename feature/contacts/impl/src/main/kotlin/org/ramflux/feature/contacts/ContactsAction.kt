@@ -43,4 +43,7 @@ sealed interface ContactsAction {
 
     /** Sends an unsolicited message (`conversation.start`) to the looked-up open `@username`. */
     data object SendOpenMessage : ContactsAction
+
+    /** Retries exporting the active account's own contact card on [ContactsPage.MY_CARD]. */
+    data object ReloadMyCard : ContactsAction
 }

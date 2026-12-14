@@ -36,4 +36,21 @@
     <string name="kit_markdown_copied">已复制</string>
     <string name="kit_markdown_code">代码</string>
     <string name="kit_more_options">更多选项</string>
+    <string name="kit_my_card_loading">正在准备联系人名片…</string>
+    <string name="kit_my_card_failed">暂时无法准备联系人名片，账户可能仍在连接节点。</string>
+    <string name="kit_my_card_retry">重试</string>
+    <string name="kit_my_card_qr">我的联系人名片二维码</string>
+    <string name="kit_my_card_too_long">名片太长，无法生成二维码。请以文本方式分享。</string>
+    <string name="kit_my_card_username_badge">@%1$s</string>
+    <string name="kit_my_card_qr_caption_username">扫描二维码直接添加 @%1$s；跨节点或离线添加请复制或分享完整名片。</string>
+    <string name="kit_my_card_qr_caption_principal">扫描二维码直接添加（同节点直加；跨节点请复制或分享完整名片）</string>
+    <string name="kit_my_card_qr_caption_full">扫描二维码直接添加你并连接到你的主节点。</string>
+    <string name="kit_my_card_copy">复制名片</string>
+    <string name="kit_my_card_copied">已复制</string>
+    <string name="kit_my_card_share">分享名片</string>
+    <string name="kit_my_card_scan">扫一扫添加联系人</string>
+    <string name="kit_my_card_full_title">完整加密名片文本</string>
+    <string name="kit_my_card_show_text">查看完整名片文本</string>
+    <string name="kit_my_card_hide_text">收起</string>
+    <string name="kit_my_card_explanation">对方通过完整名片添加你后，也会获知你的节点，从而稳定送达消息与媒体。名片有效期为七天，重新打开即可生成新名片。</string>
 </resources>

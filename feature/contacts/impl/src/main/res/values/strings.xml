@@ -112,4 +112,5 @@
     <string name="contacts_scan_invalid_qr">Not a valid Ramflux contact QR code</string>
     <string name="contacts_scan_no_qr_in_photo">No QR code found in this photo</string>
     <string name="contacts_scan_camera_unavailable">Camera unavailable on this device. Choose a QR code from photos instead.</string>
+    <string name="contacts_my_card">My contact card</string>
 </resources>

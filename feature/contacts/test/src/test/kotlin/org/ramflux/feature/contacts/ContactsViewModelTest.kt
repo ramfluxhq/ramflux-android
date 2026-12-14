@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.contacts
+import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -13,6 +14,7 @@ import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import org.ramflux.data.*
 import org.ramflux.designsystem.*
+import org.ramflux.designsystem.kit.ContactCardQrKind
 import org.ramflux.feature.contacts.impl.R
 @OptIn(ExperimentalCoroutinesApi::class)
 class ContactsViewModelTest {
@@ -385,5 +387,40 @@ class ContactsViewModelTest {
         runCurrent()
         assertEquals(1, events.size)
         assertEquals(uiText(R.string.contacts_no_conversation), vm.state.value.unavailable)
+    }
+
+    @Test fun myCardPageEncodesCompactPrincipalForLargeV3CardAndUpgradesWhenUsernameClaimed() = runTest(timeout = 5.seconds) {
+        val principal = "principal-AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0"
+        val json = """{"body":{"principal_id":"$principal","cert":"${"K".repeat(9_500)}"}}"""
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
+        val repo = FakeContactDirectory().apply {
+            ownCardResult = ClientResult.Ready(OwnContactCard("ramflux-card:v3:$encoded", "ramflux://contact/v3/$encoded"))
+        }
+        val vm = ContactsViewModel(repo, FakeContactsAccounts(), FakeContactsSession())
+        observe(vm)
+        runCurrent()
+
+        vm.onAction(ContactsAction.Page(ContactsPage.MY_CARD))
+        runCurrent()
+        val card = vm.state.value.myCard
+        assertFalse(card.loading)
+        assertFalse(card.failed)
+        assertEquals(ContactCardQrKind.PRINCIPAL_ID, card.qrKind)
+        assertEquals(principal, card.qrPayload)
+        assertTrue(card.qrModules > 0)
+
+        val security = object : AccountSecurityRepository by UnavailableAccountSecurityRepository {
+            override suspend fun usernameStatus(account: String) = ClientResult.Ready(UsernameState("alice"))
+        }
+        val vmWithUsername = ContactsViewModel(repo, FakeContactsAccounts(), FakeContactsSession(), security = security)
+        observe(vmWithUsername)
+        runCurrent()
+        vmWithUsername.onAction(ContactsAction.Page(ContactsPage.MY_CARD))
+        runCurrent()
+        val cardWithUsername = vmWithUsername.state.value.myCard
+        assertEquals(ContactCardQrKind.USERNAME, cardWithUsername.qrKind)
+        assertEquals("@alice", cardWithUsername.qrPayload)
+        assertEquals("alice", cardWithUsername.username)
+        assertTrue(cardWithUsername.qrModules > 0)
     }
 }

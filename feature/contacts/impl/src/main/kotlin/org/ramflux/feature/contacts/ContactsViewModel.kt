@@ -12,6 +12,9 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import org.ramflux.data.*
 import org.ramflux.designsystem.*
+import org.ramflux.designsystem.kit.InvitationQr
+import org.ramflux.designsystem.kit.KitMyContactCardModel
+import org.ramflux.designsystem.kit.QrCodeDecoder
 import org.ramflux.feature.contacts.impl.R
 
 /**
@@ -26,7 +29,8 @@ class ContactsViewModel @Inject constructor(
     private val accounts: AccountAccessRepository,
     private val session: ClientSessionRepository,
     private val identity: ContactIdentityRepository = UnavailableContactIdentity,
-    private val avatars: AvatarRepository = NoOpAvatarRepository
+    private val avatars: AvatarRepository = NoOpAvatarRepository,
+    private val security: AccountSecurityRepository = UnavailableAccountSecurityRepository
 ) : ViewModel() {
     private val local = MutableStateFlow(ContactsState())
     private val channel = Channel<ContactsEvent>(Channel.BUFFERED)
@@ -47,6 +51,8 @@ class ContactsViewModel @Inject constructor(
     private var queryJob: Job? = null
     private var watch: Job? = null
     private var avatarJob: Job? = null
+    private var myCardJob: Job? = null
+    private var myCardQr: InvitationQr? = null
     private var watchedAccount: String? = null
     private var visible = false
     private var ticket = 0L
@@ -57,6 +63,7 @@ class ContactsViewModel @Inject constructor(
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             request?.cancel()
             avatarJob?.cancel()
+            clearMyCard()
             stopWatch()
             commands = emptyList()
             ticket++
@@ -91,6 +98,7 @@ class ContactsViewModel @Inject constructor(
                 event(ContactsEvent.Back)
             } else {
                 request?.cancel()
+                clearMyCard()
                 ticket++
                 review.close()
                 val nested = local.value.page == ContactsPage.DECLINE
@@ -102,7 +110,8 @@ class ContactsViewModel @Inject constructor(
                         selectedIds = persistentSetOf(),
                         loading = false,
                         unavailable = null,
-                        identity = if (nested) it.identity else null
+                        identity = if (nested) it.identity else null,
+                        myCard = KitMyContactCardModel()
                     )
                 }
                 // Changes that arrived while another page was open were not read (the watch reads the list only on
@@ -181,8 +190,19 @@ class ContactsViewModel @Inject constructor(
                 if (action.page == ContactsPage.BATCH && local.value.tab != ContactsTab.STRANGERS) return
                 request?.cancel()
                 ticket++
-                local.update { it.copy(page = action.page, unavailable = null, problem = null, loading = false) }
+                if (action.page != ContactsPage.MY_CARD) clearMyCard()
+                local.update {
+                    it.copy(
+                        page = action.page,
+                        unavailable = null,
+                        problem = null,
+                        loading = false,
+                        myCard = if (action.page == ContactsPage.MY_CARD) it.myCard else KitMyContactCardModel()
+                    )
+                }
+                if (action.page == ContactsPage.MY_CARD) loadMyCard()
             }
+            ContactsAction.ReloadMyCard -> loadMyCard()
             ContactsAction.ReviewIdentity -> openReview()
             ContactsAction.AcceptIdentity -> review.accept()
             ContactsAction.LaterIdentity -> review.later()
@@ -219,8 +239,78 @@ class ContactsViewModel @Inject constructor(
         }
     }
 
+    fun lendMyCardQr(block: ((Int, Int) -> Boolean) -> Unit) {
+        myCardQr?.lend(block)
+    }
+
+    override fun onCleared() {
+        clearMyCard()
+        super.onCleared()
+    }
+
+    private fun clearMyCard() {
+        myCardJob?.cancel()
+        myCardJob = null
+        myCardQr?.close()
+        myCardQr = null
+    }
+
+    private fun loadMyCard() {
+        clearMyCard()
+        if (session.status.value.phase != ClientPhase.OPEN) return
+        val generation = session.status.value.generation
+        local.update { it.copy(myCard = KitMyContactCardModel(loading = true, displayName = it.accountLabel)) }
+        myCardJob = viewModelScope.launch {
+            val active = (accounts.list() as? ClientResult.Ready)?.value?.let { catalog ->
+                catalog.accounts.firstOrNull { it.id == catalog.activeId && it.unlocked }
+            }
+            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
+            if (active == null) {
+                local.update { it.copy(myCard = KitMyContactCardModel(loading = false, failed = true)) }
+                return@launch
+            }
+            val cardResult = directory.ownCard(active.id)
+            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
+            val ready = (cardResult as? ClientResult.Ready)?.value
+            if (ready == null) {
+                local.update {
+                    it.copy(myCard = KitMyContactCardModel(loading = false, failed = true, displayName = active.label))
+                }
+                return@launch
+            }
+            publishMyCard(active.label, ready, username = null)
+            val claimedUsername = (security.usernameStatus(active.id) as? ClientResult.Ready)?.value?.name
+                ?.takeIf { it.isNotBlank() }
+            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
+            if (claimedUsername != null) {
+                publishMyCard(active.label, ready, username = claimedUsername)
+            }
+        }
+    }
+
+    private fun publishMyCard(displayName: String?, card: OwnContactCard, username: String?) {
+        val selected = QrCodeDecoder.selectContactCardQrPayload(card.link, card.text, username)
+        myCardQr?.close()
+        myCardQr = InvitationQr.encode(selected.payload.toCharArray())
+        local.update {
+            it.copy(
+                myCard = KitMyContactCardModel(
+                    loading = false,
+                    failed = false,
+                    displayName = displayName,
+                    username = username,
+                    cardText = card.text,
+                    qrPayload = selected.payload,
+                    qrKind = selected.kind,
+                    qrModules = myCardQr?.modules ?: 0
+                )
+            )
+        }
+    }
+
     private fun event(event: ContactsEvent) {
         request?.cancel()
+        clearMyCard()
         stopWatch()
         ticket++
         activeAccount = null

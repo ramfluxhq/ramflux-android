@@ -40,4 +40,21 @@
     <string name="kit_markdown_copied">Copied</string>
     <string name="kit_markdown_code">Code</string>
     <string name="kit_more_options">More options</string>
+    <string name="kit_my_card_loading">Preparing your contact card…</string>
+    <string name="kit_my_card_failed">Your contact card could not be prepared. The account may still be connecting to its node.</string>
+    <string name="kit_my_card_retry">Try again</string>
+    <string name="kit_my_card_qr">QR code of your contact card</string>
+    <string name="kit_my_card_too_long">This card is too long for a QR code. Share it as text.</string>
+    <string name="kit_my_card_username_badge">@%1$s</string>
+    <string name="kit_my_card_qr_caption_username">Scan this QR code to add @%1$s. Copy or share the full card for cross-node setup.</string>
+    <string name="kit_my_card_qr_caption_principal">Scan to add directly on the same node. Copy or share the full card for cross-node contacts.</string>
+    <string name="kit_my_card_qr_caption_full">Scan this QR code to add you and reach your home node.</string>
+    <string name="kit_my_card_copy">Copy card</string>
+    <string name="kit_my_card_copied">Copied</string>
+    <string name="kit_my_card_share">Share card</string>
+    <string name="kit_my_card_scan">Scan QR to add contact</string>
+    <string name="kit_my_card_full_title">Full encrypted contact card</string>
+    <string name="kit_my_card_show_text">View full card text</string>
+    <string name="kit_my_card_hide_text">Collapse</string>
+    <string name="kit_my_card_explanation">A contact who adds you with the full card also learns your node, so messages and media reach you. It expires in seven days; open it again for a fresh one.</string>
 </resources>

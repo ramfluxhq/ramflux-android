@@ -101,4 +101,5 @@
     <string name="contacts_scan_invalid_qr">这不是有效的 Ramflux 联系人二维码</string>
     <string name="contacts_scan_no_qr_in_photo">未在图片中识别到二维码</string>
     <string name="contacts_scan_camera_unavailable">当前设备无法启动相机，请从相册选择二维码。</string>
+    <string name="contacts_my_card">我的联系人名片</string>
 </resources>

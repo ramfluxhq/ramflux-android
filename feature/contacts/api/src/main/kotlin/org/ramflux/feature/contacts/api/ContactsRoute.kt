@@ -8,3 +8,5 @@ import kotlinx.serialization.Serializable
 @Serializable data object ContactsRoute : NavKey, AccountScoped
 
 @Serializable data object StrangersRoute : NavKey, AccountScoped
+
+@Serializable data object ContactsScanRoute : NavKey, AccountScoped

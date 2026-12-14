@@ -92,6 +92,11 @@ class FakeContactDirectory : ContactDirectoryRepository {
             is ClientResult.Unavailable -> listed
         }
     var capability: ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.FEATURE_NOT_INSTALLED)
+    var ownCardResult: ClientResult<OwnContactCard> = ClientResult.Unavailable(
+        ClientFeature.CONTACTS,
+        UnavailableReason.UNSUPPORTED_BY_CORE
+    )
+    override suspend fun ownCard(account: String): ClientResult<OwnContactCard> = ownCardResult
     override suspend fun availability(operation: ContactOperation): ClientResult<Unit> {
         operations.add(operation)
         return capability

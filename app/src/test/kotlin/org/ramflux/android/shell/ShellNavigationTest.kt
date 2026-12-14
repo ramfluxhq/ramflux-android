@@ -43,6 +43,7 @@ import org.ramflux.feature.cards.api.CardsRoute
 import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.chat.api.MediaStorageRoute
 import org.ramflux.feature.contacts.api.ContactsRoute
+import org.ramflux.feature.contacts.api.ContactsScanRoute
 import org.ramflux.feature.conversations.api.ConversationsRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupBansRoute
 import org.ramflux.feature.mlsgroups.api.MlsGroupCreateRoute
@@ -275,6 +276,7 @@ class ShellNavigationTest {
             MlsGroupBansRoute("a", "g"),
             MlsGroupTransferRoute("a", "g"),
             ContactsRoute,
+            ContactsScanRoute,
             CallsRoute,
             CardsRoute,
             SettingsRoute,

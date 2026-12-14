@@ -34,4 +34,21 @@
     <string name="kit_markdown_copied">Copiado</string>
     <string name="kit_markdown_code">Código</string>
     <string name="kit_more_options">Más opciones</string>
+    <string name="kit_my_card_loading">Preparando tu tarjeta de contacto…</string>
+    <string name="kit_my_card_failed">No se pudo preparar tu tarjeta de contacto. Puede que la cuenta aún se esté conectando a su nodo.</string>
+    <string name="kit_my_card_retry">Intentar de nuevo</string>
+    <string name="kit_my_card_qr">Código QR de tu tarjeta de contacto</string>
+    <string name="kit_my_card_too_long">Esta tarjeta es demasiado larga para un código QR. Compártela como texto.</string>
+    <string name="kit_my_card_username_badge">@%1$s</string>
+    <string name="kit_my_card_qr_caption_username">Escanea este código QR para añadir a @%1$s. Copia o comparte la tarjeta completa para contactos de otros nodos.</string>
+    <string name="kit_my_card_qr_caption_principal">Escanea para añadir directamente en el mismo nodo. Copia o comparte la tarjeta completa para otros nodos.</string>
+    <string name="kit_my_card_qr_caption_full">Escanea este código QR para añadirte y conectar con tu nodo principal.</string>
+    <string name="kit_my_card_copy">Copiar tarjeta</string>
+    <string name="kit_my_card_copied">Copiado</string>
+    <string name="kit_my_card_share">Compartir tarjeta</string>
+    <string name="kit_my_card_scan">Escanear QR para añadir contacto</string>
+    <string name="kit_my_card_full_title">Texto completo de la tarjeta cifrada</string>
+    <string name="kit_my_card_show_text">Ver texto completo de la tarjeta</string>
+    <string name="kit_my_card_hide_text">Contraer</string>
+    <string name="kit_my_card_explanation">Quien te añada con la tarjeta completa también conocerá tu nodo para que los mensajes y archivos lleguen bien. Caduca en siete días; vuelve a abrirla para generar una nueva.</string>
 </resources>

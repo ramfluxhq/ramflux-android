@@ -8,9 +8,10 @@ import org.ramflux.data.ContactOperation
 import org.ramflux.data.IdentityReviewState
 import org.ramflux.data.IdentityState
 import org.ramflux.designsystem.UiText
+import org.ramflux.designsystem.kit.KitMyContactCardModel
 
 enum class ContactsTab { CONTACTS, STRANGERS, SENT, BLOCKED }
-enum class ContactsPage { LIST, DETAIL, ADD, DECLINE, BATCH }
+enum class ContactsPage { LIST, DETAIL, ADD, DECLINE, BATCH, MY_CARD }
 
 /** One row: a contact link ([request] false; [id] is the link id) or a contact request ([id] is the request id). */
 @Immutable data class PersonItem(
@@ -103,7 +104,9 @@ internal const val USERNAME_PREFIX = '@'
     /** Draft unsolicited message text when the looked-up `@name` accepts open messages. */
     val openMessage: String = "",
     /** Cached local PNG paths for accepted contact avatars, keyed by contact principal. */
-    val avatarPaths: ImmutableMap<String, String> = persistentMapOf()
+    val avatarPaths: ImmutableMap<String, String> = persistentMapOf(),
+    /** State of the active account's own contact card when [page] is [ContactsPage.MY_CARD]. */
+    val myCard: KitMyContactCardModel = KitMyContactCardModel()
 ) {
     override fun toString() = "ContactsState(<redacted>)"
 }

@@ -32,6 +32,7 @@ fun SettingsNavigation(
     onBackup: () -> Unit = {},
     onStorage: (account: String) -> Unit = {},
     onRecover: (account: String) -> Unit = {},
+    onScanContact: (() -> Unit)? = null,
     vm: SettingsViewModel = hiltViewModel(),
     cardVm: MyContactCardViewModel = hiltViewModel()
 ) {
@@ -90,7 +91,18 @@ fun SettingsNavigation(
         SettingsScreen(state, vm::onAction, drawInvitation = vm::drawInvitation, drawInvitationQr = vm::drawInvitationQr)
         if (myCard) {
             val card by cardVm.state.collectAsStateWithLifecycle()
-            MyContactCard(card, cardVm::lendQr, onRetry = cardVm::load) {
+            MyContactCard(
+                card,
+                cardVm::lendQr,
+                onRetry = cardVm::load,
+                onScan = onScanContact?.let { scan ->
+                    {
+                        myCard = false
+                        cardVm.close()
+                        scan()
+                    }
+                }
+            ) {
                 myCard = false
                 cardVm.close()
             }

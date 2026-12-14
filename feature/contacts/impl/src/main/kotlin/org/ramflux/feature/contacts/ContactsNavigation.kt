@@ -17,6 +17,7 @@ fun ContactsNavigation(
     modifier: Modifier = Modifier,
     onChat: (account: String, conversation: String) -> Unit = { _, _ -> },
     initialStrangers: Boolean = false,
+    initialScan: Boolean = false,
     vm: ContactsViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -44,5 +45,12 @@ fun ContactsNavigation(
             }
         }
     }
-    ContactsScreen(state, vm::onAction, modifier = modifier, rootStrangers = initialStrangers)
+    ContactsScreen(
+        state,
+        vm::onAction,
+        modifier = modifier,
+        rootStrangers = initialStrangers,
+        initialScan = initialScan,
+        lendMyCardQr = vm::lendMyCardQr
+    )
 }

@@ -62,6 +62,7 @@ import org.ramflux.designsystem.kit.KitHeaderAction
 import org.ramflux.designsystem.kit.KitIdentityChangeSheet
 import org.ramflux.designsystem.kit.KitIdentityNotice
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitMyContactCardContent
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitPullRefresh
 import org.ramflux.designsystem.kit.KitRow
@@ -88,16 +89,24 @@ fun ContactsScreen(
     state: ContactsState,
     onAction: (ContactsAction) -> Unit,
     modifier: Modifier = Modifier,
-    rootStrangers: Boolean = false
+    rootStrangers: Boolean = false,
+    initialScan: Boolean = false,
+    lendMyCardQr: (((Int, Int) -> Boolean) -> Unit) -> Unit = {}
 ) {
     val theme = LocalRFTheme.current
-    var scannerOpen by rememberSaveable { mutableStateOf(false) }
+    var scannerOpen by rememberSaveable { mutableStateOf(initialScan) }
     val inSubTab = state.page == ContactsPage.LIST && state.tab != ContactsTab.CONTACTS && !rootStrangers
     val subtitle = state.accountLabel?.takeIf {
         it.isNotEmpty() && state.page == ContactsPage.LIST && state.tab == ContactsTab.CONTACTS
     }
     val headerActions = if (state.page == ContactsPage.LIST && state.tab == ContactsTab.CONTACTS) {
         listOf(
+            KitHeaderAction(
+                icon = "qr-code",
+                label = stringResource(R.string.contacts_my_card),
+                tag = "contacts-my-card",
+                onClick = { onAction(ContactsAction.Page(ContactsPage.MY_CARD)) }
+            ),
             KitHeaderAction(
                 icon = "scan-line",
                 label = stringResource(R.string.contacts_scan_qr),
@@ -138,6 +147,7 @@ fun ContactsScreen(
                             ContactsPage.ADD -> R.string.contacts_add
                             ContactsPage.DECLINE -> R.string.contacts_decline
                             ContactsPage.BATCH -> R.string.contacts_batch
+                            ContactsPage.MY_CARD -> R.string.contacts_my_card
                         }
                     ),
                     subtitle = subtitle,
@@ -203,6 +213,15 @@ fun ContactsScreen(
                                     onAction = onAction,
                                     onOpenScanner = { scannerOpen = true }
                                 )
+                                ContactsPage.MY_CARD -> item("my-card", contentType = "body") {
+                                    KitMyContactCardContent(
+                                        model = state.myCard,
+                                        lendQr = lendMyCardQr,
+                                        onRetry = { onAction(ContactsAction.ReloadMyCard) },
+                                        modifier = Modifier.padding(horizontal = theme.gap.dp).testTag("my-card-page"),
+                                        onScan = { scannerOpen = true }
+                                    )
+                                }
                                 ContactsPage.BATCH -> {
                                     item("batch-instructions", contentType = "body") {
                                         KitTipBar(

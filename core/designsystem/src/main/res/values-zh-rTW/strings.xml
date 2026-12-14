@@ -33,4 +33,21 @@
     <string name="kit_markdown_copied">已複製</string>
     <string name="kit_markdown_code">程式碼</string>
     <string name="kit_more_options">更多選項</string>
+    <string name="kit_my_card_loading">正在準備聯絡人卡片…</string>
+    <string name="kit_my_card_failed">暫時無法準備聯絡人卡片，帳號可能仍在連線至節點。</string>
+    <string name="kit_my_card_retry">再試一次</string>
+    <string name="kit_my_card_qr">聯絡人卡片 QR 碼</string>
+    <string name="kit_my_card_too_long">此卡片過長，無法產生 QR 碼。請以文字方式分享。</string>
+    <string name="kit_my_card_username_badge">@%1$s</string>
+    <string name="kit_my_card_qr_caption_username">掃描 QR 碼即可新增 @%1$s；跨節點或離線新增請複製或分享完整卡片。</string>
+    <string name="kit_my_card_qr_caption_principal">掃描 QR 碼直接新增（同節點直加；跨節點請複製或分享完整卡片）</string>
+    <string name="kit_my_card_qr_caption_full">掃描 QR 碼即可新增你並連線至你的主節點。</string>
+    <string name="kit_my_card_copy">複製卡片</string>
+    <string name="kit_my_card_copied">已複製</string>
+    <string name="kit_my_card_share">分享卡片</string>
+    <string name="kit_my_card_scan">掃碼新增聯絡人</string>
+    <string name="kit_my_card_full_title">完整加密卡片文字</string>
+    <string name="kit_my_card_show_text">檢視完整卡片文字</string>
+    <string name="kit_my_card_hide_text">收合</string>
+    <string name="kit_my_card_explanation">對方使用完整卡片新增你時，也會得知你的節點，確保訊息與媒體順利送達。卡片有效期限為七天，重新開啟即可產生新卡片。</string>
 </resources>

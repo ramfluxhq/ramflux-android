@@ -5,8 +5,10 @@ package org.ramflux.designsystem.kit
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -111,6 +113,10 @@ class QrCodeDecoderTest {
             QrCodeDecoder.parseContactQr("ramflux-card:v3:payload_data")
         )
         assertEquals("@alice_01.dev-2", QrCodeDecoder.parseContactQr("@alice_01.dev-2"))
+        assertEquals(
+            "principal-AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0",
+            QrCodeDecoder.parseContactQr("principal-AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0")
+        )
         assertEquals("rfp1qpzry9x8gf2tvdw0s3jn54khce6mua7l", QrCodeDecoder.parseContactQr("rfp1qpzry9x8gf2tvdw0s3jn54khce6mua7l"))
         val hex64 = "0123456789abcdef".repeat(4)
         assertEquals(hex64, QrCodeDecoder.parseContactQr(hex64))
@@ -126,8 +132,76 @@ class QrCodeDecoderTest {
         assertNull(QrCodeDecoder.parseContactQr("@"))
         assertNull(QrCodeDecoder.parseContactQr("@bad name"))
         assertNull(QrCodeDecoder.parseContactQr("@bad/name"))
+        assertNull(QrCodeDecoder.parseContactQr("principal-"))
+        assertNull(QrCodeDecoder.parseContactQr("principal-short"))
+        assertNull(QrCodeDecoder.parseContactQr("principal-" + "a".repeat(129)))
+        assertNull(QrCodeDecoder.parseContactQr("principal-AbCdEf01+bad/chars="))
         assertNull(QrCodeDecoder.parseContactQr("WIFI:S:MyNet;T:WPA;P:pass;;"))
         assertNull(QrCodeDecoder.parseContactQr("hello world"))
         assertNull(QrCodeDecoder.parseContactQr("ramflux://group/join?token=abc"))
+    }
+
+    @Test fun extractsAndRoundTripsPrincipalIdFromLargeBornV3ContactCard() {
+        val principal = "principal-AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0"
+        val bigCert = "M".repeat(9_500)
+        val json = """{"version":3,"meta":{"sig":"abc\"def"},""" +
+            """"body":{"node":"vd2-rf.sylvode.org:8443","keys":["$bigCert"],""" +
+            """"principal_id":"$principal","expires_at":1900000000},"signature":"sig"}"""
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
+        val link = "ramflux://contact/v3/$encoded"
+        val text = "ramflux-card:v3:$encoded"
+        assertTrue("v3 link must exceed 12 KB to match born-v3 PQ cards", link.length > 12_000)
+
+        assertEquals(principal, QrCodeDecoder.extractV3CardPrincipalId(link))
+        assertEquals(principal, QrCodeDecoder.extractV3CardPrincipalId(text))
+        assertNull(QrCodeDecoder.extractV3CardPrincipalId("ramflux://contact/v3/not!base64"))
+        assertNull(QrCodeDecoder.extractV3CardPrincipalId("https://example.com/v3/$encoded"))
+
+        val selected = QrCodeDecoder.selectContactCardQrPayload(link, text, username = null)
+        assertEquals(ContactCardQr(principal, ContactCardQrKind.PRINCIPAL_ID), selected)
+
+        val qr = requireNotNull(InvitationQr.encode(selected.payload.toCharArray()))
+        try {
+            val (yuv, stride, side) = renderYuv(qr)
+            val decodedYuv = QrCodeDecoder.decodeYuv420(yuv, stride, side, side)
+            assertEquals(principal, decodedYuv)
+            assertEquals(principal, QrCodeDecoder.parseContactQr(requireNotNull(decodedYuv)))
+
+            val bitmap = renderBitmap(qr)
+            try {
+                val decodedBitmap = QrCodeDecoder.decodeBitmap(bitmap)
+                assertEquals(principal, decodedBitmap)
+                assertEquals(principal, QrCodeDecoder.parseContactQr(requireNotNull(decodedBitmap)))
+            } finally {
+                bitmap.recycle()
+            }
+        } finally {
+            qr.close()
+        }
+    }
+
+    @Test fun selectContactCardQrPayloadPrioritizesUsernameThenCompactLinkThenPrincipalId() {
+        val principal = "principal-AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0"
+        val bigJson = """{"body":{"principal_id":"$principal","cert":"${"X".repeat(8_000)}"}}"""
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(bigJson.toByteArray(Charsets.UTF_8))
+        val bigLink = "ramflux://contact/v3/$encoded"
+        val bigText = "ramflux-card:v3:$encoded"
+
+        assertEquals(
+            ContactCardQr("@alice", ContactCardQrKind.USERNAME),
+            QrCodeDecoder.selectContactCardQrPayload(bigLink, bigText, username = "alice")
+        )
+        assertEquals(
+            ContactCardQr("@alice", ContactCardQrKind.USERNAME),
+            QrCodeDecoder.selectContactCardQrPayload(bigLink, bigText, username = "  @alice ")
+        )
+        assertEquals(
+            ContactCardQr("ramflux://contact/v3/short", ContactCardQrKind.FULL_LINK),
+            QrCodeDecoder.selectContactCardQrPayload("ramflux://contact/v3/short", "ramflux-card:v3:short", username = null)
+        )
+        assertEquals(
+            ContactCardQr(principal, ContactCardQrKind.PRINCIPAL_ID),
+            QrCodeDecoder.selectContactCardQrPayload(bigLink, bigText, username = "   ")
+        )
     }
 }

@@ -33,4 +33,21 @@
     <string name="kit_markdown_copied">コピー済み</string>
     <string name="kit_markdown_code">コード</string>
     <string name="kit_more_options">その他のオプション</string>
+    <string name="kit_my_card_loading">連絡先カードを準備しています…</string>
+    <string name="kit_my_card_failed">連絡先カードを準備できませんでした。アカウントがノードに接続中の可能性があります。</string>
+    <string name="kit_my_card_retry">再試行</string>
+    <string name="kit_my_card_qr">連絡先カードの QR コード</string>
+    <string name="kit_my_card_too_long">カードが長すぎて QR コードを作成できません。テキストで共有してください。</string>
+    <string name="kit_my_card_username_badge">@%1$s</string>
+    <string name="kit_my_card_qr_caption_username">この QR コードをスキャンして @%1$s を追加できます。異なるノード間では完全なカードをコピーまたは共有してください。</string>
+    <string name="kit_my_card_qr_caption_principal">同じノード上ならスキャンして直接追加できます。異なるノード間では完全なカードをコピーまたは共有してください。</string>
+    <string name="kit_my_card_qr_caption_full">この QR コードをスキャンすると、あなたを追加してホームノードに接続できます。</string>
+    <string name="kit_my_card_copy">カードをコピー</string>
+    <string name="kit_my_card_copied">コピー済み</string>
+    <string name="kit_my_card_share">カードを共有</string>
+    <string name="kit_my_card_scan">QR コードをスキャンして連絡先を追加</string>
+    <string name="kit_my_card_full_title">暗号化済み完全カードテキスト</string>
+    <string name="kit_my_card_show_text">完全なカードテキストを表示</string>
+    <string name="kit_my_card_hide_text">折りたたむ</string>
+    <string name="kit_my_card_explanation">完全なカードであなたを追加した相手にはホームノードも共有され、メッセージやメディアが届くようになります。有効期限は7日間で、再度開くと新しく生成されます。</string>
 </resources>

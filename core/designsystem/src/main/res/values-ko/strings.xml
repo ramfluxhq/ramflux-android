@@ -33,4 +33,21 @@
     <string name="kit_markdown_copied">복사됨</string>
     <string name="kit_markdown_code">코드</string>
     <string name="kit_more_options">더보기</string>
+    <string name="kit_my_card_loading">연락처 카드를 준비하는 중…</string>
+    <string name="kit_my_card_failed">연락처 카드를 준비할 수 없어요. 계정이 노드에 아직 연결 중일 수 있어요.</string>
+    <string name="kit_my_card_retry">다시 시도</string>
+    <string name="kit_my_card_qr">연락처 카드 QR 코드</string>
+    <string name="kit_my_card_too_long">카드가 너무 길어 QR 코드를 만들 수 없어요. 텍스트로 공유해 주세요.</string>
+    <string name="kit_my_card_username_badge">@%1$s</string>
+    <string name="kit_my_card_qr_caption_username">이 QR 코드를 스캔해 @%1$s님을 추가할 수 있어요. 다른 노드에서 추가하려면 전체 카드를 복사하거나 공유해 주세요.</string>
+    <string name="kit_my_card_qr_caption_principal">같은 노드에서는 QR 코드를 스캔해 바로 추가할 수 있어요. 다른 노드에서는 전체 카드를 복사하거나 공유해 주세요.</string>
+    <string name="kit_my_card_qr_caption_full">이 QR 코드를 스캔하면 연락처를 추가하고 홈 노드에 연결할 수 있어요.</string>
+    <string name="kit_my_card_copy">카드 복사</string>
+    <string name="kit_my_card_copied">복사됨</string>
+    <string name="kit_my_card_share">카드 공유</string>
+    <string name="kit_my_card_scan">QR 스캔으로 연락처 추가</string>
+    <string name="kit_my_card_full_title">전체 암호화 연락처 카드 텍스트</string>
+    <string name="kit_my_card_show_text">전체 카드 텍스트 보기</string>
+    <string name="kit_my_card_hide_text">접기</string>
+    <string name="kit_my_card_explanation">전체 카드로 나를 추가한 상대는 내 노드 정보도 함께 알게 되어 메시지와 미디어가 정상 전달돼요. 카드는 7일간 유효하며 다시 열면 새로 발급돼요.</string>
 </resources>

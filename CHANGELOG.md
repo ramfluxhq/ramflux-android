@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Fix born-v3 post-quantum Contact Card QR generation and unify My Contact Card across Contacts and Settings (`:core:designsystem`, `:feature:contacts`, `:feature:settings`, `:app`):
+  - Updated `QrCodeDecoder.parseContactQr` to accept Core's born-v3 `principal-<base64url>` identifiers, added bounded zero-dependency `extractV3CardPrincipalId` and `selectContactCardQrPayload` (`@username` > compact `<= 1500`-byte link > extracted v3 `principal_id` > fallback) so 10–20 KB post-quantum cards always render crisp scannable QR codes instead of failing QR Version 40 capacity.
+  - Built shared `KitMyContactCardContent` in `:core:designsystem` with centered display name + `@username` badge, rounded white QR frame, payload-aware caption, side-by-side `Copy card` / `Share card` actions, a `Scan QR to add contact` row, and a collapsed-by-default expandable `Full encrypted contact card` section across all 6 shipped locales (`en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`).
+  - Added the `qr-code` (`contacts-my-card`) header action in `ContactsScreen` ahead of `scan-line` and `user-plus` (1:1 with iOS), added `ContactsPage.MY_CARD` in `ContactsViewModel`, updated Settings `MyContactCardViewModel` / `MyContactCard` to share the exact same compact QR payload selection and UI, and wired `ContactsScanRoute` so scanning from Settings My Contact Card launches the native QR scanner directly.
+
 - Overhaul Android Contacts, native QR contact scanner, and Permissions UI/UX for iOS parity (`:core:designsystem`, `:core:data`, `:feature:contacts`, `:feature:permissions`):
   - Removed the duplicate bottom-footer and empty-state `Add contact` buttons from `ContactsScreen`, replacing the 4-chip tab strip with `KitPageHeader` `scan-line` and `user-plus` actions and a grouped `KitSectionCard` navigation block (`Strangers`, `Sent`, `Blocked`) with contextual sub-tab headers and native back navigation to Contacts.
   - Carded Contacts list rows and Add Contact layout with `KitSectionCard`, moved the primary Add/Find CTA inside the input card, added a `Scan QR code` entry row, and aligned `UsernameLookupCard` button hierarchy (`Primary` Send message + `Secondary` Send contact request when `reachOpen` is true).

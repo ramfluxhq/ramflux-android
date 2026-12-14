@@ -3,6 +3,7 @@
 
 package org.ramflux.feature.settings
 
+import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -17,6 +18,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.ramflux.data.AccountSecurityRepository
 import org.ramflux.data.ClientFailureKind
 import org.ramflux.data.ClientOutcome
 import org.ramflux.data.ClientProblem
@@ -28,6 +30,9 @@ import org.ramflux.data.ContactOperation
 import org.ramflux.data.ContactRequestSummary
 import org.ramflux.data.ContactSummary
 import org.ramflux.data.OwnContactCard
+import org.ramflux.data.UnavailableAccountSecurityRepository
+import org.ramflux.data.UsernameState
+import org.ramflux.designsystem.kit.ContactCardQrKind
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MyContactCardViewModelTest {
@@ -71,5 +76,30 @@ class MyContactCardViewModelTest {
         assertTrue(vm.state.value.failed)
         assertFalse(vm.state.value.loading)
         assertEquals(null, vm.state.value.text)
+    }
+
+    @Test fun bornV3LargeCardEncodesPrincipalIdAndPrefersClaimedUsername() = runTest(timeout = 5.seconds) {
+        val principal = "principal-AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0"
+        val json = """{"body":{"principal_id":"$principal","cert":"${"Q".repeat(9_500)}"}}"""
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
+        val cards = Cards(ClientResult.Ready(OwnContactCard("ramflux-card:v3:$encoded", "ramflux://contact/v3/$encoded")))
+
+        val vmPrincipal = MyContactCardViewModel(FakeSettingsAccounts(), cards, FakeSettingsSession())
+        vmPrincipal.load()
+        runCurrent()
+        assertEquals(ContactCardQrKind.PRINCIPAL_ID, vmPrincipal.state.value.qrKind)
+        assertEquals(principal, vmPrincipal.state.value.qrPayload)
+        assertTrue(vmPrincipal.state.value.qrModules > 0)
+
+        val security = object : AccountSecurityRepository by UnavailableAccountSecurityRepository {
+            override suspend fun usernameStatus(account: String) = ClientResult.Ready(UsernameState("bob"))
+        }
+        val vmUsername = MyContactCardViewModel(FakeSettingsAccounts(), cards, FakeSettingsSession(), security)
+        vmUsername.load()
+        runCurrent()
+        assertEquals(ContactCardQrKind.USERNAME, vmUsername.state.value.qrKind)
+        assertEquals("@bob", vmUsername.state.value.qrPayload)
+        assertEquals("bob", vmUsername.state.value.username)
+        assertTrue(vmUsername.state.value.qrModules > 0)
     }
 }
