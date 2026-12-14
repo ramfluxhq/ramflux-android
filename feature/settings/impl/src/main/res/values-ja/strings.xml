@@ -233,4 +233,9 @@
     <string name="settings_username_auth_required">ユーザー名ディレクトリがこのリクエストを確認できませんでした。もう一度お試しください。</string>
     <string name="settings_copy">コピー</string>
     <string name="settings_copied">コピーしました</string>
+    <string name="settings_username_refresh">更新</string>
+    <string name="settings_app_lock_biometric_enabled">このアカウントで有効</string>
+    <string name="settings_app_lock_biometric_available">このデバイスで利用可能</string>
+    <string name="settings_app_lock_biometric_not_enrolled">システム設定で生体認証を登録してください</string>
+    <string name="settings_app_lock_biometric_unavailable">このデバイスでは利用できません</string>
 </resources>

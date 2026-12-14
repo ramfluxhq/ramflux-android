@@ -143,7 +143,9 @@ data class AppLockCoverState(
     /** Counts the waits that started: a wait is announced once when it starts, never on each tick of its countdown. */
     val waitStarts: Int = 0,
     /** Whether a hardware biometric credential is enrolled for [accountId] on this device. */
-    val biometricAvailable: Boolean = false
+    val biometricAvailable: Boolean = false,
+    /** How many local accounts exist on this device, read alongside [name] to choose the cover exit label. */
+    val accountCount: Int = 0
 )
 
 /**
@@ -288,9 +290,10 @@ class AppLockViewModel @Inject constructor(
      * listed for that same id stands in.
      */
     private suspend fun readName(account: String) {
-        val listed = (accounts.list() as? ClientResult.Ready)?.value?.accounts?.firstOrNull { it.id == account }?.label
+        val catalog = (accounts.list() as? ClientResult.Ready)?.value
+        val listed = catalog?.accounts?.firstOrNull { it.id == account }?.label
         val label = listed ?: accounts.knownLabel(account)
-        local.update { it.copy(nameFor = account, name = label) }
+        local.update { it.copy(nameFor = account, name = label, accountCount = catalog?.accounts?.size ?: it.accountCount) }
     }
 
     /** The code form's notice ends when the person starts typing again. */
@@ -580,9 +583,16 @@ fun removalNoticeName(name: String?, coverUp: Boolean): String? = name?.takeIf {
  * of the app: the same lock anatomy plus the quiet [onAddAccount], and the window cover draws nothing meanwhile.
  */
 @Composable
-fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false, onAddAccount: () -> Unit = {}) {
+fun AppLockCover(
+    vm: AppLockViewModel = hiltViewModel(),
+    asPage: Boolean = false,
+    onAddAccount: () -> Unit = {},
+    onExitCover: (() -> Unit)? = null,
+    accountCount: Int = 0
+) {
     val theme = LocalRFTheme.current
     val ui by vm.state.collectAsStateWithLifecycle()
+    val resolvedAccountCount = if (accountCount > 0) accountCount else ui.accountCount
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val pageUp = ui.page && ui.phase == AppLockPhase.LOCKED
@@ -706,12 +716,21 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                                 kind = KitButtonKind.QuietDestructive,
                                 tag = "app-lock-remove"
                             )
-                            if (asPage) AddAnotherAccount(onAddAccount)
+                            if (asPage) {
+                                AddAnotherAccount(onAddAccount)
+                            } else if (onExitCover != null && !ui.removeOpen) {
+                                CoverExitButton(
+                                    resolvedAccountCount,
+                                    enabled = !ui.busy && !ui.removing,
+                                    onExit = onExitCover
+                                )
+                            }
                         } else {
                             val waiting = ui.waitSecs > 0L
                             val context = LocalContext.current
                             val fragmentActivity = remember(context) { context.findFragmentActivity() }
-                            if (ui.biometricAvailable && fragmentActivity != null) {
+                            val showBiometric = ui.biometricAvailable && fragmentActivity != null && !waiting
+                            if (showBiometric) {
                                 val promptTitle = stringResource(R.string.ui_biometric_prompt_unlock_title)
                                 val promptSubtitle = stringResource(R.string.ui_biometric_prompt_unlock_subtitle)
                                 val promptNegative = stringResource(R.string.ui_biometric_prompt_negative)
@@ -724,7 +743,7 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                                         )
                                     },
                                     Modifier.fillMaxWidth(),
-                                    enabled = !ui.busy && !waiting,
+                                    enabled = !ui.busy,
                                     tag = "app-lock-biometric-unlock"
                                 )
                             }
@@ -761,12 +780,21 @@ fun AppLockCover(vm: AppLockViewModel = hiltViewModel(), asPage: Boolean = false
                                     }
                                 },
                                 unlockTag = "app-lock-unlock",
-                                onUnlock = { vm.unlock(code) }
+                                onUnlock = { vm.unlock(code) },
+                                unlockKind = if (showBiometric) KitButtonKind.Secondary else KitButtonKind.Primary
                             )
                             // Early recovery (before the attempts are used up) opens the same recovery as the exhausted
                             // page; its first step says recovery needs the current account code.
                             RecoverEarly(enabled = !ui.busy) { vm.startRecovery() }
-                            if (asPage) AddAnotherAccount(onAddAccount)
+                            if (asPage) {
+                                AddAnotherAccount(onAddAccount)
+                            } else if (onExitCover != null && !ui.removeOpen) {
+                                CoverExitButton(
+                                    resolvedAccountCount,
+                                    enabled = !ui.busy && !ui.removing,
+                                    onExit = onExitCover
+                                )
+                            }
                         }
                     }
                 }
@@ -817,6 +845,23 @@ private fun AddAnotherAccount(onAddAccount: () -> Unit) {
 }
 
 /**
+ * The quiet way out of the app-lock cover, matching iOS `AppLockCoverExitButton`:
+ * "Back to accounts" when more than one account exists on this device, else "Add another account".
+ */
+@Composable
+private fun CoverExitButton(accountCount: Int, enabled: Boolean, onExit: () -> Unit) {
+    val multiple = accountCount > 1
+    KitButton(
+        stringResource(if (multiple) R.string.ui_back_to_accounts else R.string.ui_add_another_account),
+        onExit,
+        Modifier.fillMaxWidth(),
+        kind = KitButtonKind.Text,
+        enabled = enabled,
+        tag = if (multiple) "app-lock-back-to-accounts" else "app-lock-add-account"
+    )
+}
+
+/**
  * The phrase restore of the locked account, drawn inside the cover: the cover stays up and no shell page opens under it.
  * The account is fixed to the lock's account, so there is no picker and no other onboarding entry. Back returns to the
  * code form; a recovered account goes through the normal unlock path.
@@ -847,8 +892,12 @@ private fun LockRecovery(
         ceremony.events.collect { event ->
             when (event) {
                 is OnboardingEvent.AccountSelected -> onRecovered()
-                // Back to the first step: `begin` again re-reads the fingerprint. The typed buffers are already cleared.
-                is OnboardingEvent.RecoveryRefused -> if (onRefused(event.refusal)) ceremony.requestRecovery(account)
+                // Back to the first step: `begin` again re-reads the fingerprint (mismatch already auto-restarts inside VM).
+                is OnboardingEvent.RecoveryRefused -> if (
+                    onRefused(event.refusal) && event.refusal != AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH
+                ) {
+                    ceremony.requestRecovery(account)
+                }
                 else -> Unit
             }
         }
@@ -975,7 +1024,8 @@ internal fun UnlockFormBody(
     status: @Composable () -> Unit,
     unlockTag: String,
     onUnlock: () -> Unit,
-    statusKey: Any? = null
+    statusKey: Any? = null,
+    unlockKind: KitButtonKind = KitButtonKind.Primary
 ) {
     Text(stringResource(R.string.app_lock_body), style = MaterialTheme.typography.bodyLarge)
     AccountCodeField(
@@ -988,7 +1038,14 @@ internal fun UnlockFormBody(
     )
     RefusalGroup(statusKey) {
         status()
-        KitButton(stringResource(R.string.ui_unlock), onUnlock, Modifier.fillMaxWidth(), enabled = enabled, tag = unlockTag)
+        KitButton(
+            stringResource(R.string.ui_unlock),
+            onUnlock,
+            Modifier.fillMaxWidth(),
+            kind = unlockKind,
+            enabled = enabled,
+            tag = unlockTag
+        )
     }
 }
 

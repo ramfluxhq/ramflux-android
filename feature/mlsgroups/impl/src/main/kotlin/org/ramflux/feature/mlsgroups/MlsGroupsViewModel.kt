@@ -171,10 +171,17 @@ class MlsGroupsViewModel(
             }
             MlsGroupsAction.Refresh -> id?.let(session::loadGroups)
             MlsGroupsAction.LoadMore -> id?.let(session::loadMoreGroups)
-            is MlsGroupsAction.OpenGroup -> id?.let { channel.send(MlsGroupsEvent.OpenGroup(it, action.groupId)) }
+            is MlsGroupsAction.OpenGroup -> id?.let {
+                val resolvedName = action.name ?: state.value.rows.firstOrNull { r -> r.id == action.groupId }?.name
+                channel.send(MlsGroupsEvent.OpenGroup(it, action.groupId, resolvedName))
+            }
             MlsGroupsAction.NewGroup -> channel.send(MlsGroupsEvent.NewGroup)
             MlsGroupsAction.OpenJoin -> {
                 sheet.value = Sheet(open = true)
+                id?.let(session::joinSheetChanged)
+            }
+            is MlsGroupsAction.OpenJoinWithLink -> {
+                sheet.value = Sheet(open = true, link = action.link)
                 id?.let(session::joinSheetChanged)
             }
             MlsGroupsAction.CloseJoin -> {
@@ -191,7 +198,10 @@ class MlsGroupsViewModel(
             is MlsGroupsAction.OpenJoined -> {
                 sheet.value = Sheet()
                 id?.let(session::joinSheetChanged)
-                if (id != null && action.groupId != null) channel.send(MlsGroupsEvent.OpenGroup(id, action.groupId))
+                if (id != null && action.groupId != null) {
+                    val resolvedName = state.value.rows.firstOrNull { r -> r.id == action.groupId }?.name
+                    channel.send(MlsGroupsEvent.OpenGroup(id, action.groupId, resolvedName))
+                }
             }
             is MlsGroupsAction.AskCancelPending -> sheet.value = Sheet(sheet.value.open, sheet.value.link, action.requestId)
             MlsGroupsAction.DismissCancelPending -> sheet.value = Sheet(sheet.value.open, sheet.value.link, null)

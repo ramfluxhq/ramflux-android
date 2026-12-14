@@ -103,14 +103,20 @@ suspend fun MlsGroupSession.loadAvatar(account: String, groupId: String): Client
 /** Sets [groupId]'s avatar from a finished `attachment.prepare.*` id (`kind: "group"`, `image/png`, 64..512 px, <= 40,960 B). */
 suspend fun MlsGroupSession.setAvatar(account: String, groupId: String, prepareId: String): ClientResult<MlsGroupAvatarSet> {
     val result = repository.avatarSet(account, groupId, prepareId)
-    if (result is ClientResult.Ready) loadInfo(account, groupId)
+    if (result is ClientResult.Ready) {
+        loadInfo(account, groupId)
+        loadGroups(account)
+    }
     return result
 }
 
 /** Clears [groupId]'s avatar (`group.avatar.clear`, admin/owner only). */
 suspend fun MlsGroupSession.clearAvatar(account: String, groupId: String): ClientResult<MlsGroupAvatarSet> {
     val result = repository.avatarClear(account, groupId)
-    if (result is ClientResult.Ready) loadInfo(account, groupId)
+    if (result is ClientResult.Ready) {
+        loadInfo(account, groupId)
+        loadGroups(account)
+    }
     return result
 }
 

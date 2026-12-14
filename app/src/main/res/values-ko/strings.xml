@@ -12,6 +12,8 @@
     <string name="shell_more_permissions_detail">이 기기, 그룹 역할, 이 작업</string>
     <string name="shell_more_settings">설정</string>
     <string name="shell_more_settings_detail">계정, 서비스, 기기 환경설정</string>
+    <string name="shell_more_accounts">계정</string>
+    <string name="shell_more_accounts_detail">계정 전환 또는 다른 계정 추가</string>
     <string name="shell_more_calls">통화</string>
     <string name="shell_more_calls_detail">통화 기록 및 수신 통화</string>
     <string name="shell_nav_add">바로가기 추가</string>

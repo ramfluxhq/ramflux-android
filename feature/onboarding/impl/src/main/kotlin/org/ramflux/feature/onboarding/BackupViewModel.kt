@@ -64,7 +64,9 @@ enum class BackupStep { LIST, CREATE, PICKING, IMPORTING, RESTORE_PASSPHRASE, VE
     /** The account whose networking recovery waits for the person to confirm that other devices may be signed out. */
     val confirmRecover: String? = null,
     val working: Boolean = false,
-    val problem: UiText? = null
+    val problem: UiText? = null,
+    /** Positive/neutral status feedback (such as backup saved or discarded), shown separately from errors. */
+    val statusNote: UiText? = null
 )
 
 sealed interface BackupAction {
@@ -303,7 +305,7 @@ class BackupViewModel @Inject constructor(
                 heldBackup(action.job)?.let { job ->
                     run {
                         backups.discard(job.id)
-                        local.update { it.copy(problem = uiText(R.string.backup_discarded)) }
+                        local.update { it.copy(problem = null, statusNote = uiText(R.string.backup_discarded)) }
                     }
                 }
             }
@@ -312,9 +314,11 @@ class BackupViewModel @Inject constructor(
                 if (heldBackup(action.job) == null) return
                 run {
                     when (val saved = backups.export(action.job, destination)) {
-                        is ClientResult.Ready -> local.update { it.copy(problem = uiText(R.string.backup_saved)) }
-                        is ClientResult.Failed -> local.update { it.copy(problem = saved.problem.backupMessage()) }
-                        is ClientResult.Unavailable -> local.update { it.copy(problem = uiText(R.string.backup_unavailable)) }
+                        is ClientResult.Ready -> local.update { it.copy(problem = null, statusNote = uiText(R.string.backup_saved)) }
+                        is ClientResult.Failed -> local.update { it.copy(problem = saved.problem.backupMessage(), statusNote = null) }
+                        is ClientResult.Unavailable -> local.update {
+                            it.copy(problem = uiText(R.string.backup_unavailable), statusNote = null)
+                        }
                     }
                 }
             }
@@ -653,7 +657,7 @@ class BackupViewModel @Inject constructor(
 
     private fun run(block: suspend () -> Unit) {
         work = viewModelScope.launch {
-            local.update { it.copy(working = true, problem = null) }
+            local.update { it.copy(working = true, problem = null, statusNote = null) }
             try {
                 block()
                 reload()
@@ -663,7 +667,7 @@ class BackupViewModel @Inject constructor(
         }
     }
     private fun busy() = work?.isActive == true
-    private fun step(step: BackupStep) = local.update { it.copy(step = step, problem = null) }
+    private fun step(step: BackupStep) = local.update { it.copy(step = step, problem = null, statusNote = null) }
     private fun event(event: BackupEvent) {
         viewModelScope.launch { channel.send(event) }
     }

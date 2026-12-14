@@ -79,3 +79,13 @@ internal fun AccountCodeField(
         )
     }
 }
+
+/** Constant-time equality check over two erasable character buffers. */
+internal fun constantTimeEquals(first: CharArray, second: CharArray): Boolean {
+    if (first.size != second.size) return false
+    var diff = 0
+    for (index in first.indices) {
+        diff = diff or (first[index].code xor second[index].code)
+    }
+    return diff == 0
+}

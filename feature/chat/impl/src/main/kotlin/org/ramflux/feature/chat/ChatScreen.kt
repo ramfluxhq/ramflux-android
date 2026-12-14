@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -37,6 +38,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -103,17 +105,20 @@ import org.ramflux.designsystem.kit.KitIdentityChangeSheet
 import org.ramflux.designsystem.kit.KitIdentityNotice
 import org.ramflux.designsystem.kit.KitMenuEntry
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitModalSheet
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitReaction
 import org.ramflux.designsystem.kit.KitReactionBar
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSecurityWarning
+import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.KitTextAction
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.KitUnreadDivider
 import org.ramflux.designsystem.kit.KitWarningTone
 import org.ramflux.designsystem.kit.kitBubbleCap
+import org.ramflux.designsystem.kit.kitStyle
 import org.ramflux.designsystem.rememberAppLockCoveredNow
 import org.ramflux.designsystem.render
 import org.ramflux.designsystem.uiText
@@ -152,6 +157,7 @@ fun ChatScreen(
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     var chatMenu by remember { mutableStateOf(false) }
+    var selectTextContent by remember { mutableStateOf<String?>(null) }
     // Animated images share two playing slots per chat (media design 4.2).
     val slots = remember { AnimationSlots() }
     CompositionLocalProvider(LocalAnimationSlots provides slots) {
@@ -235,20 +241,30 @@ fun ChatScreen(
                         Modifier.windowInsetsPadding(bottomInset).padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
                         tag = "mls-limited"
                     )
-                    else -> Composer(state, onAction, bottomInset) {
-                        keyboard?.hide()
-                        focus.clearFocus()
-                        attachMenu = true
+                    else -> {
+                        if (mls != null && mls.hasMentionCandidates && state.canSend) {
+                            MlsMentionTriggerPill(onAction)
+                        }
+                        Composer(state, onAction, bottomInset) {
+                            keyboard?.hide()
+                            focus.clearFocus()
+                            attachMenu = true
+                        }
                     }
                 }
             }
             val undoRow = state.mls?.voidableRowId?.takeIf { it == state.selectedId }
             if (undoRow != null && selected != null) MlsVoidActionSheet(selected, onAction)
             if (selected != null && undoRow == null && actionsFor(selected, state.mls != null).isNotEmpty()) {
-                MessageActions(selected, state, stamps, anchors.pressed, onAction)
+                MessageActions(selected, state, stamps, anchors.pressed, onAction) { text ->
+                    selectTextContent = text
+                }
             }
             if (attachMenu) {
-                AttachMenu(showCamera, bottomInset, onAction) { attachMenu = false }
+                AttachMenu(showCamera, onAction) { attachMenu = false }
+            }
+            selectTextContent?.let { text ->
+                SelectTextSheet(text) { selectTextContent = null }
             }
             state.viewer?.let { Viewer(it, state.viewerPosition, onAction, state.viewerStream) }
             if (state.cancelSend != null) {
@@ -441,8 +457,8 @@ private fun ChatHeader(
         },
         onCall = if (showCall && callable) ({ onAction(ChatAction.Call) }) else null,
         onVideoCall = if (showVideoCall && callable) ({ onAction(ChatAction.VideoCall) }) else null,
-        onMore = if (state.loaded) onMenu else null,
-        onTitleClick = if (showDetails && state.loaded) ({ onAction(ChatAction.Details) }) else null,
+        onMore = onMenu,
+        onTitleClick = if (showDetails) ({ onAction(ChatAction.Details) }) else null,
         callLabel = stringResource(R.string.chat_call),
         videoCallLabel = stringResource(R.string.chat_video_call),
         moreLabel = stringResource(R.string.chat_conversation_menu),
@@ -967,6 +983,7 @@ private fun Bubble(
         pending = row.delivery == LocalDelivery.QUEUED || row.delivery == LocalDelivery.SENDING ||
             (row.groupDelivery != null && row.groupDelivery.kind != GroupDeliveryKind.NOT_SENT),
         read = row.receipt == Receipt.READ,
+        sentOnly = row.receipt == Receipt.SENT,
         quote = row.replyPreview?.render(),
         // A deleted message is a tombstone: quiet outline, italic text, the time stays, no ticks or edit mark.
         tombstone = row.deleted,
@@ -1059,40 +1076,98 @@ private fun Composer(state: ChatState, onAction: (ChatAction) -> Unit, bottomIns
 
 /**
  * Photo picker (no storage permission), the system camera (after the permission flow) or the document
- * picker; each copies the item into the outbox.
+ * picker; presented as a bottom modal sheet matching iOS AttachSheet.
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.AttachMenu(
-    showCamera: Boolean,
-    bottomInset: WindowInsets,
-    onAction: (ChatAction) -> Unit,
-    onClose: () -> Unit
-) {
-    val theme = LocalRFTheme.current
-    BackHandler(onBack = onClose)
-    Box(
-        Modifier
-            .matchParentSize()
-            .background(theme.scrim)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)
-            .testTag("attach-scrim")
-    )
+private fun AttachMenu(showCamera: Boolean, onAction: (ChatAction) -> Unit, onClose: () -> Unit) {
     val sources = listOfNotNull(PickSource.PHOTO, PickSource.CAMERA.takeIf { showCamera }, PickSource.FILE)
-    KitContextMenu(
-        sources.map { source ->
-            when (source) {
-                PickSource.PHOTO -> KitMenuEntry(stringResource(R.string.chat_attach_photo), "images")
-                PickSource.CAMERA -> KitMenuEntry(stringResource(R.string.chat_attach_camera), "camera")
-                PickSource.FILE -> KitMenuEntry(stringResource(R.string.chat_attach_file), "paperclip")
+    KitModalSheet(
+        onDismissRequest = onClose,
+        tag = "attach-menu",
+        title = stringResource(R.string.ui_attach)
+    ) {
+        sources.forEachIndexed { index, source ->
+            val (label, icon) = when (source) {
+                PickSource.PHOTO -> stringResource(R.string.chat_attach_photo) to "images"
+                PickSource.CAMERA -> stringResource(R.string.chat_attach_camera) to "camera"
+                PickSource.FILE -> stringResource(R.string.chat_attach_file) to "paperclip"
             }
-        },
-        { index ->
-            onClose()
-            onAction(ChatAction.Pick(sources[index]))
-        },
-        Modifier.align(Alignment.BottomStart).windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom)).padding(theme.gap.dp),
-        tag = "attach-menu"
-    )
+            KitRow(
+                label = label,
+                onClick = {
+                    onClose()
+                    onAction(ChatAction.Pick(source))
+                },
+                icon = icon,
+                trailing = KitRowTrailing.None,
+                divider = index < sources.lastIndex,
+                testTag = "attach-menu-" + source.name.lowercase()
+            )
+        }
+        KitButton(
+            stringResource(R.string.ui_cancel),
+            onClose,
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Secondary,
+            tag = "attach-menu-cancel"
+        )
+    }
+}
+
+/** Compact `@` mention pill shown above the composer in MLS groups with other members. */
+@Composable
+private fun MlsMentionTriggerPill(onAction: (ChatAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    val mentionLabel = stringResource(R.string.group_chat_mention)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = theme.gap.dp, vertical = (theme.gap * QUARTER).dp),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Box(
+            Modifier
+                .sizeIn(minWidth = MENTION_PILL_HIT.dp, minHeight = MENTION_PILL_HIT.dp)
+                .clip(CircleShape)
+                .background(theme.surface)
+                .border(Dp.Hairline, theme.line, CircleShape)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = mentionLabel
+                }
+                .clickable { onAction(ChatAction.MentionOpen) }
+                .testTag("mls-mention"),
+            contentAlignment = Alignment.Center
+        ) {
+            KitIcon("at-sign", MENTION_PILL_ICON, theme.text)
+        }
+    }
+}
+
+/** Bottom modal sheet presenting selectable message text inside a [SelectionContainer]. */
+@Composable
+private fun SelectTextSheet(text: String, onClose: () -> Unit) {
+    val theme = LocalRFTheme.current
+    KitModalSheet(
+        onDismissRequest = onClose,
+        tag = "chat-select-text-sheet",
+        title = stringResource(R.string.chat_action_select_text)
+    ) {
+        SelectionContainer {
+            KitText(
+                Bidi.sanitize(text, UntrustedKind.Excerpt),
+                Modifier.fillMaxWidth().testTag("chat-select-text"),
+                style = kitStyle(theme.size_mobile_body, androidx.compose.ui.text.font.FontWeight.Normal, theme.text, SELECT_TEXT_LINE)
+            )
+        }
+        KitButton(
+            stringResource(R.string.group_chat_mention_close),
+            onClose,
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Secondary,
+            tag = "chat-select-text-close"
+        )
+    }
 }
 
 /** The conversation menu: media and files, storage, and details when the host has a details screen. */
@@ -1134,7 +1209,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ChatMenu(
             onClose()
             onAction(actions[index])
         },
-        Modifier.align(Alignment.TopEnd).padding(theme.gap.dp),
+        Modifier.align(Alignment.TopEnd).padding(top = (HEADER_HEIGHT + theme.gap * QUARTER).dp, end = theme.gap.dp),
         tag = "chat-menu"
     )
 }
@@ -1191,7 +1266,18 @@ private fun androidx.compose.foundation.layout.BoxScope.ForwardChooser(sheet: Fo
 }
 
 /** The actions the read model and the SDK support for a message; nothing else is offered. */
-private enum class MessageAction { REPLY, FORWARD, COPY, EDIT, DELETE_FOR_ME, DELETE_FOR_EVERYONE, DISCARD, DELETE_SEND, REMOVE }
+private enum class MessageAction {
+    REPLY,
+    FORWARD,
+    COPY,
+    SELECT_TEXT,
+    EDIT,
+    DELETE_FOR_ME,
+    DELETE_FOR_EVERYONE,
+    DISCARD,
+    DELETE_SEND,
+    REMOVE
+}
 
 private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAction> = buildList {
     if (group) {
@@ -1200,20 +1286,29 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
         val state = row.groupDelivery
         val text = row.content is UiText.Data && row.line == null
         if (state != null || row.delivery != null) {
-            if (text) add(MessageAction.COPY)
+            if (text) {
+                add(MessageAction.COPY)
+                add(MessageAction.SELECT_TEXT)
+            }
             if (state?.kind == GroupDeliveryKind.NOT_SENT) add(MessageAction.DISCARD)
             return@buildList
         }
         if (row.line != null || row.deleted) return@buildList
         add(MessageAction.REPLY)
-        if (text) add(MessageAction.COPY)
+        if (text) {
+            add(MessageAction.COPY)
+            add(MessageAction.SELECT_TEXT)
+        }
         if (row.deletable) add(MessageAction.DELETE_FOR_EVERYONE)
         return@buildList
     }
     if (row.delivery != null) {
         // A local message the SDK has not accepted: it can be copied, and dropped only while its request never left; a
         // media send that may have left is deleted for everyone, and an undecided delete is removed from this phone.
-        if ((row.content as? UiText.Data)?.value?.isNotBlank() == true) add(MessageAction.COPY)
+        if ((row.content as? UiText.Data)?.value?.isNotBlank() == true) {
+            add(MessageAction.COPY)
+            add(MessageAction.SELECT_TEXT)
+        }
         when (row.local) {
             LocalRow.LOCAL, LocalRow.CANCELLED -> if (row.delivery != LocalDelivery.SENDING) add(MessageAction.DISCARD)
             LocalRow.SENT_MAYBE -> add(MessageAction.DELETE_SEND)
@@ -1228,7 +1323,10 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
     }
     if (!row.deleted && !row.placeholder) add(MessageAction.REPLY)
     if (forwardable(row)) add(MessageAction.FORWARD)
-    if (!row.deleted && !row.placeholder && row.content is UiText.Data) add(MessageAction.COPY)
+    if (!row.deleted && !row.placeholder && row.content is UiText.Data) {
+        add(MessageAction.COPY)
+        add(MessageAction.SELECT_TEXT)
+    }
     if (row.own && !row.deleted && !row.placeholder && !row.service && row.content is UiText.Data) add(MessageAction.EDIT)
     if (!row.deleted) {
         add(MessageAction.DELETE_FOR_ME)
@@ -1253,7 +1351,8 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     state: ChatState,
     stamps: Stamps,
     anchor: Rect?,
-    onAction: (ChatAction) -> Unit
+    onAction: (ChatAction) -> Unit,
+    onSelectText: (String) -> Unit
 ) {
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.Dismiss) }
@@ -1265,6 +1364,7 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
             MessageAction.REPLY -> KitMenuEntry(stringResource(R.string.ui_reply), "reply")
             MessageAction.FORWARD -> KitMenuEntry(stringResource(R.string.chat_action_forward), "forward")
             MessageAction.COPY -> KitMenuEntry(stringResource(R.string.chat_action_copy), "copy")
+            MessageAction.SELECT_TEXT -> KitMenuEntry(stringResource(R.string.chat_action_select_text), "type")
             MessageAction.EDIT -> KitMenuEntry(stringResource(R.string.ui_edit), "pencil")
             MessageAction.DELETE_FOR_ME -> KitMenuEntry(
                 stringResource(R.string.ui_delete_for_me),
@@ -1328,19 +1428,27 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
         }
         Bubble(row, own, state.groupId != null, stamps, null)
         KitContextMenu(entries, { index ->
-            onAction(
-                when (actions[index]) {
-                    MessageAction.REPLY -> ChatAction.Reply
-                    MessageAction.FORWARD -> ChatAction.Forward()
-                    MessageAction.COPY -> ChatAction.Copy
-                    MessageAction.EDIT -> ChatAction.Edit
-                    MessageAction.DELETE_FOR_ME -> ChatAction.DeleteForMe
-                    MessageAction.DELETE_FOR_EVERYONE -> ChatAction.DeleteForEveryone
-                    MessageAction.DISCARD -> ChatAction.Discard(row.id)
-                    MessageAction.DELETE_SEND -> ChatAction.DeleteSend(row.id)
-                    MessageAction.REMOVE -> ChatAction.RemoveFromPhone(row.id)
+            when (actions[index]) {
+                MessageAction.SELECT_TEXT -> {
+                    val text = (row.content as? UiText.Data)?.value
+                    onAction(ChatAction.Dismiss)
+                    if (text != null) onSelectText(text)
                 }
-            )
+                else -> onAction(
+                    when (actions[index]) {
+                        MessageAction.REPLY -> ChatAction.Reply
+                        MessageAction.FORWARD -> ChatAction.Forward()
+                        MessageAction.COPY -> ChatAction.Copy
+                        MessageAction.SELECT_TEXT -> ChatAction.Dismiss
+                        MessageAction.EDIT -> ChatAction.Edit
+                        MessageAction.DELETE_FOR_ME -> ChatAction.DeleteForMe
+                        MessageAction.DELETE_FOR_EVERYONE -> ChatAction.DeleteForEveryone
+                        MessageAction.DISCARD -> ChatAction.Discard(row.id)
+                        MessageAction.DELETE_SEND -> ChatAction.DeleteSend(row.id)
+                        MessageAction.REMOVE -> ChatAction.RemoveFromPhone(row.id)
+                    }
+                )
+            }
         }, tag = "message-menu")
     }
 }
@@ -1431,6 +1539,11 @@ private fun rememberStamps(clock: Clock): Stamps {
 }
 
 private const val AVATAR = 36f
+private const val HEADER_HEIGHT = 60f
+private const val QUARTER = 0.25f
+private const val MENTION_PILL_HIT = 48f
+private const val MENTION_PILL_ICON = 20f
+private const val SELECT_TEXT_LINE = 1.45f
 private const val COMPOSER_LINES = 4
 private const val MESSAGE_SPACE = .625f
 private const val CHIP_SPACE = .125f

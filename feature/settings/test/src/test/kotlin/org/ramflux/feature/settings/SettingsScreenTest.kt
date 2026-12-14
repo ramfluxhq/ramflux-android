@@ -180,6 +180,6 @@ class SettingsScreenTest {
         compose.onNodeWithText("Reading account state…").assertExists()
         compose.runOnIdle { state = SettingsState(loading = true, accountLabel = "Work") }
         compose.onNodeWithText("Reading account state…").assertDoesNotExist()
-        compose.onNodeWithTag("settings-own-avatar").assertExists()
+        compose.onNodeWithTag("settings-own-avatar", useUnmergedTree = true).assertExists()
     }
 }

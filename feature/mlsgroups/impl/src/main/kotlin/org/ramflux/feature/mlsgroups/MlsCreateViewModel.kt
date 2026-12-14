@@ -49,6 +49,7 @@ class MlsCreateViewModel private constructor(
 
     private val account = MutableStateFlow<String?>(null)
     private val form = MutableStateFlow(MlsCreateUi())
+    private val inviting = MutableStateFlow(false)
     private val channel = MlsScreenEvents<MlsCreateEvent>()
     val events = channel.flow
 
@@ -59,8 +60,8 @@ class MlsCreateViewModel private constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val remote = account.flatMapLatest { id -> if (id == null) flowOf(MlsCreateState()) else session.create(id) }
 
-    val state: StateFlow<MlsCreateUi> = combine(form, remote) { form, remote ->
-        form.copy(creating = remote.creating, nameError = remote.nameError, failure = remote.failure)
+    val state: StateFlow<MlsCreateUi> = combine(form, remote, inviting) { form, remote, sendingInvites ->
+        form.copy(creating = remote.creating || sendingInvites, nameError = remote.nameError, failure = remote.failure)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsCreateUi())
 
     init {
@@ -72,7 +73,12 @@ class MlsCreateViewModel private constructor(
                     waiting = false
                     val selectedRoots = form.value.contacts.filter { it.selected }.map { it.root }
                     if (selectedRoots.isNotEmpty() && contacts != null && messages != null) {
-                        viewModelScope.launch { sendInvitesToContacts(id, created.groupId, selectedRoots) }
+                        inviting.value = true
+                        try {
+                            sendInvitesToContacts(id, created.groupId, selectedRoots)
+                        } finally {
+                            inviting.value = false
+                        }
                     }
                     session.createHandled(id)
                     channel.send(MlsCreateEvent.Created(id, created.groupId))
@@ -88,6 +94,7 @@ class MlsCreateViewModel private constructor(
                 if (account.value != action.account) {
                     // Another account's form: the typed name, the approval choice and the waiting tap stay with the old one.
                     form.value = MlsCreateUi()
+                    inviting.value = false
                     waiting = false
                     channel.reopened()
                     loadContacts(action.account)
@@ -97,6 +104,7 @@ class MlsCreateViewModel private constructor(
                 lockWatch = dropOnLock(session, action.account) {
                     // The lock or a change of account drops the form and the waiting tap, and the screen closes.
                     form.value = MlsCreateUi()
+                    inviting.value = false
                     waiting = false
                     channel.lockBack(MlsCreateEvent.Back)
                 }

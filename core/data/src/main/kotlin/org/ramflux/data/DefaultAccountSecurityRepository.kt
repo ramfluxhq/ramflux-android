@@ -31,7 +31,16 @@ internal class DefaultAccountSecurityRepository(
         val body = kotlinx.serialization.json.buildJsonObject { put("operation_id", kotlinx.serialization.json.JsonNull) }
         return when (val reply = usernames.status(RepositoryContext(account), body)) {
             is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
-            is CoreResult.Success -> ClientResult.Ready(UsernameState(UsernameStatusReader.name(reply.value)))
+            is CoreResult.Success -> {
+                val parsed = UsernameStatusReader.status(reply.value)
+                ClientResult.Ready(
+                    if (parsed != null) {
+                        UsernameState(parsed.name, parsed.state, parsed.reason)
+                    } else {
+                        UsernameState(null, "empty", null)
+                    }
+                )
+            }
         }
     }
 

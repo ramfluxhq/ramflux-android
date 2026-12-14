@@ -60,4 +60,6 @@
     <string name="permissions_microphone_summary">僅在語音訊息與通話進行時使用</string>
     <string name="permissions_camera_summary">用於掃描 QR 碼、拍照與視訊通話</string>
     <string name="permissions_battery_summary">避免背景省電延遲訊息與來電提醒</string>
+    <string name="permissions_microphone_needed">需要麥克風權限</string>
+    <string name="permissions_microphone_needed_help">麥克風權限已關閉。請開啟系統設定以在語音訊息與通話中使用麥克風。</string>
 </resources>

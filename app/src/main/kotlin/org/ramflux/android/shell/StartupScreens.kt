@@ -100,8 +100,18 @@ internal fun SplashScreen(modifier: Modifier = Modifier) {
 
 /** MOB-S02 (2026-11-16 revision): the brand intro, the official node card and the node-change card. */
 @Composable
-internal fun GatewayScreen(onContinue: () -> Unit, onChangeNode: () -> Unit, modifier: Modifier = Modifier) {
+internal fun GatewayScreen(onContinue: () -> Unit, onChangeNode: () -> Unit, modifier: Modifier = Modifier, nodeUrl: String = "") {
     val theme = LocalRFTheme.current
+    val nodeTitle = if (nodeUrl.isBlank()) {
+        stringResource(R.string.startup_official_node)
+    } else {
+        stringResource(R.string.startup_selected_node)
+    }
+    val nodeDetail = if (nodeUrl.isBlank()) {
+        stringResource(R.string.startup_official_detail)
+    } else {
+        nodeUrl
+    }
     StartupFrame(
         "startup-gateway",
         modifier = modifier,
@@ -118,8 +128,8 @@ internal fun GatewayScreen(onContinue: () -> Unit, onChangeNode: () -> Unit, mod
         )
         Spacer(Modifier.height(theme.gap.dp))
         KitSummaryCard(
-            stringResource(R.string.startup_official_node),
-            stringResource(R.string.startup_official_detail),
+            nodeTitle,
+            nodeDetail,
             Modifier.heightIn(min = dimensionResource(R.dimen.startup_card_min)),
             tag = "startup-official"
         )
@@ -342,7 +352,6 @@ internal fun UnlockInfo(onBack: () -> Unit, onUnlock: () -> Unit, modifier: Modi
             Spacer(Modifier.height(dimensionResource(R.dimen.startup_info_gap)))
             GroupedCard {
                 InfoRow("key", R.string.startup_unlock_with_code, R.string.startup_unlock_with_code_detail, true)
-                InfoRow("help-circle", R.string.startup_no_biometric, R.string.startup_no_biometric_detail, true)
                 InfoRow("smartphone", R.string.startup_no_app_pin, R.string.startup_no_app_pin_detail, true)
                 InfoRow("life-buoy", R.string.startup_forgot_code, R.string.startup_forgot_code_detail, false)
             }

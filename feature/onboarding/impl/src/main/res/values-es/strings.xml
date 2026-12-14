@@ -324,4 +324,18 @@
     <string name="ui_biometric_failed">Error en la verificación biométrica. Inténtalo de nuevo o usa tu código de cuenta de 6 dígitos.</string>
     <string name="ui_biometric_invalidated">La configuración biométrica cambió en este dispositivo. Introduce tu código de cuenta de 6 dígitos para desbloquear.</string>
     <string name="ui_encrypting_account_key">Cifrando clave de cuenta local…</string>
+    <string name="ui_use_as_default">Usar como predeterminado</string>
+    <string name="ui_done">Listo</string>
+    <string name="ui_account_active">Activa</string>
+    <string name="ui_repeat_account_code">Repite el código de cuenta</string>
+    <string name="ui_pair_paste_code">Pegar</string>
+    <string name="ui_pair_device_name_label">Nombre del dispositivo</string>
+    <string name="ui_pair_device_name_helper">Opcional. Se muestra en tu dispositivo principal al aprobar este enlace.</string>
+    <string name="ui_phrase_saved_password_manager_tip">La frase de recuperación se guardó en el gestor de contraseñas.</string>
+    <string name="ui_phrase_session_ended">Por seguridad, la frase de recuperación se borró al salir de la aplicación. Empieza de nuevo para generar una frase nueva.</string>
+    <string name="ui_start_again">Empezar de nuevo</string>
+    <string name="ui_protect_ceremony_expired">Esta sesión de configuración finalizó y ya no se puede confirmar. Empieza de nuevo para crear tu cuenta.</string>
+    <string name="ui_recover_restore_backup_detail">Restaura una cuenta desde un archivo de copia de seguridad en una instalación nueva.</string>
+    <string name="backup_discard_confirm_title">¿Descartar este archivo de copia de seguridad?</string>
+    <string name="backup_discard_confirm_body">El archivo de copia de seguridad guardado en la aplicación se eliminará de forma permanente. Asegúrate de haber guardado una copia si la necesitas.</string>
 </resources>

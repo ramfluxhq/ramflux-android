@@ -99,7 +99,7 @@ internal class DefaultNodeSetupRepository(
             val confirmed = node(body)
             require(confirmed.id == candidate.node.id && confirmed.publicKey == candidate.node.publicKey && !confirmed.keyChanged)
             Unit
-        }
+        }.also { if (it is ClientResult.Ready) changed.tryEmit(Unit) }
     }
     override suspend fun select(id: String): ClientResult<Unit> {
         val current = when (val result = list()) {
@@ -110,6 +110,6 @@ internal class DefaultNodeSetupRepository(
         if (current.none { it.id == id && it.enabled && !it.keyChanged }) return invalid
         return decode(nodes.set_default(context(true), buildJsonObject { put("node_id", id) }), mutation = true) { body ->
             require((body["ok"] as? JsonPrimitive)?.booleanOrNull == true); Unit
-        }
+        }.also { if (it is ClientResult.Ready) changed.tryEmit(Unit) }
     }
 }

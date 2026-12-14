@@ -50,8 +50,7 @@ class CallsViewModel @Inject constructor(
                 if (active) {
                     read()
                 } else {
-                    stop()
-                    local.value = CallsState()
+                    pausePolling()
                 }
             }
             CallsAction.Refresh -> if (request?.isActive != true) read()
@@ -67,23 +66,6 @@ class CallsViewModel @Inject constructor(
                 it.id == action.id
             }?.let { row -> local.update { it.copy(selected = row, expanded = false) } }
             CallsAction.ToggleFacts -> local.update { it.copy(expanded = !it.expanded) }
-            CallsAction.Audio -> if (request?.isActive != true) {
-                val expected = ticket
-                val generation = session.status.value.generation
-                request = viewModelScope.launch {
-                    val accountId = owner
-                    if (accountId != null && account(expected, generation, accountId) == null) return@launch
-                    val result = calls.audioAvailability()
-                    if (accountId != null && account(expected, generation, accountId) == null) return@launch
-                    current(expected, generation)
-                    local.update {
-                        it.copy(
-                            unavailable = uiText(R.string.calls_audio_unavailable),
-                            problem = (result as? ClientResult.Failed)?.problem?.message()
-                        )
-                    }
-                }
-            }
             is CallsAction.End -> signal(action)
             is CallsAction.Open -> {
                 val accountId = owner ?: return
@@ -91,7 +73,19 @@ class CallsViewModel @Inject constructor(
                 // The list stays as it is; the call screen opens over it.
                 viewModelScope.launch { channel.send(CallsEvent.OpenCall(accountId, action.id)) }
             }
+            is CallsAction.CallAgain -> {
+                val accountId = owner ?: return
+                if (action.conversationId.isBlank()) return
+                viewModelScope.launch { channel.send(CallsEvent.CallAgain(accountId, action.conversationId)) }
+            }
         }
+    }
+    private fun pausePolling() {
+        request?.cancel()
+        watch?.cancel()
+        watch = null
+        ticket++
+        local.update { it.copy(loading = false) }
     }
     private fun stop() {
         request?.cancel()
@@ -159,7 +153,7 @@ class CallsViewModel @Inject constructor(
         val expected = ++ticket
         val generation = session.status.value.generation
         val observed = revision
-        local.update { it.copy(loading = true, loaded = false, fresh = false, problem = null) }
+        local.update { it.copy(loading = true, fresh = false, problem = null) }
         request = viewModelScope.launch {
             try {
                 val selected = account(expected, generation, owner) ?: return@launch
@@ -181,7 +175,7 @@ class CallsViewModel @Inject constructor(
                         val rows = cache.map { it.item() }.toPersistentList()
                         local.update {
                             it.copy(
-                                account = selected.label ?: selected.id, rows = rows, loaded = true, fresh = true,
+                                account = selected.label?.takeIf { label -> label.isNotBlank() }, rows = rows, loaded = true, fresh = true,
                                 selected = rows.find { row -> row.id == it.selected?.id }, pending = calls.pending(selected.id)?.operationId
                             )
                         }
@@ -278,7 +272,8 @@ private fun CallRecord.item() = CallItem(
     ended?.let { UiText.DateTime(it) },
     (failure ?: peerReason ?: endReason)?.reason(), canDecline, canHangup,
     direction == CallDirection.INCOMING && phase == CallPhase.INCOMING_RINGING,
-    phase in setOf(CallPhase.CONNECTING, CallPhase.ACTIVE)
+    phase in setOf(CallPhase.INCOMING_RINGING, CallPhase.OUTGOING_RINGING, CallPhase.CONNECTING, CallPhase.ACTIVE),
+    conversation
 )
 private fun String.reason() = uiText(
     when (this) {

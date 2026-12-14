@@ -421,6 +421,34 @@ class ContactsViewModelTest {
         assertEquals(ContactCardQrKind.USERNAME, cardWithUsername.qrKind)
         assertEquals("@alice", cardWithUsername.qrPayload)
         assertEquals("alice", cardWithUsername.username)
+        assertEquals("ramflux://contact/v3/$encoded", cardWithUsername.cardLink)
         assertTrue(cardWithUsername.qrModules > 0)
+
+        val pendingSecurity = object : AccountSecurityRepository by UnavailableAccountSecurityRepository {
+            override suspend fun usernameStatus(account: String) = ClientResult.Ready(UsernameState("alice", state = "pending"))
+        }
+        val vmPending = ContactsViewModel(repo, FakeContactsAccounts(), FakeContactsSession(), security = pendingSecurity)
+        observe(vmPending)
+        runCurrent()
+        vmPending.onAction(ContactsAction.Page(ContactsPage.MY_CARD))
+        runCurrent()
+        assertEquals(null, vmPending.state.value.myCard.username)
+        assertEquals(ContactCardQrKind.PRINCIPAL_ID, vmPending.state.value.myCard.qrKind)
+    }
+
+    @Test fun callActionEmitsOpenCallForAcceptedContact() = runTest(timeout = 5.seconds) {
+        val repo = FakeContactDirectory().apply {
+            capability = ClientResult.Ready(Unit)
+            reading = { ClientResult.Ready(listOf(ContactSummary("link", "peer", "Name", false, "root"))) }
+        }
+        val vm = ContactsViewModel(repo, FakeContactsAccounts(), FakeContactsSession())
+        observe(vm)
+        runCurrent()
+        val events = mutableListOf<ContactsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(ContactsAction.Select("link"))
+        vm.onAction(ContactsAction.Call)
+        runCurrent()
+        assertEquals(listOf(ContactsEvent.OpenCall("a", "dm:peer")), events)
     }
 }

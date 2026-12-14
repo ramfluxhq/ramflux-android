@@ -102,4 +102,28 @@ class MyContactCardViewModelTest {
         assertEquals("bob", vmUsername.state.value.username)
         assertTrue(vmUsername.state.value.qrModules > 0)
     }
+
+    @Test fun pendingUsernameIsNeverEncodedIntoQrAndV3DisplayNameFallsBackWhenLabelBlank() = runTest(timeout = 5.seconds) {
+        val principal = "principal-AbCdEf0123456789_-AbCdEf0123456789_-AbCdEf0"
+        val json = """{"body":{"principal_id":"$principal","display_name":"Grace Hopper","cert":"${"Q".repeat(9_500)}"}}"""
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
+        val link = "ramflux://contact/v3/$encoded"
+        val cards = Cards(ClientResult.Ready(OwnContactCard("ramflux-card:v3:$encoded", link)))
+        val blankLabelAccounts = FakeSettingsAccounts().apply {
+            result = ClientResult.Ready(
+                org.ramflux.data.AccountCatalog(listOf(org.ramflux.data.AccountSummary("a", "  ", true, "unlocked")), "a")
+            )
+        }
+        val pendingSecurity = object : AccountSecurityRepository by UnavailableAccountSecurityRepository {
+            override suspend fun usernameStatus(account: String) = ClientResult.Ready(UsernameState("grace", state = "pending"))
+        }
+        val vm = MyContactCardViewModel(blankLabelAccounts, cards, FakeSettingsSession(), pendingSecurity)
+        vm.load()
+        runCurrent()
+        assertEquals("Grace Hopper", vm.state.value.displayName)
+        assertEquals(link, vm.state.value.link)
+        assertEquals(null, vm.state.value.username)
+        assertEquals(ContactCardQrKind.PRINCIPAL_ID, vm.state.value.qrKind)
+        assertEquals(principal, vm.state.value.qrPayload)
+    }
 }

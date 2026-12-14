@@ -461,4 +461,18 @@
     <string name="ui_biometric_failed">Biometric verification failed. Try again or use your 6-digit account code.</string>
     <string name="ui_biometric_invalidated">Biometric settings changed on this device. Enter your 6-digit account code to unlock.</string>
     <string name="ui_encrypting_account_key">Encrypting local account key…</string>
+    <string name="ui_use_as_default">Use as default</string>
+    <string name="ui_done">Done</string>
+    <string name="ui_account_active">Active</string>
+    <string name="ui_repeat_account_code">Repeat account code</string>
+    <string name="ui_pair_paste_code">Paste</string>
+    <string name="ui_pair_device_name_label">Device name</string>
+    <string name="ui_pair_device_name_helper">Optional. Shown on your primary device when approving this link.</string>
+    <string name="ui_phrase_saved_password_manager_tip">Recovery phrase saved to Password Manager.</string>
+    <string name="ui_phrase_session_ended">For your security, the recovery phrase was cleared when you left the app. Start again to generate a new phrase.</string>
+    <string name="ui_start_again">Start again</string>
+    <string name="ui_protect_ceremony_expired">This account setup session ended and can no longer be confirmed. Start again to create your account.</string>
+    <string name="ui_recover_restore_backup_detail">Restore an account from a backup file on a new installation.</string>
+    <string name="backup_discard_confirm_title">Discard this backup file?</string>
+    <string name="backup_discard_confirm_body">The backup file in app storage will be permanently removed. Make sure you have saved a copy if you need it.</string>
 </resources>

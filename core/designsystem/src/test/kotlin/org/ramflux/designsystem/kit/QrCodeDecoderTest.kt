@@ -204,4 +204,22 @@ class QrCodeDecoderTest {
             QrCodeDecoder.selectContactCardQrPayload(bigLink, bigText, username = "   ")
         )
     }
+
+    @Test fun extractsDisplayNameFromV3ContactCardAndRejectsMalformedInput() {
+        val json = """{"version":3,"body":{"principal_id":"principal-AbCdEf0123456789","display_name":"  Ada Lovelace  "}}"""
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
+        assertEquals("Ada Lovelace", QrCodeDecoder.extractV3CardDisplayName("ramflux://contact/v3/$encoded"))
+        assertEquals("Ada Lovelace", QrCodeDecoder.extractV3CardDisplayName("ramflux-card:v3:$encoded"))
+
+        val blankJson = """{"version":3,"body":{"display_name":"   "}}"""
+        val blankEncoded = Base64.getUrlEncoder().withoutPadding().encodeToString(blankJson.toByteArray(Charsets.UTF_8))
+        assertNull(QrCodeDecoder.extractV3CardDisplayName("ramflux://contact/v3/$blankEncoded"))
+
+        val missingJson = """{"version":3,"body":{"principal_id":"principal-AbCdEf0123456789"}}"""
+        val missingEncoded = Base64.getUrlEncoder().withoutPadding().encodeToString(missingJson.toByteArray(Charsets.UTF_8))
+        assertNull(QrCodeDecoder.extractV3CardDisplayName("ramflux://contact/v3/$missingEncoded"))
+
+        assertNull(QrCodeDecoder.extractV3CardDisplayName("ramflux://contact/v3/not!base64"))
+        assertNull(QrCodeDecoder.extractV3CardDisplayName("https://example.com/v3/$encoded"))
+    }
 }

@@ -361,12 +361,18 @@ class OnboardingUxPolishTest {
                 )
             }
         }
-        // Phrase page starts behind privacy veil, with both Route B and manual actions.
+        // Phrase page starts behind privacy veil (in-place replacement, no grid underneath), with both Route B and manual actions.
         compose.onNodeWithTag("phrase-privacy-veil").assertIsDisplayed()
+        compose.onNodeWithTag("recovery-phrase").assertDoesNotExist()
         compose.onNodeWithTag("phrase-save-password-manager").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithTag("phrase-saved").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithTag("phrase-reveal-toggle").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertTrue(actions.contains(OnboardingAction.RevealPhrase))
+            state = state.copy(phraseRevealed = true)
+        }
         compose.onNodeWithTag("phrase-privacy-veil").assertDoesNotExist()
+        compose.onNodeWithTag("recovery-phrase").assertExists()
         compose.onNodeWithText("01").performScrollTo().assertExists()
 
         // Switch to imToken-style CHALLENGE page.
@@ -384,16 +390,19 @@ class OnboardingUxPolishTest {
         compose.onNodeWithTag("challenge-chip-0").performScrollTo().performClick()
         compose.runOnIdle { assertTrue(actions.contains(OnboardingAction.SelectChallengeChip(0))) }
 
-        // Switch to PROTECT page with biometrics primary and 6-digit code fallback.
+        // Switch to PROTECT page with biometrics primary and 6-digit code fallback (with repeat confirmation).
         state = OnboardingState(
             page = OnboardingPage.PROTECT,
             sessionReady = true,
-            biometricAvailable = true
+            biometricAvailable = true,
+            phraseSavedToPasswordManager = true
         )
+        compose.onNodeWithTag("protect-password-manager-saved").assertIsDisplayed()
         compose.onNodeWithTag("protect-biometrics-card").assertIsDisplayed()
         compose.onNodeWithTag("protect-biometrics").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithTag("protect-use-code").assertIsDisplayed().performClick()
         compose.onNodeWithTag("account-code").assertExists()
+        compose.onNodeWithTag("account-code-repeat").assertExists()
         compose.onNodeWithTag("protect-use-biometrics").assertIsDisplayed()
         words.forEach { it.fill('\u0000') }
     }

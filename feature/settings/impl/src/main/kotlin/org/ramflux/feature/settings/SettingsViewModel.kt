@@ -25,7 +25,8 @@ class SettingsViewModel @Inject constructor(
     private val language: LanguageRepository,
     private val security: AccountSecurityRepository,
     private val avatars: AvatarRepository,
-    private val pairingStore: PairingOperationStore = MemoryPairingOperationStore()
+    private val pairingStore: PairingOperationStore = MemoryPairingOperationStore(),
+    private val biometrics: BiometricUnlockStore = UnavailableBiometricUnlockStore
 ) : ViewModel() {
     constructor(
         accounts: AccountAccessRepository,
@@ -44,7 +45,8 @@ class SettingsViewModel @Inject constructor(
         language,
         security,
         NoOpAvatarRepository,
-        MemoryPairingOperationStore()
+        MemoryPairingOperationStore(),
+        UnavailableBiometricUnlockStore
     )
     private val local = MutableStateFlow(SettingsState())
     private val channel = Channel<SettingsEvent>(Channel.BUFFERED)
@@ -96,6 +98,8 @@ class SettingsViewModel @Inject constructor(
     private var languageJob: Job? = null
     private var avatarJob: Job? = null
     private var avatarRevision: AvatarRevision? = null
+    private var avatarGeneration = 0L
+    private var usernameStatusJob: Job? = null
     private var ticket = 0L
     private var reads = 0L
     private var activeAccount: String? = null
@@ -104,15 +108,19 @@ class SettingsViewModel @Inject constructor(
             request?.cancel()
             capability?.cancel()
             avatarJob?.cancel()
+            usernameStatusJob?.cancel()
             avatarRevision = null
+            avatarGeneration++
             endPairing()
             ticket++
             local.update {
                 it.copy(
                     accountId = null, accountLabel = null, accountShortId = null, avatar = SettingsAvatar(),
+                    username = null, usernameState = null, usernameName = null, usernameReason = null,
                     devices = persistentListOf(), devicesLoaded = false, status = null,
                     deviceProblem = null, statusProblem = null, accountRequired = false, loading = false, problem = null,
-                    unavailable = null, networkingRecovery = false, confirmNetworkingRecovery = false
+                    unavailable = null, confirmRevoke = null, networkingRecovery = false, confirmNetworkingRecovery = false,
+                    appLock = SettingsAppLock(biometricAvailability = biometrics.availability())
                 )
             }
             if (phase == ClientPhase.OPEN) onAction(SettingsAction.Refresh)
@@ -138,7 +146,8 @@ class SettingsViewModel @Inject constructor(
             }
             SettingsAction.Refresh -> if (request?.isActive != true) {
                 read()
-                if (local.value.page == SettingsPage.APP_LOCK) readAppLock()
+                if (local.value.page == SettingsPage.APP_LOCK || local.value.page == SettingsPage.PRIVACY) readAppLock()
+                if (local.value.page == SettingsPage.USERNAME) readUsername()
             }
             SettingsAction.Back -> {
                 request?.cancel()
@@ -147,7 +156,7 @@ class SettingsViewModel @Inject constructor(
                 val page = local.value.page
                 if (page == SettingsPage.GENERAL) {
                     endPairing()
-                    event(SettingsEvent.Back)
+                    leave(SettingsEvent.Back)
                 } else {
                     if (page == SettingsPage.PAIRING) endPairing()
                     if (page == SettingsPage.ACCOUNT) closeCodeChange()
@@ -158,20 +167,33 @@ class SettingsViewModel @Inject constructor(
                             )
                         }
                     }
-                    local.update { it.copy(page = parent(page), loading = false, problem = null, unavailable = null) }
+                    local.update {
+                        it.copy(
+                            page = parent(page),
+                            loading = false,
+                            problem = null,
+                            unavailable = null,
+                            confirmRevoke = null,
+                            confirmNetworkingRecovery = false,
+                            avatar = it.avatar.copy(confirmRemove = false)
+                        )
+                    }
                 }
             }
-            SettingsAction.OpenAccount -> event(SettingsEvent.OpenAccount)
-            SettingsAction.Permissions -> event(SettingsEvent.Permissions)
-            SettingsAction.Delivery -> event(SettingsEvent.Delivery)
-            SettingsAction.MyCard -> viewModelScope.launch { channel.send(SettingsEvent.MyCard) }
-            SettingsAction.Connections -> event(SettingsEvent.Connections)
-            SettingsAction.Backup -> event(SettingsEvent.Backup)
-            SettingsAction.Storage -> activeAccount?.let { event(SettingsEvent.Storage(it)) }
+            SettingsAction.OpenAccount -> leave(SettingsEvent.OpenAccount)
+            SettingsAction.Permissions -> push(SettingsEvent.Permissions)
+            SettingsAction.Delivery -> push(SettingsEvent.Delivery)
+            SettingsAction.MyCard -> push(SettingsEvent.MyCard)
+            SettingsAction.Connections -> push(SettingsEvent.Connections)
+            SettingsAction.Backup -> push(SettingsEvent.Backup)
+            SettingsAction.Storage -> activeAccount?.let { push(SettingsEvent.Storage(it)) }
             SettingsAction.PickAvatar -> if (activeAccount != null && !local.value.avatar.working) {
-                viewModelScope.launch { channel.send(SettingsEvent.PickAvatar) }
+                push(SettingsEvent.PickAvatar)
             }
             is SettingsAction.UploadAvatar -> uploadAvatar(action.rawImageBytes)
+            SettingsAction.AvatarReadFailed -> local.update {
+                it.copy(avatar = it.avatar.copy(working = false, problem = uiText(R.string.settings_avatar_invalid)))
+            }
             SettingsAction.RequestRemoveAvatar -> if (local.value.avatar.hasAvatar && !local.value.avatar.working) {
                 local.update { it.copy(avatar = it.avatar.copy(confirmRemove = true, problem = null)) }
             }
@@ -202,9 +224,22 @@ class SettingsViewModel @Inject constructor(
             is SettingsAction.ClaimUsername -> submitUsername(action.phrase)
             is SettingsAction.Page -> {
                 capability?.cancel()
-                local.update { it.copy(page = action.page, problem = null, unavailable = null) }
-                if (action.page == SettingsPage.PRIVACY) readPolicy()
+                local.update {
+                    it.copy(
+                        page = action.page,
+                        problem = null,
+                        unavailable = null,
+                        confirmRevoke = null,
+                        confirmNetworkingRecovery = false,
+                        avatar = it.avatar.copy(confirmRemove = false)
+                    )
+                }
+                if (action.page == SettingsPage.PRIVACY) {
+                    readPolicy()
+                    readAppLock()
+                }
                 if (action.page == SettingsPage.APP_LOCK) readAppLock()
+                if (action.page == SettingsPage.USERNAME) readUsername()
                 if (action.page == SettingsPage.PAIRING) resumePersistedPairingIfAny()
             }
             is SettingsAction.Theme -> if (preferenceJob?.isActive != true && (action.id == null || ThemeCatalog.find(action.id) != null)) {
@@ -276,7 +311,7 @@ class SettingsViewModel @Inject constructor(
                             // The notice is drawn by the app window, so it survives this page leaving for the picker
                             // or onboarding (the last account) and names the account the confirmation showed.
                             if (exit == SettingsAccountExit.REMOVE) accounts.announceRemoved(name)
-                            event(SettingsEvent.OpenAccount)
+                            leave(SettingsEvent.OpenAccount)
                         }
                     }
                 }
@@ -310,7 +345,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsAction.ReauthDigit -> reauthDigit(action.digit)
             SettingsAction.SubmitReauth -> submitReauth()
             SettingsAction.CancelReauth -> AttendedAccountCode.refuse()
-            SettingsAction.RecoverAccount -> activeAccount?.let { event(SettingsEvent.Recover(it)) }
+            SettingsAction.RecoverAccount -> activeAccount?.let { push(SettingsEvent.Recover(it)) }
             SettingsAction.RecoverNetworking -> if (activeAccount != null && local.value.networkingRecovery) {
                 local.update { it.copy(confirmNetworkingRecovery = true) }
             }
@@ -325,7 +360,7 @@ class SettingsViewModel @Inject constructor(
                     when (val needed = accounts.networkingRecoveryNeeded(account)) {
                         is ClientResult.Ready -> {
                             if (needed.value && activeAccount == account) {
-                                event(SettingsEvent.Recover(account))
+                                push(SettingsEvent.Recover(account))
                             } else {
                                 local.update { it.copy(networkingRecovery = false) }
                             }
@@ -842,7 +877,18 @@ class SettingsViewModel @Inject constructor(
     private fun readAppLock() {
         val account = activeAccount ?: return
         appLockJob?.cancel()
-        local.update { it.copy(appLock = it.appLock.copy(loading = true, problem = null)) }
+        val availability = biometrics.availability()
+        val enrolled = biometrics.isEnrolledForAccount(account)
+        local.update {
+            it.copy(
+                appLock = it.appLock.copy(
+                    loading = true,
+                    problem = null,
+                    biometricAvailability = availability,
+                    biometricEnrolled = enrolled
+                )
+            )
+        }
         appLockJob = viewModelScope.launch { showAppLock(security.appLockState(account)) }
     }
 
@@ -914,7 +960,9 @@ class SettingsViewModel @Inject constructor(
                                 null
                             },
                             exhausted = status.codeAttemptsExhausted,
-                            waitSecs = status.codeRetryAfterSecs ?: 0L
+                            waitSecs = status.codeRetryAfterSecs ?: 0L,
+                            biometricAvailability = biometrics.availability(),
+                            biometricEnrolled = activeAccount?.let(biometrics::isEnrolledForAccount) == true
                         )
                     )
                 }
@@ -1061,13 +1109,41 @@ class SettingsViewModel @Inject constructor(
         usernameJob = viewModelScope.launch(start = CoroutineStart.ATOMIC) {
             try {
                 val result = security.claimUsername(account, form.name, phrase)
-                val committed = (result as? ClientResult.Ready)?.value as? UsernameClaimResult.Committed
+                val ready = (result as? ClientResult.Ready)?.value
                 local.update { current ->
-                    current.copy(
-                        usernameClaim = usernameOutcome(current.usernameClaim, result),
-                        username = committed?.name?.let { uiText(R.string.settings_username_value, UiText.Untrusted(it)) }
-                            ?: current.username
-                    )
+                    when (ready) {
+                        is UsernameClaimResult.Committed -> {
+                            val committedName = ready.name?.takeIf { it.isNotBlank() }
+                            current.copy(
+                                usernameClaim = usernameOutcome(current.usernameClaim, result),
+                                username = committedName?.let {
+                                    uiText(R.string.settings_username_value, UiText.Untrusted(it))
+                                } ?: current.username,
+                                usernameState = USERNAME_STATE_COMMITTED,
+                                usernameName = committedName,
+                                usernameReason = null
+                            )
+                        }
+                        UsernameClaimResult.Pending -> current.copy(
+                            usernameClaim = usernameOutcome(current.usernameClaim, result),
+                            username = uiText(R.string.settings_username_pending),
+                            usernameState = USERNAME_STATE_PENDING,
+                            usernameName = form.name.takeIf { it.isNotBlank() },
+                            usernameReason = null
+                        )
+                        is UsernameClaimResult.Aborted -> current.copy(
+                            usernameClaim = usernameOutcome(current.usernameClaim, result),
+                            username = ready.reason?.takeIf { it.isNotBlank() }?.let {
+                                uiText(R.string.settings_username_aborted, UiText.Data(it))
+                            } ?: uiText(R.string.settings_username_aborted_plain),
+                            usernameState = USERNAME_STATE_ABORTED,
+                            usernameName = null,
+                            usernameReason = ready.reason
+                        )
+                        else -> current.copy(
+                            usernameClaim = usernameOutcome(current.usernameClaim, result)
+                        )
+                    }
                 }
             } finally {
                 phrase.fill('\u0000')
@@ -1127,12 +1203,65 @@ class SettingsViewModel @Inject constructor(
         wipeCodes()
         super.onCleared()
     }
-    private fun event(event: SettingsEvent) {
+
+    /** Refreshes `username.status` when opening or refreshing the Username page. */
+    private fun readUsername() {
+        val account = activeAccount ?: return
+        usernameStatusJob?.cancel()
+        usernameStatusJob = viewModelScope.launch {
+            val result = security.usernameStatus(account)
+            if (activeAccount != account) return@launch
+            local.update { applyUsernameStatus(it, result) }
+        }
+    }
+
+    private fun applyUsernameStatus(current: SettingsState, result: ClientResult<UsernameState>): SettingsState = when (result) {
+        is ClientResult.Ready -> {
+            val status = result.value
+            val rendered = when (status.state) {
+                USERNAME_STATE_COMMITTED -> status.name?.takeIf { it.isNotBlank() }?.let {
+                    uiText(R.string.settings_username_value, UiText.Untrusted(it))
+                } ?: uiText(R.string.settings_username_none)
+                USERNAME_STATE_PENDING -> uiText(R.string.settings_username_pending)
+                USERNAME_STATE_ABORTED -> status.reason?.takeIf { it.isNotBlank() }?.let {
+                    uiText(R.string.settings_username_aborted, UiText.Data(it))
+                } ?: uiText(R.string.settings_username_aborted_plain)
+                else -> uiText(R.string.settings_username_none)
+            }
+            current.copy(
+                username = rendered,
+                usernameState = status.state,
+                usernameName = status.name?.takeIf { it.isNotBlank() },
+                usernameReason = status.reason
+            )
+        }
+        is ClientResult.Failed -> {
+            failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
+            current.copy(
+                username = uiText(R.string.settings_username_unavailable),
+                usernameState = null,
+                usernameName = null,
+                usernameReason = null
+            )
+        }
+        is ClientResult.Unavailable -> current.copy(
+            username = uiText(R.string.settings_username_unavailable),
+            usernameState = null,
+            usernameName = null,
+            usernameReason = null
+        )
+    }
+
+    private fun leave(event: SettingsEvent) {
         request?.cancel()
         capability?.cancel()
         ticket++
         clear()
         local.update { it.copy(loading = false) }
+        viewModelScope.launch { channel.send(event) }
+    }
+
+    private fun push(event: SettingsEvent) {
         viewModelScope.launch { channel.send(event) }
     }
     private fun closeExit() = local.update {
@@ -1235,29 +1364,38 @@ class SettingsViewModel @Inject constructor(
                 current(expected, generation)
                 val recovery = accounts.networkingRecoveryNeeded(selected.id)
                 current(expected, generation)
-                val ownAvatar = avatars.getOwn(selected.id, includeBytes = true)
+                val avatarGenBefore = avatarGeneration
+                val avatarBusyBefore = avatarJob?.isActive == true || local.value.avatar.working
+                val ownAvatar = if (avatarBusyBefore) null else avatars.getOwn(selected.id, includeBytes = true)
                 current(expected, generation)
                 val confirmed = account(expected, generation, selected.id) ?: return@launch
                 if (serial != reads) return@launch
                 activeAccount = confirmed.id
-                if (ownAvatar is ClientResult.Ready) {
+                val avatarCanUpdate = !avatarBusyBefore &&
+                    avatarJob?.isActive != true &&
+                    !local.value.avatar.working &&
+                    avatarGeneration == avatarGenBefore &&
+                    ownAvatar is ClientResult.Ready
+                if (avatarCanUpdate) {
                     avatarRevision = ownAvatar.value.revision
                 }
                 // A page opened before the account was known reads its lock now that the account is.
-                if (local.value.page == SettingsPage.APP_LOCK) readAppLock()
-                local.update {
-                    it.copy(
+                if (local.value.page == SettingsPage.APP_LOCK || local.value.page == SettingsPage.PRIVACY) readAppLock()
+                local.update { current ->
+                    val withUsername = applyUsernameStatus(current, name)
+                    withUsername.copy(
                         // An account without a display name shows the neutral "Account" and its short id; an id is never a
                         // user-facing name.
                         accountId = confirmed.id,
                         accountLabel = confirmed.label.orEmpty(),
                         accountShortId = shortAccountId(confirmed.id),
-                        avatar = when (ownAvatar) {
-                            is ClientResult.Ready -> SettingsAvatar(
+                        avatar = if (avatarCanUpdate) {
+                            SettingsAvatar(
                                 localPath = ownAvatar.value.localPath,
                                 hasAvatar = ownAvatar.value.hasAvatar
                             )
-                            else -> it.avatar
+                        } else {
+                            current.avatar
                         },
                         devices = when (rows) {
                             is ClientResult.Ready ->
@@ -1272,17 +1410,7 @@ class SettingsViewModel @Inject constructor(
                         },
                         status = (status as? ClientResult.Ready)?.value?.presentation(),
                         networkingRecovery = (recovery as? ClientResult.Ready)?.value == true,
-                        confirmNetworkingRecovery = it.confirmNetworkingRecovery && (recovery as? ClientResult.Ready)?.value == true,
-                        username = when (name) {
-                            is ClientResult.Ready -> name.value.name?.let { uiText(R.string.settings_username_value, UiText.Untrusted(it)) }
-                                ?: uiText(R.string.settings_username_none)
-                            // The directory's refusal reads as one sentence; its code and reason go to the log.
-                            is ClientResult.Failed -> {
-                                failureSentence(name.problem.code, name.problem.statusName, name.problem.check)
-                                uiText(R.string.settings_username_unavailable)
-                            }
-                            is ClientResult.Unavailable -> uiText(R.string.settings_username_unavailable)
-                        },
+                        confirmNetworkingRecovery = current.confirmNetworkingRecovery && (recovery as? ClientResult.Ready)?.value == true,
                         statusProblem = when (status) {
                             is ClientResult.Ready -> null
                             is ClientResult.Failed -> status.problem.message()
@@ -1298,6 +1426,7 @@ class SettingsViewModel @Inject constructor(
     private fun uploadAvatar(rawBytes: ByteArray) {
         val account = activeAccount ?: return
         if (avatarJob?.isActive == true) return
+        avatarGeneration++
         local.update { it.copy(avatar = it.avatar.copy(working = true, confirmRemove = false, problem = null)) }
         avatarJob = viewModelScope.launch {
             try {
@@ -1357,6 +1486,7 @@ class SettingsViewModel @Inject constructor(
         val account = activeAccount ?: return
         val rev = avatarRevision ?: return
         if (avatarJob?.isActive == true) return
+        avatarGeneration++
         local.update { it.copy(avatar = it.avatar.copy(working = true, confirmRemove = false, problem = null)) }
         avatarJob = viewModelScope.launch {
             try {
@@ -1460,6 +1590,9 @@ private val FINISHING_PHASES = setOf(
 /** The longest username the claim form takes, without the at sign. */
 private const val MAX_USERNAME_NAME = 64
 private const val USERNAME_SIGIL = '@'
+private const val USERNAME_STATE_COMMITTED = "committed"
+private const val USERNAME_STATE_PENDING = "pending"
+private const val USERNAME_STATE_ABORTED = "aborted"
 
 /** The model label this phone gives itself in the invitation (`display_name` and `device_label`); bounded to 64 chars. */
 private val DEVICE_NAME: String = defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)

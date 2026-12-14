@@ -66,9 +66,16 @@ class PermissionsViewModel @Inject constructor(private val repository: OsPermiss
             }
             is PermissionsAction.Select -> {
                 if (local.value.waiting || action?.isActive == true || local.value.loading) return
+                val currentStatus = status(intent.permission)
+                if (currentStatus == null ||
+                    currentStatus == OsPermissionStatus.NOT_REQUIRED ||
+                    currentStatus == OsPermissionStatus.UNAVAILABLE
+                ) {
+                    return
+                }
                 if (intent.permission == OsPermission.BATTERY && local.value.entry == PermissionEntry.SETTINGS) {
                     local.update { it.copy(explanation = OsPermission.BATTERY, failed = false, problem = null) }
-                } else if (intent.permission in RUNTIME && status(intent.permission) == OsPermissionStatus.NOT_ASKED) {
+                } else if (intent.permission in RUNTIME && currentStatus == OsPermissionStatus.NOT_ASKED) {
                     // Never asked: explain first, then let Android ask; a denial later goes to app settings.
                     local.update { it.copy(explanation = intent.permission, failed = false, problem = null) }
                 } else {

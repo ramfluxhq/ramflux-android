@@ -3,6 +3,7 @@
 
 package org.ramflux.feature.onboarding
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,8 +11,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -19,31 +23,58 @@ import org.ramflux.data.AccountCode
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitEmpty
+import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.LtrCode
 import org.ramflux.designsystem.kit.sasGlyph
 import org.ramflux.designsystem.render
 import org.ramflux.feature.onboarding.impl.R
 
-/** Erasable buffers for `device.pair.join`; neither the invitation token nor the account code enters screen state. */
-internal class PairJoinEntry {
+/** Erasable buffers for `device.pair.join`; neither the invitation token nor the account codes enter screen state. */
+internal class PairJoinEntry(initialDeviceName: String = "") {
     val token = ErasableBuffer()
     val code = ErasableBuffer()
+    val repeat = ErasableBuffer()
+    var deviceName by mutableStateOf(initialDeviceName)
     private var revision by mutableIntStateOf(0)
 
     fun edited() {
         revision++
     }
 
+    fun isTrivial(): Boolean {
+        revision
+        val first = code.owned()
+        return first.size == AccountCode.DIGITS && AccountCode.newCodeRefusal(first) != null
+    }
+
+    fun isMismatch(): Boolean {
+        revision
+        val first = code.owned()
+        val second = repeat.owned()
+        return first.size == AccountCode.DIGITS &&
+            AccountCode.newCodeRefusal(first) == null &&
+            second.size == AccountCode.DIGITS &&
+            !constantTimeEquals(first, second)
+    }
+
     fun ready(): Boolean {
         revision
-        return !token.isBlank() && AccountCode.complete(code.owned())
+        val first = code.owned()
+        val second = repeat.owned()
+        return !token.isBlank() &&
+            AccountCode.complete(first) &&
+            AccountCode.newCodeRefusal(first) == null &&
+            second.size == AccountCode.DIGITS &&
+            constantTimeEquals(first, second)
     }
 
     fun clear() {
         token.clear()
         code.clear()
+        repeat.clear()
         revision++
     }
 }
@@ -51,6 +82,8 @@ internal class PairJoinEntry {
 @Composable
 internal fun PairJoinPage(state: OnboardingState, entry: PairJoinEntry, onAction: (OnboardingAction) -> Unit) {
     val theme = LocalRFTheme.current
+    val context = LocalContext.current
+    val clipboard = remember(context) { context.getSystemService(ClipboardManager::class.java) }
     val pairing = state.pairing
     when (pairing.step) {
         JoinPairingStep.FORM -> {
@@ -65,6 +98,14 @@ internal fun PairJoinPage(state: OnboardingState, entry: PairJoinEntry, onAction
                     tag = "join-pair-setup-node"
                 )
             }
+            KitTextField(
+                entry.deviceName,
+                { entry.deviceName = it.take(PAIR_DEVICE_NAME_LIMIT) },
+                stringResource(R.string.ui_pair_device_name_label),
+                helper = stringResource(R.string.ui_pair_device_name_helper),
+                enabled = !state.busy,
+                tag = "join-pair-device-name"
+            )
             ErasableSecretField(
                 entry.token,
                 stringResource(R.string.ui_pair_token_label),
@@ -77,12 +118,37 @@ internal fun PairJoinPage(state: OnboardingState, entry: PairJoinEntry, onAction
                 wrapShown = true,
                 onEdited = entry::edited
             )
+            KitButton(
+                stringResource(R.string.ui_pair_paste_code),
+                {
+                    val clip = clipboard?.primaryClip
+                    val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                    val pasted = item?.coerceToText(context)?.toString()?.trim().orEmpty()
+                    if (pasted.isNotEmpty()) {
+                        entry.token.replace(pasted.take(PAIR_TOKEN_LIMIT).toCharArray())
+                        entry.edited()
+                    }
+                },
+                kind = KitButtonKind.Secondary,
+                size = KitButtonSize.Compact,
+                enabled = !state.busy,
+                tag = "join-pair-paste"
+            )
             AccountCodeField(
                 entry.code,
                 stringResource(R.string.ui_account_code),
                 "join-pair-code",
                 enabled = !state.busy,
+                error = if (entry.isTrivial()) stringResource(R.string.ui_code_trivial) else null,
                 helper = stringResource(R.string.ui_account_code_explanation),
+                onEdited = entry::edited
+            )
+            AccountCodeField(
+                entry.repeat,
+                stringResource(R.string.ui_repeat_account_code),
+                "join-pair-code-repeat",
+                enabled = !state.busy,
+                error = if (entry.isMismatch()) stringResource(R.string.backup_code_mismatch) else null,
                 onEdited = entry::edited
             )
         }
@@ -136,4 +202,5 @@ internal fun PairJoinPage(state: OnboardingState, entry: PairJoinEntry, onAction
 }
 
 private const val PAIR_TOKEN_LIMIT = 16_384
+private const val PAIR_DEVICE_NAME_LIMIT = 64
 private val SPACE = Char(0x20).toString()

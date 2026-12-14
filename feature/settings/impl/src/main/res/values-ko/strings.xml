@@ -233,4 +233,9 @@
     <string name="settings_username_auth_required">사용자 이름 디렉터리에서 이 요청을 확인하지 못했습니다. 다시 시도하세요.</string>
     <string name="settings_copy">복사</string>
     <string name="settings_copied">복사됨</string>
+    <string name="settings_username_refresh">새로고침</string>
+    <string name="settings_app_lock_biometric_enabled">이 계정에 사용 설정됨</string>
+    <string name="settings_app_lock_biometric_available">이 기기에서 사용 가능</string>
+    <string name="settings_app_lock_biometric_not_enrolled">시스템 설정에서 생체 인식을 등록하세요</string>
+    <string name="settings_app_lock_biometric_unavailable">이 기기에서 사용할 수 없음</string>
 </resources>

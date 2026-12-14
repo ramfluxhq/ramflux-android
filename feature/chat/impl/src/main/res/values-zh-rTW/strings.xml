@@ -359,4 +359,9 @@
     <string name="group_chat_state_syncing">正在加入 / 同步中…</string>
     <string name="group_chat_mutation_refused">無法更新該訊息。</string>
     <string name="chat_scroll_to_bottom">捲動至底部</string>
+    <string name="chat_action_select_text">選取文字</string>
+    <string name="chat_copied">已複製</string>
+    <string name="direct_details_conversation_id">對話 ID</string>
+    <string name="group_chat_attachment_too_large">此檔案過大，無法傳送。</string>
+    <string name="group_chat_attachment_read_failed">無法讀取該檔案，請重試。</string>
 </resources>

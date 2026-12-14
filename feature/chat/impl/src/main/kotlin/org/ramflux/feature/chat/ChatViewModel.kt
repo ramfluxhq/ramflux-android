@@ -476,11 +476,7 @@ class ChatViewModel @Inject constructor(
             is ChatAction.Pick -> if (target != null && local.value.canSend) {
                 viewModelScope.launch { channel.send(ChatEvent.Pick(action.source)) }
             }
-            is ChatAction.Picked -> if (action.source == PickSource.PHOTO) {
-                preview(action.uris)
-            } else {
-                action.uris.firstOrNull()?.let { stage(it, action.source) }
-            }
+            is ChatAction.Picked -> preview(action.uris, action.source)
             is ChatAction.PreviewRemove -> previewRemove(action.index)
             is ChatAction.PreviewMove -> previewMove(action.index)
             is ChatAction.PreviewCaption -> local.update { it.copy(preview = it.preview?.copy(caption = action.text.take(65536))) }
@@ -645,7 +641,7 @@ class ChatViewModel @Inject constructor(
                 current(expected, generation, currentTarget)
                 when (result) {
                     is ClientResult.Ready -> {
-                        merge(result.value)
+                        merge(result.value, expected)
                         local.update {
                             it.copy(
                                 loaded = true,
@@ -726,7 +722,13 @@ class ChatViewModel @Inject constructor(
         if (outbox.size >= OUTBOX_LIMIT) return
         val operation = UUID.randomUUID().toString()
         val id = LOCAL_PREFIX + operation
-        outbox[id] = Outgoing(operation, text, System.currentTimeMillis() / 1000, LocalDelivery.SENDING)
+        outbox[id] = Outgoing(
+            operation,
+            text,
+            System.currentTimeMillis() / 1000,
+            LocalDelivery.SENDING,
+            baselineOwnIds = currentOwnIds()
+        )
         draftJob?.cancel()
         local.update { it.copy(draft = "", problem = null) }
         syncTyping(false)
@@ -826,8 +828,13 @@ class ChatViewModel @Inject constructor(
                     } else {
                         cancelOnlineRetry(id)
                         settledSendEvents.remove(outgoing.operation)
-                        outbox.remove(id)
-                        if (staged.isNotEmpty()) recentlySent[id] = outgoing.also { it.messageId = sent.value.messageId }
+                        outgoing.delivered = true
+                        outgoing.asyncSettled = true
+                        outgoing.deliveredAtTicket = ticket
+                        sent.value.messageId?.let { outgoing.messageId = it }
+                        sent.value.clientMessageId?.let { outgoing.clientMessageId = it }
+                        if (staged.isNotEmpty()) recentlySent[id] = outgoing
+                        reconcileTextOutbox()
                         // The sent state lives on the bubble; no progress line is raised, and a failure line from an earlier send ends.
                         local.update { it.copy(deliveryNotice = null) }
                         publish()
@@ -1112,8 +1119,8 @@ class ChatViewModel @Inject constructor(
         if (!workable()) return
         outbox.entries.filter {
             val send = it.value
-            send.delivery == LocalDelivery.QUEUED && !send.paused && !send.deleting && !send.cancelled && !send.mediaLost &&
-                !send.blocked
+            !send.delivered && send.delivery == LocalDelivery.QUEUED && !send.paused && !send.deleting &&
+                !send.cancelled && !send.mediaLost && !send.blocked
         }.forEach {
             retry(
                 it.key,
@@ -1445,14 +1452,19 @@ class ChatViewModel @Inject constructor(
             catalog.value.accounts.any { it.id == expectedTarget.account && it.unlocked }
     }
 
+    private fun currentOwnIds(): Set<String> = window.asSequence()
+        .filterIsInstance<MessageItem>()
+        .filter { it.own && !it.deleted && !it.service && it.delivery == null }
+        .mapTo(HashSet()) { it.id }
+
     /** Merges the newest page into the window: rows from the first overlap onwards are replaced. */
-    private fun merge(page: TimelinePage) {
+    private fun merge(page: TimelinePage, readTicket: Long? = null) {
         remember(page.rows)
         val mapped = page.rows.map(::itemOf)
         if (window.isEmpty()) {
             window.addAll(mapped)
             older = page.older
-            reconcileTextOutbox()
+            reconcileTextOutbox(readTicket)
             return
         }
         if (detached) return
@@ -1467,27 +1479,59 @@ class ChatViewModel @Inject constructor(
             window.subList(overlap, window.size).clear()
             window.addAll(mapped)
         }
-        reconcileTextOutbox()
+        reconcileTextOutbox(readTicket)
     }
 
     /**
-     * Prunes local failed/queued text outbox entries whose message already landed as an own server row in [window]
-     * (for example after an `outcome_unknown` send), preventing duplicate failed + sent bubbles.
+     * Prunes local outbox entries whose message already landed as an own server row in [window]
+     * (including `SENDING` async rows without a bound `messageId`, matched by `clientMessageId` or
+     * post-send own-row baseline, and `delivered` rows retained across `read()` to avoid empty flashes).
      */
-    private fun reconcileTextOutbox() {
-        if (outbox.isEmpty() || window.isEmpty()) return
+    private fun reconcileTextOutbox(readTicket: Long? = null) {
+        if (outbox.isEmpty()) return
         val ownRows = window.asSequence()
             .filterIsInstance<MessageItem>()
             .filter { it.own && !it.deleted && !it.service && it.delivery == null }
             .toList()
-        if (ownRows.isEmpty()) return
         val usedRowIds = HashSet<String>()
         val matchedIds = ArrayList<String>()
         for ((id, outgoing) in outbox) {
+            if (outgoing.delivered) {
+                val matchedById = (outgoing.messageId != null && ownRows.any { it.id == outgoing.messageId }) ||
+                    (outgoing.clientMessageId != null && ownRows.any { it.id == outgoing.clientMessageId })
+                val matchedByFreshPage = readTicket != null && outgoing.deliveredAtTicket <= readTicket
+                val matchedByText = outgoing.staged.isEmpty() && outgoing.media.isEmpty() && ownRows.any { row ->
+                    row.id !in usedRowIds &&
+                        row.id !in outgoing.baselineOwnIds &&
+                        (row.content as? UiText.Data)?.value == outgoing.text &&
+                        (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
+                }
+                if (matchedById || matchedByFreshPage || matchedByText) {
+                    matchedIds.add(id)
+                }
+                continue
+            }
+            if (ownRows.isEmpty()) continue
             if (outgoing.staged.isNotEmpty() || outgoing.media.isNotEmpty() || outgoing.blocked || outgoing.deleting) continue
             if (outgoing.delivery == LocalDelivery.SENDING) {
                 val boundId = outgoing.messageId
-                if (boundId != null && ownRows.any { it.id == boundId }) matchedIds.add(id)
+                val clientId = outgoing.clientMessageId
+                val idMatch = ownRows.firstOrNull { row ->
+                    row.id !in usedRowIds && (
+                        (boundId != null && row.id == boundId) ||
+                            (clientId != null && row.id == clientId)
+                        )
+                }
+                val baselineMatch = idMatch ?: ownRows.firstOrNull { row ->
+                    row.id !in usedRowIds &&
+                        row.id !in outgoing.baselineOwnIds &&
+                        (row.content as? UiText.Data)?.value == outgoing.text &&
+                        (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
+                }
+                if (baselineMatch != null) {
+                    usedRowIds.add(baselineMatch.id)
+                    matchedIds.add(id)
+                }
                 continue
             }
             val match = ownRows.firstOrNull { row ->
@@ -1503,7 +1547,11 @@ class ChatViewModel @Inject constructor(
         if (matchedIds.isEmpty()) return
         for (id in matchedIds) {
             cancelOnlineRetry(id)
-            outbox.remove(id)
+            val removed = outbox.remove(id)
+            if (removed != null && removed.delivered && removed.staged.isNotEmpty()) {
+                val files = removed.staged.map { it.file }
+                viewModelScope.launch(Dispatchers.IO + NonCancellable) { files.forEach { it.delete() } }
+            }
         }
         if (outbox.values.none { it.delivery == LocalDelivery.FAILED }) {
             local.update { it.copy(deliveryNotice = null, problem = null) }
@@ -1624,6 +1672,7 @@ class ChatViewModel @Inject constructor(
             val live = uploads[MediaTransfers.uploadKey(account, outgoing.operation)]
             live.fraction?.let { outgoing.fraction = it }
             val status = when {
+                outgoing.delivered -> AttachmentStatus.READY
                 outgoing.stopped -> AttachmentStatus.STOPPED
                 outgoing.cancelled -> AttachmentStatus.CANCELLED
                 outgoing.paused || live is TransferState.Paused -> AttachmentStatus.PAUSED
@@ -1662,7 +1711,8 @@ class ChatViewModel @Inject constructor(
                 false,
                 UiText.Data(outgoing.text),
                 outgoing.sentAt,
-                delivery = outgoing.delivery,
+                receipt = if (outgoing.delivered) Receipt.SENT else null,
+                delivery = if (outgoing.delivered) null else outgoing.delivery,
                 attachments = attachments,
                 failure = if (outgoing.stopped) uiText(R.string.chat_media_send_stopped) else null,
                 failureDetail = if (outgoing.stopped) uiText(R.string.chat_delete_everyone_maybe_reached) else null,
@@ -1782,7 +1832,7 @@ class ChatViewModel @Inject constructor(
     private fun persistOutbox() {
         val current = target ?: return
         if (outboxRestored != current) return
-        val snapshot = outbox.map { (id, outgoing) -> queuedOf(id, outgoing) }
+        val snapshot = outbox.entries.filterNot { it.value.delivered }.map { (id, outgoing) -> queuedOf(id, outgoing) }
         if (snapshot == persistedOutbox || snapshot == writingOutbox) return
         writingOutbox = snapshot
         viewModelScope.launch(NonCancellable) {
@@ -2169,13 +2219,14 @@ class ChatViewModel @Inject constructor(
                 val messageId = update.messageId
                 if (!update.partial && !messageId.isNullOrEmpty()) {
                     outgoing.asyncSettled = true
+                    outgoing.delivered = true
+                    outgoing.deliveredAtTicket = ticket
+                    outgoing.messageId = messageId
                     cancelOnlineRetry(id)
-                    outbox.remove(id)
                     if (outgoing.staged.isNotEmpty()) {
-                        recentlySent[id] = outgoing.also { it.messageId = messageId }
-                        val files = outgoing.staged.map { it.file }
-                        viewModelScope.launch(Dispatchers.IO + NonCancellable) { files.forEach { it.delete() } }
+                        recentlySent[id] = outgoing
                     }
+                    reconcileTextOutbox()
                     viewModelScope.launch(NonCancellable) {
                         outboxStore.completePending(current.account, current.conversation, outgoing.operation)
                     }
@@ -2755,44 +2806,11 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch { channel.send(ChatEvent.File(path, item.mime, item.fileName, use)) }
     }
 
-    private fun stage(uri: String, source: PickSource) {
-        val currentTarget = target ?: return
-        if (session.status.value.phase != ClientPhase.OPEN || outbox.size >= OUTBOX_LIMIT) return
-        viewModelScope.launch {
-            var refusal: StageRefusal? = null
-            val staged = when (source) {
-                PickSource.PHOTO -> when (val result = stager.visual(currentTarget.account, uri)) {
-                    is StageResult.Staged -> result.media
-                    is StageResult.Refused -> null.also { refusal = result.reason }
-                }
-                PickSource.CAMERA -> stager.camera(currentTarget.account, uri)
-                PickSource.FILE -> stager.file(currentTarget.account, uri)
-            }
-            if (target != currentTarget) {
-                staged?.file?.delete()
-                return@launch
-            }
-            if (staged == null) {
-                local.update {
-                    it.copy(
-                        problem = refusal?.let { reason -> refusalText(setOf(reason)) } ?: uiText(R.string.chat_media_not_staged)
-                    )
-                }
-                return@launch
-            }
-            val operation = UUID.randomUUID().toString()
-            val id = LOCAL_PREFIX + operation
-            outbox[id] = Outgoing(operation, "", System.currentTimeMillis() / 1000, LocalDelivery.SENDING, staged = listOf(staged))
-            publish()
-            deliver(currentTarget, id)
-        }
-    }
-
     /**
      * Stages up to 16 picked items one after another (transcoding is serial), then opens the send preview
      * (album board B28 to be drawn). Local work reports real progress; nothing is sent yet.
      */
-    private fun preview(uris: List<String>) {
+    private fun preview(uris: List<String>, source: PickSource) {
         val currentTarget = target ?: return
         if (uris.isEmpty() || session.status.value.phase != ClientPhase.OPEN || outbox.size >= OUTBOX_LIMIT) return
         val picked = uris.take(MediaAttachment.MAX_PER_MESSAGE)
@@ -2800,9 +2818,14 @@ class ChatViewModel @Inject constructor(
         local.update { it.copy(preview = SendPreview(preparing = true, progress = 0f)) }
         previewJob = viewModelScope.launch {
             val refusals = HashSet<StageRefusal>()
+            var stagingFailed = false
             picked.forEachIndexed { index, uri ->
-                val result = stager.visual(currentTarget.account, uri) { fraction ->
-                    local.update { it.copy(preview = it.preview?.copy(progress = (index + fraction.coerceIn(0f, 1f)) / picked.size)) }
+                val result: StageResult? = when (source) {
+                    PickSource.PHOTO -> stager.visual(currentTarget.account, uri) { fraction ->
+                        local.update { it.copy(preview = it.preview?.copy(progress = (index + fraction.coerceIn(0f, 1f)) / picked.size)) }
+                    }
+                    PickSource.CAMERA -> stager.camera(currentTarget.account, uri)?.let { StageResult.Staged(it) }
+                    PickSource.FILE -> stager.file(currentTarget.account, uri)?.let { StageResult.Staged(it) }
                 }
                 if (target != currentTarget) {
                     (result as? StageResult.Staged)?.media?.file?.delete()
@@ -2811,11 +2834,17 @@ class ChatViewModel @Inject constructor(
                 when (result) {
                     is StageResult.Staged -> previewItems += result.media
                     is StageResult.Refused -> refusals += result.reason
+                    null -> stagingFailed = true
                 }
                 publishPreview(preparing = index < picked.lastIndex, progress = (index + 1f) / picked.size, refusals = refusals)
             }
-            if (previewItems.isEmpty() && refusals.isNotEmpty()) {
-                local.update { it.copy(preview = null, problem = refusalText(refusals)) }
+            if (previewItems.isEmpty() && (refusals.isNotEmpty() || stagingFailed)) {
+                local.update {
+                    it.copy(
+                        preview = null,
+                        problem = if (refusals.isNotEmpty()) refusalText(refusals) else uiText(R.string.chat_media_not_staged)
+                    )
+                }
             }
         }
     }
@@ -2856,7 +2885,14 @@ class ChatViewModel @Inject constructor(
         val operation = UUID.randomUUID().toString()
         val id = LOCAL_PREFIX + operation
         val now = System.currentTimeMillis() / 1000
-        outbox[id] = Outgoing(operation, sheet.caption, now, LocalDelivery.SENDING, staged = previewItems.toList())
+        outbox[id] = Outgoing(
+            operation,
+            sheet.caption,
+            now,
+            LocalDelivery.SENDING,
+            staged = previewItems.toList(),
+            baselineOwnIds = currentOwnIds()
+        )
         previewItems.clear()
         local.update { it.copy(preview = null) }
         publish()
@@ -3284,7 +3320,9 @@ private data class Outgoing(
     var definite: Boolean = false,
     val staged: List<StagedMedia> = emptyList(),
     /** Refused until a changed identity is reviewed; never resent by itself. */
-    var blocked: Boolean = false
+    var blocked: Boolean = false,
+    /** Own server row ids already present in the window when this send was created. */
+    val baselineOwnIds: Set<String> = emptySet()
 ) {
     /** The person paused the upload (kept in the sealed outbox entry). */
     var paused: Boolean = false
@@ -3359,6 +3397,12 @@ private data class Outgoing(
 
     /** True once a terminal `conversation.send.changed` event has settled this send attempt. */
     var asyncSettled: Boolean = false
+
+    /** True once delivery is confirmed and this row stays only until the next `merge()` ingests the server row. */
+    var delivered: Boolean = false
+
+    /** The read ticket active when [delivered] became true; any newer page merge may prune this row. */
+    var deliveredAtTicket: Long = 0L
 
     override fun toString() = "Outgoing(<redacted>)"
 }

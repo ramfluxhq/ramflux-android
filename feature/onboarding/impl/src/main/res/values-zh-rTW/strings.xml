@@ -322,4 +322,18 @@
     <string name="ui_biometric_failed">生物辨識驗證失敗，請再試一次或使用 6 位數帳戶碼。</string>
     <string name="ui_biometric_invalidated">此裝置的生物辨識設定已變更，請輸入 6 位數帳戶碼解鎖。</string>
     <string name="ui_encrypting_account_key">正在加密產生本機帳戶金鑰…</string>
+    <string name="ui_use_as_default">設為預設</string>
+    <string name="ui_done">完成</string>
+    <string name="ui_account_active">目前使用</string>
+    <string name="ui_repeat_account_code">再次輸入帳戶碼</string>
+    <string name="ui_pair_paste_code">貼上</string>
+    <string name="ui_pair_device_name_label">裝置名稱</string>
+    <string name="ui_pair_device_name_helper">可選。在主裝置核准此次連結時顯示。</string>
+    <string name="ui_phrase_saved_password_manager_tip">復原短語已儲存至密碼管理器。</string>
+    <string name="ui_phrase_session_ended">基於安全考量，離開應用程式時已清除復原短語。請重新開始以產生新的復原短語。</string>
+    <string name="ui_start_again">重新開始</string>
+    <string name="ui_protect_ceremony_expired">本次帳戶建立工作階段已結束，無法繼續確認。請重新開始建立帳戶。</string>
+    <string name="ui_recover_restore_backup_detail">在新安裝裝置上從備份檔案還原帳戶。</string>
+    <string name="backup_discard_confirm_title">捨棄此備份檔案？</string>
+    <string name="backup_discard_confirm_body">應用程式儲存空間中的備份檔案將被永久移除。如有需要，請先確認已另存副本。</string>
 </resources>

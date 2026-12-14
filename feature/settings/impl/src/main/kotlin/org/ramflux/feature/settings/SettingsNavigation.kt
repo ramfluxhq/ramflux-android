@@ -56,7 +56,11 @@ fun SettingsNavigation(
                     val bytes = withContext(Dispatchers.IO) {
                         runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
                     }
-                    if (bytes != null) vm.onAction(SettingsAction.UploadAvatar(bytes))
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        vm.onAction(SettingsAction.UploadAvatar(bytes))
+                    } else {
+                        vm.onAction(SettingsAction.AvatarReadFailed)
+                    }
                 }
             }
         }

@@ -62,7 +62,8 @@ class UnlockPagesTest {
             }
         }
         compose.onNodeWithText("Device unlock info").assertExists()
-        compose.onNodeWithText("No biometric unlock yet").assertExists()
+        compose.onNodeWithText("No biometric unlock yet").assertDoesNotExist()
+        compose.onNodeWithText("No separate app PIN").assertExists()
         compose.onNodeWithText("Forgot your account code").assertExists()
         compose.onAllNodesWithText("Unlock with account code").assertCountEquals(2)
         compose.onNodeWithTag("startup-unlock-code").performClick()

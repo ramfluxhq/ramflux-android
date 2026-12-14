@@ -495,4 +495,9 @@
     <string name="group_chat_state_syncing">正在加入 / 同步中…</string>
     <string name="group_chat_mutation_refused">无法更新该消息。</string>
     <string name="chat_scroll_to_bottom">回到底部</string>
+    <string name="chat_action_select_text">选择文本</string>
+    <string name="chat_copied">已复制</string>
+    <string name="direct_details_conversation_id">会话 ID</string>
+    <string name="group_chat_attachment_too_large">此文件过大，无法发送。</string>
+    <string name="group_chat_attachment_read_failed">无法读取该文件，请重试。</string>
 </resources>

@@ -287,4 +287,9 @@
     <string name="group_info_section_details">群組詳情</string>
     <string name="group_info_section_admin">管理</string>
     <string name="group_info_section_danger">危險操作</string>
+    <string name="group_dissolve_type_name">請輸入「%1$s」以確認。</string>
+    <string name="group_agent_reset_button">重設對話</string>
+    <string name="group_agent_reset_title">重設 %1$s 的記憶？</string>
+    <string name="group_agent_reset_body">這將為所有成員清空 %1$s 的共享群組對話歷史。</string>
+    <string name="group_agent_reset_confirm">重設</string>
 </resources>

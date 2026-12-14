@@ -15,12 +15,14 @@ fun CallsNavigation(
     onSetupAccount: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenCall: (account: String, call: String) -> Unit = { _, _ -> },
+    onCallAgain: (accountId: String, conversationId: String) -> Unit = { _, _ -> },
     vm: CallsViewModel = hiltViewModel()
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val back by rememberUpdatedState(onBack)
     val setup by rememberUpdatedState(onSetupAccount)
     val open by rememberUpdatedState(onOpenCall)
+    val callAgain by rememberUpdatedState(onCallAgain)
     BackHandler(enabled = state.selected != null) { vm.onAction(CallsAction.Back) }
     DisposableEffect(vm) {
         vm.onAction(CallsAction.Visible(true))
@@ -33,6 +35,7 @@ fun CallsNavigation(
                 CallsEvent.Back -> back()
                 CallsEvent.SetupAccount -> setup()
                 is CallsEvent.OpenCall -> open(it.accountId, it.callId)
+                is CallsEvent.CallAgain -> callAgain(it.accountId, it.conversationId)
             }
         }
     }

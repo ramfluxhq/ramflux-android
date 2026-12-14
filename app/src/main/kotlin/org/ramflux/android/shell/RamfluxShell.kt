@@ -55,7 +55,9 @@ class ShellNavigation(
     private val global: (NavKey) -> Unit,
     private val atRoot: (Int, Boolean) -> Unit,
     val shortcuts: ShellShortcutState,
-    private val onJoinGroupLink: (String, String) -> Unit = { _, _ -> }
+    private val onJoinGroupLink: (String, String) -> Unit = { _, _ -> },
+    val pendingJoinLink: String? = null,
+    val onConsumeJoinLink: () -> Unit = {}
 ) {
     fun navigate(key: NavKey) = if (policy.isGlobal(key)) global(key) else navigator.push(key)
 
@@ -89,6 +91,8 @@ fun RamfluxShell(
     insets: WindowInsets = WindowInsets.safeDrawing,
     badges: ShellBadges = ShellBadges(),
     onJoinGroupLink: (String, String) -> Unit = { _, _ -> },
+    pendingJoinLink: String? = null,
+    onConsumeJoinLink: () -> Unit = {},
     entries: EntryProviderScope<NavKey>.(ShellNavigation) -> Unit = { shellEntries(it) }
 ) {
     val theme = LocalRFTheme.current
@@ -101,7 +105,9 @@ fun RamfluxShell(
         navigateGlobal,
         { tab, value -> if (rootPages[tab] != value) rootPages[tab] = value },
         ShellShortcutState(order, hidden, { order = it }, { hidden = it }),
-        onJoinGroupLink = onJoinGroupLink
+        onJoinGroupLink = onJoinGroupLink,
+        pendingJoinLink = pendingJoinLink,
+        onConsumeJoinLink = onConsumeJoinLink
     )
     val provider = entryProvider { entries(navigation) }
     val tabs = shellTabs(badges)

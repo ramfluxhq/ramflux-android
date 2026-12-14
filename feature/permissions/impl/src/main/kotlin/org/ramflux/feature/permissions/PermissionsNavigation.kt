@@ -81,12 +81,7 @@ fun PermissionsNavigation(
                             if (permission == null || activity == null) {
                                 vm.onAction(PermissionsAction.SystemFailed)
                             } else {
-                                // Rationale never bypasses the host explanation; all denials return to Settings.
-                                if (activity.shouldShowRequestPermissionRationale(permission)) {
-                                    vm.onAction(PermissionsAction.SystemFinished)
-                                } else {
-                                    request.launch(permission)
-                                }
+                                request.launch(permission)
                             }
                         }
                     }

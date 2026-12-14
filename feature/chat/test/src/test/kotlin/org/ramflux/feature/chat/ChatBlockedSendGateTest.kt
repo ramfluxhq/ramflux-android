@@ -113,6 +113,8 @@ class ChatBlockedSendGateTest {
             val chat = chat(media = media, stager = stagedFile(dir))
             chat.vm.onAction(ChatAction.Picked(listOf("content://photo"), PickSource.CAMERA))
             runCurrent()
+            chat.vm.onAction(ChatAction.PreviewSend)
+            runCurrent()
             assertEquals(1, media.operations.size)
             assertEquals(LocalDelivery.FAILED, chat.row().delivery)
             assertTrue(chat.outbox.stored["a/c"].orEmpty().single().blocked)
@@ -155,6 +157,8 @@ class ChatBlockedSendGateTest {
             val chat = chat(outbox = FakeChatOutbox().apply { heldFromRows = true }, media = media, stager = stagedFile(dir))
             chat.vm.onAction(ChatAction.Picked(listOf("content://photo"), PickSource.CAMERA))
             runCurrent()
+            chat.vm.onAction(ChatAction.PreviewSend)
+            runCurrent()
             val prepare = "p-" + media.operations.single()
             assertTrue(chat.outbox.stored["a/c"].orEmpty().single().blocked)
             // The SDK lists the blocked send's prepare and another paused upload when the account opens again.
@@ -174,6 +178,8 @@ class ChatBlockedSendGateTest {
             val chat = chat(state = IdentityState.VERIFIED, media = media, stager = stagedFile(dir))
             chat.vm.onAction(ChatAction.Picked(listOf("content://photo"), PickSource.CAMERA))
             runCurrent()
+            chat.vm.onAction(ChatAction.PreviewSend)
+            runCurrent()
             // The block reaches the stored entry while its prepares are still being made.
             chat.outbox.stored["a/c"] = chat.outbox.stored["a/c"].orEmpty().map { it.copy(blocked = true) }
             media.prepareGate?.complete(Unit)
@@ -189,6 +195,8 @@ class ChatBlockedSendGateTest {
         val media = FakeChatMedia().apply { sendResult = ClientResult.Failed(review) }
         val chat = chat(media = media, stager = stagedFile(dir))
         chat.vm.onAction(ChatAction.Picked(listOf("content://photo"), PickSource.CAMERA))
+        runCurrent()
+        chat.vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         assertTrue(chat.outbox.stored["a/c"].orEmpty().single().blocked)
         // The person reviews and accepts the change; the status then reads verified.
@@ -246,6 +254,8 @@ class ChatBlockedSendGateTest {
             }
             val chat = chat(media = media, stager = stagedFile(dir))
             chat.vm.onAction(ChatAction.Picked(listOf("content://photo"), PickSource.CAMERA))
+            runCurrent()
+            chat.vm.onAction(ChatAction.PreviewSend)
             runCurrent()
             val operation = media.operations.single()
             chat.vm.onAction(ChatAction.CancelTransfer(chat.row().attachments.single().key))

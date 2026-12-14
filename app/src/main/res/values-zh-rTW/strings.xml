@@ -12,6 +12,8 @@
     <string name="shell_more_permissions_detail">此裝置、群組角色與此操作</string>
     <string name="shell_more_settings">設定</string>
     <string name="shell_more_settings_detail">帳號、服務與裝置偏好設定</string>
+    <string name="shell_more_accounts">帳號</string>
+    <string name="shell_more_accounts_detail">切換帳號或新增其他帳號</string>
     <string name="shell_more_calls">通話</string>
     <string name="shell_more_calls_detail">通話紀錄與來電</string>
     <string name="shell_nav_add">新增捷徑</string>

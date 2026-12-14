@@ -37,6 +37,7 @@ class AgentsViewModel @Inject constructor(
     private val window = PageWindow<AgentSummary>(WINDOW_PAGES) { it.anchor }
     private var visible = false
     private var owner: String? = null
+    private var ownerLabel: String? = null
     private var journal: String? = null
     private var request: Job? = null
     private var pageJob: Job? = null
@@ -65,10 +66,9 @@ class AgentsViewModel @Inject constructor(
             is AgentsAction.Visible -> {
                 visible = action.value
                 if (visible) {
-                    read()
+                    if (local.value.loaded && owner != null) refresh() else read()
                 } else {
-                    reset()
-                    local.value = AgentsState()
+                    pauseJobs()
                 }
             }
             AgentsAction.Refresh -> if (request?.isActive != true) refresh()
@@ -124,7 +124,7 @@ class AgentsViewModel @Inject constructor(
                             uiText(R.string.agents_delete),
                             profile.row.name,
                             uiText(R.string.agents_delete_explanation),
-                            account
+                            ownerLabel.orEmpty()
                         )
                     )
                 }
@@ -140,12 +140,21 @@ class AgentsViewModel @Inject constructor(
         }
     }
 
+    private fun pauseJobs() {
+        request?.cancel()
+        pageJob?.cancel()
+        filterJob?.cancel()
+        ticket++
+        local.update { it.copy(loading = false, loadingMore = false) }
+    }
+
     private fun reset() {
         request?.cancel()
         pageJob?.cancel()
         filterJob?.cancel()
         ticket++
         owner = null
+        ownerLabel = null
         journal = null
         pendingChange = null
         pendingCreation = null
@@ -177,7 +186,7 @@ class AgentsViewModel @Inject constructor(
                         local.update {
                             it.copy(
                                 loaded = true,
-                                account = account.label ?: account.id,
+                                account = account.label?.takeIf { label -> label.isNotBlank() },
                                 pending = pendingValue?.row()
                             )
                         }
@@ -307,7 +316,14 @@ class AgentsViewModel @Inject constructor(
         }
         pendingChange = PendingOp.Record(delete = false) { agents.editPersona(account, profile.row.id, persona, confirmed = true) }
         local.update {
-            it.copy(review = AgentReview(uiText(R.string.agents_edit), persona.name, uiText(R.string.agents_edit_explanation), account))
+            it.copy(
+                review = AgentReview(
+                    uiText(R.string.agents_edit),
+                    persona.name,
+                    uiText(R.string.agents_edit_explanation),
+                    ownerLabel.orEmpty()
+                )
+            )
         }
     }
 
@@ -327,7 +343,7 @@ class AgentsViewModel @Inject constructor(
                     operation = operation,
                     target = creation.name?.takeIf { n -> n.isNotBlank() } ?: creation.requestId,
                     explanation = explanation,
-                    account = account
+                    account = ownerLabel.orEmpty()
                 )
             )
         }
@@ -471,6 +487,7 @@ class AgentsViewModel @Inject constructor(
             return null
         }
         owner = selected.id
+        ownerLabel = selected.label?.takeIf { it.isNotBlank() }
         local.update { it.copy(accountRequired = false) }
         return selected
     }

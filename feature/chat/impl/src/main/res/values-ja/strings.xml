@@ -359,4 +359,9 @@
     <string name="group_chat_state_syncing">参加 / 同期中…</string>
     <string name="group_chat_mutation_refused">そのメッセージを更新できませんでした。</string>
     <string name="chat_scroll_to_bottom">一番下へスクロール</string>
+    <string name="chat_action_select_text">テキストを選択</string>
+    <string name="chat_copied">コピーしました</string>
+    <string name="direct_details_conversation_id">会話 ID</string>
+    <string name="group_chat_attachment_too_large">このファイルは大きすぎて送信できません。</string>
+    <string name="group_chat_attachment_read_failed">ファイルを読み込めませんでした。もう一度お試しください。</string>
 </resources>

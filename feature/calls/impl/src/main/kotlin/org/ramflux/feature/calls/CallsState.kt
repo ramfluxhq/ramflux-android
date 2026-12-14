@@ -19,7 +19,8 @@ import org.ramflux.designsystem.UiText
     val canDecline: Boolean,
     val canHangup: Boolean,
     val incoming: Boolean,
-    val hasAudioControls: Boolean
+    val live: Boolean = canHangup,
+    val conversationId: String = ""
 ) {
     override fun toString() = "CallItem(<redacted>)"
 }

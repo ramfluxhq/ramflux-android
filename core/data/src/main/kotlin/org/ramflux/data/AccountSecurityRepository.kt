@@ -92,7 +92,11 @@ enum class AccountReachMode(val wire: String) {
 data class AccountReachState(val mode: AccountReachMode, val revision: Long)
 
 /** This account's username as the directory reports it (`username.status`); [name] is null when none is claimed. */
-data class UsernameState(val name: String?)
+data class UsernameState(
+    val name: String?,
+    val state: String = if (name.isNullOrBlank()) "empty" else "committed",
+    val reason: String? = null,
+)
 
 interface AccountSecurityRepository {
     /**

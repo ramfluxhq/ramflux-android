@@ -172,6 +172,29 @@ class DirectDetailsViewModelTest {
         assertNull(vm.state.value.muted)
     }
 
+    @Test fun loadsPeerAvatarAiMarkerAndConversationId() = runTest(timeout = 5.seconds) {
+        val history = History().apply {
+            heading = ClientResult.Ready(ConversationHeader("Helper", peer = ROOT, muted = false, ai = true))
+        }
+        val avatars = object : org.ramflux.data.AvatarRepository by org.ramflux.data.NoOpAvatarRepository {
+            override suspend fun getContact(account: String, contact: String, includeBytes: Boolean) = ClientResult.Ready(
+                org.ramflux.data.ContactAvatarState(
+                    contact = contact,
+                    revision = org.ramflux.data.AvatarRevision("e1", 1uL),
+                    hasAvatar = true,
+                    availability = org.ramflux.data.AvatarAvailability.READY,
+                    localPath = "/tmp/helper.png"
+                )
+            )
+        }
+        val vm = DirectDetailsViewModel(history, Contacts(), FakeChatSession(), Media(), Identity(), avatars)
+        vm.open("a", "dm:helper", "Helper")
+        runCurrent()
+        assertEquals("dm:helper", vm.state.value.conversationId)
+        assertEquals("/tmp/helper.png", vm.state.value.peerAvatarPath)
+        assertTrue(vm.state.value.ai)
+    }
+
     private companion object {
         const val ROOT = "a1a1"
 

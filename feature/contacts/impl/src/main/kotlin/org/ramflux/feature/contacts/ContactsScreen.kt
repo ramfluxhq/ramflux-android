@@ -91,10 +91,12 @@ fun ContactsScreen(
     modifier: Modifier = Modifier,
     rootStrangers: Boolean = false,
     initialScan: Boolean = false,
+    onCall: ((accountId: String, conversationId: String) -> Unit)? = null,
     lendMyCardQr: (((Int, Int) -> Boolean) -> Unit) -> Unit = {}
 ) {
     val theme = LocalRFTheme.current
     var scannerOpen by rememberSaveable { mutableStateOf(initialScan) }
+    var openedViaInitialScan by rememberSaveable { mutableStateOf(initialScan) }
     val inSubTab = state.page == ContactsPage.LIST && state.tab != ContactsTab.CONTACTS && !rootStrangers
     val subtitle = state.accountLabel?.takeIf {
         it.isNotEmpty() && state.page == ContactsPage.LIST && state.tab == ContactsTab.CONTACTS
@@ -175,7 +177,13 @@ fun ContactsScreen(
                             when (state.page) {
                                 ContactsPage.LIST -> list(state, onAction)
                                 ContactsPage.DETAIL -> state.selected?.let {
-                                    profile(it, state.identity, state.avatarPaths[it.principal], onAction)
+                                    profile(
+                                        it,
+                                        state.identity,
+                                        state.avatarPaths[it.principal],
+                                        canCall = onCall != null,
+                                        onAction = onAction
+                                    )
                                 }
                                 ContactsPage.DECLINE -> state.selected?.let { row ->
                                     identity(row, state.avatarPaths[row.principal])
@@ -294,12 +302,19 @@ fun ContactsScreen(
     if (scannerOpen) {
         ContactQrScannerDialog(
             onScanned = { payload ->
+                openedViaInitialScan = false
                 scannerOpen = false
                 if (state.page != ContactsPage.ADD) onAction(ContactsAction.Page(ContactsPage.ADD))
                 onAction(ContactsAction.Address(payload))
                 onAction(ContactsAction.Operate(ContactOperation.ADD))
             },
-            onDismiss = { scannerOpen = false }
+            onDismiss = {
+                scannerOpen = false
+                if (openedViaInitialScan) {
+                    openedViaInitialScan = false
+                    onAction(ContactsAction.Back)
+                }
+            }
         )
     }
 
@@ -610,6 +625,7 @@ private fun LazyListScope.profile(
     row: PersonItem,
     identity: ContactIdentityItem?,
     avatarPath: String?,
+    canCall: Boolean,
     onAction: (ContactsAction) -> Unit
 ) {
     identity(row, avatarPath)
@@ -638,9 +654,18 @@ private fun LazyListScope.profile(
                             stringResource(R.string.contacts_message),
                             { onAction(ContactsAction.Message) },
                             icon = "message-square",
-                            divider = false,
+                            divider = canCall,
                             testTag = "contacts-message"
                         )
+                        if (canCall) {
+                            KitRow(
+                                stringResource(R.string.contacts_call),
+                                { onAction(ContactsAction.Call) },
+                                icon = "phone",
+                                divider = false,
+                                testTag = "contacts-call"
+                            )
+                        }
                     }
                 }
             }
@@ -819,10 +844,22 @@ private fun UsernameLookupCard(lookup: UsernameLookup, openMessage: String, enab
                     KitAvatar((lookup.displayName ?: lookup.name).take(1), AVATAR, KitAvatarKind.Person)
                     Column(Modifier.weight(1f)) {
                         Text(stringResource(R.string.contacts_username_found, lookup.name))
-                        lookup.displayName?.let { Text(it, color = theme.secondary) }
+                        lookup.displayName?.let {
+                            UntrustedText(
+                                it,
+                                kind = UntrustedKind.Name,
+                                style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, LINE_SECONDARY)
+                            )
+                        }
                     }
                 }
-                lookup.bio?.let { Text(it, color = theme.secondary) }
+                lookup.bio?.let {
+                    UntrustedText(
+                        it,
+                        kind = UntrustedKind.Excerpt,
+                        style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, LINE_SECONDARY)
+                    )
+                }
                 if (lookup.reachOpen) {
                     KitTextField(
                         value = openMessage,

@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import kotlinx.collections.immutable.*
 import org.ramflux.data.AccountReachState
 import org.ramflux.data.AppLanguage
+import org.ramflux.data.BiometricAvailability
 import org.ramflux.data.ContactRequestPolicy
 import org.ramflux.designsystem.*
 
@@ -94,7 +95,11 @@ enum class PairingEnd { COMPLETED, CANCELLED, EXPIRED, REJECTED, FAILED }
     /** Seconds left of the code throttle core reported; weakening waits for it, and no sheet opens meanwhile. */
     val waitSecs: Long = 0L,
     /** Too many wrong codes: only recovery from the recovery phrase opens the account now. */
-    val exhausted: Boolean = false
+    val exhausted: Boolean = false,
+    /** Hardware biometric availability reported by AndroidKeyStore / BiometricManager. */
+    val biometricAvailability: BiometricAvailability = BiometricAvailability.UNAVAILABLE,
+    /** True when the active account has a hardware-sealed biometric unlock slot on this device. */
+    val biometricEnrolled: Boolean = false
 )
 
 /** The timeouts the app lock page offers, in milliseconds: zero is "immediately". */
@@ -137,6 +142,12 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
     val accountShortId: String? = null,
     /** This account's username, or why the directory cannot say (`username.status`); null until read. */
     val username: UiText? = null,
+    /** Directory state reported by `username.status` (`committed`, `pending`, `aborted`, `empty`, or null if unavailable). */
+    val usernameState: String? = null,
+    /** Raw handle reported by `username.status` (without leading `@`), if any. */
+    val usernameName: String? = null,
+    /** Optional refusal/abort reason from `username.status`. */
+    val usernameReason: String? = null,
     val usernameClaim: SettingsUsernameClaim = SettingsUsernameClaim(),
     val accountRequired: Boolean = false,
     val loading: Boolean = false,

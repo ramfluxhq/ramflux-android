@@ -219,4 +219,19 @@ class PermissionsViewModelTest {
         assertTrue(vm.state.value.rows.isEmpty())
         assertNull(vm.state.value.explanation)
     }
+
+    @Test fun nonActionableRowsIgnoreSelectionAndNeverOpenSettings() = runTest(timeout = 5.seconds) {
+        val repo = Repository()
+        val vm = PermissionsViewModel(repo)
+        val events = mutableListOf<PermissionsEvent>()
+        observe(vm, events)
+        vm.onAction(PermissionsAction.Open(PermissionEntry.SETTINGS, null))
+        runCurrent()
+        vm.onAction(PermissionsAction.Select(OsPermission.PHOTOS_FILES))
+        vm.onAction(PermissionsAction.Select(OsPermission.SAVE_PHOTO))
+        vm.onAction(PermissionsAction.Select(OsPermission.INCOMING_CALL))
+        runCurrent()
+        assertTrue(events.isEmpty())
+        assertNull(vm.state.value.explanation)
+    }
 }

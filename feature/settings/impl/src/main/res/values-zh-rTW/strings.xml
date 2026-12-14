@@ -233,4 +233,9 @@
     <string name="settings_username_auth_required">使用者名稱目錄無法驗證此要求，請重試。</string>
     <string name="settings_copy">複製</string>
     <string name="settings_copied">已複製</string>
+    <string name="settings_username_refresh">重新整理</string>
+    <string name="settings_app_lock_biometric_enabled">已為此帳戶啟用</string>
+    <string name="settings_app_lock_biometric_available">此裝置支援生物辨識</string>
+    <string name="settings_app_lock_biometric_not_enrolled">請在系統設定中設定生物辨識</string>
+    <string name="settings_app_lock_biometric_unavailable">此裝置不支援</string>
 </resources>

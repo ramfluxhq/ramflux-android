@@ -12,6 +12,8 @@
     <string name="shell_more_permissions_detail">Este dispositivo, roles de grupo y esta operación</string>
     <string name="shell_more_settings">Ajustes</string>
     <string name="shell_more_settings_detail">Cuenta, servicios y preferencias del dispositivo</string>
+    <string name="shell_more_accounts">Cuentas</string>
+    <string name="shell_more_accounts_detail">Cambia de cuenta o añade otra cuenta</string>
     <string name="shell_more_calls">Llamadas</string>
     <string name="shell_more_calls_detail">Historial de llamadas y llamadas entrantes</string>
     <string name="shell_nav_add">Añadir acceso directo</string>

@@ -10,5 +10,7 @@ import kotlinx.serialization.Serializable
     val unlockId: String = "",
     val recoverId: String = "",
     val openAdd: Boolean = false,
-    val openConnection: Boolean = false
+    val openConnection: Boolean = false,
+    val openPair: Boolean = false,
+    val openRecover: Boolean = false
 ) : NavKey

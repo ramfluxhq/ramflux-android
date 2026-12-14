@@ -21,7 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 fun callItem() = CallItem(
     "call", "Actual peer", uiText(R.string.calls_incoming), uiText(R.string.calls_incoming_ringing), UiText.DateTime(1700000000),
-    ULong.MAX_VALUE, UiText.Unsigned(ULong.MAX_VALUE), null, null, null, true, true, true, false
+    ULong.MAX_VALUE, UiText.Unsigned(ULong.MAX_VALUE), null, null, null, true, true, true, live = true, conversationId = "conv-1"
 )
 
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class)
@@ -138,7 +138,23 @@ class CallsScreenTest {
         }
         compose.onAllNodesWithText("alice@node").assertCountEquals(1)
         compose.onNodeWithText("Loading calls…").assertDoesNotExist()
-        compose.onNodeWithTag("calls-start").performClick()
-        compose.runOnIdle { assertEquals(listOf(CallsAction.Audio), actions) }
+        compose.onNodeWithTag("calls-start").assertDoesNotExist()
+        compose.onNodeWithTag("call").performClick()
+        compose.runOnIdle { assertEquals(listOf(CallsAction.Open("call")), actions) }
+    }
+
+    @Test fun endedCallDetailShowsCallAgainAction() {
+        val ended = callItem().copy(canDecline = false, canHangup = false, incoming = false, live = false)
+        val actions = mutableListOf<CallsAction>()
+        compose.setContent {
+            RamfluxTheme {
+                CallsScreen(
+                    CallsState(selected = ended, rows = persistentListOf(ended), loaded = true, fresh = true),
+                    actions::add
+                )
+            }
+        }
+        compose.onNodeWithTag("calls-call-again").performClick()
+        compose.runOnIdle { assertEquals(listOf(CallsAction.CallAgain("conv-1")), actions) }
     }
 }

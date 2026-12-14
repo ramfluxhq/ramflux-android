@@ -645,7 +645,11 @@ class OnboardingScreenTest {
             .assertExists()
         compose.onNodeWithText("\u6797\u6f88").assertDoesNotExist()
         compose.onNodeWithTag("begin-create").assertIsNotEnabled()
-        compose.onNodeWithTag("n01-node").assertIsNotEnabled()
+        compose.onNodeWithTag("n01-node").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(OnboardingAction.Page(OnboardingPage.CONNECTION), actions.single())
+            actions.clear()
+        }
         compose.onNodeWithContentDescription("Navigate up").performClick()
         compose.runOnIdle { assertEquals(OnboardingAction.Back, actions.single()) }
         compose.onNode(hasSetTextAction()).performTextInput("Ada")
@@ -664,7 +668,7 @@ class OnboardingScreenTest {
                     OnboardingState(
                         page = OnboardingPage.CREATE,
                         sessionReady = true,
-                        selectedNode = NodeItem("node-1", "https://node.example", false, false, true)
+                        selectedNode = NodeItem("node-1", "https://node.example", false, isDefault = true, enabled = true, builtin = false)
                     ),
                     {}
                 )

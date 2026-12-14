@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -408,6 +409,12 @@ fun KitTabBar(
     } else {
         theme.line.copy(alpha = RfMetrics.tabGlassBorderLightAlpha)
     }
+    val specularBorder = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (dark) RfMetrics.tabSpecularTopDarkAlpha else RfMetrics.tabSpecularTopLightAlpha),
+            glassBorder
+        )
+    )
     val shadowColor = theme.text.copy(alpha = if (dark) RfMetrics.tabShadowDarkAlpha else RfMetrics.tabShadowLightAlpha)
     val capsuleShape = RoundedCornerShape(dp(RfMetrics.tabCapsuleRadius))
     val pillShape = RoundedCornerShape(dp(RfMetrics.tabPillRadius))
@@ -435,8 +442,9 @@ fun KitTabBar(
                 )
                 .clip(capsuleShape)
                 .background(glassSurface)
-                .border(dp(RfMetrics.tabCapsuleBorder), glassBorder, capsuleShape)
+                .border(dp(RfMetrics.tabCapsuleBorder), specularBorder, capsuleShape)
                 .padding(dp(RfMetrics.tabCapsuleInnerPad)),
+            horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.tabPillGap)),
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEachIndexed { index, tab ->
@@ -589,11 +597,12 @@ private fun KitTabCell(tab: KitTab, on: Boolean, modifier: Modifier = Modifier) 
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.tabGap), Alignment.CenterVertically)
     ) {
-        Box(Modifier.size(dp(RfMetrics.tabIcon))) {
+        Box(Modifier.size(dp(RfMetrics.tabIcon)), contentAlignment = Alignment.Center) {
             KitIcon(tab.icon, RfMetrics.tabIcon, tint)
             if (tab.badge != null) {
                 Box(
                     Modifier
+                        .align(Alignment.TopEnd)
                         .offset(x = dp(RfMetrics.badgeX), y = dp(RfMetrics.badgeY))
                         .heightIn(min = dp(RfMetrics.tabBadge))
                         .widthIn(min = dp(RfMetrics.tabBadgeMin))

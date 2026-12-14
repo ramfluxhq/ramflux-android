@@ -322,4 +322,18 @@
     <string name="ui_biometric_failed">生体認証に失敗しました。もう一度試すか、6桁のアカウントコードを使用してください。</string>
     <string name="ui_biometric_invalidated">この端末の生体認証設定が変更されました。6桁のアカウントコードを入力してロックを解除してください。</string>
     <string name="ui_encrypting_account_key">ローカルアカウント鍵を暗号化しています…</string>
+    <string name="ui_use_as_default">デフォルトに設定</string>
+    <string name="ui_done">完了</string>
+    <string name="ui_account_active">使用中</string>
+    <string name="ui_repeat_account_code">アカウントコードを再入力</string>
+    <string name="ui_pair_paste_code">ペースト</string>
+    <string name="ui_pair_device_name_label">デバイス名</string>
+    <string name="ui_pair_device_name_helper">任意。プライマリデバイスでこのリンクを承認する際に表示されます。</string>
+    <string name="ui_phrase_saved_password_manager_tip">リカバリーフレーズをパスワードマネージャーに保存しました。</string>
+    <string name="ui_phrase_session_ended">セキュリティのため、アプリを離れた際にリカバリーフレーズを消去しました。もう一度最初からやり直してください。</string>
+    <string name="ui_start_again">やり直す</string>
+    <string name="ui_protect_ceremony_expired">このアカウント作成セッションは終了したため確認できません。もう一度最初からやり直してください。</string>
+    <string name="ui_recover_restore_backup_detail">新しくインストールした端末でバックアップファイルからアカウントを復元します。</string>
+    <string name="backup_discard_confirm_title">このバックアップファイルを破棄しますか？</string>
+    <string name="backup_discard_confirm_body">アプリストレージ内のバックアップファイルは完全に削除されます。必要な場合は事前にコピーを保存してください。</string>
 </resources>

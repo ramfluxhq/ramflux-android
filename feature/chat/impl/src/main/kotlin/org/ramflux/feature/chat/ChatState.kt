@@ -314,7 +314,8 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER, DISSOLVED }
     /** When non-null, names the hosted agent whose shared group history reset (`/new`) is awaiting confirmation. */
     val confirmResetAgent: String? = null,
     val scrollTo: MlsScrollTarget? = null,
-    val syncing: Boolean = false
+    val syncing: Boolean = false,
+    val hasMentionCandidates: Boolean = false
 ) {
     override fun toString() = "MlsChatUi(<redacted>)"
 }

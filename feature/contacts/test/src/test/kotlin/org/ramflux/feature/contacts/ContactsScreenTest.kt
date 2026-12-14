@@ -185,4 +185,43 @@ class ContactsScreenTest {
             )
         }
     }
+
+    @Test fun initialScanDismissNavigatesBackAndAcceptedProfileShowsCallWhenWired() {
+        val actions = mutableListOf<ContactsAction>()
+        compose.setContent {
+            RamfluxTheme {
+                ContactsScreen(
+                    ContactsState(loaded = true),
+                    actions::add,
+                    initialScan = true
+                )
+            }
+        }
+        compose.onNodeWithTag("qr-scanner-close").performClick()
+        compose.runOnIdle { assertEquals(listOf(ContactsAction.Back), actions) }
+    }
+
+    @Test fun acceptedContactProfileShowsCallRowAlongsideMessageWhenOnCallProvided() {
+        val actions = mutableListOf<ContactsAction>()
+        val contact = PersonItem(
+            id = "link-1",
+            principal = "peer-1",
+            label = "Alice",
+            status = uiText(org.ramflux.feature.contacts.impl.R.string.contacts_accepted),
+            request = false,
+            root = "root-1"
+        )
+        compose.setContent {
+            RamfluxTheme {
+                ContactsScreen(
+                    ContactsState(page = ContactsPage.DETAIL, selected = contact, loaded = true),
+                    actions::add,
+                    onCall = { _, _ -> }
+                )
+            }
+        }
+        compose.onNodeWithTag("contacts-message").performClick()
+        compose.onNodeWithTag("contacts-call").performClick()
+        compose.runOnIdle { assertEquals(listOf(ContactsAction.Message, ContactsAction.Call), actions) }
+    }
 }

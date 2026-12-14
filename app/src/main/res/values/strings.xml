@@ -12,6 +12,8 @@
     <string name="shell_more_permissions_detail">This device, group roles, and this operation</string>
     <string name="shell_more_settings">Settings</string>
     <string name="shell_more_settings_detail">Account, services, and device preferences</string>
+    <string name="shell_more_accounts">Accounts</string>
+    <string name="shell_more_accounts_detail">Switch accounts or add another account</string>
     <!-- More hub row: the call history, where an incoming call can be answered. -->
     <string name="shell_more_calls">Calls</string>
     <!-- Value under the calls row of the More hub. -->

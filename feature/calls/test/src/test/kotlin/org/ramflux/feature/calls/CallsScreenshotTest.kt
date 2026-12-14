@@ -39,7 +39,7 @@ class CallsScreenshotTest(private val kind: String, private val dark: Boolean, p
     @Test fun screen() {
         val row = callItem().copy(
             incoming = kind.startsWith("incoming"),
-            hasAudioControls = kind == "connecting" || kind.startsWith("active"),
+            live = kind != "ended",
             canDecline = kind.startsWith("incoming"),
             canHangup = kind != "ended",
             phase = uiText(

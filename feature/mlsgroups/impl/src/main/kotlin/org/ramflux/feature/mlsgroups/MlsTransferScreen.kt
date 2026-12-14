@@ -21,7 +21,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import org.ramflux.data.MlsFailure
+import org.ramflux.designsystem.Bidi
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
@@ -154,21 +157,31 @@ fun MlsOwnerLeaveDialog(onTransfer: () -> Unit, onDissolve: () -> Unit, onDismis
 
 /** 2-step dissolve confirmation sheet with IME padding + scroll so the keyboard never covers the input. */
 @Composable
-fun MlsDissolveDialog(groupName: String, dissolving: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun MlsDissolveDialog(groupName: String, dissolving: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit, failure: MlsFailure? = null) {
     var typed by remember(groupName) { mutableStateOf("") }
     val matches = typed.trim() == groupName.trim() && groupName.isNotBlank()
     KitModalSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!dissolving) onDismiss() },
         tag = "mls-dissolve-sheet",
         title = stringResource(R.string.group_dissolve_title),
         titleTag = "mls-dissolve-title"
     ) {
         KitSheetBody(stringResource(R.string.group_dissolve_body))
+        if (groupName.isNotBlank()) {
+            KitSheetBody(
+                stringResource(R.string.group_dissolve_type_name, Bidi.isolate(groupName, UntrustedKind.Name)),
+                tag = "mls-dissolve-group-name"
+            )
+        }
+        failure?.let {
+            KitTipBar(failureText(it, adminAction = true), "circle-alert", tag = "mls-dissolve-error")
+        }
         KitTextField(
             value = typed,
             onValue = { typed = it },
             label = stringResource(R.string.group_dissolve_field),
             modifier = Modifier.fillMaxWidth(),
+            enabled = !dissolving,
             tag = "mls-dissolve-input"
         )
         KitButton(
@@ -184,6 +197,7 @@ fun MlsDissolveDialog(groupName: String, dissolving: Boolean, onConfirm: () -> U
             stringResource(R.string.group_invite_cancel),
             onDismiss,
             Modifier.fillMaxWidth(),
+            enabled = !dissolving,
             kind = KitButtonKind.Secondary,
             tag = "mls-dissolve-cancel"
         )

@@ -331,4 +331,9 @@
     <string name="settings_username_auth_required">The username directory could not verify this request. Try again.</string>
     <string name="settings_copy">Copy</string>
     <string name="settings_copied">Copied</string>
+    <string name="settings_username_refresh">Refresh</string>
+    <string name="settings_app_lock_biometric_enabled">Enabled for this account</string>
+    <string name="settings_app_lock_biometric_available">Available on this device</string>
+    <string name="settings_app_lock_biometric_not_enrolled">Set up biometrics in system settings</string>
+    <string name="settings_app_lock_biometric_unavailable">Not available on this device</string>
 </resources>

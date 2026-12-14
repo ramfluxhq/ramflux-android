@@ -98,6 +98,23 @@ fun BackupScreen(state: BackupState, onAction: (BackupAction) -> Unit, modifier:
     val codeRepeat = remember { ErasableBuffer() }
     var filled by remember { mutableIntStateOf(0) }
     var repeated by remember { mutableIntStateOf(0) }
+    var confirmDiscardJobId by remember { mutableStateOf<String?>(null) }
+    confirmDiscardJobId?.let { jobId ->
+        KitConfirmDialog(
+            title = stringResource(R.string.backup_discard_confirm_title),
+            body = stringResource(R.string.backup_discard_confirm_body),
+            confirm = stringResource(R.string.backup_discard),
+            dismiss = stringResource(R.string.backup_cancel),
+            onConfirm = {
+                confirmDiscardJobId = null
+                onAction(BackupAction.Discard(jobId))
+            },
+            onDismiss = { confirmDiscardJobId = null },
+            tag = "backup-discard-dialog",
+            destructive = true,
+            busy = state.working
+        )
+    }
     Scaffold(modifier = modifier.testTag("backup-window"), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             KitPageHeader(stringResource(if (state.freshInstall) R.string.backup_restore_title else R.string.backup_title), onBack = {
@@ -108,7 +125,12 @@ fun BackupScreen(state: BackupState, onAction: (BackupAction) -> Unit, modifier:
                 contentPadding = PaddingValues(vertical = theme.gap.dp),
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
-                state.problem?.let { problem -> item("problem") { Text(problem.render(), Modifier.testTag("backup-problem")) } }
+                state.statusNote?.let { note ->
+                    item("status-note") { KitTipBar(note.render(), "circle-check", tag = "backup-status-note") }
+                }
+                state.problem?.let { problem ->
+                    item("problem") { StatusLine(problem.render(), tag = "backup-problem", announce = problem) }
+                }
                 when (state.step) {
                     BackupStep.LIST, BackupStep.PICKING -> {
                         item("actions") {
@@ -131,7 +153,9 @@ fun BackupScreen(state: BackupState, onAction: (BackupAction) -> Unit, modifier:
                         if (state.ready && !state.loading && state.jobs.isEmpty()) {
                             item("empty") { KitEmpty("database-backup", stringResource(R.string.backup_empty), "") }
                         }
-                        items(state.jobs, key = { "job:" + it.id }, contentType = { "job" }) { job -> JobRow(job, state, onAction) }
+                        items(state.jobs, key = { "job:" + it.id }, contentType = { "job" }) { job ->
+                            JobRow(job, state, onAction) { confirmDiscardJobId = it }
+                        }
                     }
                     BackupStep.CREATE -> item("create") {
                         Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
@@ -462,7 +486,7 @@ private fun progress(job: BackupJob): String {
  * on failure, and its actions. A checked restore and a finished backup still in app storage can be discarded.
  */
 @Composable
-private fun JobRow(job: BackupJob, state: BackupState, onAction: (BackupAction) -> Unit) {
+private fun JobRow(job: BackupJob, state: BackupState, onAction: (BackupAction) -> Unit, onRequestDiscard: (String) -> Unit) {
     val theme = LocalRFTheme.current
     val restore = job.kind == BackupJobKind.RESTORE
     val kind = stringResource(if (restore) R.string.backup_job_restore else R.string.backup_job_backup)
@@ -495,7 +519,7 @@ private fun JobRow(job: BackupJob, state: BackupState, onAction: (BackupAction) 
         }
         KitRow(name, {}, value = detail, trailing = KitRowTrailing.None, icon = "database-backup", divider = false, testTag = "job-title")
         Column(Modifier.padding(start = theme.gap.dp), verticalArrangement = Arrangement.spacedBy((theme.gap / 2).dp)) {
-            JobDetails(job, state, restored, onAction)
+            JobDetails(job, state, restored, onAction, onRequestDiscard)
         }
         HorizontalDivider(color = theme.line)
     }
@@ -503,7 +527,13 @@ private fun JobRow(job: BackupJob, state: BackupState, onAction: (BackupAction) 
 
 /** Progress, a typed failure, networking, the recovery confirmation and the actions of one job (in a column). */
 @Composable
-private fun JobDetails(job: BackupJob, state: BackupState, restored: String?, onAction: (BackupAction) -> Unit) {
+private fun JobDetails(
+    job: BackupJob,
+    state: BackupState,
+    restored: String?,
+    onAction: (BackupAction) -> Unit,
+    onRequestDiscard: (String) -> Unit
+) {
     val theme = LocalRFTheme.current
     val restore = job.kind == BackupJobKind.RESTORE
     if (job.state.running) Text(progress(job), color = theme.secondary, modifier = Modifier.testTag("job-progress"))
@@ -574,7 +604,7 @@ private fun JobDetails(job: BackupJob, state: BackupState, restored: String?, on
         if (job.kind == BackupJobKind.BACKUP && job.state == BackupJobState.DONE && job.archiveHeld) {
             KitButton(
                 stringResource(R.string.backup_discard),
-                { onAction(BackupAction.Discard(job.id)) },
+                { onRequestDiscard(job.id) },
                 modifier = Modifier.weight(1f),
                 kind = KitButtonKind.Secondary,
                 size = KitButtonSize.Compact,

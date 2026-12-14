@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -333,5 +334,80 @@ class CallSessionViewModelTest {
             org.ramflux.designsystem.uiText(org.ramflux.feature.calls.impl.R.string.calls_relay_unavailable),
             vm.state.value.endNotice
         )
+    }
+
+    @Test fun outgoingVideoCallRequestsCameraPermissionBeforeInviteAndInCallLoadsAvatarAndTicksTimer() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val events = mutableListOf<CallSessionEvent>()
+        val avatars = object : org.ramflux.data.AvatarRepository by org.ramflux.data.NoOpAvatarRepository {
+            override suspend fun getContact(
+                account: String,
+                contact: String,
+                includeBytes: Boolean
+            ): ClientResult<org.ramflux.data.ContactAvatarState> = ClientResult.Ready(
+                org.ramflux.data.ContactAvatarState(
+                    contact,
+                    org.ramflux.data.AvatarRevision("1", 1uL),
+                    true,
+                    org.ramflux.data.AvatarAvailability.READY,
+                    "/tmp/peer-avatar.png"
+                )
+            )
+        }
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun setLocalVideo(enabled: Boolean): Boolean = enabled
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine, avatars)
+        observe(vm)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+
+        // Outgoing video call without camera grant must request camera permission before inviting.
+        vm.onAction(
+            CallSessionAction.Load(
+                accountId = "a",
+                conversationId = "conversation",
+                callId = null,
+                microphoneGranted = true,
+                cameraGranted = false,
+                videoRequested = true
+            )
+        )
+        runCurrent()
+        assertTrue(calls.invites.isEmpty())
+        assertTrue(vm.state.value.cameraPermissionDenied)
+        assertTrue(CallSessionEvent.CameraPermission in events)
+
+        // Returning with camera granted invites automatically.
+        vm.onAction(
+            CallSessionAction.Load(
+                accountId = "a",
+                conversationId = "conversation",
+                callId = null,
+                microphoneGranted = true,
+                cameraGranted = true,
+                videoRequested = true
+            )
+        )
+        runCurrent()
+        assertEquals(listOf("conversation"), calls.invites)
+        assertEquals("/tmp/peer-avatar.png", vm.state.value.avatarPath)
+
+        // Entering IN_CALL starts the 1s timer.
+        val active = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(direction = CallDirection.OUTGOING)
+        calls.reading = { ClientResult.Ready(listOf(active)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(0L, vm.state.value.elapsedSeconds)
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertEquals(3L, vm.state.value.elapsedSeconds)
+        vm.onAction(CallSessionAction.HangUp)
+        runCurrent()
+        assertEquals(null, vm.state.value.elapsedSeconds)
     }
 }

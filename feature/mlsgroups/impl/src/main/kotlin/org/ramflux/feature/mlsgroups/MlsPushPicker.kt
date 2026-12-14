@@ -16,6 +16,8 @@ import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSectionCard
+import org.ramflux.designsystem.kit.KitSpinner
+import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.mlsgroups.impl.R
 
 private val CHOICES = listOf(
@@ -34,10 +36,16 @@ internal fun MlsPushPicker(push: MlsPushUi, onChoose: (MlsGroupPush) -> Unit, mo
     Column(modifier, verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
         KitSectionCard(title = stringResource(R.string.group_push_title)) {
             CHOICES.forEachIndexed { index, (value, tag) ->
+                val isSaving = push.saving == value
                 KitRow(
                     pushLabel(value),
                     { if (value != push.value && push.saving == null) onChoose(value) },
-                    trailing = if (value == push.value) KitRowTrailing.Check else KitRowTrailing.None,
+                    trailing = if (!isSaving && value == push.value) KitRowTrailing.Check else KitRowTrailing.None,
+                    trailingContent = if (isSaving) {
+                        { KitSpinner(SPINNER_SIZE, theme.secondary) }
+                    } else {
+                        null
+                    },
                     // The current choice never looks disabled, also while another one is saving.
                     enabled = push.saving == null || value == push.value,
                     divider = index < CHOICES.lastIndex,
@@ -56,7 +64,7 @@ internal fun MlsPushPicker(push: MlsPushUi, onChoose: (MlsGroupPush) -> Unit, mo
         push.failure?.let {
             // A typed unavailable result says so; any other failure keeps the old value and says the change failed.
             val text = if (it.unavailable) failureText(it) else stringResource(R.string.group_push_failed)
-            KitMeta(text, Modifier.padding(horizontal = theme.gap.dp), tone = theme.danger, tag = "mls-push-failed")
+            KitTipBar(text, "circle-alert", tag = "mls-push-failed")
         }
     }
 }
@@ -69,3 +77,4 @@ internal fun pushLabel(push: MlsGroupPush): String = when (push) {
 }
 
 private const val HALF = .5f
+private const val SPINNER_SIZE = 20f

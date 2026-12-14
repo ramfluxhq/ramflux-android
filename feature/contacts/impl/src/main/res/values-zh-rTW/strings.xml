@@ -101,4 +101,6 @@
     <string name="contacts_scan_no_qr_in_photo">未在圖片中辨識到 QR 碼</string>
     <string name="contacts_scan_camera_unavailable">此裝置無法啟動相機，請改從相簿選擇 QR 碼。</string>
     <string name="contacts_my_card">我的聯絡人卡片</string>
+    <string name="contacts_call">通話</string>
+    <string name="contacts_scan_decoding">正在辨識 QR 碼…</string>
 </resources>

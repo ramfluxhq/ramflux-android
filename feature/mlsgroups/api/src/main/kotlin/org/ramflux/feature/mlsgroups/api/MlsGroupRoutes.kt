@@ -10,6 +10,11 @@ import org.ramflux.navigation.AccountScoped
 /** The MLS groups list. */
 @Serializable data object MlsGroupsRoute : NavKey
 
+/** Opens the MLS groups list with the Join sheet prefilled with [link] (verbatim, never logged). */
+@Serializable data class MlsGroupsJoinRoute(val link: String) : NavKey {
+    override fun toString() = "MlsGroupsJoinRoute(<redacted>)"
+}
+
 /** The create-group form. */
 @Serializable data class MlsGroupCreateRoute(val accountId: String) : NavKey, AccountScoped
 

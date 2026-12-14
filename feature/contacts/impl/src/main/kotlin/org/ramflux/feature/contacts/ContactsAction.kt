@@ -38,6 +38,9 @@ sealed interface ContactsAction {
     /** Opens the direct conversation with the selected contact. */
     data object Message : ContactsAction
 
+    /** Starts a 1:1 call with the selected contact. */
+    data object Call : ContactsAction
+
     /** Updates the draft unsolicited message text for an open `@username`. */
     data class OpenMessage(val text: String) : ContactsAction
 

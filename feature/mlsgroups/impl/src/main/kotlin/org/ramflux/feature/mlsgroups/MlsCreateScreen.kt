@@ -116,7 +116,7 @@ fun MlsCreateScreen(state: MlsCreateUi, onAction: (MlsCreateAction) -> Unit, mod
                 if (state.creating) stringResource(R.string.group_create_creating) else stringResource(R.string.group_create_submit),
                 { onAction(MlsCreateAction.Submit) },
                 Modifier.fillMaxWidth(),
-                enabled = !state.creating,
+                enabled = !state.creating && state.name.trim().isNotEmpty() && state.nameError == null,
                 loading = state.creating,
                 tag = "mls-create-submit"
             )

@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupWarning
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.kit.KitAiMarker
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitHeaderAction
@@ -132,6 +133,7 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
             MlsDissolveDialog(
                 groupName = state.name.orEmpty(),
                 dissolving = state.dissolving,
+                failure = state.dissolveFailure,
                 onConfirm = { onAction(MlsInfoAction.ConfirmDissolve) },
                 onDismiss = { onAction(MlsInfoAction.CancelDissolve) }
             )
@@ -164,10 +166,16 @@ private fun HeroSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
                         )
                         KitMeta(membersText, tag = "mls-info-members")
                         if (state.agents > 0) {
-                            KitMeta(
-                                pluralStringResource(R.plurals.group_info_agents, state.agents.toCount(), state.agents.toCount()),
-                                tag = "mls-info-agents"
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+                            ) {
+                                KitAiMarker()
+                                KitMeta(
+                                    pluralStringResource(R.plurals.group_info_agents, state.agents.toCount(), state.agents.toCount()),
+                                    tag = "mls-info-agents"
+                                )
+                            }
                         }
                     }
                 }
@@ -308,18 +316,20 @@ private fun MembersAndInvitesCard(state: MlsInfoUi, onAction: (MlsInfoAction) ->
 
 @Composable
 private fun AdminSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
-    val hasRequests = state.admin.requestCount != null
+    val hasRequests = state.admin.requestsEntry || state.admin.requestCount != null
     val hasSettings = state.admin.settingsEntry
     val hasTransfer = state.owner && !state.readOnly && state.ownerTransfer
     if (!hasRequests && !hasSettings && !hasTransfer) return
     KitSectionCard(title = stringResource(R.string.group_info_section_admin)) {
-        state.admin.requestCount?.let { count ->
+        if (hasRequests) {
+            val count = state.admin.requestCount
+            val label = when {
+                count != null && state.admin.requestsMore -> stringResource(R.string.group_requests_entry_more, count)
+                count != null -> pluralStringResource(R.plurals.group_requests_entry, count, count)
+                else -> stringResource(R.string.group_requests_title)
+            }
             KitRow(
-                if (state.admin.requestsMore) {
-                    stringResource(R.string.group_requests_entry_more, count)
-                } else {
-                    pluralStringResource(R.plurals.group_requests_entry, count, count)
-                },
+                label,
                 { onAction(MlsInfoAction.Requests) },
                 icon = "user-plus",
                 divider = hasSettings || hasTransfer,
@@ -357,14 +367,6 @@ private fun AdminSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
 private fun DangerSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
     val theme = LocalRFTheme.current
     val hasDissolve = state.owner && !state.readOnly && state.ownerTransfer
-    KitButton(
-        stringResource(R.string.group_info_refresh),
-        { onAction(MlsInfoAction.Refresh) },
-        Modifier.fillMaxWidth(),
-        kind = KitButtonKind.Secondary,
-        enabled = !state.loading,
-        tag = "mls-info-refresh"
-    )
     KitSectionCard(title = stringResource(R.string.group_info_section_danger)) {
         if (hasDissolve) {
             KitRow(
@@ -447,6 +449,6 @@ private const val SKELETON_ROWS = 3
 private fun Long.toCount(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 
 private const val NAME_DISPLAY = 64
-private const val AVATAR_HEADER = 56f
+private const val AVATAR_HEADER = 64f
 private const val HALF = .5f
 private const val QUARTER = .25f

@@ -100,6 +100,7 @@ import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitIcon
+import org.ramflux.designsystem.kit.KitSpinner
 import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.QrCodeDecoder
 import org.ramflux.designsystem.kit.kitStyle
@@ -122,7 +123,7 @@ internal fun ContactQrScannerDialog(onScanned: (String) -> Unit, onDismiss: () -
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
     var hasCameraPermission by remember { mutableStateOf(hasCameraGrant(context)) }
-    var permissionRequested by remember { mutableStateOf(false) }
+    var decodingPhoto by remember { mutableStateOf(false) }
     var isResumed by remember { mutableStateOf(true) }
     var torchAvailable by remember { mutableStateOf(false) }
     var torchOn by remember { mutableStateOf(false) }
@@ -155,25 +156,29 @@ internal fun ContactQrScannerDialog(onScanned: (String) -> Unit, onDismiss: () -
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        permissionRequested = true
         hasCameraPermission = granted || hasCameraGrant(context)
     }
 
     val albumPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
         rememberAppLockCheckedResult { uri: Uri? ->
-            if (uri == null) return@rememberAppLockCheckedResult
+            if (uri == null || decodingPhoto) return@rememberAppLockCheckedResult
+            decodingPhoto = true
             scope.launch {
-                val decoded = withContext(Dispatchers.IO) { decodeUriBitmap(context, uri) }
-                if (decoded == null) {
-                    showTransientError(noQrInPhotoText)
-                } else {
-                    val payload = QrCodeDecoder.parseContactQr(decoded)
-                    if (payload != null) {
-                        deliverValid(payload)
+                try {
+                    val decoded = withContext(Dispatchers.IO) { decodeUriBitmap(context, uri) }
+                    if (decoded == null) {
+                        showTransientError(noQrInPhotoText)
                     } else {
-                        showTransientError(invalidQrText)
+                        val payload = QrCodeDecoder.parseContactQr(decoded)
+                        if (payload != null) {
+                            deliverValid(payload)
+                        } else {
+                            showTransientError(invalidQrText)
+                        }
                     }
+                } finally {
+                    decodingPhoto = false
                 }
             }
         }
@@ -259,7 +264,6 @@ internal fun ContactQrScannerDialog(onScanned: (String) -> Unit, onDismiss: () -
             } else {
                 ScannerPermissionPrompt(
                     cameraUnavailable = cameraUnavailable,
-                    permissionRequested = permissionRequested,
                     onAllowCamera = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                     onOpenSettings = {
                         val intent = Intent(
@@ -352,7 +356,7 @@ internal fun ContactQrScannerDialog(onScanned: (String) -> Unit, onDismiss: () -
                         .clip(shapeOf(theme.radius_full))
                         .background(Color.White.copy(alpha = ALBUM_PILL_BG_ALPHA))
                         .border(STROKE_WIDTH.dp, Color.White.copy(alpha = ALBUM_PILL_BORDER_ALPHA), shapeOf(theme.radius_full))
-                        .clickable(role = Role.Button) {
+                        .clickable(enabled = !decodingPhoto, role = Role.Button) {
                             albumPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }
                         .padding(horizontal = ALBUM_PILL_PAD_H.dp, vertical = ALBUM_PILL_PAD_V.dp)
@@ -360,9 +364,15 @@ internal fun ContactQrScannerDialog(onScanned: (String) -> Unit, onDismiss: () -
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy((theme.gap / 2).dp)
                 ) {
-                    KitIcon("images", ALBUM_ICON_SIZE, Color.White)
+                    if (decodingPhoto) {
+                        KitSpinner(ALBUM_ICON_SIZE, Color.White)
+                    } else {
+                        KitIcon("images", ALBUM_ICON_SIZE, Color.White)
+                    }
                     KitText(
-                        stringResource(R.string.contacts_scan_from_photos),
+                        stringResource(
+                            if (decodingPhoto) R.string.contacts_scan_decoding else R.string.contacts_scan_from_photos
+                        ),
                         style = kitStyle(theme.size_button, FontWeight.SemiBold, Color.White, LINE_TITLE)
                     )
                 }
@@ -494,7 +504,6 @@ private fun ScannerViewfinderOverlay(modifier: Modifier = Modifier) {
 @Composable
 private fun ScannerPermissionPrompt(
     cameraUnavailable: Boolean,
-    permissionRequested: Boolean,
     onAllowCamera: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -543,15 +552,13 @@ private fun ScannerPermissionPrompt(
                 kind = KitButtonKind.Primary,
                 tag = "qr-scanner-allow-camera"
             )
-            if (permissionRequested) {
-                KitButton(
-                    stringResource(R.string.contacts_scan_permission_settings),
-                    onOpenSettings,
-                    Modifier.fillMaxWidth(),
-                    kind = KitButtonKind.Secondary,
-                    tag = "qr-scanner-open-settings"
-                )
-            }
+            KitButton(
+                stringResource(R.string.contacts_scan_permission_settings),
+                onOpenSettings,
+                Modifier.fillMaxWidth(),
+                kind = KitButtonKind.Secondary,
+                tag = "qr-scanner-open-settings"
+            )
         }
     }
 }

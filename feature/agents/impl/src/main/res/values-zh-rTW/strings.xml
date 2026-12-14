@@ -76,4 +76,5 @@
     <string name="agents_pending_decline_explanation">確認後，將拒絕此建立要求，不會建立任何代理人。</string>
     <string name="agents_pending_approved">已核准代理人建立。</string>
     <string name="agents_pending_declined">已拒絕代理人建立。</string>
+    <string name="agents_account_fallback">帳戶</string>
 </resources>

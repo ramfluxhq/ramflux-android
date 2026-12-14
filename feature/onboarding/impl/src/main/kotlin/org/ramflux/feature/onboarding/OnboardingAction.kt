@@ -19,6 +19,9 @@ sealed interface OnboardingAction {
     /** A built-in node: its address and operator key fill the form, then the address is reviewed as if typed. */
     data class ChooseBuiltin(val address: String) : OnboardingAction
     data object UseNode : OnboardingAction
+
+    /** Finishes a node setup flow (returns to caller when pushed for connection setup, else returns to start). */
+    data object FinishConnection : OnboardingAction
     data object Confirm : OnboardingAction
     data class SelectAccount(val id: String) : OnboardingAction
 
@@ -29,6 +32,21 @@ sealed interface OnboardingAction {
     data object UnlockCodeEdited : OnboardingAction
     data class DisplayName(val value: String) : OnboardingAction
     data object BeginCreate : OnboardingAction
+
+    /** Reveals the recovery phrase grid in place of the privacy veil. */
+    data object RevealPhrase : OnboardingAction
+
+    /** Masks the recovery phrase behind the privacy veil. */
+    data object ConcealPhrase : OnboardingAction
+
+    /** Lifecycle ON_PAUSE: masks the recovery phrase for app-switcher safety without cancelling ceremonies. */
+    data object LifecyclePaused : OnboardingAction
+
+    /** Lifecycle ON_STOP: revokes an unguarded recovery phrase and cancels the creation ceremony cleanly. */
+    data object LifecycleStopped : OnboardingAction
+
+    /** Restarts account creation after a non-code failure consumed the ceremony on PROTECT. */
+    data object RestartCreate : OnboardingAction
     data object PhraseSaved : OnboardingAction
 
     /** Route B: save recovery phrase via OS Password Manager, auto-complete challenge, and advance to local protection. */
@@ -47,7 +65,7 @@ sealed interface OnboardingAction {
     class ProtectWithBiometrics(val activity: FragmentActivity, val copy: BiometricPromptCopy) : OnboardingAction
 
     /** Manual 6-digit account code submission on the local protection step after word verification. */
-    class ProtectWithAccountCode(val code: ErasableBuffer) : OnboardingAction
+    class ProtectWithAccountCode(val code: ErasableBuffer, val repeat: ErasableBuffer? = null) : OnboardingAction
 
     /** Unlocks a locked account on LOCAL_UNLOCK using its hardware-sealed biometric credential. */
     class UnlockWithBiometrics(val activity: FragmentActivity, val copy: BiometricPromptCopy) : OnboardingAction
@@ -67,8 +85,13 @@ sealed interface OnboardingAction {
     /** The handler owns both buffers: it reads them once and erases them after the call returns. */
     class ConfirmRecover(val phrase: ErasableBuffer, val code: ErasableBuffer) : OnboardingAction
 
-    /** Starts `device.pair.join`: the handler owns [token] and [code], reads them once, and erases them. */
-    class SubmitJoinPairing(val token: ErasableBuffer, val code: ErasableBuffer, val displayName: String) : OnboardingAction
+    /** Starts `device.pair.join`: the handler owns [token], [code], and [codeRepeat], reads them once, and erases them. */
+    class SubmitJoinPairing(
+        val token: ErasableBuffer,
+        val code: ErasableBuffer,
+        val displayName: String,
+        val codeRepeat: ErasableBuffer? = null
+    ) : OnboardingAction
 
     /** Confirms or rejects the 7 SAS symbols during `device.pair.join`. */
     data class ConfirmJoinSas(val match: Boolean) : OnboardingAction

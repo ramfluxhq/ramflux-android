@@ -84,15 +84,11 @@ class CallsViewModelTest {
         assertEquals(uiText(R.string.calls_unknown_reason), vm.state.value.rows.single().reason)
     }
 
-    @Test fun failedOrUnknownSignalKeepsCurrentRowsAndNoAudioActionCanSignal() = runTest(timeout = 5.seconds) {
+    @Test fun failedOrUnknownSignalKeepsCurrentRows() = runTest(timeout = 5.seconds) {
         val repo = FakeCalls().apply {
             signaling = { ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 10, ClientOutcome.UNKNOWN)) }
         }
         val vm = load(repo)
-        vm.onAction(CallsAction.Audio)
-        runCurrent()
-        assertNotNull(vm.state.value.unavailable)
-        assertTrue(repo.signals.isEmpty())
         vm.onAction(CallsAction.End("call", 7u, true))
         runCurrent()
         assertNotNull(vm.state.value.problem)
@@ -167,5 +163,27 @@ class CallsViewModelTest {
         runCurrent()
         assertEquals(listOf(CallsEvent.OpenCall("a", "call")), events)
         assertTrue(vm.state.value.rows.isNotEmpty())
+    }
+
+    @Test fun visibleFalsePreservesRowsAndBlankLabelNeverLeaksAccountId() = runTest(timeout = 5.seconds) {
+        val accounts = FakeCallAccounts().apply {
+            result = ClientResult.Ready(
+                AccountCatalog(listOf(AccountSummary("secret-internal-id", "  ", true, "unlocked")), "secret-internal-id")
+            )
+        }
+        val vm = load(FakeCalls(), accounts = accounts)
+        assertNull(vm.state.value.account)
+        assertEquals(1, vm.state.value.rows.size)
+        vm.onAction(CallsAction.Select("call"))
+        vm.onAction(CallsAction.Visible(false))
+        runCurrent()
+        assertEquals(1, vm.state.value.rows.size)
+        assertEquals("call", vm.state.value.selected?.id)
+
+        val events = mutableListOf<CallsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(CallsAction.CallAgain("conv-1"))
+        runCurrent()
+        assertEquals(listOf(CallsEvent.CallAgain("secret-internal-id", "conv-1")), events)
     }
 }

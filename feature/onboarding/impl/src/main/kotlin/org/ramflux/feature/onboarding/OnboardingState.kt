@@ -41,13 +41,21 @@ enum class OnboardingPage(val board: String, val title: UiText) {
     /** The display name, or empty when it is not known; screens show "Account" then, never the id. */
     val label: String,
     val subtitle: UiText,
-    val unlocked: Boolean
+    val unlocked: Boolean,
+    val active: Boolean = false
 )
 
 /** A node this build suggests ([label] comes from the checked-in node file). */
 @Immutable data class BuiltinNodeItem(val address: String, val label: String)
 
-@Immutable data class NodeItem(val id: String, val url: String, val keyChanged: Boolean, val isDefault: Boolean, val enabled: Boolean)
+@Immutable data class NodeItem(
+    val id: String,
+    val url: String,
+    val keyChanged: Boolean,
+    val isDefault: Boolean,
+    val enabled: Boolean,
+    val builtin: Boolean = false
+)
 
 @Immutable data class IdentityFacts(
     val id: String,
@@ -110,6 +118,12 @@ enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDE
     val notice: OnboardingNotice? = null,
     val displayName: String = "",
     val phraseSlots: Int = 0,
+    /** Whether the recovery phrase grid is currently revealed behind the privacy veil. */
+    val phraseRevealed: Boolean = false,
+    /** True when the recovery phrase was saved via OS Password Manager (Route B). */
+    val phraseSavedToPasswordManager: Boolean = false,
+    /** True when a non-code confirmation failure consumed the creation ceremony on PROTECT. */
+    val protectCeremonyExpired: Boolean = false,
     val challengePositions: ImmutableList<Int> = persistentListOf(),
     /** Number of shuffled candidate chips held in the ViewModel's volatile buffer (zero word strings in state). */
     val challengeChipCount: Int = 0,

@@ -10,15 +10,24 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.ramflux.data.AvatarRepository
 import org.ramflux.data.CallDirection
 import org.ramflux.data.CallDirectoryRepository
 import org.ramflux.data.CallPhase
@@ -28,6 +37,7 @@ import org.ramflux.data.ClientFailureKind
 import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.NoOpAvatarRepository
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.failureSentence
 import org.ramflux.designsystem.failureWords
@@ -52,6 +62,7 @@ enum class CallStage { PERMISSION, STARTING, OUTGOING, INCOMING, CONNECTING, IN_
     val remoteRotation: Int = 0,
     val cameraPermissionDenied: Boolean = false,
     val avatarPath: String? = null,
+    val elapsedSeconds: Long? = null,
     val endNotice: UiText? = null,
     val busy: Boolean = false,
     val problem: UiText? = null
@@ -102,8 +113,15 @@ sealed interface CallSessionEvent {
 class CallSessionViewModel @Inject constructor(
     private val calls: CallDirectoryRepository,
     private val session: ClientSessionRepository,
-    private val engine: CallMediaEngine
+    private val engine: CallMediaEngine,
+    private val avatars: AvatarRepository
 ) : ViewModel() {
+    constructor(
+        calls: CallDirectoryRepository,
+        session: ClientSessionRepository,
+        engine: CallMediaEngine
+    ) : this(calls, session, engine, NoOpAvatarRepository)
+
     private var account: String? = null
     private var conversation: String? = null
     private var callId: String? = null
@@ -113,23 +131,48 @@ class CallSessionViewModel @Inject constructor(
     private var videoRequested = false
     private var localVideoWanted = false
     private var pendingAnswerVideo: Boolean? = null
+    private var pendingOutgoingVideoPermission = false
     private var watch: Job? = null
+    private var avatarJob: Job? = null
+    private var loadedAvatarPeer: Pair<String, String>? = null
     private val local = MutableStateFlow(CallSessionState())
     private val channel = Channel<CallSessionEvent>(Channel.BUFFERED)
     val events = channel.receiveAsFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val elapsedFlow: Flow<Long?> = local
+        .map { it.stage == CallStage.IN_CALL }
+        .distinctUntilChanged()
+        .flatMapLatest { inCall ->
+            if (!inCall) {
+                flowOf(null)
+            } else {
+                flow {
+                    var elapsed = 0L
+                    emit(elapsed)
+                    while (true) {
+                        delay(TIMER_TICK_MS)
+                        elapsed += 1L
+                        emit(elapsed)
+                    }
+                }
+            }
+        }
     val state = combine(
         local,
         session.status,
         engine.remoteRotation,
-        engine.remoteVideoActive
-    ) { screen, status, rotation, remoteActive ->
+        engine.remoteVideoActive,
+        elapsedFlow
+    ) { screen, status, rotation, remoteActive, elapsed ->
         val withVideo = if (screen.stage == CallStage.IN_CALL && !screen.mediaUnavailable) {
             screen.copy(
                 peerVideoEnabled = screen.peerVideoEnabled || remoteActive,
-                remoteRotation = rotation and 3
+                remoteRotation = rotation and 3,
+                elapsedSeconds = elapsed
             )
         } else {
-            screen
+            screen.copy(elapsedSeconds = if (screen.stage == CallStage.IN_CALL) elapsed else null)
         }
         // A closed session ends the signalling path; the call is not shown as connected.
         if (
@@ -137,7 +180,7 @@ class CallSessionViewModel @Inject constructor(
         ) {
             withVideo
         } else {
-            withVideo.copy(stage = CallStage.CONNECTION_LOST, localVideoEnabled = false, busy = false)
+            withVideo.copy(stage = CallStage.CONNECTION_LOST, localVideoEnabled = false, busy = false, elapsedSeconds = null)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), CallSessionState())
 
@@ -165,8 +208,15 @@ class CallSessionViewModel @Inject constructor(
                     videoRequested = action.videoRequested
                     localVideoWanted = action.videoRequested && action.callId == null
                     pendingAnswerVideo = null
+                    pendingOutgoingVideoPermission = false
+                    avatarJob?.cancel()
+                    loadedAvatarPeer = null
                     start()
                 } else if (local.value.stage == CallStage.PERMISSION && microphone) {
+                    start()
+                } else if (pendingOutgoingVideoPermission && cameraGranted && callId == null) {
+                    pendingOutgoingVideoPermission = false
+                    local.update { it.copy(cameraPermissionDenied = false) }
                     start()
                 } else {
                     val pending = pendingAnswerVideo
@@ -216,6 +266,7 @@ class CallSessionViewModel @Inject constructor(
             CallSessionAction.Close -> {
                 if (local.value.stage !in ACTIVE_CALL_STAGES) {
                     pendingAnswerVideo = null
+                    pendingOutgoingVideoPermission = false
                     localVideoWanted = false
                     engine.stop()
                     viewModelScope.launch { channel.send(CallSessionEvent.Close) }
@@ -272,6 +323,13 @@ class CallSessionViewModel @Inject constructor(
             local.value = CallSessionState(stage = CallStage.PERMISSION)
             return
         }
+        if (existing == null && videoRequested && !cameraGranted) {
+            pendingOutgoingVideoPermission = true
+            local.value = CallSessionState(stage = CallStage.STARTING, cameraPermissionDenied = true, busy = false)
+            viewModelScope.launch { channel.send(CallSessionEvent.CameraPermission) }
+            return
+        }
+        pendingOutgoingVideoPermission = false
         local.value = CallSessionState(stage = CallStage.STARTING, busy = true)
         viewModelScope.launch {
             if (existing != null) {
@@ -352,8 +410,10 @@ class CallSessionViewModel @Inject constructor(
                 camDenied = true
             }
         }
+        loadPeerAvatarIfNeeded(id, next.peer)
         if (stage == CallStage.ENDED) {
             pendingAnswerVideo = null
+            pendingOutgoingVideoPermission = false
             localVideoWanted = false
             localVideoOn = false
             engine.stop()
@@ -363,6 +423,7 @@ class CallSessionViewModel @Inject constructor(
                     peer = next.peer,
                     incoming = next.direction == CallDirection.INCOMING,
                     avatarPath = local.value.avatarPath,
+                    elapsedSeconds = null,
                     endNotice = uiText(R.string.calls_answered_elsewhere)
                 )
                 channel.send(CallSessionEvent.Close)
@@ -391,6 +452,23 @@ class CallSessionViewModel @Inject constructor(
             endNotice = endNotice,
             problem = next.failure?.let(::localizedCallReason)
         )
+    }
+
+    private fun loadPeerAvatarIfNeeded(accountId: String, peer: String) {
+        if (peer.isBlank()) return
+        val key = accountId to peer
+        if (loadedAvatarPeer == key) return
+        loadedAvatarPeer = key
+        avatarJob?.cancel()
+        avatarJob = viewModelScope.launch {
+            val result = avatars.getContact(accountId, peer, includeBytes = true)
+            if (result is ClientResult.Ready && account == accountId && record?.peer == peer) {
+                val path = result.value.localPath
+                if (!path.isNullOrBlank()) {
+                    local.update { it.copy(avatarPath = path) }
+                }
+            }
+        }
     }
 
     private fun answer(withVideo: Boolean) {
@@ -449,9 +527,12 @@ class CallSessionViewModel @Inject constructor(
 
     override fun onCleared() {
         localVideoWanted = false
+        avatarJob?.cancel()
         engine.stop()
     }
 }
+
+private const val TIMER_TICK_MS = 1_000L
 
 internal val ACTIVE_CALL_STAGES = setOf(
     CallStage.IN_CALL,

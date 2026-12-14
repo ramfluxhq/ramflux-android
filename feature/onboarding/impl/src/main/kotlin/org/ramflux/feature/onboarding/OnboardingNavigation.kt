@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Host owns navigation callbacks; the feature never depends on another implementation. */
@@ -28,15 +30,21 @@ fun OnboardingNavigation(
      * page is then the system's, which leaves the app, instead of [onBack].
      */
     handleRootBack: Boolean = true,
-    vm: OnboardingViewModel = hiltViewModel()
+    vm: OnboardingViewModel = hiltViewModel(),
+    openPair: Boolean = false,
+    openRecover: Boolean = false
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(openCreate, unlockId, openConnection) {
-        if (openCreate || unlockId.isNotEmpty() || openConnection) vm.requestEntry(openCreate, unlockId, openConnection)
+    LaunchedEffect(openCreate, unlockId, openConnection, openPair, openRecover) {
+        if (openCreate || unlockId.isNotEmpty() || openConnection || openPair || openRecover) {
+            vm.requestEntry(openCreate, unlockId, openConnection, openPair, openRecover)
+        }
     }
     LaunchedEffect(recoverId) {
         if (recoverId.isNotEmpty()) vm.requestRecovery(recoverId)
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { vm.onAction(OnboardingAction.LifecyclePaused) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.onAction(OnboardingAction.LifecycleStopped) }
     BackHandler(enabled = handleRootBack || state.page != OnboardingPage.START) { vm.onAction(OnboardingAction.Back) }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
@@ -55,6 +63,7 @@ fun OnboardingNavigation(
         drawPhrase = vm::drawPhrase,
         drawChallengeChip = vm::drawChallengeChip,
         modifier = modifier,
-        openAdd = openAdd
+        openAdd = openAdd,
+        showRootBack = handleRootBack
     )
 }

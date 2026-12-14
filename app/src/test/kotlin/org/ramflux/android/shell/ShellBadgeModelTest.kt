@@ -51,6 +51,7 @@ class ShellBadgeModelTest {
         val rows = listOf(
             ConversationSummary(id = "dm-1", title = "Alice", unread = 2uL, archived = false, isUnread = true),
             ConversationSummary(id = "dm-manual", title = "Bob", unread = 0uL, archived = false, isUnread = true),
+            ConversationSummary(id = "dm-muted", title = "Muted", unread = 7uL, archived = false, muted = true, isUnread = true),
             ConversationSummary(id = "dm-arch", title = "Old", unread = 9uL, archived = true, isUnread = true),
             ConversationSummary(id = "g-1", title = "Team", unread = 4uL, archived = false, isUnread = true, group = true, groupId = "g-1")
         )

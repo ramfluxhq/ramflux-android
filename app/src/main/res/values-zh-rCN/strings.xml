@@ -12,6 +12,8 @@
     <string name="shell_more_permissions_detail">本设备、群组角色和本次操作</string>
     <string name="shell_more_settings">设置</string>
     <string name="shell_more_settings_detail">账户、服务和本机偏好</string>
+    <string name="shell_more_accounts">账户</string>
+    <string name="shell_more_accounts_detail">切换账户或添加其他账户</string>
     <!-- More hub row: the call history, where an incoming call can be answered. -->
     <string name="shell_more_calls">通话</string>
     <!-- Value under the calls row of the More hub. -->

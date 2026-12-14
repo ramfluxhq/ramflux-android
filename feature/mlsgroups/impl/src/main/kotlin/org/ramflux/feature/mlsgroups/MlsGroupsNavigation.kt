@@ -28,18 +28,31 @@ fun MlsGroupsNavigation(
     onNewGroup: (String) -> Unit,
     modifier: Modifier = Modifier,
     vm: MlsGroupsViewModel = hiltViewModel(),
-    rooted: Boolean = false
+    rooted: Boolean = false,
+    initialJoinLink: String? = null,
+    onInitialJoinLinkConsumed: () -> Unit = {},
+    onOpenGroupTitled: ((String, String, String?) -> Unit)? = null
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val account by vm.currentAccount.collectAsStateWithLifecycle()
     val back by rememberUpdatedState(onBack)
     val openGroup by rememberUpdatedState(onOpenGroup)
+    val openGroupTitled by rememberUpdatedState(onOpenGroupTitled)
     val newGroup by rememberUpdatedState(onNewGroup)
+    val consumed by rememberUpdatedState(onInitialJoinLinkConsumed)
     val links = rememberMlsLinkActions()
+    LaunchedEffect(vm, initialJoinLink) {
+        if (!initialJoinLink.isNullOrBlank()) {
+            vm.onAction(MlsGroupsAction.OpenJoinWithLink(initialJoinLink))
+            consumed()
+        }
+    }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
-                is MlsGroupsEvent.OpenGroup -> account?.let { openGroup(it, event.groupId) }
+                is MlsGroupsEvent.OpenGroup -> account?.let {
+                    openGroupTitled?.invoke(it, event.groupId, event.name) ?: openGroup(it, event.groupId)
+                }
                 MlsGroupsEvent.NewGroup -> account?.let { newGroup(it) }
                 MlsGroupsEvent.Back -> if (!rooted) back()
             }

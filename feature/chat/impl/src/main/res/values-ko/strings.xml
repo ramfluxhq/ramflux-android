@@ -359,4 +359,9 @@
     <string name="group_chat_state_syncing">참여 / 동기화 중…</string>
     <string name="group_chat_mutation_refused">해당 메시지를 업데이트하지 못했습니다.</string>
     <string name="chat_scroll_to_bottom">맨 아래로 스크롤</string>
+    <string name="chat_action_select_text">텍스트 선택</string>
+    <string name="chat_copied">복사됨</string>
+    <string name="direct_details_conversation_id">대화 ID</string>
+    <string name="group_chat_attachment_too_large">파일이 너무 커서 보낼 수 없습니다.</string>
+    <string name="group_chat_attachment_read_failed">파일을 읽을 수 없습니다. 다시 시도하세요.</string>
 </resources>

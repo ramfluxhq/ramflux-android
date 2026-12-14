@@ -207,12 +207,13 @@ class ContactsViewModel @Inject constructor(
             ContactsAction.AcceptIdentity -> review.accept()
             ContactsAction.LaterIdentity -> review.later()
             is ContactsAction.Operate -> preflight(action.operation)
-            ContactsAction.Message -> message()
+            ContactsAction.Message -> openConversation(call = false)
+            ContactsAction.Call -> openConversation(call = true)
         }
     }
 
-    /** Addresses the contact's direct conversation by root anchor and opens it; the profile stays as it is. */
-    private fun message() {
+    /** Addresses the contact's direct conversation by root anchor and opens chat or call; the profile stays as it is. */
+    private fun openConversation(call: Boolean) {
         val row = local.value.selected ?: return
         val root = row.root ?: return
         if (row.request || row.blocked) return
@@ -228,8 +229,11 @@ class ContactsViewModel @Inject constructor(
                 current(expected, generation)
                 if (account(expected, generation, owner) == null) return@launch
                 when (result) {
-                    is ClientResult.Ready -> result.value?.let { channel.send(ContactsEvent.OpenChat(owner, it)) }
-                        ?: local.update { it.copy(unavailable = uiText(R.string.contacts_no_conversation)) }
+                    is ClientResult.Ready -> result.value?.let { conversationId ->
+                        channel.send(
+                            if (call) ContactsEvent.OpenCall(owner, conversationId) else ContactsEvent.OpenChat(owner, conversationId)
+                        )
+                    } ?: local.update { it.copy(unavailable = uiText(R.string.contacts_no_conversation)) }
                     is ClientResult.Failed -> local.update { it.copy(problem = result.problem.message()) }
                     is ClientResult.Unavailable -> local.update { it.copy(unavailable = result.reason.message()) }
                 }
@@ -257,29 +261,43 @@ class ContactsViewModel @Inject constructor(
 
     private fun loadMyCard() {
         clearMyCard()
-        if (session.status.value.phase != ClientPhase.OPEN) return
+        if (session.status.value.phase != ClientPhase.OPEN) {
+            local.update { it.copy(myCard = KitMyContactCardModel(loading = false, failed = true)) }
+            return
+        }
         val generation = session.status.value.generation
         local.update { it.copy(myCard = KitMyContactCardModel(loading = true, displayName = it.accountLabel)) }
         myCardJob = viewModelScope.launch {
             val active = (accounts.list() as? ClientResult.Ready)?.value?.let { catalog ->
                 catalog.accounts.firstOrNull { it.id == catalog.activeId && it.unlocked }
             }
-            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
-            if (active == null) {
-                failureSentence(0, "my_card_active_null", null)
+            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) {
                 local.update { it.copy(myCard = KitMyContactCardModel(loading = false, failed = true)) }
                 return@launch
             }
+            if (active == null) {
+                val failureMessage = failureSentence(0, "my_card_active_null", null)
+                local.update {
+                    it.copy(
+                        myCard = KitMyContactCardModel(
+                            loading = false,
+                            failed = true,
+                            failureMessage = failureMessage
+                        )
+                    )
+                }
+                return@launch
+            }
             val cardResult = directory.ownCard(active.id)
-            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
+            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) {
+                local.update { it.copy(myCard = KitMyContactCardModel(loading = false, failed = true)) }
+                return@launch
+            }
             val ready = (cardResult as? ClientResult.Ready)?.value
             if (ready == null) {
                 val failureMessage = when (cardResult) {
                     is ClientResult.Failed -> cardResult.problem.message()
-                    is ClientResult.Unavailable -> {
-                        failureSentence(0, "my_card_unavailable", cardResult.reason.name)
-                        cardResult.reason.message()
-                    }
+                    is ClientResult.Unavailable -> cardResult.reason.message()
                     is ClientResult.Ready -> null
                 }
                 local.update {
@@ -294,12 +312,18 @@ class ContactsViewModel @Inject constructor(
                 }
                 return@launch
             }
-            publishMyCard(active.label, ready, username = null)
-            val claimedUsername = (security.usernameStatus(active.id) as? ClientResult.Ready)?.value?.name
+            val resolvedName = active.label?.takeIf { it.isNotBlank() }
+                ?: QrCodeDecoder.extractV3CardDisplayName(ready.link)
+                ?: QrCodeDecoder.extractV3CardDisplayName(ready.text)
+            publishMyCard(resolvedName, ready, username = null)
+            val usernameStatus = (security.usernameStatus(active.id) as? ClientResult.Ready)?.value
+            val claimedUsername = usernameStatus
+                ?.takeIf { it.state == USERNAME_STATE_COMMITTED }
+                ?.name
                 ?.takeIf { it.isNotBlank() }
             if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
             if (claimedUsername != null) {
-                publishMyCard(active.label, ready, username = claimedUsername)
+                publishMyCard(resolvedName, ready, username = claimedUsername)
             }
         }
     }
@@ -316,6 +340,7 @@ class ContactsViewModel @Inject constructor(
                     displayName = displayName,
                     username = username,
                     cardText = card.text,
+                    cardLink = card.link,
                     qrPayload = selected.payload,
                     qrKind = selected.kind,
                     qrModules = myCardQr?.modules ?: 0
@@ -701,7 +726,7 @@ class ContactsViewModel @Inject constructor(
                             )
                         }
                         result.value?.let { conversationId ->
-                            event(ContactsEvent.OpenChat(active.id, conversationId))
+                            channel.send(ContactsEvent.OpenChat(active.id, conversationId))
                         } ?: read()
                     }
                     is ClientResult.Failed -> local.update { it.copy(problem = openSendMessage(result.problem)) }
@@ -889,3 +914,5 @@ private fun ContactOperation.explanation(): UiText? = when (this) {
     ContactOperation.DECLINE, ContactOperation.BATCH_DECLINE -> uiText(R.string.contacts_decline_explanation)
     else -> null
 }
+
+private const val USERNAME_STATE_COMMITTED = "committed"

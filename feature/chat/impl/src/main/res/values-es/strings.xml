@@ -367,4 +367,9 @@
     <string name="group_chat_state_syncing">Uniéndose / Sincronizando…</string>
     <string name="group_chat_mutation_refused">No se pudo actualizar ese mensaje.</string>
     <string name="chat_scroll_to_bottom">Ir al final</string>
+    <string name="chat_action_select_text">Seleccionar texto</string>
+    <string name="chat_copied">Copiado</string>
+    <string name="direct_details_conversation_id">ID de conversación</string>
+    <string name="group_chat_attachment_too_large">Este archivo es demasiado grande para enviarlo.</string>
+    <string name="group_chat_attachment_read_failed">No se pudo leer ese archivo. Inténtalo de nuevo.</string>
 </resources>

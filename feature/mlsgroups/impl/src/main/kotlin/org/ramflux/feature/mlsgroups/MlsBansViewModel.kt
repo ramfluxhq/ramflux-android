@@ -30,6 +30,7 @@ data class MlsBanRowUi(
     val anchor: String,
     val display: String?,
     val aiFlag: Boolean,
+    val bannedAt: Long? = null,
     val unbanning: Boolean = false
 ) {
     override fun toString() = "MlsBanRowUi(<redacted>)"
@@ -164,7 +165,7 @@ class MlsBansViewModel @Inject constructor(private val session: MlsGroupSession)
         }
     }
 
-    private fun MlsBanEntry.toRow() = MlsBanRowUi(anchor = anchor, display = display, aiFlag = aiFlag)
+    private fun MlsBanEntry.toRow() = MlsBanRowUi(anchor = anchor, display = display, aiFlag = aiFlag, bannedAt = bannedAt)
 
     override fun onCleared() {
         mutable.value = MlsBansUi()

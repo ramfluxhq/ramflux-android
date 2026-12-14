@@ -53,6 +53,7 @@ import org.ramflux.feature.settings.impl.R
 @Immutable data class MyCardState(
     val loading: Boolean = true,
     val text: String? = null,
+    val link: String? = null,
     val qrModules: Int = 0,
     val failed: Boolean = false,
     val failureMessage: UiText? = null,
@@ -78,20 +79,30 @@ class MyContactCardViewModel @Inject constructor(
         job?.cancel()
         qr?.close()
         qr = null
+        if (session.status.value.phase != ClientPhase.OPEN) {
+            local.value = MyCardState(loading = false, failed = true)
+            return
+        }
         local.value = MyCardState()
         val generation = session.status.value.generation
         job = viewModelScope.launch {
             val active = (accounts.list() as? ClientResult.Ready)?.value?.let { catalog ->
                 catalog.accounts.firstOrNull { it.id == catalog.activeId && it.unlocked }
             }
-            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
-            if (active == null) {
-                failureSentence(0, "my_card_active_null", null)
+            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) {
                 local.value = MyCardState(loading = false, failed = true)
                 return@launch
             }
+            if (active == null) {
+                val failureMessage = failureSentence(0, "my_card_active_null", null)
+                local.value = MyCardState(loading = false, failed = true, failureMessage = failureMessage)
+                return@launch
+            }
             val card = contacts.ownCard(active.id)
-            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
+            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) {
+                local.value = MyCardState(loading = false, failed = true)
+                return@launch
+            }
             val ready = (card as? ClientResult.Ready)?.value
             if (ready == null) {
                 val failureMessage = when (card) {
@@ -111,12 +122,18 @@ class MyContactCardViewModel @Inject constructor(
                 )
                 return@launch
             }
-            publish(active.label, ready, username = null)
-            val claimedUsername = (security.usernameStatus(active.id) as? ClientResult.Ready)?.value?.name
+            val resolvedName = active.label?.takeIf { it.isNotBlank() }
+                ?: QrCodeDecoder.extractV3CardDisplayName(ready.link)
+                ?: QrCodeDecoder.extractV3CardDisplayName(ready.text)
+            publish(resolvedName, ready, username = null)
+            val usernameStatus = (security.usernameStatus(active.id) as? ClientResult.Ready)?.value
+            val claimedUsername = usernameStatus
+                ?.takeIf { it.state == USERNAME_STATE_COMMITTED }
+                ?.name
                 ?.takeIf { it.isNotBlank() }
             if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
             if (claimedUsername != null) {
-                publish(active.label, ready, username = claimedUsername)
+                publish(resolvedName, ready, username = claimedUsername)
             }
         }
     }
@@ -128,6 +145,7 @@ class MyContactCardViewModel @Inject constructor(
         local.value = MyCardState(
             loading = false,
             text = card.text,
+            link = card.link,
             qrModules = qr?.modules ?: 0,
             failed = false,
             displayName = displayName,
@@ -175,6 +193,7 @@ internal fun MyContactCard(
                     displayName = state.displayName,
                     username = state.username,
                     cardText = state.text,
+                    cardLink = state.link,
                     qrPayload = state.qrPayload,
                     qrKind = state.qrKind,
                     qrModules = state.qrModules
@@ -186,3 +205,5 @@ internal fun MyContactCard(
         }
     }
 }
+
+private const val USERNAME_STATE_COMMITTED = "committed"

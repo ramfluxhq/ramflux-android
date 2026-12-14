@@ -17,6 +17,9 @@ import org.ramflux.designsystem.UiText
     val hasUnread: Boolean,
     val timestamp: UiText = UiText.Empty,
     val muted: Boolean = false,
+    val pinned: Boolean = false,
+    val read: Boolean = false,
+    val sender: String? = null,
     val group: Boolean = false,
     val groupId: String? = null,
     /** [title] is a short identifier (no contact name is known); shown left-to-right isolated. */
@@ -35,6 +38,9 @@ import org.ramflux.designsystem.UiText
     val accountLabel: String? = null,
     val rows: ImmutableList<ConversationItem> = persistentListOf(),
     val loading: Boolean = false,
+    val refreshing: Boolean = false,
+    val loadingMore: Boolean = false,
+    val opening: Boolean = false,
     val loaded: Boolean = false,
     val hasMore: Boolean = false,
     /** False after a page that added no row to the bounded window: further pages load on request only. */

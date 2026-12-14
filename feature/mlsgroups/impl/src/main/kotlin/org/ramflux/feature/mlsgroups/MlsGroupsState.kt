@@ -84,9 +84,12 @@ sealed interface MlsGroupsAction {
     data class Open(val account: String) : MlsGroupsAction
     data object Refresh : MlsGroupsAction
     data object LoadMore : MlsGroupsAction
-    data class OpenGroup(val groupId: String) : MlsGroupsAction
+    data class OpenGroup(val groupId: String, val name: String? = null) : MlsGroupsAction
     data object NewGroup : MlsGroupsAction
     data object OpenJoin : MlsGroupsAction
+    data class OpenJoinWithLink(val link: String) : MlsGroupsAction {
+        override fun toString() = "OpenJoinWithLink(<redacted>)"
+    }
     data object CloseJoin : MlsGroupsAction
     data class Link(val text: String) : MlsGroupsAction {
         override fun toString() = "Link(<redacted>)"
@@ -108,7 +111,7 @@ sealed interface MlsGroupsAction {
 }
 
 sealed interface MlsGroupsEvent {
-    data class OpenGroup(val account: String, val groupId: String) : MlsGroupsEvent
+    data class OpenGroup(val account: String, val groupId: String, val name: String? = null) : MlsGroupsEvent
     data object NewGroup : MlsGroupsEvent
     data object Back : MlsGroupsEvent
 }
@@ -243,6 +246,7 @@ data class MlsInfoUi(
     val ownerLeaveSheet: Boolean = false,
     val dissolveDialog: Boolean = false,
     val dissolving: Boolean = false,
+    val dissolveFailure: MlsFailure? = null,
     val leaving: Boolean = false,
     val leaveFailure: MlsFailure? = null,
     val left: Boolean = false,
@@ -315,9 +319,16 @@ data class MlsMemberUi(
     /** The actions the signed-in role may take on this row (3.3); empty for the owner row, the own row and read-only groups. */
     val actions: List<MlsMemberActionKind> = emptyList(),
     /** An admin action on this member is running or waits for its event: "Updating…". */
-    val updating: Boolean = false
+    val updating: Boolean = false,
+    /** True when the signed-in owner/admin may reset this AI agent's shared group history (`/new`). */
+    val canResetAgent: Boolean = false
 ) {
     override fun toString() = "MlsMemberUi(<redacted>)"
+}
+
+@Immutable
+data class MlsResetAgentUi(val anchor: String, val display: String?) {
+    override fun toString() = "MlsResetAgentUi(<redacted>)"
 }
 
 @Immutable
@@ -347,7 +358,9 @@ data class MlsMembersUi(
     /** The last member action this screen confirmed has completed. */
     val done: MlsMemberDoneUi? = null,
     /** The last confirmed action was committed, but the list did not show it within the bound: the neutral sent notice. */
-    val pendingExpired: MlsMemberSentUi? = null
+    val pendingExpired: MlsMemberSentUi? = null,
+    /** Pending confirmation to reset an AI agent member's shared group history (`/new`). */
+    val resetAgent: MlsResetAgentUi? = null
 ) {
     override fun toString() = "MlsMembersUi(<redacted>)"
 }
@@ -376,6 +389,11 @@ sealed interface MlsMembersAction {
 
     /** "Refresh" on the sent notice: one read of the member list, only on this tap; the notice goes with the tap. */
     data object RefreshSent : MlsMembersAction
+    data class AskResetAgent(val anchor: String, val display: String?) : MlsMembersAction {
+        override fun toString() = "AskResetAgent(<redacted>)"
+    }
+    data object ConfirmResetAgent : MlsMembersAction
+    data object CancelResetAgent : MlsMembersAction
     data object Back : MlsMembersAction
 }
 

@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
@@ -55,6 +56,7 @@ import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowAction
 import org.ramflux.designsystem.kit.KitRowTrailing
+import org.ramflux.designsystem.kit.KitSectionCard
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.LtrCode
@@ -68,10 +70,10 @@ import org.ramflux.feature.onboarding.impl.R
 internal fun CreateAccountPage(state: OnboardingState, onAction: (OnboardingAction) -> Unit, modifier: Modifier = Modifier) {
     val theme = LocalRFTheme.current
     val chosen = state.selectedNode
-    val nodeLabel = if (chosen != null && !chosen.isDefault && chosen.url.isNotEmpty()) {
-        chosen.url
-    } else {
+    val nodeLabel = if (chosen == null || chosen.builtin) {
         stringResource(R.string.ui_n01_official_node)
+    } else {
+        chosen.url.ifEmpty { stringResource(R.string.ui_n01_official_node) }
     }
     // MOB-N01 sits on the grouped page tone, with the Kit header without its bottom rule.
     CompositionLocalProvider(LocalRFTheme provides theme.copy(bg = theme.nav)) {
@@ -89,7 +91,7 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
                 .padding(start = theme.gap.dp, end = theme.gap.dp, top = theme.gap.dp, bottom = (theme.gap * .5f).dp),
             verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
         ) {
-            state.notice?.let { notice -> Text(notice.message.render(), color = theme.text) }
+            state.notice?.let { notice -> StatusLine(notice.message.render(), tag = "n01-notice", announce = notice) }
             KitTextField(
                 state.displayName,
                 { onAction(OnboardingAction.DisplayName(it)) },
@@ -118,11 +120,11 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
             ) {
                 KitRow(
                     nodeLabel,
-                    {},
+                    { onAction(OnboardingAction.Page(OnboardingPage.CONNECTION)) },
                     icon = "server",
                     value = stringResource(R.string.ui_n01_selected_node),
-                    trailing = KitRowTrailing.None,
-                    locked = true,
+                    trailing = KitRowTrailing.Chevron,
+                    enabled = !state.busy,
                     divider = false,
                     testTag = "n01-node"
                 )
@@ -135,6 +137,7 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
                 { onAction(OnboardingAction.BeginCreate) },
                 Modifier.fillMaxWidth(),
                 enabled = state.sessionReady && !state.busy && state.displayName.isNotBlank(),
+                loading = state.busy,
                 tag = "begin-create"
             )
         }
@@ -143,16 +146,15 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
 
 /**
  * The one-time recovery phrase in a crisp 2-column × 12-row numbered (`01`..`24`) card grid.
- * Starts behind an interactive privacy veil on entry so shoulder-surfers cannot glimpse the phrase
- * before the person explicitly taps Reveal. Words stay in borrowed [CharArray] buffers only.
+ * Starts behind an interactive privacy veil on entry (in-place card replacement) so shoulder-surfers
+ * cannot glimpse the phrase before the person explicitly taps Reveal. Words stay in borrowed [CharArray] buffers only.
  */
 @Composable
-internal fun PhrasePage(state: OnboardingState, drawPhrase: (Int, (CharArray) -> Unit) -> Unit) {
+internal fun PhrasePage(state: OnboardingState, drawPhrase: (Int, (CharArray) -> Unit) -> Unit, onAction: (OnboardingAction) -> Unit = {}) {
     val theme = LocalRFTheme.current
-    var revealed by remember(state.phraseSlots) { mutableStateOf(false) }
     val shape = RoundedCornerShape(theme.radius_card.dp)
     Text(stringResource(R.string.ui_write_down_the_recovery_phrase), color = theme.secondary)
-    if (!revealed) {
+    if (!state.phraseRevealed) {
         Column(
             Modifier.fillMaxWidth()
                 .clip(shape)
@@ -183,7 +185,7 @@ internal fun PhrasePage(state: OnboardingState, drawPhrase: (Int, (CharArray) ->
             )
             KitButton(
                 stringResource(R.string.ui_phrase_reveal),
-                { revealed = true },
+                { onAction(OnboardingAction.RevealPhrase) },
                 Modifier.fillMaxWidth(),
                 kind = KitButtonKind.Secondary,
                 enabled = !state.busy && state.phraseSlots > 0,
@@ -193,21 +195,21 @@ internal fun PhrasePage(state: OnboardingState, drawPhrase: (Int, (CharArray) ->
     } else {
         KitButton(
             stringResource(R.string.ui_phrase_hide),
-            { revealed = false },
+            { onAction(OnboardingAction.ConcealPhrase) },
             Modifier.fillMaxWidth(),
             kind = KitButtonKind.Text,
             enabled = !state.busy,
             tag = "phrase-reveal-toggle",
             tagTarget = true
         )
+        LtrSecretWordGrid(
+            state.phraseSlots,
+            revealed = true,
+            draw = drawPhrase,
+            modifier = Modifier.testTag("recovery-phrase"),
+            tag = "phrase-word"
+        )
     }
-    LtrSecretWordGrid(
-        state.phraseSlots,
-        revealed = revealed,
-        draw = drawPhrase,
-        modifier = Modifier.testTag("recovery-phrase"),
-        tag = "phrase-word"
-    )
 }
 
 /** Challenge secrets stay in these buffers. Confirm reads them once and erases them after the call returns. */
@@ -227,9 +229,10 @@ internal class ChallengeEntry {
     }
 }
 
-/** Local protection step account-code entry holder (erased on submit or leave). */
+/** Local protection step account-code entry holder with repeat confirmation (erased on submit or leave). */
 internal class ProtectEntry {
     val code = ErasableBuffer()
+    val repeat = ErasableBuffer()
     var revision by mutableIntStateOf(0)
         private set
 
@@ -237,9 +240,38 @@ internal class ProtectEntry {
         revision++
     }
 
+    fun isTrivial(): Boolean {
+        val tick = revision
+        val first = code.owned()
+        return tick >= 0 && first.size == AccountCode.DIGITS && AccountCode.newCodeRefusal(first) != null
+    }
+
+    fun isMismatch(): Boolean {
+        val tick = revision
+        val first = code.owned()
+        val second = repeat.owned()
+        return tick >= 0 &&
+            first.size == AccountCode.DIGITS &&
+            AccountCode.newCodeRefusal(first) == null &&
+            second.size == AccountCode.DIGITS &&
+            !constantTimeEquals(first, second)
+    }
+
     fun ready(): Boolean {
         val tick = revision
-        return tick >= 0 && AccountCode.complete(code.owned())
+        val first = code.owned()
+        val second = repeat.owned()
+        return tick >= 0 &&
+            AccountCode.complete(first) &&
+            AccountCode.newCodeRefusal(first) == null &&
+            second.size == AccountCode.DIGITS &&
+            constantTimeEquals(first, second)
+    }
+
+    fun clear() {
+        code.clear()
+        repeat.clear()
+        revision++
     }
 }
 
@@ -293,7 +325,7 @@ private fun ShuffledChipChallengePage(
     val activeSlot = state.challengeSelectedChips.indexOfFirst { it == null }
     val slotShape = RoundedCornerShape(theme.radius_card.dp)
     Text(stringResource(R.string.ui_challenge_chip_intro), color = theme.secondary)
-    Row(Modifier.fillMaxWidth().testTag("challenge-slots"), horizontalArrangement = Arrangement.spacedBy(halfGap)) {
+    Column(Modifier.fillMaxWidth().testTag("challenge-slots"), verticalArrangement = Arrangement.spacedBy(halfGap)) {
         state.challengePositions.forEachIndexed { slotIndex, position ->
             val selectedChip = state.challengeSelectedChips.getOrNull(slotIndex)
             val mismatched = slotIndex in state.challengeMismatchedSlots
@@ -309,9 +341,9 @@ private fun ShuffledChipChallengePage(
             )
             val clearLabel = stringResource(R.string.ui_challenge_slot_clear_hint, position)
             val slotLabel = stringResource(R.string.ui_challenge_slot_label, position)
-            Column(
-                Modifier.weight(1f)
-                    .heightIn(min = dimensionResource(R.dimen.onboarding_slot_min))
+            Row(
+                Modifier.fillMaxWidth()
+                    .heightIn(min = dimensionResource(R.dimen.onboarding_touch_min))
                     .clip(slotShape)
                     .background(bg)
                     .border(borderWidth, borderColor, slotShape)
@@ -321,14 +353,14 @@ private fun ShuffledChipChallengePage(
                     .semantics {
                         contentDescription = if (selectedChip != null) clearLabel else slotLabel
                     }
-                    .padding(horizontal = halfGap, vertical = halfGap)
+                    .padding(horizontal = theme.gap.dp, vertical = halfGap)
                     .testTag("challenge-slot-" + slotIndex.toString()),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     slotLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = if (mismatched) theme.danger else theme.secondary
                 )
                 if (selectedChip != null) {
@@ -343,7 +375,14 @@ private fun ShuffledChipChallengePage(
             }
         }
     }
-    val columns = CHALLENGE_CHIP_COLUMNS
+    state.notice?.let { notice ->
+        StatusLine(notice.message.render(), tag = "challenge-notice", announce = notice)
+    }
+    val columns = if (LocalDensity.current.fontScale >= CHALLENGE_LARGE_FONT_SCALE) {
+        CHALLENGE_CHIP_COLUMNS_LARGE
+    } else {
+        CHALLENGE_CHIP_COLUMNS
+    }
     val rows = (state.challengeChipCount + columns - 1) / columns
     Column(Modifier.fillMaxWidth().testTag("challenge-chips"), verticalArrangement = Arrangement.spacedBy(halfGap)) {
         for (row in 0 until rows) {
@@ -375,6 +414,21 @@ private fun ShuffledChipChallengePage(
 internal fun ProtectPage(state: OnboardingState, entry: ProtectEntry, useManualCode: Boolean) {
     val theme = LocalRFTheme.current
     val shape = RoundedCornerShape(theme.radius_card.dp)
+    if (state.phraseSavedToPasswordManager) {
+        KitTipBar(
+            stringResource(R.string.ui_phrase_saved_password_manager_tip),
+            "shield-check",
+            tag = "protect-password-manager-saved"
+        )
+    }
+    if (state.protectCeremonyExpired) {
+        Text(
+            stringResource(R.string.ui_protect_ceremony_expired),
+            color = theme.secondary,
+            modifier = Modifier.testTag("protect-expired-note")
+        )
+        return
+    }
     if (state.biometricAvailable && !useManualCode) {
         Column(
             Modifier.fillMaxWidth()
@@ -412,7 +466,16 @@ internal fun ProtectPage(state: OnboardingState, entry: ProtectEntry, useManualC
             stringResource(R.string.ui_account_code),
             "account-code",
             enabled = !state.busy,
+            error = if (entry.isTrivial()) stringResource(R.string.ui_code_trivial) else null,
             helper = stringResource(R.string.ui_account_code_explanation),
+            onEdited = entry::edited
+        )
+        AccountCodeField(
+            entry.repeat,
+            stringResource(R.string.ui_repeat_account_code),
+            "account-code-repeat",
+            enabled = !state.busy,
+            error = if (entry.isMismatch()) stringResource(R.string.backup_code_mismatch) else null,
             onEdited = entry::edited
         )
     }
@@ -421,6 +484,8 @@ internal fun ProtectPage(state: OnboardingState, entry: ProtectEntry, useManualC
 private const val HALF = 0.5f
 private const val HERO_BG_ALPHA = 0.12f
 private const val CHALLENGE_CHIP_COLUMNS = 3
+private const val CHALLENGE_CHIP_COLUMNS_LARGE = 2
+private const val CHALLENGE_LARGE_FONT_SCALE = 1.5f
 private const val EMPTY_SLOT_MARK = "-"
 
 internal tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -465,7 +530,18 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
     val recovery = state.recovery
     if (recovery == null) {
         if (state.accountsLoaded && state.accounts.isEmpty()) {
-            Text(stringResource(R.string.ui_recover_no_local_account))
+            Text(stringResource(R.string.ui_recover_no_local_account), color = LocalRFTheme.current.secondary)
+            KitSectionCard(Modifier.fillMaxWidth()) {
+                KitRow(
+                    stringResource(R.string.backup_restore_title),
+                    { onAction(OnboardingAction.RestoreBackup) },
+                    icon = "database-backup",
+                    value = stringResource(R.string.ui_recover_restore_backup_detail),
+                    enabled = !state.busy,
+                    divider = false,
+                    testTag = "recover-restore-backup"
+                )
+            }
             return
         }
         Text(stringResource(R.string.ui_recover_choose_account))
@@ -546,18 +622,33 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
 
 @Composable
 internal fun CreatedAccountPage(state: OnboardingState) {
-    Text(stringResource(R.string.ui_account_created_detail))
-    state.createdNetworking?.let { networking ->
-        Text(
-            stringResource(
-                when (networking) {
-                    CreatedNetworking.CONNECTING -> R.string.ui_created_network_connecting
-                    CreatedNetworking.LIVE -> R.string.ui_created_network_connected
-                    CreatedNetworking.NOT_CONFIRMED -> R.string.ui_created_network_not_confirmed
-                }
-            ),
-            color = LocalRFTheme.current.secondary,
-            modifier = Modifier.testTag("created-networking")
-        )
+    val theme = LocalRFTheme.current
+    KitSectionCard(Modifier.fillMaxWidth().testTag("created-account-card")) {
+        Column(
+            Modifier.fillMaxWidth().padding(theme.gap.dp),
+            verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+        ) {
+            val name = state.displayName.trim().ifBlank { stringResource(R.string.ui_account_name_fallback) }
+            Text(
+                name,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = theme.text,
+                modifier = Modifier.testTag("created-display-name")
+            )
+            Text(stringResource(R.string.ui_account_created_detail), color = theme.secondary)
+            state.createdNetworking?.let { networking ->
+                Text(
+                    stringResource(
+                        when (networking) {
+                            CreatedNetworking.CONNECTING -> R.string.ui_created_network_connecting
+                            CreatedNetworking.LIVE -> R.string.ui_created_network_connected
+                            CreatedNetworking.NOT_CONFIRMED -> R.string.ui_created_network_not_confirmed
+                        }
+                    ),
+                    color = theme.secondary,
+                    modifier = Modifier.testTag("created-networking")
+                )
+            }
+        }
     }
 }

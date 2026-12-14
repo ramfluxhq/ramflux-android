@@ -16,6 +16,7 @@ fun ContactsNavigation(
     onSetupAccount: () -> Unit,
     modifier: Modifier = Modifier,
     onChat: (account: String, conversation: String) -> Unit = { _, _ -> },
+    onCall: ((accountId: String, conversationId: String) -> Unit)? = null,
     initialStrangers: Boolean = false,
     initialScan: Boolean = false,
     vm: ContactsViewModel = hiltViewModel()
@@ -24,6 +25,7 @@ fun ContactsNavigation(
     val back by rememberUpdatedState(onBack)
     val setup by rememberUpdatedState(onSetupAccount)
     val chat by rememberUpdatedState(onChat)
+    val call by rememberUpdatedState(onCall)
     LaunchedEffect(initialStrangers) {
         if (initialStrangers) vm.onAction(ContactsAction.Tab(ContactsTab.STRANGERS))
     }
@@ -42,6 +44,7 @@ fun ContactsNavigation(
                 ContactsEvent.Back -> back()
                 ContactsEvent.SetupAccount -> setup()
                 is ContactsEvent.OpenChat -> chat(it.account, it.conversation)
+                is ContactsEvent.OpenCall -> call?.invoke(it.account, it.conversation)
             }
         }
     }
@@ -51,6 +54,7 @@ fun ContactsNavigation(
         modifier = modifier,
         rootStrangers = initialStrangers,
         initialScan = initialScan,
+        onCall = onCall,
         lendMyCardQr = vm::lendMyCardQr
     )
 }

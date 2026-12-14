@@ -38,6 +38,7 @@ internal fun MoreHub(
                 item(id) { MoreRow(id, onOpen) }
             }
             item("calls") { MoreRow("calls", onOpen) }
+            item("accounts") { MoreRow("accounts", onOpen) }
             item("permissions") { MoreRow("permissions", onOpen) }
             item("settings") { MoreRow("settings", onOpen) }
             item("navigation") {
@@ -79,6 +80,7 @@ private data class MoreCopy(val title: Int, val detail: Int, val icon: String)
 private fun moreCopy(id: String): MoreCopy = when (id) {
     "contacts" -> MoreCopy(R.string.shell_more_contacts, R.string.shell_more_contacts_detail, "contact")
     "calls" -> MoreCopy(R.string.shell_more_calls, R.string.shell_more_calls_detail, "phone")
+    "accounts" -> MoreCopy(R.string.shell_more_accounts, R.string.shell_more_accounts_detail, "users")
     "permissions" -> MoreCopy(R.string.shell_more_permissions, R.string.shell_more_permissions_detail, "shield")
     else -> MoreCopy(R.string.shell_more_settings, R.string.shell_more_settings_detail, "settings")
 }

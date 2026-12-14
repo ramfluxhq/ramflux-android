@@ -233,4 +233,9 @@
     <string name="settings_username_auth_required">El directorio de nombres de usuario no pudo verificar esta solicitud. Inténtalo de nuevo.</string>
     <string name="settings_copy">Copiar</string>
     <string name="settings_copied">Copiado</string>
+    <string name="settings_username_refresh">Actualizar</string>
+    <string name="settings_app_lock_biometric_enabled">Activado para esta cuenta</string>
+    <string name="settings_app_lock_biometric_available">Disponible en este dispositivo</string>
+    <string name="settings_app_lock_biometric_not_enrolled">Configura la biometría en los ajustes del sistema</string>
+    <string name="settings_app_lock_biometric_unavailable">No disponible en este dispositivo</string>
 </resources>

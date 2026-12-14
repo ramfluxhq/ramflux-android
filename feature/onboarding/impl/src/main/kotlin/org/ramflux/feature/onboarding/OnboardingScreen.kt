@@ -37,19 +37,24 @@ fun OnboardingScreen(
     drawPhrase: (Int, (CharArray) -> Unit) -> Unit = { _, _ -> },
     drawChallengeChip: (Int, (CharArray) -> Unit) -> Unit = { _, _ -> },
     /** The welcome page opens with the setup choices shown (from a lock page's "Add another account"). */
-    openAdd: Boolean = false
+    openAdd: Boolean = false,
+    /** True when pushed onto a navigation stack so root pages (`START`/`WELCOME`/`LOCAL_UNLOCK`) draw a back arrow. */
+    showRootBack: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val challenge = remember { ChallengeEntry() }
     val protect = remember { ProtectEntry() }
     val unlockCode = remember { ErasableBuffer() }
     val recovery = remember { RecoveryEntry() }
-    val pairJoin = remember { PairJoinEntry() }
+    val defaultDeviceName = remember {
+        org.ramflux.data.defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+    }
+    val pairJoin = remember { PairJoinEntry(defaultDeviceName) }
     var protectManualCode by remember(state.page, state.biometricAvailable) { mutableStateOf(!state.biometricAvailable) }
     DisposableEffect(state.page) {
         onDispose {
             if (state.page == OnboardingPage.PAIR) pairJoin.clear()
-            if (state.page == OnboardingPage.PROTECT) protect.code.clear()
+            if (state.page == OnboardingPage.PROTECT) protect.clear()
         }
     }
     Scaffold(modifier = modifier.testTag("onboarding-window"), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
@@ -60,7 +65,7 @@ fun OnboardingScreen(
             return@Scaffold
         }
         if (state.page == OnboardingPage.LOCAL_UNLOCK && state.sessionReady) {
-            LocalUnlockPage(state, unlockCode, onAction, frame)
+            LocalUnlockPage(state, unlockCode, onAction, frame, showRootBack = showRootBack)
             return@Scaffold
         }
         Box(frame, contentAlignment = Alignment.TopCenter) {
@@ -76,12 +81,17 @@ fun OnboardingScreen(
                 }
                 // The account list and the recovery pages use the lock family's 480 dp form column.
                 val narrow = returning || state.page == OnboardingPage.RECOVER
+                val showBack = when {
+                    state.page == OnboardingPage.CREATED -> false
+                    state.page.isRoot -> showRootBack
+                    else -> true
+                }
                 Box(Modifier.testTag("onboarding-header")) {
                     KitPageHeader(
                         title,
                         // The created account is reached by Continue only; going back into the finished ceremony is not offered.
-                        // The welcome root and the lock page have no back control either (system back still works).
-                        onBack = if (state.page.isRoot) null else ({ onAction(OnboardingAction.Back) })
+                        // Pushed routes (showRootBack) draw a back control even on welcome/start roots.
+                        onBack = if (showBack) ({ onAction(OnboardingAction.Back) }) else null
                     )
                 }
                 // The subtitle scrolls with the body, so at large font scales in short windows the fixed header and
@@ -94,9 +104,10 @@ fun OnboardingScreen(
                         (if (narrow) Modifier.kitFormColumn() else Modifier.fillMaxWidth()).padding(theme.gap.dp),
                         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                     ) {
-                        // The tagline sits inside the padded column, so it keeps the shared gutter like every other line. It is
-                        // onboarding's welcome: never on the returning user's list or on a recovery page.
-                        if (!narrow) Text(subtitle, color = theme.secondary, modifier = Modifier.testTag("onboarding-tagline"))
+                        // The tagline belongs to welcome/start roots only, never on inner pages or the returning account list.
+                        if (state.page.isWelcome && !returning) {
+                            Text(subtitle, color = theme.secondary, modifier = Modifier.testTag("onboarding-tagline"))
+                        }
                         if (state.busy) {
                             KitEmpty(
                                 "loader-circle",
@@ -105,7 +116,8 @@ fun OnboardingScreen(
                                 tag = "onboarding-busy"
                             )
                         }
-                        state.notice?.takeIf { state.page != OnboardingPage.RECOVER }?.let { notice ->
+                        val inlineChallengeNotice = state.page == OnboardingPage.CHALLENGE && state.challengeChipCount > 0
+                        state.notice?.takeIf { state.page != OnboardingPage.RECOVER && !inlineChallengeNotice }?.let { notice ->
                             KitEmpty(
                                 if (notice.kind == OnboardingNoticeKind.UNAVAILABLE) "info" else "circle-alert",
                                 if (notice.kind == OnboardingNoticeKind.UNAVAILABLE) {
@@ -136,9 +148,10 @@ fun OnboardingScreen(
                                     if (state.nodesLoaded && state.nodes.isEmpty()) Text(stringResource(R.string.ui_no_saved_nodes))
                                     for (node in state.nodes) {
                                         KitRow(
-                                            node.id,
+                                            node.url,
                                             { onAction(OnboardingAction.ChooseNode(node.id)) },
-                                            value = node.url,
+                                            icon = "server",
+                                            value = if (node.builtin) stringResource(R.string.ui_n01_official_node) else null,
                                             enabled = !state.busy,
                                             trailingContent = { if (node.isDefault) Text(stringResource(R.string.ui_default)) },
                                             testTag = node.id
@@ -152,8 +165,14 @@ fun OnboardingScreen(
                                     )
                                 }
                                 OnboardingPage.DEFAULT_NODE -> state.selectedNode?.let { node ->
-                                    Text(node.id)
-                                    Text(node.url)
+                                    Text(
+                                        node.url,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.testTag("default-node-url")
+                                    )
+                                    if (node.builtin) {
+                                        Text(stringResource(R.string.ui_n01_official_node), color = theme.secondary)
+                                    }
                                     if (node.keyChanged || !node.enabled) {
                                         Text(
                                             stringResource(R.string.ui_this_node_cannot_be_selected_review_its_identity)
@@ -219,10 +238,40 @@ fun OnboardingScreen(
                                     Text(stringResource(R.string.ui_only_the_https_origin_is_sent_paths_query))
                                 }
                                 OnboardingPage.SAVED -> {
-                                    Text(stringResource(R.string.ui_node_saved_choose_it_from_your_saved_nodes))
+                                    KitTipBar(
+                                        stringResource(R.string.ui_node_saved_choose_it_from_your_saved_nodes),
+                                        "circle-check",
+                                        tag = "onboarding-node-saved"
+                                    )
+                                    if (state.accounts.isEmpty()) {
+                                        KitButton(
+                                            stringResource(R.string.ui_create_account),
+                                            { onAction(OnboardingAction.Page(OnboardingPage.CREATE)) },
+                                            enabled = !state.busy,
+                                            tag = "saved-create-account"
+                                        )
+                                    } else {
+                                        KitButton(
+                                            stringResource(R.string.ui_done),
+                                            { onAction(OnboardingAction.FinishConnection) },
+                                            enabled = !state.busy,
+                                            tag = "saved-done"
+                                        )
+                                    }
+                                    if (state.selectedNode?.isDefault != true) {
+                                        KitButton(
+                                            stringResource(R.string.ui_use_as_default),
+                                            { onAction(OnboardingAction.UseNode) },
+                                            kind = KitButtonKind.Secondary,
+                                            enabled = !state.busy && state.selectedNode != null,
+                                            tag = "saved-use-default"
+                                        )
+                                    }
                                     KitButton(
                                         stringResource(R.string.ui_choose_a_saved_node),
                                         { onAction(OnboardingAction.Page(OnboardingPage.CONNECTION)) },
+                                        kind = KitButtonKind.Secondary,
+                                        enabled = !state.busy,
                                         tag = "choose-saved"
                                     )
                                 }
@@ -234,7 +283,7 @@ fun OnboardingScreen(
                                     tag = "review-nodes"
                                 )
                                 OnboardingPage.CHECKING, OnboardingPage.SAVING, OnboardingPage.CREATE -> Unit
-                                OnboardingPage.PHRASE -> PhrasePage(state, drawPhrase)
+                                OnboardingPage.PHRASE -> PhrasePage(state, drawPhrase, onAction)
                                 OnboardingPage.CHALLENGE -> ChallengePage(state, challenge, drawChallengeChip, onAction)
                                 OnboardingPage.PROTECT -> ProtectPage(state, protect, protectManualCode)
                                 OnboardingPage.CREATED -> CreatedAccountPage(state)
@@ -345,7 +394,15 @@ private fun OnboardingFooter(
                     tag = "confirm-account"
                 )
             }
-            OnboardingPage.PROTECT -> if (state.biometricAvailable && !protectManualCode && fragmentActivity != null) {
+            OnboardingPage.PROTECT -> if (state.protectCeremonyExpired) {
+                KitButton(
+                    stringResource(R.string.ui_start_again),
+                    { onAction(OnboardingAction.RestartCreate) },
+                    Modifier.fillMaxWidth(),
+                    enabled = !state.busy,
+                    tag = "protect-start-again"
+                )
+            } else if (state.biometricAvailable && !protectManualCode && fragmentActivity != null) {
                 val promptTitle = stringResource(R.string.ui_biometric_prompt_protect_title)
                 val promptSubtitle = stringResource(R.string.ui_biometric_prompt_protect_subtitle)
                 val promptNegative = stringResource(R.string.ui_biometric_prompt_negative)
@@ -374,7 +431,7 @@ private fun OnboardingFooter(
             } else {
                 KitButton(
                     stringResource(R.string.ui_create_account),
-                    { onAction(OnboardingAction.ProtectWithAccountCode(protect.code)) },
+                    { onAction(OnboardingAction.ProtectWithAccountCode(protect.code, protect.repeat)) },
                     Modifier.fillMaxWidth(),
                     enabled = !state.busy && protect.ready(),
                     tag = "confirm-account"
@@ -409,8 +466,10 @@ private fun OnboardingFooter(
                 JoinPairingStep.FORM -> KitButton(
                     stringResource(R.string.ui_pair_join_action),
                     {
-                        val deviceName = org.ramflux.data.defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
-                        onAction(OnboardingAction.SubmitJoinPairing(pairJoin.token, pairJoin.code, deviceName))
+                        val deviceName = pairJoin.deviceName.trim().ifBlank {
+                            org.ramflux.data.defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
+                        }
+                        onAction(OnboardingAction.SubmitJoinPairing(pairJoin.token, pairJoin.code, deviceName, pairJoin.repeat))
                     },
                     enabled = !state.busy && pairJoin.ready(),
                     tag = "join-pair-submit"
@@ -512,15 +571,21 @@ private fun OnboardingFooter(
  * the same.
  */
 @Composable
-private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onAction: (OnboardingAction) -> Unit, modifier: Modifier) {
+private fun LocalUnlockPage(
+    state: OnboardingState,
+    code: ErasableBuffer,
+    onAction: (OnboardingAction) -> Unit,
+    modifier: Modifier,
+    showRootBack: Boolean = false
+) {
     val theme = LocalRFTheme.current
     val back = { onAction(OnboardingAction.Back) }
     Column(modifier.fillMaxSize()) {
-        if (state.unlockFromList) {
+        if (state.unlockFromList || showRootBack) {
             KitPageHeader(
                 "",
                 onBack = back,
-                backLabel = stringResource(R.string.ui_back_to_accounts),
+                backLabel = stringResource(if (state.unlockFromList) R.string.ui_back_to_accounts else R.string.ui_back),
                 // Like the quiet link: no way back while an unlock is in flight.
                 backEnabled = !state.busy,
                 divider = false,
@@ -538,7 +603,8 @@ private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onActi
                 val waiting = state.unlockWaitSecs > 0L
                 val context = LocalContext.current
                 val fragmentActivity = remember(context) { context.findFragmentActivity() }
-                if (state.unlockBiometricAvailable && fragmentActivity != null) {
+                val showBiometric = state.unlockBiometricAvailable && fragmentActivity != null && !waiting
+                if (showBiometric) {
                     val promptTitle = stringResource(R.string.ui_biometric_prompt_unlock_title)
                     val promptSubtitle = stringResource(R.string.ui_biometric_prompt_unlock_subtitle)
                     val promptNegative = stringResource(R.string.ui_biometric_prompt_negative)
@@ -553,7 +619,7 @@ private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onActi
                             )
                         },
                         Modifier.fillMaxWidth(),
-                        enabled = !state.busy && !waiting,
+                        enabled = !state.busy,
                         tag = "unlock-biometric"
                     )
                 }
@@ -578,7 +644,8 @@ private fun LocalUnlockPage(state: OnboardingState, code: ErasableBuffer, onActi
                         }
                     },
                     unlockTag = "unlock-account",
-                    onUnlock = { onAction(OnboardingAction.SubmitUnlock(code)) }
+                    onUnlock = { onAction(OnboardingAction.SubmitUnlock(code)) },
+                    unlockKind = if (showBiometric) KitButtonKind.Secondary else KitButtonKind.Primary
                 )
                 val recoverable = state.recoverAccountId
                 if (recoverable != null) {
@@ -659,11 +726,16 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
     val hasAccounts = state.accounts.isNotEmpty()
     var adding by remember { mutableStateOf(openAdd) }
     if (hasAccounts) {
-        // The header reads "Your accounts"; the list itself carries the section's tag.
-        Column(Modifier.fillMaxWidth().testTag("accounts-section")) {
-            for (account in state.accounts) {
+        // The header reads "Your accounts"; the card carries the section's tag.
+        KitSectionCard(Modifier.fillMaxWidth().testTag("accounts-section")) {
+            state.accounts.forEachIndexed { index, account ->
                 // The whole row opens the account, or its lock page when it is locked.
-                AccountListRow(account, { if (!state.busy) onAction(OnboardingAction.SelectAccount(account.id)) }, account.id)
+                AccountListRow(
+                    account,
+                    { if (!state.busy) onAction(OnboardingAction.SelectAccount(account.id)) },
+                    account.id,
+                    divider = index < state.accounts.lastIndex
+                )
             }
         }
     } else {
@@ -723,28 +795,56 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
  * starved name, and the state then takes its own line under the short id, so the end of the row holds the action alone.
  */
 @Composable
-internal fun AccountListRow(account: AccountItem, onClick: () -> Unit, testTag: String, action: KitRowAction? = null) {
+internal fun AccountListRow(
+    account: AccountItem,
+    onClick: () -> Unit,
+    testTag: String,
+    action: KitRowAction? = null,
+    divider: Boolean = true
+) {
     val theme = LocalRFTheme.current
     val short = shortAccountId(account.id)
     val locked = if (account.unlocked) null else stringResource(R.string.ui_locked)
+    val isActive = account.unlocked && account.active && action == null
     KitRow(
         account.label.ifBlank { stringResource(R.string.ui_account_name_fallback) },
         onClick,
         value = short,
         valueMono = true,
         detail = locked.takeIf { action != null },
+        trailing = if (isActive) KitRowTrailing.Check else KitRowTrailing.Chevron,
+        divider = divider,
         leading = { KitAccountAvatar(account.label.ifBlank { null }, account.id, 36f) },
-        trailingContent = if (action == null && locked != null) {
-            { Text(locked, color = theme.secondary, style = MaterialTheme.typography.bodyMedium) }
-        } else {
-            null
+        trailingContent = when {
+            action == null && locked != null -> {
+                { Text(locked, color = theme.secondary, style = MaterialTheme.typography.bodyMedium) }
+            }
+            isActive -> {
+                {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((theme.gap * .5f).dp)
+                    ) {
+                        Text(
+                            stringResource(R.string.ui_account_active),
+                            color = theme.primary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.testTag(testTag + "-active")
+                        )
+                        KitIcon("circle-check", ACCOUNT_ACTIVE_ICON, theme.primary)
+                    }
+                }
+            }
+            else -> null
         },
-        chevronWithTrailing = true,
+        chevronWithTrailing = !isActive,
         testTag = testTag,
         action = action,
         singleLineLabel = true
     )
 }
+
+private const val ACCOUNT_ACTIVE_ICON = 18f
 
 /**
  * Trust this node (D-5): the node's name and address, a neutral status line and a collapsed "Details" disclosure with the

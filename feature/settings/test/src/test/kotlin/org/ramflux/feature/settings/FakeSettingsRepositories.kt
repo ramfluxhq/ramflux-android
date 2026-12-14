@@ -116,6 +116,8 @@ class FakeAccountSecurity : AccountSecurityRepository {
     val codes = mutableListOf<Pair<String, String>>()
     var appLock: ClientResult<AppLockStatus> = ClientResult.Ready(AppLockStatus(true, 0L, AppLockState.UNLOCKED))
     var lockApp: ClientResult<Unit> = ClientResult.Ready(Unit)
+    var username: ClientResult<UsernameState>? = null
+    override suspend fun usernameStatus(account: String): ClientResult<UsernameState> = username ?: super.usernameStatus(account)
     override suspend fun appLockState(account: String) = appLock
     override suspend fun lockApp(account: String): ClientResult<Unit> {
         calls += "lock-app:$account"

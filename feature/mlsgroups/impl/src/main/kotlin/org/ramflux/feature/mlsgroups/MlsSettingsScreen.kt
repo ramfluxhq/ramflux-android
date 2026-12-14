@@ -25,8 +25,10 @@ import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
+import org.ramflux.designsystem.kit.KitSectionCard
 import org.ramflux.designsystem.kit.KitSwitch
 import org.ramflux.designsystem.kit.KitTextField
+import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.mlsgroups.impl.R
 
 /**
@@ -49,60 +51,73 @@ fun MlsSettingsScreen(state: MlsSettingsUi, onAction: (MlsSettingsAction) -> Uni
                     .weight(1f)
                     .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = theme.gap.dp),
+                    .padding(theme.gap.dp),
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
                 if (state.loading) KitMeta(stringResource(R.string.group_info_loading), tag = "mls-settings-loading")
-                KitTextField(
-                    value = state.draft,
-                    onValue = { onAction(MlsSettingsAction.Draft(it)) },
-                    label = stringResource(R.string.group_settings_name),
-                    error = when (state.nameError) {
-                        MlsNameError.REQUIRED -> stringResource(R.string.group_create_name_required)
-                        MlsNameError.TOO_LONG -> stringResource(R.string.group_create_name_too_long)
-                        null -> null
-                    },
-                    enabled = state.canEdit && !state.nameSaving,
-                    tag = "mls-settings-name"
-                )
-                KitButton(
-                    if (state.nameSaving) stringResource(R.string.group_settings_saving) else stringResource(R.string.group_settings_save),
-                    { onAction(MlsSettingsAction.Save) },
-                    Modifier.fillMaxWidth(),
-                    enabled = state.canSave,
-                    loading = state.nameSaving,
-                    tag = "mls-settings-save"
-                )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        KitMeta(stringResource(R.string.group_settings_approval), tag = "mls-settings-approval-label")
-                        if (state.approvalSaving) {
-                            KitMeta(
-                                stringResource(R.string.group_settings_saving),
-                                tag = "mls-settings-approval-saving"
-                            )
-                        }
+                KitSectionCard {
+                    Column(
+                        Modifier.fillMaxWidth().padding(theme.gap.dp),
+                        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                    ) {
+                        KitTextField(
+                            value = state.draft,
+                            onValue = { onAction(MlsSettingsAction.Draft(it)) },
+                            label = stringResource(R.string.group_settings_name),
+                            error = when (state.nameError) {
+                                MlsNameError.REQUIRED -> stringResource(R.string.group_create_name_required)
+                                MlsNameError.TOO_LONG -> stringResource(R.string.group_create_name_too_long)
+                                null -> null
+                            },
+                            enabled = state.canEdit && !state.nameSaving,
+                            tag = "mls-settings-name"
+                        )
+                        KitButton(
+                            if (state.nameSaving) {
+                                stringResource(R.string.group_settings_saving)
+                            } else {
+                                stringResource(R.string.group_settings_save)
+                            },
+                            { onAction(MlsSettingsAction.Save) },
+                            Modifier.fillMaxWidth(),
+                            enabled = state.canSave,
+                            loading = state.nameSaving,
+                            tag = "mls-settings-save"
+                        )
                     }
-                    KitSwitch(
-                        checked = state.approval,
-                        onChecked = { onAction(MlsSettingsAction.Approval(it)) },
-                        enabled = state.canEdit && !state.busy && !state.paced && state.approvalKnown,
-                        label = stringResource(R.string.group_settings_approval),
-                        tag = "mls-settings-approval",
-                        stateKnown = state.approvalKnown
-                    )
+                }
+                KitSectionCard {
+                    Row(
+                        Modifier.fillMaxWidth().padding(theme.gap.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            KitMeta(stringResource(R.string.group_settings_approval), tag = "mls-settings-approval-label")
+                            if (state.approvalSaving) {
+                                KitMeta(
+                                    stringResource(R.string.group_settings_saving),
+                                    tag = "mls-settings-approval-saving"
+                                )
+                            }
+                        }
+                        KitSwitch(
+                            checked = state.approval,
+                            onChecked = { onAction(MlsSettingsAction.Approval(it)) },
+                            enabled = state.canEdit && !state.busy && !state.paced && state.approvalKnown,
+                            label = stringResource(R.string.group_settings_approval),
+                            tag = "mls-settings-approval",
+                            stateKnown = state.approvalKnown
+                        )
+                    }
                 }
                 if (state.busy && !state.nameSaving && !state.approvalSaving) {
-                    KitMeta(stringResource(R.string.group_member_action_busy), tag = "mls-settings-busy")
+                    KitTipBar(stringResource(R.string.group_member_action_busy), "info", tag = "mls-settings-busy")
                 }
                 if (state.paced) {
-                    KitMeta(failureText(MlsFailure("paced", state.pacedUntil)), tone = theme.danger, tag = "mls-settings-paced")
+                    KitTipBar(failureText(MlsFailure("paced", state.pacedUntil)), "clock-3", tag = "mls-settings-paced")
                 }
-                state.failure?.let { KitMeta(failureText(it), tone = theme.danger, tag = "mls-settings-error") }
+                state.failure?.let { KitTipBar(failureText(it), "circle-alert", tag = "mls-settings-error") }
             }
         }
         if (state.confirmApprovalOff) {

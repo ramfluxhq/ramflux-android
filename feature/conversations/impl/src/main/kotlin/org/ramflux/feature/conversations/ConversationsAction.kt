@@ -4,6 +4,7 @@
 package org.ramflux.feature.conversations
 sealed interface ConversationsAction {
     data object Refresh : ConversationsAction
+    data object Resume : ConversationsAction
     data object LoadMore : ConversationsAction
     data object Back : ConversationsAction
     data object SetupAccount : ConversationsAction

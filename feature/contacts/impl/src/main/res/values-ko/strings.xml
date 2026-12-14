@@ -101,4 +101,6 @@
     <string name="contacts_scan_no_qr_in_photo">이 사진에서 QR 코드를 찾지 못했어요</string>
     <string name="contacts_scan_camera_unavailable">이 기기에서 카메라를 사용할 수 없어요. 대신 사진에서 QR 코드를 선택하세요.</string>
     <string name="contacts_my_card">내 연락처 카드</string>
+    <string name="contacts_call">통화</string>
+    <string name="contacts_scan_decoding">QR 코드를 읽는 중…</string>
 </resources>

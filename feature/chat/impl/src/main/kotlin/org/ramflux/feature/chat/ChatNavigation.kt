@@ -93,9 +93,9 @@ fun ChatNavigation(
         }
     )
     val documents = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-        rememberAppLockCheckedResult { uri: android.net.Uri? ->
-            if (uri != null) vm.onAction(ChatAction.Picked(listOf(uri.toString()), PickSource.FILE))
+        ActivityResultContracts.OpenMultipleDocuments(),
+        rememberAppLockCheckedResult { uris: List<android.net.Uri> ->
+            if (uris.isNotEmpty()) vm.onAction(ChatAction.Picked(uris.map { it.toString() }, PickSource.FILE))
         }
     )
     // The capture target survives the camera activity and process death; it is a cache path, not content.
@@ -187,7 +187,10 @@ fun ChatNavigation(
                 ChatEvent.MlsInvite, ChatEvent.MlsAlerts -> Unit
                 is ChatEvent.JoinGroupLink -> joinGroupLink?.invoke(event.link)
                 ChatEvent.HistoryErased -> HistoryEraseNotification.post(context)
-                is ChatEvent.Copy -> clipboard.setText(AnnotatedString(event.text))
+                is ChatEvent.Copy -> {
+                    clipboard.setText(AnnotatedString(event.text))
+                    notice = R.string.chat_copied
+                }
                 is ChatEvent.OpenUrl -> runCatching {
                     // Only web links leave the app; any other scheme in a card link is dropped.
                     val uri = event.url.toUri()
@@ -238,9 +241,14 @@ fun ChatNavigation(
             )
         }
         notice?.let { text ->
-            KitTipBar(stringResource(text), "info", Modifier.align(Alignment.TopCenter).padding(LocalRFTheme.current.gap.dp))
+            KitTipBar(
+                stringResource(text),
+                if (text == R.string.chat_copied) "check" else "info",
+                Modifier.align(Alignment.TopCenter).padding(LocalRFTheme.current.gap.dp),
+                tag = if (text == R.string.chat_copied) "chat-copied-toast" else null
+            )
             LaunchedEffect(text) {
-                delay(NOTICE_MS)
+                delay(if (text == R.string.chat_copied) COPIED_NOTICE_MS else NOTICE_MS)
                 notice = null
             }
         }
@@ -262,6 +270,7 @@ fun ChatNavigation(
 }
 
 private const val NOTICE_MS = 3_000L
+private const val COPIED_NOTICE_MS = 2_000L
 
 /** Every document type; the picker itself is the user's choice. */
 private val ANY_DOCUMENT = arrayOf(charArrayOf('*', '/', '*').concatToString())

@@ -45,6 +45,7 @@ import org.ramflux.data.sendAttachment
 import org.ramflux.data.skipCatchUp
 import org.ramflux.data.voidCommit
 import org.ramflux.designsystem.UiText
+import org.ramflux.designsystem.failureSentence
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.chat.impl.R
 
@@ -90,7 +91,8 @@ class MlsGroupChatViewModel(
         /** Pending confirmation to reset a hosted agent's shared group history (`anchor to displayName`). */
         val resetAgentTarget: Pair<String, String>? = null,
         val downloads: Map<String, String> = emptyMap(),
-        val downloading: Set<String> = emptySet()
+        val downloading: Set<String> = emptySet(),
+        val attachmentError: UiText? = null
     ) {
         override fun toString() = "Local(<redacted>)"
     }
@@ -168,10 +170,11 @@ class MlsGroupChatViewModel(
             loaded = t.loaded,
             draft = local.draft,
             canSend = readOnly == null && limited == null,
-            problem = if (failure != null && !failure.unavailable && !failure.isSyncingRefusal) {
-                UiText.Resource(R.string.group_chat_error_generic)
-            } else {
-                null
+            problem = when {
+                failure != null && !failure.unavailable && !failure.isSyncingRefusal ->
+                    UiText.Resource(R.string.group_chat_error_generic)
+                local.attachmentError != null -> local.attachmentError
+                else -> null
             },
             unavailable = if (failure?.unavailable == true) UiText.Resource(R.string.group_chat_error_unavailable) else null,
             composer = local.composer,
@@ -197,7 +200,7 @@ class MlsGroupChatViewModel(
                     else -> UiText.Resource(R.string.group_chat_history_unavailable)
                 },
                 limitedUntil = limited,
-                refreshing = false,
+                refreshing = t.loading && t.loaded,
                 trimmed = t.window.trimmedNewest,
                 confirmDelete = local.deleteTarget != null,
                 mention = if (local.mentionOpen) {
@@ -228,7 +231,8 @@ class MlsGroupChatViewModel(
                 confirmVoid = local.voidTarget != null,
                 confirmResetAgent = local.resetAgentTarget?.second,
                 scrollTo = local.scrollTo,
-                syncing = syncing
+                syncing = syncing,
+                hasMentionCandidates = remote.members.rows.any { !it.isMe } || (remote.info.group?.members ?: 0L) > 1L
             )
         )
     }
@@ -306,9 +310,9 @@ class MlsGroupChatViewModel(
                     (next.length == 1 || next[next.length - 2].isWhitespace())
                 if (typedAt && target != null && state.value.canSend) {
                     if (!state.value.loaded || state.value.mls?.mention == null) session.loadMembers(target.account, target.group)
-                    local.value = local.value.copy(draft = next, mentionOpen = true)
+                    local.value = local.value.copy(draft = next, mentionOpen = true, attachmentError = null)
                 } else {
-                    local.value = local.value.copy(draft = next)
+                    local.value = local.value.copy(draft = next, attachmentError = null)
                 }
             }
             ChatAction.Send -> send(target)
@@ -330,7 +334,13 @@ class MlsGroupChatViewModel(
                 }
             }
             is ChatAction.React -> react(target, action.token)
-            ChatAction.CancelComposer -> local.value = local.value.copy(composer = ComposerMode.SEND, actionTarget = null, draft = "")
+            ChatAction.CancelComposer -> local.value = local.value.let { cur ->
+                cur.copy(
+                    composer = ComposerMode.SEND,
+                    actionTarget = null,
+                    draft = if (cur.composer == ComposerMode.EDIT) "" else cur.draft
+                )
+            }
             ChatAction.Copy -> {
                 val text = (rowOf(local.value.selectedId)?.content as? UiText.Data)?.value
                 local.value = local.value.copy(selectedId = null)
@@ -416,12 +426,38 @@ class MlsGroupChatViewModel(
     fun sendPickedAttachment(fileName: String, mime: String, bytes: ByteArray) {
         val target = ids.value ?: return
         if (!state.value.canSend) return
-        val caption = local.value.draft.trim().takeIf { it.isNotEmpty() }
-        local.value = local.value.copy(draft = "")
+        val prevDraft = local.value.draft
+        val caption = prevDraft.trim().takeIf { it.isNotEmpty() }
+        local.value = local.value.copy(draft = "", attachmentError = null)
         viewModelScope.launch {
-            val res = session.sendAttachment(target.account, target.group, fileName, mime, bytes, caption)
-            if (res is ClientResult.Ready) session.refreshGroup(target.account, target.group)
+            when (val res = session.sendAttachment(target.account, target.group, fileName, mime, bytes, caption)) {
+                is ClientResult.Ready -> session.refreshGroup(target.account, target.group)
+                is ClientResult.Failed -> if (ids.value == target) {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        draft = cur.draft.ifEmpty { prevDraft },
+                        attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                    )
+                }
+                is ClientResult.Unavailable -> if (ids.value == target) {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        draft = cur.draft.ifEmpty { prevDraft },
+                        attachmentError = UiText.Resource(R.string.group_chat_error_unavailable)
+                    )
+                }
+            }
         }
+    }
+
+    /** Reports that a picked attachment exceeded the local group attachment size limit. */
+    fun reportAttachmentTooLarge() {
+        local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_attachment_too_large))
+    }
+
+    /** Reports that a picked attachment could not be read from device storage. */
+    fun reportAttachmentReadFailed() {
+        local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed))
     }
 
     private fun openAttachment(target: Ids?, key: String) {
@@ -545,13 +581,29 @@ class MlsGroupChatViewModel(
                     session.editPost(target.account, target.group, post.postId, text, post.revision)
                 }
             }
-            local.value = Local(noticePending = current.noticePending)
+            local.value = current.copy(
+                draft = "",
+                composer = ComposerMode.SEND,
+                actionTarget = null,
+                selectedId = null,
+                picked = emptyMap(),
+                mentionOpen = false,
+                attachmentError = null
+            )
             return
         }
         val replyTo = if (current.composer == ComposerMode.REPLY) postIdOf(current.actionTarget) else null
         val mentions = current.picked.filter { (_, name) -> text.contains(AT + name) }.keys.toList()
         session.send(target.account, target.group, text, replyTo, mentions)
-        local.value = Local(noticePending = current.noticePending)
+        local.value = current.copy(
+            draft = "",
+            composer = ComposerMode.SEND,
+            actionTarget = null,
+            selectedId = null,
+            picked = emptyMap(),
+            mentionOpen = false,
+            attachmentError = null
+        )
     }
 
     private fun react(target: Ids?, token: String) {

@@ -117,4 +117,9 @@
     <string name="call_unmute">Unmute</string>
     <string name="call_speaker_on">Speaker on</string>
     <string name="call_speaker_off">Speaker off</string>
+    <string name="calls_account_fallback">Account</string>
+    <string name="calls_call_again">Call again</string>
+    <string name="calls_return_to_call">Return to call</string>
+    <string name="call_switch_camera">Switch camera</string>
+    <string name="call_duration">%1$s:%2$s</string>
 </resources>

@@ -60,4 +60,6 @@
     <string name="permissions_microphone_summary">Se usa solo durante mensajes de voz y llamadas activas</string>
     <string name="permissions_camera_summary">Escanear códigos QR, hacer fotos y videollamadas</string>
     <string name="permissions_battery_summary">Mantén puntuales los avisos de mensajes y llamadas en segundo plano</string>
+    <string name="permissions_microphone_needed">Se necesita acceso al micrófono</string>
+    <string name="permissions_microphone_needed_help">El acceso al micrófono está desactivado. Abre Ajustes para permitir el micrófono en mensajes de voz y llamadas.</string>
 </resources>

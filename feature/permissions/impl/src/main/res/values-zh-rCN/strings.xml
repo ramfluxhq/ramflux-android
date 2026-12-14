@@ -64,4 +64,6 @@
     <string name="permissions_microphone_summary">仅在语音消息和通话时使用</string>
     <string name="permissions_camera_summary">用于扫描二维码、拍照和视频通话</string>
     <string name="permissions_battery_summary">避免后台省电延迟消息与来电提醒</string>
+    <string name="permissions_microphone_needed">需要麦克风权限</string>
+    <string name="permissions_microphone_needed_help">麦克风权限已关闭。请打开系统设置以在语音消息和通话中使用麦克风。</string>
 </resources>

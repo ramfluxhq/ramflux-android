@@ -2,15 +2,17 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.agents
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -36,25 +38,29 @@ fun AgentsScreen(state: AgentsState, onAction: (AgentsAction) -> Unit, modifier:
                 } else if (rooted) {
                     KitPageHeader(title, onBack = { onAction(AgentsAction.Back) }, tag = "agents-header")
                 } else {
+                    val subtitle = state.account?.takeIf { it.isNotBlank() }
+                        ?: if (state.loaded) stringResource(R.string.agents_account_fallback) else null
                     KitPageHeader(
                         title,
-                        subtitle = state.account,
+                        subtitle = subtitle,
                         onBack = { onAction(AgentsAction.Back) }
                     )
                 }
-                LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(
-                        top = theme.gap.dp,
-                        bottom = theme.gap.dp + LocalKitFloatingBarClearance.current
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
-                ) {
-                    notices(state, onAction)
-                    when (state.page) {
-                        AgentsPage.LIST -> if (!state.accountRequired) list(state, onAction)
-                        AgentsPage.PROFILE -> state.selected?.let { profile(it, state, onAction) }
-                        AgentsPage.EDIT -> edit(state, onAction)
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    LazyColumn(
+                        Modifier.widthIn(max = theme.column_max.dp).fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            top = theme.gap.dp,
+                            bottom = theme.gap.dp + LocalKitFloatingBarClearance.current
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                    ) {
+                        notices(state, onAction)
+                        when (state.page) {
+                            AgentsPage.LIST -> if (!state.accountRequired) list(state, onAction)
+                            AgentsPage.PROFILE -> state.selected?.let { profile(it, state, onAction) }
+                            AgentsPage.EDIT -> edit(state, onAction)
+                        }
                     }
                 }
             }
@@ -101,10 +107,11 @@ private fun LazyListScope.notices(state: AgentsState, onAction: (AgentsAction) -
 @Composable
 private fun Notice(text: String, tag: String? = null) {
     val theme = LocalRFTheme.current
-    Text(
-        text,
-        Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp).then(if (tag != null) Modifier.testTag(tag) else Modifier),
-        color = theme.secondary
+    KitTipBar(
+        text = text,
+        icon = "info",
+        modifier = Modifier.padding(horizontal = theme.gap.dp),
+        tag = tag
     )
 }
 
@@ -152,9 +159,16 @@ private fun LazyListScope.list(state: AgentsState, onAction: (AgentsAction) -> U
         }
         return
     }
-    item("search", contentType = "search") {
-        Box(Modifier.padding(horizontal = LocalRFTheme.current.gap.dp)) {
-            KitSearchField(state.query, { onAction(AgentsAction.Query(it)) }, stringResource(R.string.agents_search), tag = "agents-search")
+    if (state.loaded && (state.loadedCount > 0 || state.query.isNotBlank())) {
+        item("search", contentType = "search") {
+            Box(Modifier.padding(horizontal = LocalRFTheme.current.gap.dp)) {
+                KitSearchField(
+                    state.query,
+                    { onAction(AgentsAction.Query(it)) },
+                    stringResource(R.string.agents_search),
+                    tag = "agents-search"
+                )
+            }
         }
     }
     if (state.loading && !state.loaded) {
@@ -181,17 +195,24 @@ private fun LazyListScope.list(state: AgentsState, onAction: (AgentsAction) -> U
             KitSkeletonRow(0)
         }
     }
-    items(state.rows, key = { "agent:" + it.id }, contentType = { "agent" }) { row ->
-        KitRow(
-            row.name,
-            { onAction(AgentsAction.Select(row.id)) },
-            value = uiText(R.string.agents_row_value, UiText.Untrusted(row.responsibility), row.status).render(),
-            leading = { KitAvatar("", AVATAR, KitAvatarKind.Agent, icon = row.icon) },
-            trailing = KitRowTrailing.None,
-            divider = false,
-            peer = true,
-            testTag = "agent:" + row.id
-        )
+    if (state.rows.isNotEmpty()) {
+        item("agents-list", contentType = "agent") {
+            val theme = LocalRFTheme.current
+            KitSectionCard(Modifier.padding(horizontal = theme.gap.dp)) {
+                state.rows.forEachIndexed { index, row ->
+                    KitRow(
+                        row.name,
+                        { onAction(AgentsAction.Select(row.id)) },
+                        value = uiText(R.string.agents_row_value, UiText.Untrusted(row.responsibility), row.status).render(),
+                        leading = { KitAvatar("", AVATAR, KitAvatarKind.Agent, icon = row.icon) },
+                        trailing = KitRowTrailing.None,
+                        divider = index < state.rows.lastIndex,
+                        peer = true,
+                        testTag = "agent:" + row.id
+                    )
+                }
+            }
+        }
     }
     if (state.hasMore) {
         item("more", contentType = "more") {
@@ -269,21 +290,27 @@ private fun LazyListScope.profile(profile: AgentProfile, state: AgentsState, onA
         item("actions", contentType = "body") {
             val theme = LocalRFTheme.current
             Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                KitButton(
-                    stringResource(R.string.agents_message),
-                    { onAction(AgentsAction.Message) },
-                    Modifier.fillMaxWidth(),
-                    enabled = !state.busy,
-                    tag = "agent-message"
-                )
-                KitButton(
-                    stringResource(R.string.agents_edit),
-                    { onAction(AgentsAction.Edit) },
-                    Modifier.fillMaxWidth(),
-                    KitButtonKind.Secondary,
-                    enabled = !state.busy,
-                    tag = "agent-edit"
-                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        KitButton(
+                            stringResource(R.string.agents_message),
+                            { onAction(AgentsAction.Message) },
+                            Modifier.fillMaxWidth(),
+                            enabled = !state.busy,
+                            tag = "agent-message"
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        KitButton(
+                            stringResource(R.string.agents_edit),
+                            { onAction(AgentsAction.Edit) },
+                            Modifier.fillMaxWidth(),
+                            KitButtonKind.Secondary,
+                            enabled = !state.busy,
+                            tag = "agent-edit"
+                        )
+                    }
+                }
                 KitButton(
                     stringResource(R.string.agents_delete),
                     { onAction(AgentsAction.Delete) },
@@ -339,13 +366,23 @@ private fun LazyListScope.edit(state: AgentsState, onAction: (AgentsAction) -> U
 @Composable
 private fun Review(review: AgentReview, state: AgentsState, onAction: (AgentsAction) -> Unit) {
     val theme = LocalRFTheme.current
+    val shape = shapeOf(theme.radius_dialog)
+    val accountDisplay = review.account.takeIf { it.isNotBlank() } ?: stringResource(R.string.agents_account_fallback)
     HostConfirmationDialog(onDismissRequest = { onAction(AgentsAction.Deny) }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-            Text(stringResource(R.string.agents_review), color = theme.text)
-            Text(review.operation.render())
-            UntrustedText(review.target)
-            Text(review.explanation.render(), color = theme.secondary)
-            Text(stringResource(R.string.agents_review_account, review.account), color = theme.secondary)
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(theme.overlay)
+                .border(DIALOG_STROKE.dp, theme.overlay_border, shape)
+                .padding(theme.gap.dp),
+            verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        ) {
+            KitSheetTitle(stringResource(R.string.agents_review))
+            KitSheetBody(review.operation.render(), tone = theme.text)
+            UntrustedText(review.target, kind = UntrustedKind.Name)
+            KitSheetBody(review.explanation.render())
+            KitSheetBody(stringResource(R.string.agents_review_account, accountDisplay))
             HostConfirmationActions(
                 review,
                 stringResource(R.string.agents_deny),
@@ -362,6 +399,7 @@ private fun Review(review: AgentReview, state: AgentsState, onAction: (AgentsAct
 private const val SKELETON_ROWS = 4
 private const val EMPTY_ABOVE = 3f
 private const val EMPTY_BELOW = 7f
+private const val DIALOG_STROKE = 1f
 
 /** MOB-D01 agent avatar (44 dp). */
 private const val AVATAR = 44f

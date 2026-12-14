@@ -4,17 +4,26 @@
 package org.ramflux.feature.mlsgroups
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -22,24 +31,41 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.UntrustedKind
+import org.ramflux.designsystem.kit.KitAiMarker
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
-import org.ramflux.designsystem.kit.KitConversationRow
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitHeaderAction
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
+import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.LocalKitFloatingBarClearance
+import org.ramflux.designsystem.kit.kitStyle
+import org.ramflux.designsystem.kit.untrustedDisplay
 import org.ramflux.feature.mlsgroups.impl.R
 
 private const val PREFETCH = 10
-private const val AVATAR = 52f
+private const val AVATAR = 44f
+private const val ROW_MIN_HEIGHT = 72f
+private const val ROW_GAP = 12f
+private const val LINE_TITLE = 1.3f
+private const val LINE_META = 1.35f
+private const val BADGE_HEIGHT = 20f
+private const val BADGE_RADIUS = 10f
+private const val BADGE_PAD_H = 8f
 
 /**
  * The MLS groups list: loading, offline, error with retry, empty (New group, Join with a link), the pending-join rows and the
@@ -65,8 +91,8 @@ fun MlsGroupsScreen(
                 large = rooted,
                 onBack = if (rooted) null else ({ onAction(MlsGroupsAction.Back) }),
                 actions = listOf(
-                    KitHeaderAction("link", joinLabel, tag = "mls-join-open") { onAction(MlsGroupsAction.OpenJoin) },
-                    KitHeaderAction("plus", createLabel, tag = "mls-group-create") { onAction(MlsGroupsAction.NewGroup) }
+                    KitHeaderAction("plus", createLabel, tag = "mls-group-create") { onAction(MlsGroupsAction.NewGroup) },
+                    KitHeaderAction("link", joinLabel, tag = "mls-join-open") { onAction(MlsGroupsAction.OpenJoin) }
                 ),
                 tag = "mls-groups-header"
             )
@@ -118,11 +144,30 @@ private fun Body(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit) {
                 tag = "mls-group-retry"
             )
         }
-        state.rows.isEmpty() && state.pending.isEmpty() && state.loaded -> Column(
-            Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            KitEmpty("users", stringResource(R.string.group_list_empty), "", Modifier.testTag("mls-group-empty"))
+        state.rows.isEmpty() && state.pending.isEmpty() && state.loaded -> {
+            val theme = LocalRFTheme.current
+            Column(
+                Modifier.fillMaxWidth().padding(theme.gap.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+            ) {
+                KitEmpty(
+                    "users",
+                    stringResource(R.string.group_list_empty),
+                    "",
+                    Modifier.testTag("mls-group-empty"),
+                    action = stringResource(R.string.group_list_create),
+                    onAction = { onAction(MlsGroupsAction.NewGroup) },
+                    tag = "mls-group-empty-create"
+                )
+                KitButton(
+                    stringResource(R.string.group_list_join),
+                    { onAction(MlsGroupsAction.OpenJoin) },
+                    Modifier.fillMaxWidth(),
+                    kind = KitButtonKind.Secondary,
+                    tag = "mls-group-empty-join"
+                )
+            }
         }
         else -> GroupList(state, onAction)
     }
@@ -171,29 +216,7 @@ private fun GroupList(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit
             }
         }
         items(state.rows, key = { it.id }, contentType = { "group" }) { row ->
-            val members = pluralStringResource(R.plurals.group_list_members, row.members.toCount(), row.members.toCount())
-            val agents = if (row.agents > 0) {
-                pluralStringResource(R.plurals.group_list_agents, row.agents.toCount(), row.agents.toCount())
-            } else {
-                null
-            }
-            val counts = dotted(listOfNotNull(members, agents))
-            val sender = if (row.syncing && row.members == 0L) "" else counts
-            val preview = if (row.syncing && row.snippet.isNullOrBlank()) {
-                stringResource(R.string.group_state_syncing)
-            } else {
-                row.snippet.orEmpty()
-            }
-            KitConversationRow(
-                title = row.name,
-                preview = preview,
-                time = activityText(row.lastActivityAt),
-                avatar = { MlsGroupAvatarImage(row.avatarPath, row.name, AVATAR) },
-                onClick = { onAction(MlsGroupsAction.OpenGroup(row.id)) },
-                sender = sender,
-                badge = row.unread.takeIf { it > 0 }?.let { it.toString() },
-                tag = "mls-group-row-" + row.id
-            )
+            MlsGroupListRow(row, onAction)
         }
         if (state.loadingMore) {
             item(key = "more") {
@@ -203,6 +226,126 @@ private fun GroupList(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit
     }
 }
 
+@Composable
+private fun MlsGroupListRow(row: MlsGroupRowUi, onAction: (MlsGroupsAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    val interaction = remember { MutableInteractionSource() }
+    val hasUnread = row.unread > 0L
+    val time = activityText(row.lastActivityAt)
+    val membersText = pluralStringResource(R.plurals.group_list_members, row.members.toCount(), row.members.toCount())
+    val agentsText = if (row.agents > 0L) {
+        pluralStringResource(R.plurals.group_list_agents, row.agents.toCount(), row.agents.toCount())
+    } else {
+        null
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = ROW_MIN_HEIGHT.dp)
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(bounded = true, color = theme.primary),
+                role = Role.Button,
+                onClick = { onAction(MlsGroupsAction.OpenGroup(row.id, row.name)) }
+            )
+            .testTag("mls-group-row-" + row.id)
+            .padding(start = theme.gap.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ROW_GAP.dp)
+    ) {
+        MlsGroupAvatarImage(row.avatarPath, row.name, AVATAR, tag = "mls-group-avatar-" + row.id)
+        Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(end = theme.gap.dp, top = (theme.gap * HALF).dp, bottom = (theme.gap * HALF).dp),
+                verticalArrangement = Arrangement.spacedBy((theme.gap * QUARTER).dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+                ) {
+                    KitText(
+                        untrustedDisplay(row.name, UntrustedKind.Excerpt),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = kitStyle(
+                            theme.size_mobile_body,
+                            if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
+                            theme.text,
+                            LINE_TITLE
+                        ).copy(textDirection = TextDirection.Content)
+                    )
+                    if (time.isNotEmpty()) {
+                        KitMeta(time)
+                    }
+                }
+                if (row.syncing) {
+                    KitMeta(stringResource(R.string.group_state_syncing), tag = "mls-row-syncing-" + row.id)
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+                    ) {
+                        KitMeta(membersText)
+                        if (agentsText != null) {
+                            KitAiMarker(Modifier.testTag("mls-row-ai-" + row.id))
+                            KitMeta(agentsText)
+                        }
+                    }
+                    val snippet = row.snippet?.takeIf { it.isNotBlank() }
+                    if (snippet != null) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+                        ) {
+                            KitText(
+                                untrustedDisplay(snippet, UntrustedKind.Excerpt),
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = kitStyle(
+                                    theme.size_secondary,
+                                    if (hasUnread) FontWeight.Medium else FontWeight.Normal,
+                                    if (hasUnread) theme.text else theme.secondary,
+                                    LINE_META
+                                ).copy(textDirection = TextDirection.Content)
+                            )
+                            if (hasUnread) UnreadBadge(row.unread.toString())
+                        }
+                    } else if (hasUnread) {
+                        UnreadBadge(row.unread.toString())
+                    }
+                }
+            }
+            HorizontalDivider(thickness = Dp.Hairline, color = theme.line)
+        }
+    }
+}
+
+@Composable
+private fun UnreadBadge(text: String) {
+    val theme = LocalRFTheme.current
+    Box(
+        Modifier
+            .heightIn(min = BADGE_HEIGHT.dp)
+            .widthIn(min = BADGE_HEIGHT.dp)
+            .clip(RoundedCornerShape(BADGE_RADIUS.dp))
+            .background(theme.badge)
+            .padding(horizontal = BADGE_PAD_H.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        KitText(
+            text,
+            style = kitStyle(theme.size_mobile_caption, FontWeight.SemiBold, theme.on_badge, LINE_TITLE)
+        )
+    }
+}
+
 private fun Long.toCount(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 
 private const val HALF = .5f
+private const val QUARTER = .25f

@@ -247,6 +247,33 @@ class AgentsViewModelTest {
         assertNotNull(vm.state.value.problem)
     }
 
+    @Test fun visibleFalsePreservesNavigationStateAndBlankLabelNeverLeaksAccountId() = runTest(timeout = 5.seconds) {
+        val accounts = FakeAgentAccounts().apply {
+            result = ClientResult.Ready(
+                AccountCatalog(listOf(AccountSummary("secret-acct-id", "  ", true, "unlocked")), "secret-acct-id")
+            )
+        }
+        val vm = open(accounts = accounts)
+        assertNull(vm.state.value.account)
+        vm.onAction(AgentsAction.Select("nova"))
+        settle()
+        assertEquals(AgentsPage.PROFILE, vm.state.value.page)
+        assertEquals("nova", vm.state.value.selected?.row?.id)
+
+        vm.onAction(AgentsAction.Delete)
+        settle()
+        assertEquals("", vm.state.value.review?.account)
+        vm.onAction(AgentsAction.Deny)
+        settle()
+
+        // Visible(false) must cancel background jobs WITHOUT wiping page/selected/rows.
+        vm.onAction(AgentsAction.Visible(false))
+        settle()
+        assertEquals(AgentsPage.PROFILE, vm.state.value.page)
+        assertEquals("nova", vm.state.value.selected?.row?.id)
+        assertEquals(3, vm.state.value.rows.size)
+    }
+
     private companion object {
         const val SETTLE_MS = 30L
     }

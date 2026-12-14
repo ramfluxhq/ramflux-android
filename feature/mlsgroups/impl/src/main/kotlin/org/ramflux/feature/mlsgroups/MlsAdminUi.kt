@@ -169,6 +169,7 @@ data class MlsQuotaLineUi(val remaining: Long, val limit: Long, val firstDay: Bo
 data class MlsInfoAdminUi(
     /** Loaded request rows; more than this when [requestsMore]. Null when the entry is not shown. */
     val requestCount: Int? = null,
+    val requestsEntry: Boolean = false,
     val requestsMore: Boolean = false,
     val settingsEntry: Boolean = false,
     val push: MlsPushUi? = null,

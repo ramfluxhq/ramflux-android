@@ -104,13 +104,14 @@ private fun StartupPlaceScreen(ui: StartupUi, depth: Int, onDepth: (Int) -> Unit
         StartupPlace.SPLASH, StartupPlace.SHELL -> SplashScreen()
         StartupPlace.GATEWAY -> GatewayScreen(
             onContinue = model::showWelcome,
-            onChangeNode = { navigate(OnboardingRoute(openConnection = true)) }
+            onChangeNode = { navigate(OnboardingRoute(openConnection = true)) },
+            nodeUrl = ui.nodeUrl
         )
         StartupPlace.WELCOME -> WelcomeScreen(
             onBack = model::showGateway,
             onCreate = { navigate(OnboardingRoute(openCreate = true)) },
-            onLink = { navigate(OnboardingRoute()) },
-            onRecover = { navigate(OnboardingRoute()) },
+            onLink = { navigate(OnboardingRoute(openPair = true)) },
+            onRecover = { navigate(OnboardingRoute(openRecover = true)) },
             onRestoreBackup = { navigate(BackupRoute(freshInstall = true)) }
         )
         StartupPlace.UNLOCK -> when (depth) {
@@ -119,7 +120,7 @@ private fun StartupPlaceScreen(ui: StartupUi, depth: Int, onDepth: (Int) -> Unit
                 ui.nodeUrl,
                 { onDepth(1) },
                 { navigate(OnboardingRoute(openConnection = true)) },
-                { navigate(OnboardingRoute()) }
+                { navigate(OnboardingRoute(openPair = true)) }
             )
             1 -> UnlockDetails(ui.accountLabel, { onDepth(0) }, { onDepth(2) })
             else -> UnlockInfo({ onDepth(1) }, { navigate(OnboardingRoute(unlockId = ui.accountId)) })

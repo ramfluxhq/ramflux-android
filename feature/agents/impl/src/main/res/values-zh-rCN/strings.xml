@@ -137,4 +137,5 @@
     <string name="agents_pending_decline_explanation">确认后，将拒绝此创建请求，不会创建任何智能体。</string>
     <string name="agents_pending_approved">已批准智能体创建。</string>
     <string name="agents_pending_declined">已拒绝智能体创建。</string>
+    <string name="agents_account_fallback">账户</string>
 </resources>

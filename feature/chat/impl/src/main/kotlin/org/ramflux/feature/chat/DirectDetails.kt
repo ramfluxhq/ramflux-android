@@ -13,13 +13,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -37,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.ramflux.data.AvatarRepository
 import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
@@ -47,6 +53,7 @@ import org.ramflux.data.IdentitySignal
 import org.ramflux.data.IdentityState
 import org.ramflux.data.MediaRepository
 import org.ramflux.data.MessageHistoryRepository
+import org.ramflux.data.NoOpAvatarRepository
 import org.ramflux.data.SecurityState
 import org.ramflux.data.UnavailableContactIdentity
 import org.ramflux.data.UnavailableMediaRepository
@@ -57,6 +64,7 @@ import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
@@ -65,6 +73,7 @@ import org.ramflux.designsystem.kit.KitSectionCard
 import org.ramflux.designsystem.kit.KitSkeletonRow
 import org.ramflux.designsystem.kit.KitSwitch
 import org.ramflux.designsystem.kit.KitTipBar
+import org.ramflux.designsystem.kit.LtrCode
 import org.ramflux.designsystem.render
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.chat.impl.R
@@ -72,8 +81,11 @@ import org.ramflux.feature.chat.impl.R
 /** The details of a direct conversation: the contact, mute, the encryption section, media and storage. */
 @Immutable data class DirectDetailsState(
     val loading: Boolean = true,
+    val conversationId: String = "",
     /** Peer-controlled: the contact's name, or the chat's title when no contact matches. */
     val name: String = "",
+    val peerAvatarPath: String? = null,
+    val ai: Boolean = false,
     /** Null when the directory row does not report it. */
     val muted: Boolean? = null,
     val muting: Boolean = false,
@@ -102,11 +114,17 @@ class DirectDetailsViewModel @Inject constructor(
     private val contacts: ContactDirectoryRepository,
     private val session: ClientSessionRepository,
     private val media: MediaRepository,
-    private val identity: ContactIdentityRepository = UnavailableContactIdentity
+    private val identity: ContactIdentityRepository,
+    private val avatars: AvatarRepository
 ) : ViewModel() {
-    /** For hosts that keep no media (tests and previews). */
-    constructor(history: MessageHistoryRepository, contacts: ContactDirectoryRepository, session: ClientSessionRepository) :
-        this(history, contacts, session, UnavailableMediaRepository())
+    /** For hosts that keep no avatars or media (tests and previews). */
+    constructor(
+        history: MessageHistoryRepository,
+        contacts: ContactDirectoryRepository,
+        session: ClientSessionRepository,
+        media: MediaRepository = UnavailableMediaRepository(),
+        identity: ContactIdentityRepository = UnavailableContactIdentity
+    ) : this(history, contacts, session, media, identity, NoOpAvatarRepository)
 
     private data class Target(val account: String, val conversation: String, val generation: Long)
 
@@ -124,7 +142,7 @@ class DirectDetailsViewModel @Inject constructor(
         target = opened
         job?.cancel()
         watching?.cancel()
-        local.value = DirectDetailsState(name = title.orEmpty())
+        local.value = DirectDetailsState(conversationId = conversation, name = title.orEmpty())
         job = viewModelScope.launch {
             val header = history.header(account, conversation)
             if (!current(opened)) return@launch
@@ -137,6 +155,9 @@ class DirectDetailsViewModel @Inject constructor(
             val contact = peer?.let { root ->
                 (contacts.contacts(account) as? ClientResult.Ready)?.value?.firstOrNull { it.root == root || it.principal == root }
             }
+            val avatarPath = peer?.let {
+                (avatars.getContact(account, it, includeBytes = true) as? ClientResult.Ready)?.value?.localPath
+            }
             val state = peer?.let { (identity.identity(account, it) as? ClientResult.Ready)?.value?.first }
             val security = (identity.security(account, conversation) as? ClientResult.Ready)?.value
             val bytes = usage(account, conversation)
@@ -146,6 +167,8 @@ class DirectDetailsViewModel @Inject constructor(
                 it.copy(
                     loading = false,
                     name = contact?.name?.takeIf { name -> name.isNotBlank() } ?: it.name,
+                    peerAvatarPath = avatarPath,
+                    ai = facts.ai,
                     muted = facts.muted,
                     peerKnown = peer != null,
                     identity = state ?: IdentityState.UNKNOWN,
@@ -312,18 +335,57 @@ fun DirectDetailsScreen(
                 .padding(theme.gap.dp),
             verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
         ) {
-            if (state.name.isNotEmpty()) {
+            if (state.name.isNotEmpty() || state.conversationId.isNotEmpty()) {
+                var showId by rememberSaveable(state.conversationId) { mutableStateOf(false) }
                 KitSectionCard {
-                    KitRow(
-                        state.name,
-                        {},
-                        leading = { KitAvatar(state.name.take(1), DETAILS_AVATAR, KitAvatarKind.Person) },
-                        trailing = KitRowTrailing.None,
-                        locked = true,
-                        peer = true,
-                        divider = false,
-                        testTag = "direct-details-name"
-                    )
+                    if (state.name.isNotEmpty()) {
+                        KitRow(
+                            state.name,
+                            {},
+                            leading = {
+                                KitAvatar(
+                                    state.name.take(1),
+                                    DETAILS_AVATAR,
+                                    if (state.ai) KitAvatarKind.Agent else KitAvatarKind.Person,
+                                    imagePath = state.peerAvatarPath
+                                )
+                            },
+                            trailing = KitRowTrailing.None,
+                            locked = true,
+                            peer = true,
+                            ai = state.ai,
+                            divider = state.conversationId.isNotEmpty(),
+                            testTag = "direct-details-name"
+                        )
+                    }
+                    if (state.conversationId.isNotEmpty()) {
+                        KitRow(
+                            stringResource(R.string.direct_details_conversation_id),
+                            { showId = !showId },
+                            trailing = KitRowTrailing.None,
+                            trailingContent = {
+                                KitIcon(
+                                    "chevron-down",
+                                    DETAILS_DISCLOSURE_ICON,
+                                    theme.secondary,
+                                    Modifier.rotate(if (showId) DETAILS_ROTATE_UP else 0f)
+                                )
+                            },
+                            divider = showId,
+                            testTag = "direct-details-conversation-id-toggle"
+                        )
+                        if (showId) {
+                            SelectionContainer {
+                                LtrCode(
+                                    state.conversationId,
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = theme.gap.dp, vertical = (theme.gap * DETAILS_HALF).dp)
+                                        .testTag("direct-details-conversation-id")
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if (state.loading) {
@@ -355,61 +417,61 @@ fun DirectDetailsScreen(
                     }
                 }
                 EncryptionSection(state, onReview)
-            }
-            KitSectionCard {
-                val bytes = state.storageBytes
-                KitRow(
-                    stringResource(R.string.gallery_title),
-                    onGallery,
-                    icon = "images",
-                    divider = bytes != null,
-                    testTag = "direct-details-gallery"
-                )
-                if (bytes != null) {
-                    val size = sizeText(LocalContext.current, bytes)
+                KitSectionCard {
+                    val bytes = state.storageBytes
                     KitRow(
-                        stringResource(R.string.direct_details_storage),
-                        {},
-                        icon = "hard-drive",
-                        value = size,
-                        trailing = KitRowTrailing.None,
-                        locked = true,
-                        divider = bytes > 0L,
-                        testTag = "direct-details-storage"
+                        stringResource(R.string.gallery_title),
+                        onGallery,
+                        icon = "images",
+                        divider = bytes != null,
+                        testTag = "direct-details-gallery"
                     )
-                    if (bytes > 0L) {
-                        if (state.confirmClear) {
-                            Column(
-                                Modifier.fillMaxWidth().padding(theme.gap.dp),
-                                verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
-                            ) {
-                                KitMeta(stringResource(R.string.storage_clear_body), Modifier.fillMaxWidth())
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                                    KitButton(
-                                        stringResource(R.string.ui_cancel),
-                                        { onAction(DirectDetailsAction.ClearCancelled) },
-                                        Modifier.weight(1f),
-                                        kind = KitButtonKind.Secondary,
-                                        tag = "direct-details-clear-cancel"
-                                    )
-                                    KitButton(
-                                        stringResource(R.string.storage_clear),
-                                        { onAction(DirectDetailsAction.ClearConfirmed) },
-                                        Modifier.weight(1f),
-                                        kind = KitButtonKind.Destructive,
-                                        tag = "direct-details-clear-confirm"
-                                    )
+                    if (bytes != null) {
+                        val size = sizeText(LocalContext.current, bytes)
+                        KitRow(
+                            stringResource(R.string.direct_details_storage),
+                            {},
+                            icon = "hard-drive",
+                            value = size,
+                            trailing = KitRowTrailing.None,
+                            locked = true,
+                            divider = bytes > 0L,
+                            testTag = "direct-details-storage"
+                        )
+                        if (bytes > 0L) {
+                            if (state.confirmClear) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(theme.gap.dp),
+                                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                                ) {
+                                    KitMeta(stringResource(R.string.storage_clear_body), Modifier.fillMaxWidth())
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                                        KitButton(
+                                            stringResource(R.string.ui_cancel),
+                                            { onAction(DirectDetailsAction.ClearCancelled) },
+                                            Modifier.weight(1f),
+                                            kind = KitButtonKind.Secondary,
+                                            tag = "direct-details-clear-cancel"
+                                        )
+                                        KitButton(
+                                            stringResource(R.string.storage_clear),
+                                            { onAction(DirectDetailsAction.ClearConfirmed) },
+                                            Modifier.weight(1f),
+                                            kind = KitButtonKind.Destructive,
+                                            tag = "direct-details-clear-confirm"
+                                        )
+                                    }
                                 }
+                            } else {
+                                KitRow(
+                                    stringResource(R.string.storage_clear_title),
+                                    { onAction(DirectDetailsAction.ClearRequested) },
+                                    icon = "trash-2",
+                                    labelTone = theme.danger,
+                                    divider = false,
+                                    testTag = "direct-details-clear"
+                                )
                             }
-                        } else {
-                            KitRow(
-                                stringResource(R.string.storage_clear_title),
-                                { onAction(DirectDetailsAction.ClearRequested) },
-                                icon = "trash-2",
-                                labelTone = theme.danger,
-                                divider = false,
-                                testTag = "direct-details-clear"
-                            )
                         }
                     }
                 }
@@ -480,3 +542,6 @@ private fun EncryptionSection(state: DirectDetailsState, onReview: () -> Unit) {
 
 private const val DETAILS_AVATAR = 44f
 private const val DETAILS_SKELETONS = 3
+private const val DETAILS_DISCLOSURE_ICON = 16f
+private const val DETAILS_ROTATE_UP = 180f
+private const val DETAILS_HALF = 0.5f

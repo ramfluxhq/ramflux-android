@@ -306,4 +306,9 @@
     <string name="group_info_section_details">Details</string>
     <string name="group_info_section_admin">Administration</string>
     <string name="group_info_section_danger">Danger zone</string>
+    <string name="group_dissolve_type_name">Type \"%1$s\" to confirm.</string>
+    <string name="group_agent_reset_button">Reset chat</string>
+    <string name="group_agent_reset_title">Reset %1$s\'s memory?</string>
+    <string name="group_agent_reset_body">This clears the shared group conversation history for %1$s for all members.</string>
+    <string name="group_agent_reset_confirm">Reset</string>
 </resources>

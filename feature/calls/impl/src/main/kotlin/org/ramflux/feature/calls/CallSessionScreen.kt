@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -59,8 +61,10 @@ import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitIconButton
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.UntrustedText
+import org.ramflux.designsystem.kit.kitStyle
 import org.ramflux.designsystem.render
 import org.ramflux.feature.calls.impl.R
 
@@ -163,6 +167,13 @@ fun CallSessionScreen(
     val theme = LocalRFTheme.current
     val showRemoteVideo = state.stage == CallStage.IN_CALL && state.peerVideoEnabled && !state.mediaUnavailable
     val showLocalPip = state.stage == CallStage.IN_CALL && state.localVideoEnabled && !state.mediaUnavailable
+    val durationText = state.elapsedSeconds?.takeIf { state.stage == CallStage.IN_CALL }?.let { seconds ->
+        stringResource(
+            R.string.call_duration,
+            (seconds / SECONDS_PER_MINUTE).toString().padStart(2, '0'),
+            (seconds % SECONDS_PER_MINUTE).toString().padStart(2, '0')
+        )
+    }
     Box(
         modifier
             .fillMaxSize()
@@ -177,6 +188,30 @@ fun CallSessionScreen(
                     .fillMaxSize()
                     .testTag("call-remote-video")
             )
+            Column(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(theme.gap.dp)
+                    .clip(RoundedCornerShape(theme.radius_lg.dp))
+                    .background(Color.Black.copy(alpha = VIDEO_CONTROLS_SCRIM_ALPHA))
+                    .padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                    .testTag("call-video-header"),
+                verticalArrangement = Arrangement.spacedBy(VIDEO_HEADER_GAP_DP.dp)
+            ) {
+                if (state.peer.isNotBlank()) {
+                    UntrustedText(
+                        state.peer,
+                        kind = UntrustedKind.Name,
+                        style = kitStyle(theme.size_title, FontWeight.SemiBold, Color.White, VIDEO_LINE_TITLE)
+                    )
+                }
+                KitText(
+                    durationText ?: stringResource(stageText(state.stage)),
+                    modifier = Modifier.testTag("call-timer"),
+                    style = kitStyle(theme.size_secondary, FontWeight.Medium, Color.White.copy(alpha = VIDEO_META_ALPHA), VIDEO_LINE_META)
+                )
+            }
         }
         Column(
             Modifier
@@ -191,6 +226,7 @@ fun CallSessionScreen(
                 KitAvatar(peer.firstOrNull()?.uppercase() ?: "", AVATAR, KitAvatarKind.Person, imagePath = state.avatarPath)
                 if (peer.isNotBlank()) UntrustedText(peer, kind = UntrustedKind.Name)
                 KitMeta(stringResource(stageText(state.stage)), centered = true, tag = "call-stage")
+                durationText?.let { KitMeta(it, centered = true, tag = "call-timer") }
             }
             state.endNotice?.let { KitMeta(it.render(), centered = true, tag = "call-end-reason") }
             if (state.mediaUnavailable) {
@@ -378,7 +414,7 @@ private fun Controls(state: CallSessionState, onAction: (CallSessionAction) -> U
                 if (state.localVideoEnabled && media) {
                     KitIconButton(
                         "switch-camera",
-                        stringResource(R.string.call_camera),
+                        stringResource(R.string.call_switch_camera),
                         { onAction(CallSessionAction.SwitchCamera) },
                         enabled = true,
                         tag = "call-switch-camera",
@@ -460,3 +496,8 @@ private const val PIP_BORDER_DP = 1
 private const val TOGGLE_BG_ALPHA = 0.16f
 private const val TOGGLE_BORDER_DP = 1.5f
 private const val VIDEO_CONTROLS_SCRIM_ALPHA = 0.55f
+private const val VIDEO_META_ALPHA = 0.85f
+private const val VIDEO_HEADER_GAP_DP = 2f
+private const val VIDEO_LINE_TITLE = 1.3f
+private const val VIDEO_LINE_META = 1.4f
+private const val SECONDS_PER_MINUTE = 60L

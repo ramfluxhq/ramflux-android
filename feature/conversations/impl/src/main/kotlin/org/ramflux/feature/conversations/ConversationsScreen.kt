@@ -66,7 +66,7 @@ fun ConversationsScreen(
                 ConversationsHeader(state, onAction, rooted)
                 // Pull-to-refresh re-reads the same directory the screen already shows; there is no refresh button.
                 PullToRefreshBox(
-                    isRefreshing = state.loading && state.loaded,
+                    isRefreshing = state.refreshing,
                     onRefresh = { onAction(ConversationsAction.Refresh) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
@@ -122,7 +122,7 @@ fun ConversationsScreen(
                         if (state.accountRequired) {
                             item("account-required", contentType = "notice") { ConversationsAccount(onAction, rooted) }
                         }
-                        state.requests?.takeIf { it > 0 }?.let { count ->
+                        state.requests?.takeIf { it > 0 && query.isBlank() }?.let { count ->
                             item("requests", contentType = "requests") {
                                 KitConversationRow(
                                     stringResource(R.string.ui_message_requests),
@@ -175,13 +175,16 @@ fun ConversationsScreen(
                                             KitAvatar(
                                                 row.title.take(1),
                                                 AVATAR,
-                                                KitAvatarKind.Person,
+                                                if (row.ai) KitAvatarKind.Agent else KitAvatarKind.Person,
                                                 imagePath = row.peer?.let { state.avatarPaths[it] }
                                             )
                                         }
                                     },
                                     { onAction(ConversationsAction.Open(row.id)) },
+                                    sender = row.sender?.takeIf { it.isNotEmpty() },
                                     muted = row.muted,
+                                    pinned = row.pinned,
+                                    read = row.read,
                                     badge = if (hasUnreadCount) row.unread else null,
                                     unreadDot = row.hasUnread && !hasUnreadCount,
                                     unreadDotLabel = stringResource(org.ramflux.core.designsystem.R.string.marked_unread),
@@ -228,8 +231,8 @@ fun ConversationsScreen(
                                         { onAction(ConversationsAction.LoadMore) },
                                         kind = KitButtonKind.Text,
                                         size = KitButtonSize.Compact,
-                                        enabled = !state.loading,
-                                        loading = state.loading,
+                                        enabled = !state.loadingMore && !state.loading,
+                                        loading = state.loadingMore,
                                         tag = "conversations-more",
                                         tagTarget = true
                                     )
@@ -252,7 +255,7 @@ private fun List<ConversationItem>.matching(query: String): ImmutableList<Conver
 private fun fold(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
 
 private const val SKELETON_ROWS = 5
-private const val AVATAR = 52f
+private const val AVATAR = 44f
 private const val EMPTY_HEIGHT = 0.9f
 private const val SEARCH_TOP = 1.25f
 private const val SEARCH_BOTTOM = 0.75f
@@ -280,10 +283,10 @@ private fun ConversationsHeader(state: ConversationsState, onAction: (Conversati
             },
             menuItems = if (state.accountId != null) {
                 listOf(
-                    KitHeaderMenuItem("mail", strangersLabel, tag = "conversations-menu-strangers") {
+                    KitHeaderMenuItem("user-round", strangersLabel, tag = "conversations-menu-strangers") {
                         onAction(ConversationsAction.OpenStrangers)
                     },
-                    KitHeaderMenuItem("contact-round", contactsLabel, tag = "conversations-menu-contacts") {
+                    KitHeaderMenuItem("users", contactsLabel, tag = "conversations-menu-contacts") {
                         onAction(ConversationsAction.OpenContacts)
                     }
                 )

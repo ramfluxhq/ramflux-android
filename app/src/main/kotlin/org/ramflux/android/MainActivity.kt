@@ -22,7 +22,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -229,15 +231,18 @@ class MainActivity : FragmentActivity() {
                                             }
                                             val shellBadges: ShellBadgeModel = hiltViewModel()
                                             val badges by shellBadges.badges.collectAsStateWithLifecycle()
+                                            var pendingJoinLink by remember { mutableStateOf<String?>(null) }
                                             RamfluxShell(
                                                 tabs,
                                                 SHELL_ROUTE_POLICY,
                                                 navigate,
                                                 badges = badges,
-                                                onJoinGroupLink = { account, link ->
-                                                    mlsGroups.submitJoin(account, link)
+                                                onJoinGroupLink = { _, link ->
+                                                    pendingJoinLink = link
                                                     tabs.select(1)
-                                                }
+                                                },
+                                                pendingJoinLink = pendingJoinLink,
+                                                onConsumeJoinLink = { pendingJoinLink = null }
                                             )
                                             DeliverySheetHost(onSetUp = { navigate(DeliveryRoute) })
                                         }, lockPage = { add -> AppLockCover(lock, asPage = true, onAddAccount = add) })
@@ -302,6 +307,8 @@ class MainActivity : FragmentActivity() {
                                                 recoverId = route.recoverId,
                                                 openAdd = route.openAdd,
                                                 openConnection = route.openConnection,
+                                                openPair = route.openPair,
+                                                openRecover = route.openRecover,
                                                 modifier = it
                                             )
                                         }
@@ -309,7 +316,7 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
                             // The app-lock cover draws above every shell page; it keeps the shell state underneath.
-                            AppLockCover(lock)
+                            AppLockCover(lock, accountCount = startupUi.accountCount)
                         }
                     }
                 }

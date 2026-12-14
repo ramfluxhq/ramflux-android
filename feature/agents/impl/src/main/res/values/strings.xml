@@ -138,4 +138,5 @@
     <string name="agents_pending_decline_explanation">This creation request will be refused and no agent will be created.</string>
     <string name="agents_pending_approved">Agent creation approved.</string>
     <string name="agents_pending_declined">Agent creation declined.</string>
+    <string name="agents_account_fallback">Account</string>
 </resources>

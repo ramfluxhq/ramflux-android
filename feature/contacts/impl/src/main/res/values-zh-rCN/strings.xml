@@ -102,4 +102,6 @@
     <string name="contacts_scan_no_qr_in_photo">未在图片中识别到二维码</string>
     <string name="contacts_scan_camera_unavailable">当前设备无法启动相机，请从相册选择二维码。</string>
     <string name="contacts_my_card">我的联系人名片</string>
+    <string name="contacts_call">通话</string>
+    <string name="contacts_scan_decoding">正在识别二维码…</string>
 </resources>

@@ -57,6 +57,7 @@ fun KitBubble(
     agentTag: String? = null,
     pending: Boolean = false,
     read: Boolean = false,
+    sentOnly: Boolean = false,
     failed: Boolean = false,
     transient: Boolean = false,
     fileName: String? = null,
@@ -216,7 +217,12 @@ fun KitBubble(
                     }
                     if (pending) KitIcon("clock-3", RfMetrics.metaIcon, meta)
                     if (own && !pending && ticks && (read || !time.isNullOrEmpty())) {
-                        KitIcon("check-check", RfMetrics.metaIcon, if (read) text else meta, description = receiptLabel)
+                        KitIcon(
+                            if (sentOnly && !read) "check" else "check-check",
+                            RfMetrics.metaIcon,
+                            if (read) text else meta,
+                            description = receiptLabel
+                        )
                     }
                 }
             } else {
@@ -251,7 +257,12 @@ fun KitBubble(
                         }
                         if (pending) KitIcon("clock-3", RfMetrics.metaIcon, meta)
                         if (own && !pending && ticks && (read || !time.isNullOrEmpty())) {
-                            KitIcon("check-check", RfMetrics.metaIcon, if (read) text else meta, description = receiptLabel)
+                            KitIcon(
+                                if (sentOnly && !read) "check" else "check-check",
+                                RfMetrics.metaIcon,
+                                if (read) text else meta,
+                                description = receiptLabel
+                            )
                         }
                     }
                 }

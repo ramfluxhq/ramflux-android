@@ -7,6 +7,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.toggleable
@@ -36,8 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import java.util.Locale
+import kotlinx.coroutines.delay
 import org.ramflux.data.AccountCode
 import org.ramflux.data.AppLanguage
+import org.ramflux.data.BiometricAvailability
 import org.ramflux.data.ContactRequestPolicy
 import org.ramflux.data.PairingWireResult
 import org.ramflux.data.shortAccountId
@@ -66,6 +70,11 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                 verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
             ) {
                 Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable(role = Role.Button) { onAction(SettingsAction.Page(SettingsPage.ACCOUNT)) }
+                        .testTag("settings-profile-card"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
                 ) {
@@ -86,6 +95,7 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                             KitMeta(stringResource(R.string.settings_avatar_updating), tag = "settings-avatar-working")
                         }
                     }
+                    KitIcon("chevron-right", CHEVRON_SIZE, theme.control)
                 }
                 state.avatar.problem?.let { problem ->
                     KitTipBar(problem.render(), "circle-alert", Modifier.testTag("settings-avatar-problem"))
@@ -290,9 +300,9 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
         }
     }
     if (state.codeChange.done) {
-        item(
-            "code-changed"
-        ) { Text(stringResource(R.string.settings_code_changed), Modifier.testTag("code-changed")) }
+        item("code-changed") {
+            KitTipBar(stringResource(R.string.settings_code_changed), "circle-check", tag = "code-changed")
+        }
     }
     if (state.codeChange.open || state.codeChange.working) item("code-form") { CodeChangeForm(state.codeChange, onAction) }
     item("account-exit") {
@@ -423,13 +433,19 @@ internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (Settings
             }
         }
     }
-    privacy.problem?.let { problem -> item("privacy-error") { Text(problem.render()) } }
+    privacy.problem?.let { problem ->
+        item("privacy-error") { KitTipBar(problem.render(), "circle-alert") }
+    }
     item("app-lock-entry") {
         SettingsGroup(stringResource(R.string.settings_app_lock)) {
             KitRow(
                 stringResource(R.string.settings_app_lock),
                 { onAction(SettingsAction.Page(SettingsPage.APP_LOCK)) },
-                value = stringResource(if (state.appLock.enabled) R.string.settings_app_lock_on else R.string.settings_app_lock_off),
+                value = if (state.appLock.loaded) {
+                    stringResource(if (state.appLock.enabled) R.string.settings_app_lock_on else R.string.settings_app_lock_off)
+                } else {
+                    null
+                },
                 divider = false,
                 testTag = "app-lock"
             )
@@ -467,11 +483,10 @@ internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (Settings
                 )
             }
             privacy.reachProblem?.let { problem ->
-                Text(
+                KitTipBar(
                     problem.render(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = theme.danger,
-                    modifier = Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                    "circle-alert",
+                    Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
                 )
             }
             // The directory's answer for this account (`username.status`), or its typed refusal; the page claims or changes it.
@@ -511,11 +526,10 @@ internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (Settings
                 )
             }
             privacy.callAlwaysRelayProblem?.let { problem ->
-                Text(
+                KitTipBar(
                     problem.render(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = theme.danger,
-                    modifier = Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
+                    "circle-alert",
+                    Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
                 )
             }
         }
@@ -528,11 +542,19 @@ internal fun LazyListScope.privacyPage(state: SettingsState, onAction: (Settings
  */
 internal fun LazyListScope.usernamePage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
     val form = state.usernameClaim
+    val isPending = state.usernameState == USERNAME_STATE_PENDING
+    val committed = state.usernameState == USERNAME_STATE_COMMITTED ||
+        (state.usernameState == null && (state.username as? UiText.Resource)?.id == R.string.settings_username_value)
     item("username-state") {
-        val claimed = (state.username as? UiText.Resource)?.id == R.string.settings_username_value
         val rendered = state.username?.render()
         var copied by remember(rendered) { mutableStateOf(false) }
         val context = LocalContext.current
+        LaunchedEffect(copied) {
+            if (copied) {
+                delay(COPIED_RESET_MS)
+                copied = false
+            }
+        }
         SettingsGroup(stringResource(R.string.settings_username_title)) {
             KitRow(
                 stringResource(R.string.settings_username),
@@ -540,7 +562,7 @@ internal fun LazyListScope.usernamePage(state: SettingsState, onAction: (Setting
                 value = if (copied) stringResource(R.string.settings_copied) else rendered,
                 locked = true,
                 trailing = KitRowTrailing.None,
-                trailingContent = if (claimed && rendered != null) {
+                trailingContent = if (committed && rendered != null) {
                     {
                         KitIconButton(
                             icon = if (copied) "check" else "copy",
@@ -564,7 +586,17 @@ internal fun LazyListScope.usernamePage(state: SettingsState, onAction: (Setting
     item("username-actions", contentType = "body") {
         val theme = LocalRFTheme.current
         Column(Modifier.padding(horizontal = theme.gap.dp), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-            form.outcome?.let { Text(it.render(), color = theme.secondary) }
+            form.outcome?.let { KitTipBar(it.render(), "info") }
+            if (isPending && form.step == SettingsUsernameStep.CLOSED) {
+                KitButton(
+                    stringResource(R.string.settings_username_refresh),
+                    { onAction(SettingsAction.Refresh) },
+                    Modifier.fillMaxWidth(),
+                    kind = KitButtonKind.Secondary,
+                    enabled = !state.loading && !form.working,
+                    tag = "username-refresh"
+                )
+            }
             if (form.step == SettingsUsernameStep.CLOSED) {
                 KitButton(
                     stringResource(R.string.settings_username_claim),
@@ -694,18 +726,20 @@ internal fun LazyListScope.appLockPage(state: SettingsState, onAction: (Settings
             }
         }
     }
-    item("app-lock-timeouts") {
-        SettingsGroup(stringResource(R.string.settings_app_lock_timeout)) {
-            APP_LOCK_TIMEOUTS.forEachIndexed { index, timeout ->
-                KitRow(
-                    stringResource(appLockTimeoutLabel(timeout)),
-                    { onAction(SettingsAction.AppLockTimeout(timeout)) },
-                    trailing = if (lock.timeoutMs == timeout) KitRowTrailing.Check else KitRowTrailing.None,
-                    // A longer timeout weakens the lock: it waits out a throttle. A shorter one needs no code.
-                    enabled = usable && lock.enabled && (timeout <= lock.timeoutMs || lock.waitSecs == 0L),
-                    divider = index != APP_LOCK_TIMEOUTS.lastIndex,
-                    testTag = "app-lock-timeout:$timeout"
-                )
+    if (lock.loaded && lock.enabled) {
+        item("app-lock-timeouts") {
+            SettingsGroup(stringResource(R.string.settings_app_lock_timeout)) {
+                APP_LOCK_TIMEOUTS.forEachIndexed { index, timeout ->
+                    KitRow(
+                        stringResource(appLockTimeoutLabel(timeout)),
+                        { onAction(SettingsAction.AppLockTimeout(timeout)) },
+                        trailing = if (lock.timeoutMs == timeout) KitRowTrailing.Check else KitRowTrailing.None,
+                        // A longer timeout weakens the lock: it waits out a throttle. A shorter one needs no code.
+                        enabled = usable && lock.enabled && (timeout <= lock.timeoutMs || lock.waitSecs == 0L),
+                        divider = index != APP_LOCK_TIMEOUTS.lastIndex,
+                        testTag = "app-lock-timeout:$timeout"
+                    )
+                }
             }
         }
     }
@@ -724,12 +758,22 @@ internal fun LazyListScope.appLockPage(state: SettingsState, onAction: (Settings
         }
     }
     item("app-lock-biometric") {
+        val bioStatusRes = when (lock.biometricAvailability) {
+            BiometricAvailability.AVAILABLE -> if (lock.biometricEnrolled) {
+                R.string.settings_app_lock_biometric_enabled
+            } else {
+                R.string.settings_app_lock_biometric_available
+            }
+            BiometricAvailability.NOT_ENROLLED -> R.string.settings_app_lock_biometric_not_enrolled
+            BiometricAvailability.UNAVAILABLE -> R.string.settings_app_lock_biometric_unavailable
+        }
         SettingsGroup(stringResource(R.string.settings_app_lock_biometric_group)) {
             KitRow(
                 stringResource(R.string.settings_app_lock_biometric),
                 {},
-                value = stringResource(R.string.settings_app_lock_not_available),
-                enabled = false,
+                icon = "scan-face",
+                value = stringResource(bioStatusRes),
+                locked = true,
                 trailing = KitRowTrailing.None,
                 divider = false,
                 testTag = "app-lock-biometric"
@@ -737,18 +781,22 @@ internal fun LazyListScope.appLockPage(state: SettingsState, onAction: (Settings
         }
     }
     item("app-lock-explain") {
-        Text(stringResource(R.string.settings_app_lock_explain), style = MaterialTheme.typography.bodyMedium)
+        KitMeta(stringResource(R.string.settings_app_lock_explain))
     }
-    lock.unavailable?.let { message -> item("app-lock-unavailable") { Text(message.render()) } }
-    lock.problem?.let { message -> item("app-lock-error") { Text(message.render()) } }
+    lock.unavailable?.let { message ->
+        item("app-lock-unavailable") { KitTipBar(message.render(), "info") }
+    }
+    lock.problem?.let { message ->
+        item("app-lock-error") { KitTipBar(message.render(), "circle-alert") }
+    }
     if (lock.wrongCode) {
         item("app-lock-wrong-code") {
-            Text(stringResource(R.string.settings_app_lock_wrong_code), Modifier.testTag("app-lock-wrong-code"))
+            KitTipBar(stringResource(R.string.settings_app_lock_wrong_code), "circle-alert", tag = "app-lock-wrong-code")
         }
     }
     if (lock.notChanged) {
         item("app-lock-not-changed") {
-            Text(stringResource(R.string.settings_app_lock_not_changed), Modifier.testTag("app-lock-not-changed"))
+            KitTipBar(stringResource(R.string.settings_app_lock_not_changed), "info", tag = "app-lock-not-changed")
         }
     }
     if (lock.waitSecs > 0L) {
@@ -758,13 +806,13 @@ internal fun LazyListScope.appLockPage(state: SettingsState, onAction: (Settings
                 (lock.waitSecs / 60).toString().padStart(2, '0'),
                 (lock.waitSecs % 60).toString().padStart(2, '0')
             )
-            Text(stringResource(R.string.settings_app_lock_wait, wait), Modifier.testTag("app-lock-wait"))
+            KitTipBar(stringResource(R.string.settings_app_lock_wait, wait), "clock-3", tag = "app-lock-wait")
         }
     }
     if (lock.exhausted) {
         item("app-lock-exhausted") {
             Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
-                Text(stringResource(R.string.settings_app_lock_exhausted), Modifier.testTag("app-lock-exhausted"))
+                KitTipBar(stringResource(R.string.settings_app_lock_exhausted), "shield-alert", tag = "app-lock-exhausted")
                 KitButton(
                     stringResource(R.string.settings_app_lock_restore),
                     { onAction(SettingsAction.RecoverAccount) },
@@ -790,6 +838,7 @@ val LocalAppLockReauthSecure = staticCompositionLocalOf { true }
 internal fun AppLockReauthSheet(lock: SettingsAppLock, onAction: (SettingsAction) -> Unit) {
     val theme = LocalRFTheme.current
     val secure = LocalAppLockReauthSecure.current
+    val shape = shapeOf(theme.radius_dialog)
     // Under the app-lock cover the sheet is removed and the request refused (CancelReauth), as a dismissal does.
     CoverAwareDialog(
         onDismissRequest = { onAction(SettingsAction.CancelReauth) },
@@ -800,15 +849,21 @@ internal fun AppLockReauthSheet(lock: SettingsAppLock, onAction: (SettingsAction
     ) {
         Column(
             // A Dialog is its own window: test tags reach the accessibility tree as ids only when set here too.
-            Modifier.semantics { testTagsAsResourceId = true }.testTag("app-lock-reauth").padding(theme.gap.dp),
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(theme.overlay)
+                .border(DIALOG_STROKE.dp, theme.overlay_border, shape)
+                .semantics { testTagsAsResourceId = true }
+                .testTag("app-lock-reauth")
+                .padding(theme.gap.dp),
             verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
         ) {
-            Text(stringResource(R.string.settings_app_lock_reauth_title), style = MaterialTheme.typography.titleMedium)
-            Text(
+            KitSheetTitle(stringResource(R.string.settings_app_lock_reauth_title))
+            KitSheetBody(
                 stringResource(
                     if (lock.reauthTurnOff) R.string.settings_app_lock_reauth_off else R.string.settings_app_lock_reauth_longer
-                ),
-                style = MaterialTheme.typography.bodyMedium
+                )
             )
             KitCodeField(
                 stringResource(R.string.settings_app_lock_code_label),
@@ -877,7 +932,9 @@ internal fun LazyListScope.pairingPage(
             KitWarningTone.Warning
         )
     }
-    pairing.problem?.let { problem -> item("pairing-error") { Text(problem.render(), Modifier.testTag("pairing-error")) } }
+    pairing.problem?.let { problem ->
+        item("pairing-error") { KitTipBar(problem.render(), "circle-alert", tag = "pairing-error") }
+    }
     when (pairing.step) {
         PairingStep.IDLE, PairingStep.ENDED -> {
             pairing.ended?.let { end -> item("pairing-ended") { PairingEnded(end, pairing.result) } }
@@ -1016,42 +1073,49 @@ private fun PairingEnded(end: PairingEnd, result: String?) {
             PairingEnd.FAILED -> R.string.settings_pairing_failed
         }
     )
-    Column(Modifier.testTag("pairing-ended")) {
-        Text(text)
-    }
+    KitTipBar(
+        text,
+        if (end == PairingEnd.COMPLETED) "circle-check" else "info",
+        tag = "pairing-ended"
+    )
 }
 
 internal fun LazyListScope.languagePage(
     state: SettingsState,
     onAction: (SettingsAction) -> Unit,
-    choice: @Composable (String, String, Boolean, Boolean, () -> Unit) -> Unit
+    choice: @Composable (String, String, Boolean, Boolean, Boolean, () -> Unit) -> Unit
 ) {
-    item("language-help") { Text(stringResource(R.string.settings_language_help)) }
-    item("language:system") {
-        choice("language:", stringResource(R.string.settings_system), state.selectedLanguage == AppLanguage.SYSTEM, !state.savingLanguage) {
-            onAction(SettingsAction.Language(AppLanguage.SYSTEM))
-        }
-    }
+    item("language-help") { KitMeta(stringResource(R.string.settings_language_help)) }
     val translated = state.languages.map { it.tag }.toSet()
-    for (tag in LAUNCH_LANGUAGES) {
-        item("language:$tag") {
-            if (tag in translated) {
-                choice("language:$tag", languageName(tag), state.selectedLanguage.tag == tag, !state.savingLanguage) {
-                    onAction(SettingsAction.Language(AppLanguage(tag)))
+    item("language-list") {
+        KitSectionCard {
+            choice(
+                "language:",
+                stringResource(R.string.settings_system),
+                state.selectedLanguage == AppLanguage.SYSTEM,
+                !state.savingLanguage,
+                LAUNCH_LANGUAGES.isNotEmpty()
+            ) {
+                onAction(SettingsAction.Language(AppLanguage.SYSTEM))
+            }
+            LAUNCH_LANGUAGES.forEachIndexed { index, tag ->
+                val divider = index < LAUNCH_LANGUAGES.lastIndex
+                if (tag in translated) {
+                    choice("language:$tag", languageName(tag), state.selectedLanguage.tag == tag, !state.savingLanguage, divider) {
+                        onAction(SettingsAction.Language(AppLanguage(tag)))
+                    }
+                } else {
+                    // Wired, not translated: listed with its status, never selectable with borrowed English text.
+                    KitRow(
+                        languageName(tag),
+                        {},
+                        value = stringResource(R.string.settings_language_untranslated),
+                        locked = true,
+                        trailing = KitRowTrailing.None,
+                        divider = divider,
+                        testTag = "language:$tag"
+                    )
                 }
-            } else {
-                // Wired, not translated: listed with its status, never selectable with borrowed English text.
-                KitRow(
-                    languageName(tag),
-                    {
-                    },
-                    value = stringResource(
-                        R.string.settings_language_untranslated
-                    ),
-                    locked = true,
-                    trailing = KitRowTrailing.None,
-                    testTag = "language:$tag"
-                )
             }
         }
     }
@@ -1069,14 +1133,20 @@ internal fun LazyListScope.languagePage(
 internal fun LazyListScope.diagnosticsPage(
     state: SettingsState,
     about: @Composable () -> Unit,
-    statusRow: @Composable (String, UiText) -> Unit
+    statusRow: @Composable (String, UiText, Boolean) -> Unit
 ) {
-    state.statusProblem?.let { problem -> item("status-error") { Text(problem.render()) } }
+    state.statusProblem?.let { problem ->
+        item("status-error") { KitTipBar(problem.render(), "circle-alert") }
+    }
     state.status?.let { status ->
-        item("secure-sessions") { statusRow(stringResource(R.string.settings_sessions), status.sessions) }
-        item("sync") { statusRow(stringResource(R.string.settings_sync), status.sync) }
-        item("node") { statusRow(stringResource(R.string.settings_node), status.node) }
-        item("last-run") { statusRow(stringResource(R.string.settings_last_run), status.lastRun) }
+        item("diagnostics-status") {
+            KitSectionCard(title = stringResource(R.string.settings_diagnostics_about)) {
+                statusRow(stringResource(R.string.settings_sessions), status.sessions, true)
+                statusRow(stringResource(R.string.settings_sync), status.sync, true)
+                statusRow(stringResource(R.string.settings_node), status.node, true)
+                statusRow(stringResource(R.string.settings_last_run), status.lastRun, false)
+            }
+        }
     }
     item("about") { about() }
 }
@@ -1168,3 +1238,8 @@ internal fun AccountExitDialog(state: SettingsState, onAction: (SettingsAction) 
 
 /** The acknowledgement row's least height: a 48 dp touch target. */
 private const val MIN_TOUCH = 48
+private const val DIALOG_STROKE = 1f
+private const val CHEVRON_SIZE = 14f
+private const val COPIED_RESET_MS = 2_000L
+private const val USERNAME_STATE_COMMITTED = "committed"
+private const val USERNAME_STATE_PENDING = "pending"

@@ -60,4 +60,6 @@
     <string name="permissions_microphone_summary">ボイスメッセージや通話中のみ使用します</string>
     <string name="permissions_camera_summary">QR コードのスキャン、写真撮影、ビデオ通話に使用します</string>
     <string name="permissions_battery_summary">バックグラウンドでメッセージや着信通知が遅れないようにします</string>
+    <string name="permissions_microphone_needed">マイクへのアクセスが必要です</string>
+    <string name="permissions_microphone_needed_help">マイクへのアクセスがオフです。ボイスメッセージや通話でマイクを使用するには、設定を開いて許可してください。</string>
 </resources>

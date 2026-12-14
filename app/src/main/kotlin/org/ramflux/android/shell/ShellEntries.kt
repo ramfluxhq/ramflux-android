@@ -97,7 +97,10 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             onBack = shell::back,
             onOpenGroup = { account, groupId -> shell.openDetail(ChatRoute(account, groupId, groupId)) },
             onNewGroup = { account -> shell.navigate(MlsGroupCreateRoute(account)) },
-            rooted = true
+            rooted = true,
+            initialJoinLink = shell.pendingJoinLink,
+            onInitialJoinLinkConsumed = shell.onConsumeJoinLink,
+            onOpenGroupTitled = { account, groupId, name -> shell.openDetail(ChatRoute(account, groupId, groupId, name)) }
         )
     }
     entry<AgentsRoute> {
@@ -133,6 +136,7 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
                 onInvite = { shell.navigate(MlsGroupInvitesRoute(route.accountId, group)) },
                 title = route.title,
                 rooted = LocalPaneRole.current == PaneRole.DETAIL,
+                onCameraPermission = { shell.navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) },
                 bottomInset = LocalShellBottomInset.current
             )
         } else {
@@ -215,13 +219,19 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
         )
     }
     entry<ContactsRoute> {
-        ContactsNavigation(shell::back, setup, onChat = { account, conversation -> shell.openDetail(ChatRoute(account, conversation)) })
+        ContactsNavigation(
+            shell::back,
+            setup,
+            onChat = { account, conversation -> shell.openDetail(ChatRoute(account, conversation)) },
+            onCall = { account, conversation -> shell.navigate(CallRoute(account, conversation)) }
+        )
     }
     entry<StrangersRoute> {
         ContactsNavigation(
             shell::back,
             setup,
             onChat = { account, conversation -> shell.openDetail(ChatRoute(account, conversation)) },
+            onCall = { account, conversation -> shell.navigate(CallRoute(account, conversation)) },
             initialStrangers = true
         )
     }
@@ -230,11 +240,17 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             shell::back,
             setup,
             onChat = { account, conversation -> shell.openDetail(ChatRoute(account, conversation)) },
+            onCall = { account, conversation -> shell.navigate(CallRoute(account, conversation)) },
             initialScan = true
         )
     }
     entry<CallsRoute> {
-        CallsNavigation(shell::back, setup, onOpenCall = { account, call -> shell.navigate(CallRoute(account, callId = call)) })
+        CallsNavigation(
+            shell::back,
+            setup,
+            onOpenCall = { account, call -> shell.navigate(CallRoute(account, callId = call)) },
+            onCallAgain = { account, conversation -> shell.navigate(CallRoute(account, conversation)) }
+        )
     }
     entry<CardsRoute> { CardsNavigation(shell::back) }
     entry<PermissionsRoute> { route ->
@@ -249,7 +265,7 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
         SettingsNavigation(
             shell::back,
             setup,
-            setup,
+            { shell.navigate(OnboardingRoute(openConnection = true)) },
             onPermissions = { shell.navigate(PermissionsRoute()) },
             onDelivery = { shell.navigate(DeliveryRoute) },
             onBackup = { shell.navigate(BackupRoute()) },
@@ -264,6 +280,7 @@ private fun openMore(id: String, shell: ShellNavigation) {
     when (id) {
         "contacts" -> shell.navigate(ContactsRoute)
         "calls" -> shell.navigate(CallsRoute)
+        "accounts" -> shell.navigate(OnboardingRoute())
         "permissions" -> shell.navigate(PermissionsRoute())
         "settings" -> shell.navigate(SettingsRoute)
         else -> Unit

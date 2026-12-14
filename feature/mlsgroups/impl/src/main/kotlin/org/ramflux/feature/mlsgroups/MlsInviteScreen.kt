@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,12 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitCheckbox
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitModalSheet
@@ -61,7 +64,7 @@ fun MlsInviteScreen(
     modifier: Modifier = Modifier
 ) {
     val theme = LocalRFTheme.current
-    var copied by remember { mutableStateOf(false) }
+    var copied by remember(state.link) { mutableStateOf(false) }
     Box(modifier.fillMaxSize().background(theme.bg)) {
         Column(Modifier.fillMaxSize()) {
             KitPageHeader(
@@ -177,11 +180,10 @@ fun MlsInviteScreen(
                 }
                 if (state.rows.isNotEmpty()) {
                     KitSectionCard {
-                        Column(
-                            Modifier.fillMaxWidth().padding(theme.gap.dp),
-                            verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
-                        ) {
-                            state.rows.forEach { row -> InviteRow(row, state.canInvite, onAction) }
+                        Column(Modifier.fillMaxWidth()) {
+                            state.rows.forEachIndexed { index, row ->
+                                InviteRow(row, state.canInvite, divider = index < state.rows.lastIndex, onAction = onAction)
+                            }
                         }
                     }
                 }
@@ -308,25 +310,43 @@ private fun Presets(state: MlsInviteUi, onAction: (MlsInviteAction) -> Unit) {
 }
 
 @Composable
-private fun InviteRow(row: MlsInviteRowUi, canInvite: Boolean, onAction: (MlsInviteAction) -> Unit) {
+private fun InviteRow(row: MlsInviteRowUi, canInvite: Boolean, divider: Boolean, onAction: (MlsInviteAction) -> Unit) {
     val theme = LocalRFTheme.current
-    Column(
-        Modifier.fillMaxWidth().testTag("mls-invite-row-" + row.id),
-        verticalArrangement = Arrangement.spacedBy((theme.gap * HALF * HALF).dp)
-    ) {
-        row.expiresAt?.let { KitMeta(stringResource(R.string.group_invite_expires, timeText(it))) }
-        row.maxUses?.let { KitMeta(pluralStringResource(R.plurals.group_invite_max_uses, it.toInt(), it.toInt())) }
-        when {
-            row.revoked -> KitMeta(stringResource(R.string.group_invite_revoked), tone = theme.danger, tag = "mls-invite-badge-" + row.id)
-            row.expired -> KitMeta(stringResource(R.string.group_invite_expired), tone = theme.danger, tag = "mls-invite-badge-" + row.id)
-            canInvite -> KitButton(
-                if (row.revoking) stringResource(R.string.group_invite_revoking) else stringResource(R.string.group_invite_revoke),
-                { onAction(MlsInviteAction.AskRevoke(row.id)) },
-                kind = KitButtonKind.Secondary,
-                enabled = !row.revoking,
-                loading = row.revoking,
-                tag = "mls-invite-revoke-" + row.id
-            )
+    Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(theme.gap.dp)
+                .testTag("mls-invite-row-" + row.id),
+            verticalArrangement = Arrangement.spacedBy((theme.gap * HALF * HALF).dp)
+        ) {
+            row.maxUses?.let { KitMeta(pluralStringResource(R.plurals.group_invite_max_uses, it.toInt(), it.toInt())) }
+            row.usesLeft?.let { left ->
+                KitMeta(stringResource(R.string.group_invite_uses_left, left.toInt(), (row.maxUses ?: left).toInt()))
+            }
+            row.expiresAt?.let { KitMeta(stringResource(R.string.group_invite_expires, timeText(it))) }
+            when {
+                row.revoked -> KitMeta(
+                    stringResource(R.string.group_invite_revoked),
+                    tone = theme.danger,
+                    tag = "mls-invite-badge-" + row.id
+                )
+                row.expired -> KitMeta(
+                    stringResource(R.string.group_invite_expired),
+                    tone = theme.danger,
+                    tag = "mls-invite-badge-" + row.id
+                )
+                canInvite -> KitButton(
+                    if (row.revoking) stringResource(R.string.group_invite_revoking) else stringResource(R.string.group_invite_revoke),
+                    { onAction(MlsInviteAction.AskRevoke(row.id)) },
+                    kind = KitButtonKind.Destructive,
+                    size = KitButtonSize.Compact,
+                    enabled = !row.revoking,
+                    loading = row.revoking,
+                    tag = "mls-invite-revoke-" + row.id
+                )
+            }
         }
+        if (divider) HorizontalDivider(thickness = Dp.Hairline, color = theme.line)
     }
 }

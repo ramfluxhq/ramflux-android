@@ -77,4 +77,5 @@
     <string name="agents_pending_decline_explanation">Se rechazará esta solicitud y no se creará ningún agente.</string>
     <string name="agents_pending_approved">Creación de agente aprobada.</string>
     <string name="agents_pending_declined">Creación de agente rechazada.</string>
+    <string name="agents_account_fallback">Cuenta</string>
 </resources>

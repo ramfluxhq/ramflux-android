@@ -487,4 +487,58 @@ class SettingsViewModelTest {
         assertEquals(true, vm.state.value.privacy.callAlwaysRelay)
         assertNotNull(vm.state.value.privacy.callAlwaysRelayProblem)
     }
+
+    @Test fun childNavigationKeepsAccountStateIntactAndPrivacyLoadsAppLock() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity()
+        val vm = vm(security = security)
+        observe(vm)
+        runCurrent()
+        val events = mutableListOf<SettingsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        assertEquals("Work", vm.state.value.accountLabel)
+        assertFalse(vm.state.value.appLock.loaded)
+
+        // Child destinations must NOT wipe accountLabel / devices / status.
+        vm.onAction(SettingsAction.Permissions)
+        vm.onAction(SettingsAction.Delivery)
+        vm.onAction(SettingsAction.Connections)
+        vm.onAction(SettingsAction.Backup)
+        vm.onAction(SettingsAction.Storage)
+        runCurrent()
+        assertEquals("Work", vm.state.value.accountLabel)
+        assertTrue(vm.state.value.devicesLoaded)
+        assertNotNull(vm.state.value.status)
+        assertEquals(5, events.size)
+
+        // Entering PRIVACY reads appLock so Privacy never lies "Off" before loaded.
+        vm.onAction(SettingsAction.Page(SettingsPage.PRIVACY))
+        runCurrent()
+        assertTrue(vm.state.value.appLock.loaded)
+        assertTrue(vm.state.value.appLock.enabled)
+
+        // Leaving Settings via Back on GENERAL clears state cleanly.
+        vm.onAction(SettingsAction.Back)
+        vm.onAction(SettingsAction.Back)
+        vm.onAction(SettingsAction.Back)
+        runCurrent()
+        assertEquals(SettingsEvent.Back, events.last())
+        assertNull(vm.state.value.accountLabel)
+    }
+
+    @Test fun usernameStatusPreservesPendingAndAbortedStatesAndRefreshesOnPageEntry() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity().apply {
+            username = ClientResult.Ready(UsernameState("alice", state = "pending"))
+        }
+        val vm = vm(security = security)
+        observe(vm)
+        runCurrent()
+        assertEquals("pending", vm.state.value.usernameState)
+        assertEquals(uiText(R.string.settings_username_pending), vm.state.value.username)
+
+        security.username = ClientResult.Ready(UsernameState("alice", state = "committed"))
+        vm.onAction(SettingsAction.Page(SettingsPage.USERNAME))
+        runCurrent()
+        assertEquals("committed", vm.state.value.usernameState)
+        assertEquals("alice", vm.state.value.usernameName)
+    }
 }

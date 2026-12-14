@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UiText
@@ -41,8 +43,9 @@ import org.ramflux.designsystem.render
 
 /**
  * UI model for the unified My Contact Card screen shared across Contacts and Settings.
- * [cardText] is the full `ramflux-card:v3:` text for copy/share; [qrPayload] and [qrKind]
- * describe the compact scannable QR payload encoded into [qrModules].
+ * [cardLink] is the `ramflux://contact/v3/...` link for copy/share (falling back to [cardText]);
+ * [cardText] is the full `ramflux-card:v3:` text shown in the collapsible card section;
+ * [qrPayload] and [qrKind] describe the compact scannable QR payload encoded into [qrModules].
  */
 @Immutable
 data class KitMyContactCardModel(
@@ -52,6 +55,7 @@ data class KitMyContactCardModel(
     val displayName: String? = null,
     val username: String? = null,
     val cardText: String? = null,
+    val cardLink: String? = null,
     val qrPayload: String? = null,
     val qrKind: ContactCardQrKind? = null,
     val qrModules: Int = 0
@@ -99,9 +103,16 @@ fun KitMyContactCardContent(
             }
             model.cardText != null -> {
                 val cardText = model.cardText
+                val sharePayload = model.cardLink?.takeIf { it.isNotBlank() } ?: cardText
                 val cleanUsername = model.username?.trim()?.trimStart(USERNAME_PREFIX)?.takeIf { it.isNotEmpty() }
-                var copied by remember(cardText) { mutableStateOf(false) }
+                var copied by remember(sharePayload) { mutableStateOf(false) }
                 var textExpanded by remember(cardText) { mutableStateOf(false) }
+                LaunchedEffect(copied) {
+                    if (copied) {
+                        delay(COPIED_RESET_MS)
+                        copied = false
+                    }
+                }
 
                 KitSectionCard {
                     Column(
@@ -187,7 +198,7 @@ fun KitMyContactCardContent(
                                     stringResource(if (copied) R.string.kit_my_card_copied else R.string.kit_my_card_copy),
                                     {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        clipboard?.setPrimaryClip(ClipData.newPlainText("", cardText))
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("", sharePayload))
                                         copied = true
                                     },
                                     Modifier.fillMaxWidth(),
@@ -199,7 +210,8 @@ fun KitMyContactCardContent(
                                 KitButton(
                                     stringResource(R.string.kit_my_card_share),
                                     {
-                                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, cardText)
+                                        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                            .putExtra(Intent.EXTRA_TEXT, sharePayload)
                                         // In its own task, so the share sheet never sits above the app-lock cover in this one.
                                         context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                     },
@@ -270,3 +282,4 @@ private const val BADGE_PAD_V = 4f
 private const val CAPTION_PAD_H = 4f
 private const val CHEVRON_COLLAPSED_DEGREES = 0f
 private const val CHEVRON_EXPANDED_DEGREES = 180f
+private const val COPIED_RESET_MS = 2_000L

@@ -520,4 +520,9 @@
     <string name="group_chat_state_syncing">Joining / Syncing…</string>
     <string name="group_chat_mutation_refused">Couldn\'t update that message.</string>
     <string name="chat_scroll_to_bottom">Scroll to bottom</string>
+    <string name="chat_action_select_text">Select text</string>
+    <string name="chat_copied">Copied</string>
+    <string name="direct_details_conversation_id">Conversation ID</string>
+    <string name="group_chat_attachment_too_large">This file is too large to send.</string>
+    <string name="group_chat_attachment_read_failed">Couldn\'t read that file. Try again.</string>
 </resources>

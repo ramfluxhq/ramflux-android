@@ -4,7 +4,9 @@
 package org.ramflux.feature.mlsgroups
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -30,6 +32,10 @@ import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
+import org.ramflux.designsystem.kit.KitButton
+import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
+import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
@@ -43,27 +49,16 @@ import org.ramflux.feature.mlsgroups.impl.R
 
 private const val PREFETCH = 20
 
-/** One entry of the flat list: a role header or a member row. */
-private sealed interface Entry {
-    val key: String
+private data class RoleSection(val role: MlsGroupRole, val members: List<MlsMemberUi>)
 
-    data class Header(val role: MlsGroupRole) : Entry {
-        override val key = "header:$role"
-    }
-
-    data class Member(val row: MlsMemberUi) : Entry {
-        override val key = "member:" + row.anchor
-    }
-}
-
-private fun entries(rows: List<MlsMemberUi>): List<Entry> {
+private fun sections(rows: List<MlsMemberUi>): List<RoleSection> {
     val owners = rows.filter { it.role == MlsGroupRole.OWNER }
     val admins = rows.filter { it.role == MlsGroupRole.ADMIN }
     val members = rows.filter { it.role != MlsGroupRole.OWNER && it.role != MlsGroupRole.ADMIN }
     return buildList {
-        if (owners.isNotEmpty()) add(Entry.Header(MlsGroupRole.OWNER)).also { addAll(owners.map(Entry::Member)) }
-        if (admins.isNotEmpty()) add(Entry.Header(MlsGroupRole.ADMIN)).also { addAll(admins.map(Entry::Member)) }
-        if (members.isNotEmpty()) add(Entry.Header(MlsGroupRole.MEMBER)).also { addAll(members.map(Entry::Member)) }
+        if (owners.isNotEmpty()) add(RoleSection(MlsGroupRole.OWNER, owners))
+        if (admins.isNotEmpty()) add(RoleSection(MlsGroupRole.ADMIN, admins))
+        if (members.isNotEmpty()) add(RoleSection(MlsGroupRole.MEMBER, members))
     }
 }
 
@@ -75,7 +70,7 @@ private fun entries(rows: List<MlsMemberUi>): List<Entry> {
 @Composable
 fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, modifier: Modifier = Modifier) {
     val theme = LocalRFTheme.current
-    val listed = remember(state.rows) { entries(state.rows) }
+    val grouped = remember(state.rows) { sections(state.rows) }
     val listState = rememberLazyListState()
     val nearEnd by remember {
         derivedStateOf {
@@ -121,12 +116,26 @@ fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, 
                     tag = "mls-member-done"
                 )
             }
-            if (state.removal == null) MembersBody(state, listed, listState, indexOf, onAction)
+            if (state.removal == null) MembersBody(state, grouped, listState, indexOf, onAction)
         }
         state.menuAnchor?.let { anchor ->
             state.rows.firstOrNull { it.anchor == anchor }?.let { MlsMemberMenu(it, state, onAction) }
         }
         state.confirm?.let { MlsMemberConfirm(it, state.groupName, onAction) }
+        state.resetAgent?.let { target ->
+            val name = target.display?.let { Bidi.isolate(it.take(NAME_DISPLAY), UntrustedKind.Name) }
+                ?: stringResource(R.string.group_member_unnamed)
+            KitConfirmDialog(
+                stringResource(R.string.group_agent_reset_title, name),
+                stringResource(R.string.group_agent_reset_body, name),
+                stringResource(R.string.group_agent_reset_confirm),
+                stringResource(R.string.group_invite_cancel),
+                onConfirm = { onAction(MlsMembersAction.ConfirmResetAgent) },
+                onDismiss = { onAction(MlsMembersAction.CancelResetAgent) },
+                tag = "mls-agent-reset-confirm",
+                destructive = true
+            )
+        }
     }
 }
 
@@ -134,7 +143,7 @@ fun MlsMembersScreen(state: MlsMembersUi, onAction: (MlsMembersAction) -> Unit, 
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.MembersBody(
     state: MlsMembersUi,
-    listed: List<Entry>,
+    grouped: List<RoleSection>,
     listState: androidx.compose.foundation.lazy.LazyListState,
     indexOf: Map<String, Int>,
     onAction: (MlsMembersAction) -> Unit
@@ -175,18 +184,27 @@ private fun androidx.compose.foundation.layout.ColumnScope.MembersBody(
             "",
             Modifier.testTag("mls-members-empty")
         )
-        else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("mls-members-list"), state = listState) {
-            items(listed, key = { it.key }, contentType = { if (it is Entry.Header) "header" else "member" }) { entry ->
-                when (entry) {
-                    is Entry.Header -> KitMeta(
-                        when (entry.role) {
-                            MlsGroupRole.OWNER -> stringResource(R.string.group_members_section_owner)
-                            MlsGroupRole.ADMIN -> stringResource(R.string.group_members_section_admins)
-                            else -> stringResource(R.string.group_members_section_members)
-                        },
-                        Modifier.padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp)
-                    )
-                    is Entry.Member -> MemberRow(entry.row, indexOf[entry.row.anchor] ?: 0, onAction)
+        else -> LazyColumn(
+            Modifier.weight(1f).fillMaxWidth().testTag("mls-members-list"),
+            state = listState,
+            contentPadding = PaddingValues(theme.gap.dp),
+            verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        ) {
+            items(grouped, key = { "section:" + it.role.name }, contentType = { "section" }) { section ->
+                val title = when (section.role) {
+                    MlsGroupRole.OWNER -> stringResource(R.string.group_members_section_owner)
+                    MlsGroupRole.ADMIN -> stringResource(R.string.group_members_section_admins)
+                    else -> stringResource(R.string.group_members_section_members)
+                }
+                KitSectionCard(title = title) {
+                    section.members.forEachIndexed { idx, member ->
+                        MemberRow(
+                            member,
+                            indexOf[member.anchor] ?: 0,
+                            divider = idx < section.members.lastIndex,
+                            onAction = onAction
+                        )
+                    }
                 }
             }
             if (state.failure != null) item(key = "error") { ErrorRow(state, onAction) }
@@ -196,7 +214,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.MembersBody(
 }
 
 @Composable
-private fun MemberRow(row: MlsMemberUi, index: Int, onAction: (MlsMembersAction) -> Unit) {
+private fun MemberRow(row: MlsMemberUi, index: Int, divider: Boolean, onAction: (MlsMembersAction) -> Unit) {
     val devices = row.devices.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
     val deviceText = if (devices > 0) pluralStringResource(R.plurals.group_members_devices, devices, devices) else null
     val updating = if (row.updating) stringResource(R.string.group_member_action_updating) else null
@@ -213,8 +231,23 @@ private fun MemberRow(row: MlsMemberUi, index: Int, onAction: (MlsMembersAction)
         },
         value = value,
         trailing = if (canAct) KitRowTrailing.Chevron else KitRowTrailing.None,
+        trailingContent = if (row.canResetAgent) {
+            {
+                KitButton(
+                    stringResource(R.string.group_agent_reset_button),
+                    { onAction(MlsMembersAction.AskResetAgent(row.anchor, row.display)) },
+                    kind = KitButtonKind.Secondary,
+                    size = KitButtonSize.Compact,
+                    tag = "mls-agent-reset-" + row.anchor
+                )
+            }
+        } else {
+            null
+        },
+        chevronWithTrailing = row.canResetAgent && canAct,
         peer = row.display != null,
         ai = row.ai,
+        divider = divider,
         testTag = if (canAct) "mls-member-menu-$index" else "mls-member-row"
     )
 }

@@ -129,6 +129,31 @@ object QrCodeDecoder {
      * or deeply nested input; returns `null` if unavailable or invalid.
      */
     fun extractV3CardPrincipalId(cardOrLink: String): String? {
+        val json = decodeV3CardJson(cardOrLink) ?: return null
+        val candidate = JsonFieldExtractor(json).extractBodyStringField(JSON_PRINCIPAL_ID_KEY) ?: return null
+        if (candidate.startsWith(CONTACT_LINK_PREFIX) ||
+            candidate.startsWith(CONTACT_CARD_PREFIX) ||
+            candidate.startsWith(USERNAME_CHAR)
+        ) {
+            return null
+        }
+        return parseContactQr(candidate)
+    }
+
+    /**
+     * Extracts `"body":{"display_name":"..."}` from a base64url-encoded ContactCardV3 string
+     * (`ramflux://contact/v3/...` or `ramflux-card:v3:...`). Used as a fallback display name when
+     * the local account summary has no label yet. Returns `null` if absent, blank, or malformed.
+     */
+    fun extractV3CardDisplayName(cardOrLink: String): String? {
+        val json = decodeV3CardJson(cardOrLink) ?: return null
+        val candidate = JsonFieldExtractor(json).extractBodyStringField(JSON_DISPLAY_NAME_KEY)?.trim() ?: return null
+        if (candidate.isEmpty() || candidate.length > MAX_DISPLAY_NAME_LENGTH) return null
+        if (candidate.any { it.code < MIN_PRINTABLE || it.code == DEL_CHAR }) return null
+        return candidate
+    }
+
+    private fun decodeV3CardJson(cardOrLink: String): String? {
         val trimmed = cardOrLink.trim()
         if (trimmed.isEmpty() || trimmed.length > MAX_V3_CARD_EXTRACT_BYTES) return null
         val encoded = when {
@@ -143,14 +168,7 @@ object QrCodeDecoder {
             return null
         }
         if (decoded.isEmpty() || decoded.size > MAX_V3_CARD_EXTRACT_BYTES) return null
-        val candidate = JsonFieldExtractor(String(decoded, Charsets.UTF_8)).extractBodyPrincipalId() ?: return null
-        if (candidate.startsWith(CONTACT_LINK_PREFIX) ||
-            candidate.startsWith(CONTACT_CARD_PREFIX) ||
-            candidate.startsWith(USERNAME_CHAR)
-        ) {
-            return null
-        }
-        return parseContactQr(candidate)
+        return String(decoded, Charsets.UTF_8)
     }
 
     /**
@@ -216,6 +234,7 @@ object QrCodeDecoder {
     private const val MAX_V3_CARD_EXTRACT_BYTES = 256 * 1024
     private const val COMPACT_QR_LINK_MAX_BYTES = 1500
     private const val MAX_USERNAME_LENGTH = 64
+    private const val MAX_DISPLAY_NAME_LENGTH = 256
     private const val MIN_PRINCIPAL_BODY = 8
     private const val MAX_BORN_V3_PRINCIPAL_BODY = 128
     private const val HEX_COMMITMENT_LENGTH = 64
@@ -232,17 +251,18 @@ object QrCodeDecoder {
     private const val PRINCIPAL_PREFIX = "rfp1"
     private const val JSON_BODY_KEY = "body"
     private const val JSON_PRINCIPAL_ID_KEY = "principal_id"
+    private const val JSON_DISPLAY_NAME_KEY = "display_name"
     private const val MAX_JSON_DEPTH = 16
     private const val QUOTE_CHAR = '\u0022'
 
     /**
-     * Minimal, allocation-light, bounded recursive-descent JSON reader that extracts the string value
-     * at top-level `body.principal_id` without relying on Android-only `org.json` stubs.
+     * Minimal, allocation-light, bounded recursive-descent JSON reader that extracts a string value
+     * at top-level `body.<targetKey>` without relying on Android-only `org.json` stubs.
      */
     private class JsonFieldExtractor(private val src: String) {
         private var pos = 0
 
-        fun extractBodyPrincipalId(): String? {
+        fun extractBodyStringField(targetKey: String): String? {
             skipWhitespace()
             if (!consume('{')) return null
             skipWhitespace()
@@ -253,7 +273,7 @@ object QrCodeDecoder {
                 if (!consume(':')) return null
                 skipWhitespace()
                 if (key == JSON_BODY_KEY) {
-                    return extractStringFieldFromObject(JSON_PRINCIPAL_ID_KEY)
+                    return extractStringFieldFromObject(targetKey)
                 }
                 if (!skipValue(0)) return null
                 skipWhitespace()

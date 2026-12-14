@@ -147,4 +147,25 @@ class ConversationsScreenTest {
             assertEquals(listOf(ConversationsAction.OpenStrangers, ConversationsAction.OpenContacts), actions)
         }
     }
+
+    @Test fun requestsRowHidesWhenSearchQueryIsNonBlank() {
+        compose.setContent {
+            RamfluxTheme {
+                ConversationsScreen(
+                    ConversationsState(
+                        accountId = "a",
+                        loaded = true,
+                        requests = 2,
+                        rows = listOf(ConversationItem("c1", "Alice", UiText.Data("Hi"), "0", false)).toPersistentList()
+                    ),
+                    {},
+                    rooted = true
+                )
+            }
+        }
+        compose.onNodeWithTag("conversations-requests").assertExists()
+        compose.onNode(hasSetTextAction()).performTextInput("Ali")
+        compose.onNodeWithTag("conversations-requests").assertDoesNotExist()
+        compose.onNodeWithTag("conversation-c1").assertExists()
+    }
 }

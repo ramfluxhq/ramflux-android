@@ -137,10 +137,13 @@ fun PermissionsScreen(state: PermissionsState, onAction: (PermissionsAction) -> 
                                 )
                             }
                             if (state.needed) {
+                                val isMic = state.entry == PermissionEntry.MICROPHONE
                                 KitEmpty(
-                                    "shield",
-                                    stringResource(R.string.permissions_needed),
-                                    stringResource(R.string.permissions_needed_help),
+                                    if (isMic) "mic-off" else "shield",
+                                    stringResource(if (isMic) R.string.permissions_microphone_needed else R.string.permissions_needed),
+                                    stringResource(
+                                        if (isMic) R.string.permissions_microphone_needed_help else R.string.permissions_needed_help
+                                    ),
                                     tag = "permissions-needed"
                                 )
                             }
@@ -240,18 +243,25 @@ private fun PermissionRow(row: OsPermissionRow, enabled: Boolean, onClick: () ->
         OsPermissionStatus.DENIED -> theme.warning
         else -> theme.text
     }
+    val clickable = enabled && actionable
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = ROW_MIN_HEIGHT.dp)
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .testTag(row.permission.name)
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(bounded = true, color = theme.primary),
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick
+            .then(
+                if (actionable) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = ripple(bounded = true, color = theme.primary),
+                        enabled = clickable,
+                        role = Role.Button,
+                        onClick = onClick
+                    )
+                } else {
+                    Modifier
+                }
             )
             .padding(horizontal = theme.gap.dp, vertical = ROW_PAD_V.dp),
         verticalAlignment = Alignment.CenterVertically,

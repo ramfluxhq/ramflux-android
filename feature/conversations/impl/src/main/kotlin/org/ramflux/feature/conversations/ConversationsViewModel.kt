@@ -74,7 +74,7 @@ class ConversationsViewModel private constructor(
             cursor = null
             windowLock.withLock { window.clear() }
             local.value = ConversationsState()
-            if (phase == ClientPhase.OPEN) onAction(ConversationsAction.Refresh)
+            if (phase == ClientPhase.OPEN) read(more = false, userRefresh = false)
         }
     }
     fun onAction(action: ConversationsAction) {
@@ -82,13 +82,14 @@ class ConversationsViewModel private constructor(
             ConversationsAction.Back, ConversationsAction.SetupAccount -> {
                 request?.cancel()
                 ticket++
-                local.update { it.copy(loading = false) }
+                local.update { it.copy(loading = false, refreshing = false, loadingMore = false, opening = false) }
                 viewModelScope.launch {
                     channel.send(if (action == ConversationsAction.Back) ConversationsEvent.Back else ConversationsEvent.SetupAccount)
                 }
             }
-            ConversationsAction.Refresh -> if (request?.isActive != true) read(false)
-            ConversationsAction.LoadMore -> if (request?.isActive != true && cursor != null) read(true)
+            ConversationsAction.Refresh -> if (request?.isActive != true) read(more = false, userRefresh = true)
+            ConversationsAction.Resume -> if (request?.isActive != true) read(more = false, userRefresh = false)
+            ConversationsAction.LoadMore -> if (request?.isActive != true && cursor != null) read(more = true, userRefresh = false)
             ConversationsAction.Compose -> viewModelScope.launch { channel.send(ConversationsEvent.Compose) }
             ConversationsAction.OpenRequests -> viewModelScope.launch { channel.send(ConversationsEvent.Requests) }
             ConversationsAction.OpenContacts -> viewModelScope.launch { channel.send(ConversationsEvent.Contacts) }
@@ -133,7 +134,7 @@ class ConversationsViewModel private constructor(
             }
         }
     }
-    private fun read(more: Boolean) {
+    private fun read(more: Boolean, userRefresh: Boolean = false) {
         if (session.status.value.phase != ClientPhase.OPEN) return
         val expected = ++ticket
         val generation = session.status.value.generation
@@ -141,9 +142,23 @@ class ConversationsViewModel private constructor(
         if (!more) {
             cursor = null
             // A loaded list stays on screen while it reloads (resume, resync); the first load shows the skeleton.
-            local.value = if (previous.loaded) previous.copy(loading = true) else ConversationsState(loading = true)
+            local.value = if (previous.loaded) {
+                previous.copy(loading = !userRefresh, refreshing = userRefresh, loadingMore = false)
+            } else {
+                ConversationsState(loading = true)
+            }
         } else {
-            local.update { it.copy(loading = true, problem = null, problemKind = null, unavailable = null, unavailableReason = null) }
+            local.update {
+                it.copy(
+                    loading = false,
+                    refreshing = false,
+                    loadingMore = true,
+                    problem = null,
+                    problemKind = null,
+                    unavailable = null,
+                    unavailableReason = null
+                )
+            }
         }
         request = viewModelScope.launch {
             try {
@@ -188,7 +203,7 @@ class ConversationsViewModel private constructor(
                     is ClientResult.Unavailable -> local.update { result.notice(it, uiText(R.string.ui_conversations)) }
                 }
             } finally {
-                if (expected == ticket) local.update { it.copy(loading = false) }
+                if (expected == ticket) local.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
             }
         }
     }
@@ -237,7 +252,7 @@ class ConversationsViewModel private constructor(
         val expected = ++ticket
         val generation = session.status.value.generation
         request?.cancel()
-        local.update { it.copy(loading = true) }
+        local.update { it.copy(opening = true, refreshing = false) }
         request = viewModelScope.launch {
             try {
                 account(expected, generation, accountId) ?: return@launch
@@ -253,7 +268,7 @@ class ConversationsViewModel private constructor(
                     is ClientResult.Failed -> local.update { result.notice(it, uiText(R.string.ui_chat)) }
                 }
             } finally {
-                if (expected == ticket) local.update { it.copy(loading = false) }
+                if (expected == ticket) local.update { it.copy(opening = false) }
             }
         }
         opening = request
@@ -291,7 +306,7 @@ class ConversationsViewModel private constructor(
 
     private suspend fun apply(account: String, change: ConversationChange) {
         when (change) {
-            ConversationChange.Reload -> if (request?.isActive != true) read(false)
+            ConversationChange.Reload -> if (request?.isActive != true) read(more = false, userRefresh = false)
             ConversationChange.Requests -> {
                 val count = directory.pendingRequests(account).countOrNull()
                 if (local.value.accountId == account) local.update { it.copy(requests = count) }

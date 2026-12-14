@@ -36,7 +36,7 @@ fun ConversationsNavigation(
     val strangers by rememberUpdatedState(onStrangers)
     SideEffect { onAtRoot(true) }
     BackHandler(enabled = !rooted) { vm.onAction(ConversationsAction.Back) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ConversationsAction.Refresh) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ConversationsAction.Resume) }
     LifecycleStartEffect(vm) {
         vm.onAction(ConversationsAction.Visible(true))
         onStopOrDispose { vm.onAction(ConversationsAction.Visible(false)) }

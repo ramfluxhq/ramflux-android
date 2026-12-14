@@ -52,6 +52,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         val ownerLeaveSheet: Boolean = false,
         val dissolveDialog: Boolean = false,
         val dissolving: Boolean = false,
+        val dissolveFailure: MlsFailure? = null,
         val avatarPath: String? = null,
         val avatarSaving: Boolean = false,
         val avatarInvalid: Boolean = false,
@@ -74,6 +75,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             ownerLeaveSheet = dlg.ownerLeaveSheet || info.leaveFailure?.code == "owner_must_transfer",
             dissolveDialog = dlg.dissolveDialog,
             dissolving = dlg.dissolving,
+            dissolveFailure = dlg.dissolveFailure,
             avatarPath = dlg.avatarPath,
             avatarSaving = dlg.avatarSaving,
             avatarInvalid = dlg.avatarInvalid,
@@ -98,18 +100,48 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
                 dialogs.value = dialogs.value.copy(confirmLeave = false)
                 if (remote.value.removal == null) target?.let { session.leaveGroup(it.account, it.group) }
             }
-            MlsInfoAction.DismissOwnerLeave -> dialogs.value = dialogs.value.copy(ownerLeaveSheet = false)
+            MlsInfoAction.DismissOwnerLeave -> {
+                dialogs.value = dialogs.value.copy(ownerLeaveSheet = false)
+                target?.let { session.clearLeaveFailure(it.account, it.group) }
+            }
             MlsInfoAction.Transfer -> {
                 dialogs.value = dialogs.value.copy(ownerLeaveSheet = false)
-                target?.let { channel.send(MlsInfoEvent.Transfer(it.account, it.group)) }
+                target?.let {
+                    session.clearLeaveFailure(it.account, it.group)
+                    channel.send(MlsInfoEvent.Transfer(it.account, it.group))
+                }
             }
-            MlsInfoAction.AskDissolve -> dialogs.value = dialogs.value.copy(ownerLeaveSheet = false, dissolveDialog = true)
-            MlsInfoAction.CancelDissolve -> dialogs.value = dialogs.value.copy(dissolveDialog = false)
-            MlsInfoAction.ConfirmDissolve -> if (target != null && remote.value.owner) {
-                dialogs.value = dialogs.value.copy(dissolving = true)
+            MlsInfoAction.AskDissolve -> {
+                dialogs.value = dialogs.value.copy(ownerLeaveSheet = false, dissolveDialog = true, dissolveFailure = null)
+                target?.let { session.clearLeaveFailure(it.account, it.group) }
+            }
+            MlsInfoAction.CancelDissolve -> if (!dialogs.value.dissolving) {
+                dialogs.value = dialogs.value.copy(dissolveDialog = false, dissolveFailure = null)
+            }
+            MlsInfoAction.ConfirmDissolve -> if (target != null && remote.value.owner && !dialogs.value.dissolving) {
+                dialogs.value = dialogs.value.copy(dissolving = true, dissolveFailure = null)
                 viewModelScope.launch {
-                    session.dissolveGroup(target.account, target.group)
-                    dialogs.value = dialogs.value.copy(dissolveDialog = false, dissolving = false)
+                    when (val res = session.dissolveGroup(target.account, target.group)) {
+                        is ClientResult.Ready -> {
+                            dialogs.value = dialogs.value.copy(
+                                dissolveDialog = false,
+                                dissolving = false,
+                                dissolveFailure = null
+                            )
+                        }
+                        is ClientResult.Failed -> {
+                            dialogs.value = dialogs.value.copy(
+                                dissolving = false,
+                                dissolveFailure = MlsFailure.of(res.problem)
+                            )
+                        }
+                        is ClientResult.Unavailable -> {
+                            dialogs.value = dialogs.value.copy(
+                                dissolving = false,
+                                dissolveFailure = MlsFailure.UNAVAILABLE
+                            )
+                        }
+                    }
                 }
             }
             MlsInfoAction.Bans -> target?.let { channel.send(MlsInfoEvent.Bans(it.account, it.group)) }
@@ -243,6 +275,13 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         val isAdmin = group != null && !readOnly && MlsAdminRules.isAdmin(group.myRole)
         val syncing = !readOnly && (group?.isSyncing == true || info.failure?.isSyncingRefusal == true)
         val requests: MlsRequestsState = admin.requests
+        val requestsEligible = MlsAdminRules.requestsEligible(group, timeline.readOnly)
+        val showRequestsEntry = requestsEligible && (
+            !requests.loaded ||
+                requests.loadFailure != null ||
+                requests.rows.isNotEmpty() ||
+                requests.cursor != null
+            )
         val warnings = if (readOnly) emptyList<MlsGroupWarning>() else MlsAdminRules.visibleWarnings(admin.warnings, group?.myRole)
         return MlsInfoUi(
             known = group != null,
@@ -265,8 +304,8 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             ownerTransfer = session.ownerTransfer,
             syncing = syncing,
             admin = MlsInfoAdminUi(
-                // No requests, no entry: the count is never "0 join requests".
-                requestCount = if (MlsAdminRules.requestsEligible(group, timeline.readOnly)) requests.rows.size.takeIf { it > 0 } else null,
+                requestCount = if (requestsEligible) requests.rows.size.takeIf { it > 0 } else null,
+                requestsEntry = showRequestsEntry,
                 requestsMore = requests.cursor != null,
                 settingsEntry = isAdmin,
                 push = if (group != null && !readOnly) MlsPushUi(group.push, admin.pushSaving, admin.pushFailure) else null,

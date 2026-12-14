@@ -54,11 +54,11 @@ internal fun computeShellBadges(directoryRows: List<ConversationSummary>, mlsGro
         mlsGroups.rows.fold(0uL) { acc, row -> saturatingAdd(acc, row.unread.coerceAtLeast(0L).toULong()) }
     } else {
         directoryRows.asSequence()
-            .filter { it.group && !it.archived }
+            .filter { it.group && !it.archived && !it.muted }
             .fold(0uL) { acc, row -> saturatingAdd(acc, unreadContribution(row)) }
     }
     val directUnread = directoryRows.asSequence()
-        .filter { !it.group && !it.archived }
+        .filter { !it.group && !it.archived && !it.muted }
         .fold(0uL) { acc, row -> saturatingAdd(acc, unreadContribution(row)) }
     return ShellBadges(
         messages = saturatingAdd(directUnread, groupsUnread),

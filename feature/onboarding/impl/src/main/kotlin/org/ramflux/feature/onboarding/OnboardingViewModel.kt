@@ -90,7 +90,10 @@ class OnboardingViewModel @Inject constructor(
     private var pendingUnlock: String? = null
     private var requestedCreate = false
     private var requestedConnection = false
+    private var requestedPair = false
+    private var requestedRecover = false
     private var requestedUnlock = ""
+    private var awaitingSystemPrompt = false
     private var savedNodes = emptyList<SavedNode>()
     private var ticket = 0L
     private var operationGeneration = 0L
@@ -133,10 +136,12 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
-    /** Opens create, node connection, or the existing local unlock when this screen was pushed from startup. */
-    fun requestEntry(create: Boolean, unlockId: String, connection: Boolean = false) {
+    /** Opens create, node connection, pairing, recovery, or the existing local unlock when pushed from startup. */
+    fun requestEntry(create: Boolean, unlockId: String, connection: Boolean = false, pair: Boolean = false, recover: Boolean = false) {
         requestedCreate = create
         requestedConnection = connection
+        requestedPair = pair
+        requestedRecover = recover
         requestedUnlock = unlockId
         if (unlockId.isNotEmpty()) pendingUnlock = unlockId
         if (session.status.value.phase == ClientPhase.OPEN) {
@@ -153,6 +158,43 @@ class OnboardingViewModel @Inject constructor(
     }
 
     fun onAction(action: OnboardingAction) {
+        if (action == OnboardingAction.LifecyclePaused) {
+            if (local.value.phraseRevealed) {
+                local.update { it.copy(phraseRevealed = false) }
+            }
+            return
+        }
+        if (action == OnboardingAction.LifecycleStopped) {
+            if (awaitingSystemPrompt || SystemPromptGuard.isActive) {
+                if (local.value.phraseRevealed) {
+                    local.update { it.copy(phraseRevealed = false) }
+                }
+                return
+            }
+            if (local.value.page == OnboardingPage.PHRASE || phrase != null) {
+                work?.cancel()
+                ticket++
+                eraseChallengeBuffers()
+                viewModelScope.launch { ceremony.cancel() }
+                local.update {
+                    it.copy(
+                        page = OnboardingPage.CREATE,
+                        busy = false,
+                        busyMessage = null,
+                        phraseSlots = 0,
+                        phraseRevealed = false,
+                        phraseSavedToPasswordManager = false,
+                        protectCeremonyExpired = false,
+                        challengePositions = persistentListOf(),
+                        challengeChipCount = 0,
+                        challengeSelectedChips = persistentListOf(),
+                        challengeMismatchedSlots = persistentSetOf(),
+                        notice = OnboardingNotice(uiText(R.string.ui_phrase_session_ended))
+                    )
+                }
+            }
+            return
+        }
         // The finished ceremony has no step to go back to: back from the created/joined step continues into the account.
         if (action == OnboardingAction.Back && local.value.page == OnboardingPage.CREATED && local.value.createdAccountId != null) {
             onAction(OnboardingAction.ContinueCreated)
@@ -196,15 +238,36 @@ class OnboardingViewModel @Inject constructor(
                 local.update {
                     it.copy(
                         page = when {
-                            it.page == OnboardingPage.CONFIRM -> OnboardingPage.ADDRESS
+                            it.page == OnboardingPage.CONFIRM ||
+                                it.page == OnboardingPage.IDENTITY ||
+                                it.page == OnboardingPage.IDENTITY_CHANGED ||
+                                it.page == OnboardingPage.CONNECTION_FAILED ||
+                                it.page == OnboardingPage.OFFLINE ||
+                                it.page == OnboardingPage.REFUSED -> OnboardingPage.ADDRESS
+                            requestedCreate && (
+                                it.page == OnboardingPage.PHRASE ||
+                                    it.page == OnboardingPage.CHALLENGE ||
+                                    it.page == OnboardingPage.PROTECT ||
+                                    it.page == OnboardingPage.CONNECTION
+                                ) -> OnboardingPage.CREATE
+                            requestedCreate && (
+                                it.page == OnboardingPage.ADDRESS ||
+                                    it.page == OnboardingPage.DEFAULT_NODE ||
+                                    it.page == OnboardingPage.SAVED ||
+                                    it.page == OnboardingPage.SAVE_FAILED
+                                ) -> OnboardingPage.CONNECTION
                             requestedConnection -> OnboardingPage.CONNECTION
                             else -> OnboardingPage.START
                         },
                         busy = false,
+                        busyMessage = null,
                         identity = null,
                         normalizedOrigin = null,
                         notice = null,
                         phraseSlots = 0,
+                        phraseRevealed = false,
+                        phraseSavedToPasswordManager = false,
+                        protectCeremonyExpired = false,
                         challengePositions = persistentListOf(),
                         challengeChipCount = 0,
                         challengeSelectedChips = persistentListOf(),
@@ -252,8 +315,23 @@ class OnboardingViewModel @Inject constructor(
                 }
                 reviewAddress()
             }
-            is OnboardingAction.ChooseNode -> savedNodes.find { it.id == action.id }?.let { node ->
-                local.update { it.copy(page = OnboardingPage.DEFAULT_NODE, selectedNode = node.item(), notice = null) }
+            is OnboardingAction.ChooseNode -> {
+                val fromSaved = savedNodes.find { it.id == action.id }?.item()
+                val fromCandidate = candidate?.node?.takeIf { it.id == action.id }?.item()
+                val fromIdentity = local.value.identity?.takeIf { it.id == action.id }?.let { id ->
+                    NodeItem(
+                        id = id.id,
+                        url = id.url,
+                        keyChanged = id.keyChanged,
+                        isDefault = false,
+                        enabled = true,
+                        builtin = nodes.builtinNodes.any { it.address.trimEnd('/') == id.url.trimEnd('/') }
+                    )
+                }
+                val node = fromSaved ?: fromCandidate ?: fromIdentity
+                if (node != null) {
+                    local.update { it.copy(page = OnboardingPage.DEFAULT_NODE, selectedNode = node, notice = null) }
+                }
             }
             OnboardingAction.UseNode -> local.value.selectedNode?.let { selected ->
                 launch {
@@ -264,13 +342,30 @@ class OnboardingViewModel @Inject constructor(
                             savedNodes = savedNodes.map { it.copy(isDefault = it.id == selected.id) }
                             local.update {
                                 it.copy(
-                                    page = OnboardingPage.WELCOME,
+                                    page = when {
+                                        requestedConnection -> it.page
+                                        requestedCreate -> OnboardingPage.CREATE
+                                        else -> OnboardingPage.WELCOME
+                                    },
                                     nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
                                     selectedNode = selected.copy(isDefault = true)
                                 )
                             }
+                            if (requestedConnection) channel.send(OnboardingEvent.Back)
                         }
                         else -> failure(result)
+                    }
+                }
+            }
+            OnboardingAction.FinishConnection -> {
+                if (requestedConnection) {
+                    viewModelScope.launch { channel.send(OnboardingEvent.Back) }
+                } else {
+                    local.update {
+                        it.copy(
+                            page = if (requestedCreate) OnboardingPage.CREATE else OnboardingPage.START,
+                            notice = null
+                        )
                     }
                 }
             }
@@ -278,6 +373,31 @@ class OnboardingViewModel @Inject constructor(
                 local.update { it.copy(displayName = action.value.take(64), notice = null) }
             }
             OnboardingAction.BeginCreate -> beginCreate()
+            OnboardingAction.RevealPhrase -> if (local.value.page == OnboardingPage.PHRASE && local.value.phraseSlots > 0) {
+                local.update { it.copy(phraseRevealed = true) }
+            }
+            OnboardingAction.ConcealPhrase -> if (local.value.phraseRevealed) {
+                local.update { it.copy(phraseRevealed = false) }
+            }
+            OnboardingAction.RestartCreate -> {
+                eraseChallengeBuffers()
+                viewModelScope.launch { ceremony.cancel() }
+                local.update {
+                    it.copy(
+                        page = OnboardingPage.CREATE,
+                        phraseSlots = 0,
+                        phraseRevealed = false,
+                        phraseSavedToPasswordManager = false,
+                        protectCeremonyExpired = false,
+                        challengePositions = persistentListOf(),
+                        challengeChipCount = 0,
+                        challengeSelectedChips = persistentListOf(),
+                        challengeMismatchedSlots = persistentSetOf(),
+                        notice = null
+                    )
+                }
+            }
+            OnboardingAction.LifecyclePaused, OnboardingAction.LifecycleStopped -> Unit
             OnboardingAction.PhraseSaved -> hidePhrase()
             is OnboardingAction.SavePhraseToPasswordManager -> savePhraseToPasswordManager(action.activity)
             is OnboardingAction.SelectChallengeChip -> selectChallengeChip(action.chipIndex)
@@ -358,6 +478,8 @@ class OnboardingViewModel @Inject constructor(
         }
         requestedCreate -> OnboardingPage.CREATE
         requestedConnection -> OnboardingPage.CONNECTION
+        requestedPair -> OnboardingPage.PAIR
+        requestedRecover -> OnboardingPage.RECOVER
         else -> OnboardingPage.START
     }
 
@@ -365,7 +487,14 @@ class OnboardingViewModel @Inject constructor(
         val page = local.value.page
         return (requestedCreate && page == OnboardingPage.CREATE) ||
             (requestedConnection && page == OnboardingPage.CONNECTION) ||
+            (requestedPair && page == OnboardingPage.PAIR) ||
+            (requestedRecover && page == OnboardingPage.RECOVER) ||
             (requestedUnlock.isNotEmpty() && page == OnboardingPage.LOCAL_UNLOCK)
+    }
+
+    private fun SavedNode.item(): NodeItem {
+        val isBuiltin = builtin || nodes.builtinNodes.any { it.address.trimEnd('/') == url.trimEnd('/') }
+        return NodeItem(id, url, keyChanged, isDefault, enabled, builtin = isBuiltin)
     }
 
     private fun read() = launch {
@@ -391,7 +520,8 @@ class OnboardingViewModel @Inject constructor(
                             "locked" -> uiText(R.string.ui_locked)
                             else -> uiText(R.string.ui_account_unavailable)
                         },
-                        row.unlocked
+                        row.unlocked,
+                        active = row.unlocked && row.id == accountRows.activeId
                     )
                 }?.toPersistentList() ?: kotlinx.collections.immutable.persistentListOf(),
                 nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
@@ -756,7 +886,10 @@ class OnboardingViewModel @Inject constructor(
      * Opens the recovery-phrase restore of [accountId], the locked account the lock cover names. It needs no list entry:
      * the cover has no account list, and the id comes from the session's lock state.
      */
-    fun requestRecovery(accountId: String) = beginRecover(accountId, listed = false)
+    fun requestRecovery(accountId: String) {
+        requestedRecover = true
+        beginRecover(accountId, listed = false)
+    }
 
     /** Ends an open recovery without the user's back action: its facts are cleared and the core recover session is cancelled. */
     fun cancelRecovery() {
@@ -801,29 +934,47 @@ class OnboardingViewModel @Inject constructor(
             return
         }
         launch {
-            // One attempt per ceremony: the facts are dropped whatever the outcome.
-            local.update { it.copy(recovery = null) }
             when (val result = ceremony.confirmRecover(phraseChars, code, facts.anchor)) {
                 is ClientResult.Ready -> {
                     checkCurrent()
+                    local.update { it.copy(recovery = null) }
                     channel.send(OnboardingEvent.AccountSelected(result.value))
                 }
                 else -> {
                     val refusal = (result as? ClientResult.Failed)?.problem?.accountCodeRefusal()
-                    failure(result)
-                    if (refusal != null && refusal.recoveryOnly()) {
-                        local.update { it.copy(notice = OnboardingNotice(codeText(refusal, null))) }
-                    }
-                    // The refusal names the account it was about: the chooser draws it under that account's row.
-                    local.update { state ->
-                        val notice = if (refusal == AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH) {
-                            OnboardingNotice(mismatchText(state, facts.accountId))
-                        } else {
-                            state.notice
+                    if (refusal == AccountCodeRefusal.RECOVERY_PHRASE_MISMATCH) {
+                        checkCurrent()
+                        local.update { state ->
+                            state.copy(notice = OnboardingNotice(mismatchText(state, facts.accountId), accountId = facts.accountId))
                         }
-                        state.copy(notice = notice?.copy(accountId = facts.accountId))
+                        when (val restarted = ceremony.beginRecover(facts.accountId)) {
+                            is ClientResult.Ready -> {
+                                checkCurrent()
+                                local.update {
+                                    it.copy(
+                                        page = OnboardingPage.RECOVER,
+                                        recovery = RecoveryFacts(restarted.value.accountId, restarted.value.anchor)
+                                    )
+                                }
+                            }
+                            else -> {
+                                local.update { it.copy(recovery = null) }
+                                failure(restarted)
+                            }
+                        }
+                        channel.send(OnboardingEvent.RecoveryRefused(refusal))
+                    } else {
+                        local.update { it.copy(recovery = null) }
+                        failure(result)
+                        if (refusal != null && refusal.recoveryOnly()) {
+                            local.update { it.copy(notice = OnboardingNotice(codeText(refusal, null))) }
+                        }
+                        // The refusal names the account it was about: the chooser draws it under that account's row.
+                        local.update { state ->
+                            state.copy(notice = state.notice?.copy(accountId = facts.accountId))
+                        }
+                        channel.send(OnboardingEvent.RecoveryRefused(refusal))
                     }
-                    channel.send(OnboardingEvent.RecoveryRefused(refusal))
                 }
             }
         }
@@ -832,12 +983,25 @@ class OnboardingViewModel @Inject constructor(
     private fun submitJoinPairing(action: OnboardingAction.SubmitJoinPairing) {
         val tokenChars = action.token.snapshot()
         val codeChars = action.code.snapshot()
+        val repeatChars = action.codeRepeat?.snapshot()
         action.token.clear()
         action.code.clear()
+        action.codeRepeat?.clear()
         if (local.value.page != OnboardingPage.PAIR) {
             tokenChars.fill('\u0000')
             codeChars.fill('\u0000')
+            repeatChars?.fill('\u0000')
             return
+        }
+        if (repeatChars != null) {
+            val matched = constantTimeEquals(codeChars, repeatChars)
+            repeatChars.fill('\u0000')
+            if (!matched) {
+                tokenChars.fill('\u0000')
+                codeChars.fill('\u0000')
+                local.update { it.copy(notice = OnboardingNotice(uiText(R.string.backup_code_mismatch))) }
+                return
+            }
         }
         if (tokenChars.all { it.isWhitespace() } || !AccountCode.complete(codeChars)) {
             tokenChars.fill('\u0000')
@@ -1100,6 +1264,9 @@ class OnboardingViewModel @Inject constructor(
                                 it.copy(
                                     page = OnboardingPage.PHRASE,
                                     phraseSlots = shown.value.length,
+                                    phraseRevealed = false,
+                                    phraseSavedToPasswordManager = false,
+                                    protectCeremonyExpired = false,
                                     credentialStoreAvailable = credentials.isSupported,
                                     biometricAvailable = biometrics.availability() == BiometricAvailability.AVAILABLE,
                                     challengePositions = persistentListOf(),
@@ -1128,7 +1295,7 @@ class OnboardingViewModel @Inject constructor(
             val snapshot = snapshotPhraseWords(phrase)
             phrase?.close()
             phrase = null
-            local.update { it.copy(phraseSlots = 0) }
+            local.update { it.copy(phraseSlots = 0, phraseRevealed = false, phraseSavedToPasswordManager = false) }
             try {
                 when (val result = ceremony.challenge()) {
                     is ClientResult.Ready -> {
@@ -1169,11 +1336,13 @@ class OnboardingViewModel @Inject constructor(
         val credentialId = SystemCredentialStore.credentialId(local.value.displayName, nodeUrl)
         launch {
             val joined = joinPhraseChars(currentPhrase)
+            awaitingSystemPrompt = true
             val saved = try {
                 SystemPromptGuard.withActivePrompt {
                     credentials.saveRecoveryPhrase(activity, credentialId, joined)
                 }
             } finally {
+                awaitingSystemPrompt = false
                 joined.fill('\u0000')
             }
             if (session.status.value.phase == ClientPhase.OPEN && session.status.value.suspended) {
@@ -1185,7 +1354,7 @@ class OnboardingViewModel @Inject constructor(
                     val snapshot = snapshotPhraseWords(phrase)
                     phrase?.close()
                     phrase = null
-                    local.update { it.copy(phraseSlots = 0) }
+                    local.update { it.copy(phraseSlots = 0, phraseRevealed = false) }
                     try {
                         when (val result = ceremony.challenge()) {
                             is ClientResult.Ready -> {
@@ -1203,6 +1372,8 @@ class OnboardingViewModel @Inject constructor(
                                 local.update {
                                     it.copy(
                                         page = OnboardingPage.PROTECT,
+                                        phraseSavedToPasswordManager = true,
+                                        protectCeremonyExpired = false,
                                         challengePositions = positions.toList().toPersistentList(),
                                         challengeChipCount = 0,
                                         challengeSelectedChips = persistentListOf(),
@@ -1310,6 +1481,8 @@ class OnboardingViewModel @Inject constructor(
         local.update {
             it.copy(
                 page = OnboardingPage.PROTECT,
+                phraseSavedToPasswordManager = false,
+                protectCeremonyExpired = false,
                 challengeChipCount = 0,
                 challengeSelectedChips = persistentListOf(),
                 challengeMismatchedSlots = persistentSetOf(),
@@ -1322,8 +1495,13 @@ class OnboardingViewModel @Inject constructor(
     private fun protectWithBiometrics(activity: androidx.fragment.app.FragmentActivity, copy: BiometricPromptCopy) {
         if (local.value.page != OnboardingPage.PROTECT || verifiedWords == null) return
         launch {
-            val prepared = SystemPromptGuard.withActivePrompt {
-                biometrics.prepareSealedCode(activity, copy)
+            awaitingSystemPrompt = true
+            val prepared = try {
+                SystemPromptGuard.withActivePrompt {
+                    biometrics.prepareSealedCode(activity, copy)
+                }
+            } finally {
+                awaitingSystemPrompt = false
             }
             if (session.status.value.phase == ClientPhase.OPEN && session.status.value.suspended) {
                 session.foreground()
@@ -1362,10 +1540,22 @@ class OnboardingViewModel @Inject constructor(
 
     private fun protectWithAccountCode(action: OnboardingAction.ProtectWithAccountCode) {
         val code = action.code.snapshot()
+        val repeat = action.repeat?.snapshot()
         action.code.clear()
+        action.repeat?.clear()
         if (local.value.page != OnboardingPage.PROTECT || verifiedWords == null) {
             code.fill('\u0000')
+            repeat?.fill('\u0000')
             return
+        }
+        if (repeat != null) {
+            val matched = constantTimeEquals(code, repeat)
+            repeat.fill('\u0000')
+            if (!matched) {
+                code.fill('\u0000')
+                local.update { it.copy(notice = OnboardingNotice(uiText(R.string.backup_code_mismatch))) }
+                return
+            }
         }
         AccountCode.newCodeRefusal(code)?.let { refusal ->
             code.fill('\u0000')
@@ -1421,6 +1611,7 @@ class OnboardingViewModel @Inject constructor(
                     val refusal = result.problem.accountCodeRefusal()
                     if (refusal != AccountCodeRefusal.NOT_SIX_DIGITS && refusal != AccountCodeRefusal.TRIVIAL_CODE) {
                         eraseChallengeBuffers()
+                        local.update { it.copy(protectCeremonyExpired = true) }
                     }
                     record(result)
                     null
@@ -1429,6 +1620,7 @@ class OnboardingViewModel @Inject constructor(
                     val reason = result.reason
                     logConfirm("confirm.unavailable.$reason")
                     eraseChallengeBuffers()
+                    local.update { it.copy(protectCeremonyExpired = true) }
                     record(result)
                     null
                 }
@@ -1439,6 +1631,8 @@ class OnboardingViewModel @Inject constructor(
         } catch (error: Exception) {
             val kind = error.javaClass.simpleName
             logConfirm("confirm.thrown.$kind")
+            eraseChallengeBuffers()
+            local.update { it.copy(protectCeremonyExpired = true) }
             unknownOutcome()
             null
         } finally {
@@ -1623,8 +1817,6 @@ private val JOIN_COMPLETING_PHASES = setOf(
     PairingPhase.MUTUALLY_CONFIRMED,
     PairingPhase.PROPOSAL_PENDING
 ) + JOIN_FINALIZING_PHASES
-
-private fun SavedNode.item() = NodeItem(id, url, keyChanged, isDefault, enabled)
 
 /** Words missing: ask for everything; words present but a refused new code: say why. */
 private fun incompleteChallengeText(words: Array<CharArray>, code: CharArray): UiText {

@@ -76,4 +76,5 @@
     <string name="agents_pending_decline_explanation">이 생성 요청이 거절되며 에이전트가 생성되지 않습니다.</string>
     <string name="agents_pending_approved">에이전트 생성을 승인했어요.</string>
     <string name="agents_pending_declined">에이전트 생성을 거절했어요.</string>
+    <string name="agents_account_fallback">계정</string>
 </resources>

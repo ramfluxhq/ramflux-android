@@ -432,7 +432,8 @@ class FakeChatStager : MediaStager {
             ?: java.io.File("/tmp/staged-" + uri.hashCode())
         return StagedMedia(file, "IMG_1.jpg", "image/jpeg")
     }
-    override suspend fun file(account: String, uri: String): StagedMedia? = null
+    var fileResult: ((String) -> StagedMedia?)? = null
+    override suspend fun file(account: String, uri: String): StagedMedia? = fileResult?.invoke(uri)
     override fun dropMemory() {
         dropped++
     }

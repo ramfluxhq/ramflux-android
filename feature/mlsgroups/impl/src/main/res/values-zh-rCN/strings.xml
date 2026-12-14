@@ -293,4 +293,9 @@
     <string name="group_info_section_details">群组详情</string>
     <string name="group_info_section_admin">管理</string>
     <string name="group_info_section_danger">危险操作</string>
+    <string name="group_dissolve_type_name">请输入“%1$s”以确认。</string>
+    <string name="group_agent_reset_button">重置对话</string>
+    <string name="group_agent_reset_title">重置 %1$s 的记忆？</string>
+    <string name="group_agent_reset_body">这将为所有成员清空 %1$s 的共享群组对话历史。</string>
+    <string name="group_agent_reset_confirm">重置</string>
 </resources>

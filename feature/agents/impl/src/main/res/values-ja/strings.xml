@@ -76,4 +76,5 @@
     <string name="agents_pending_decline_explanation">この作成リクエストは拒否され、エージェントは作成されません。</string>
     <string name="agents_pending_approved">エージェントの作成を承認しました。</string>
     <string name="agents_pending_declined">エージェントの作成を拒否しました。</string>
+    <string name="agents_account_fallback">アカウント</string>
 </resources>

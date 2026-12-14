@@ -294,4 +294,60 @@ class ConversationsViewModelTest {
         runCurrent()
         assertEquals(listOf(ConversationsEvent.OpenChat("a", "thread", "Team", "g")), events)
     }
+
+    @Test fun refreshingTracksPullRefreshSeparatelyFromOpenLoadMoreAndResume() = runTest(timeout = 5.seconds) {
+        val gate = CompletableDeferred<Unit>()
+        var blockNext = false
+        val directory = FakeConversationDirectory().apply {
+            response = { cursor ->
+                if (blockNext) gate.await()
+                val id = if (cursor == null) "one" else "two"
+                val next = if (cursor == null) "next-cursor" else null
+                ClientResult.Ready(ConversationPage(listOf(ConversationSummary(id, "Title $id", 0u, false, false)), next))
+            }
+            canOpen = ClientResult.Ready(Unit)
+        }
+        val vm = ConversationsViewModel(directory, FakeConversationAccounts(), FakeConversationSession()).also {
+            it.work = UnconfinedTestDispatcher(testScheduler)
+        }
+        observe(vm)
+        runCurrent()
+        assertTrue(vm.state.value.loaded)
+        assertFalse(vm.state.value.refreshing)
+
+        // LoadMore never raises refreshing.
+        blockNext = true
+        vm.onAction(ConversationsAction.LoadMore)
+        runCurrent()
+        assertTrue(vm.state.value.loadingMore)
+        assertFalse(vm.state.value.refreshing)
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.loadingMore)
+        assertFalse(vm.state.value.refreshing)
+
+        // Resume never raises refreshing; explicit Refresh on a loaded list raises refreshing until done.
+        val gate2 = CompletableDeferred<Unit>()
+        directory.response = {
+            gate2.await()
+            ClientResult.Ready(ConversationPage(listOf(ConversationSummary("one", "Title one", 0u, false, false)), null))
+        }
+        vm.onAction(ConversationsAction.Resume)
+        runCurrent()
+        assertFalse(vm.state.value.refreshing)
+        gate2.complete(Unit)
+        runCurrent()
+
+        val gate3 = CompletableDeferred<Unit>()
+        directory.response = {
+            gate3.await()
+            ClientResult.Ready(ConversationPage(listOf(ConversationSummary("one", "Title one", 0u, false, false)), null))
+        }
+        vm.onAction(ConversationsAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.refreshing)
+        gate3.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.refreshing)
+    }
 }

@@ -1117,6 +1117,11 @@ class MlsGroupSession(
         afterMembership(account, epoch, moves)
     }
 
+    /** Clears the last recorded leave refusal for [group], e.g. when the owner-leave sheet is dismissed. */
+    fun clearLeaveFailure(account: String, group: String) = launchFor(account) { epoch ->
+        update(account, epoch) { a -> a.withGroup(group) { it.copy(info = it.info.copy(leaveFailure = null)) } }
+    }
+
     // ---- events ----------------------------------------------------------------------------------------------------
 
     private suspend fun handle(account: String, epoch: Long, incoming: MlsGroupSignal) {

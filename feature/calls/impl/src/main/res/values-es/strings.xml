@@ -92,4 +92,9 @@
     <string name="call_unmute">Activar micrófono</string>
     <string name="call_speaker_on">Activar altavoz</string>
     <string name="call_speaker_off">Desactivar altavoz</string>
+    <string name="calls_account_fallback">Cuenta</string>
+    <string name="calls_call_again">Llamar de nuevo</string>
+    <string name="calls_return_to_call">Volver a la llamada</string>
+    <string name="call_switch_camera">Cambiar de cámara</string>
+    <string name="call_duration">%1$s:%2$s</string>
 </resources>

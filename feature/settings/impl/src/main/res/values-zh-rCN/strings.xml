@@ -327,4 +327,9 @@
     <string name="settings_username_auth_required">用户名目录无法验证此请求，请重试。</string>
     <string name="settings_copy">复制</string>
     <string name="settings_copied">已复制</string>
+    <string name="settings_username_refresh">刷新</string>
+    <string name="settings_app_lock_biometric_enabled">已为此账户启用</string>
+    <string name="settings_app_lock_biometric_available">本设备支持生物识别</string>
+    <string name="settings_app_lock_biometric_not_enrolled">请在系统设置中录入生物识别</string>
+    <string name="settings_app_lock_biometric_unavailable">本设备不支持</string>
 </resources>

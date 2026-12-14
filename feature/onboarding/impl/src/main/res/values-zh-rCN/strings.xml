@@ -453,4 +453,18 @@
     <string name="ui_biometric_failed">生物识别验证失败，请重试或改用 6 位账户码。</string>
     <string name="ui_biometric_invalidated">此设备的生物识别设置已变更，请输入 6 位账户码解锁。</string>
     <string name="ui_encrypting_account_key">正在加密生成本地账号密钥…</string>
+    <string name="ui_use_as_default">设为默认</string>
+    <string name="ui_done">完成</string>
+    <string name="ui_account_active">当前使用</string>
+    <string name="ui_repeat_account_code">再次输入账户码</string>
+    <string name="ui_pair_paste_code">粘贴</string>
+    <string name="ui_pair_device_name_label">设备名称</string>
+    <string name="ui_pair_device_name_helper">可选。在主设备批准此次关联时显示。</string>
+    <string name="ui_phrase_saved_password_manager_tip">恢复短语已保存至密码管理器。</string>
+    <string name="ui_phrase_session_ended">出于安全考虑，离开应用时已清除恢复短语。请重新开始以生成新的恢复短语。</string>
+    <string name="ui_start_again">重新开始</string>
+    <string name="ui_protect_ceremony_expired">本次账户创建会话已结束，无法继续确认。请重新开始创建账户。</string>
+    <string name="ui_recover_restore_backup_detail">在新安装设备上从备份文件恢复账户。</string>
+    <string name="backup_discard_confirm_title">舍弃此备份文件？</string>
+    <string name="backup_discard_confirm_body">应用存储中的备份文件将被永久移除。如果需要，请确保已另存副本。</string>
 </resources>

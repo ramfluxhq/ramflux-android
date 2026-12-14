@@ -13,17 +13,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.ramflux.designsystem.LocalRFTheme
 
 enum class KitAvatarKind { Person, Agent, Channel }
@@ -46,8 +51,15 @@ fun KitAvatar(
         KitAvatarKind.Agent -> theme.agent_av
         KitAvatarKind.Channel -> theme.surface
     }
-    val bitmap = remember(imagePath) {
-        if (imagePath.isNullOrBlank()) null else runCatching { BitmapFactory.decodeFile(imagePath)?.asImageBitmap() }.getOrNull()
+    val modified = if (imagePath.isNullOrBlank()) 0L else runCatching { File(imagePath).lastModified() }.getOrDefault(0L)
+    val bitmap by produceState<ImageBitmap?>(null, imagePath, modified) {
+        value = if (imagePath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(imagePath)?.asImageBitmap() }.getOrNull()
+            }
+        }
     }
     Box(
         modifier
@@ -59,9 +71,10 @@ fun KitAvatar(
             .kitTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
+        val loaded = bitmap
+        if (loaded != null) {
             Image(
-                bitmap = bitmap,
+                bitmap = loaded,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -100,8 +113,15 @@ fun KitAccountAvatar(
     // The ink is whichever of the text and page tones reads better on the fill, in light and dark themes.
     val ink = if (contrast(fill, theme.text) >= contrast(fill, theme.bg)) theme.text else theme.bg
     val initial = name?.trim()?.takeIf { it.isNotEmpty() }?.let { String(Character.toChars(it.codePointAt(0))) }
-    val bitmap = remember(imagePath) {
-        if (imagePath.isNullOrBlank()) null else runCatching { BitmapFactory.decodeFile(imagePath)?.asImageBitmap() }.getOrNull()
+    val modified = if (imagePath.isNullOrBlank()) 0L else runCatching { File(imagePath).lastModified() }.getOrDefault(0L)
+    val bitmap by produceState<ImageBitmap?>(null, imagePath, modified) {
+        value = if (imagePath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching { BitmapFactory.decodeFile(imagePath)?.asImageBitmap() }.getOrNull()
+            }
+        }
     }
     Box(
         modifier
@@ -112,9 +132,10 @@ fun KitAccountAvatar(
             .kitTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        if (bitmap != null) {
+        val loaded = bitmap
+        if (loaded != null) {
             Image(
-                bitmap = bitmap,
+                bitmap = loaded,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

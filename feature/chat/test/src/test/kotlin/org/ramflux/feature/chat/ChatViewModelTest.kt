@@ -532,6 +532,8 @@ class ChatViewModelTest {
             load(first)
             first.onAction(ChatAction.Picked(listOf("content://photo"), PickSource.CAMERA))
             runCurrent()
+            first.onAction(ChatAction.PreviewSend)
+            runCurrent()
             assertEquals(1, media.sent.size)
             assertFalse("a blocked media send is not queued", first.state.value.queued)
             assertEquals(LocalDelivery.FAILED, (first.state.value.rows.single() as MessageItem).delivery)
@@ -737,6 +739,8 @@ class ChatViewModelTest {
             load(first)
             first.onAction(ChatAction.Picked(listOf("content://photo"), PickSource.CAMERA))
             runCurrent()
+            first.onAction(ChatAction.PreviewSend)
+            runCurrent()
             assertEquals(1, media.sent.size)
             // Back: the screen's scope is cancelled while the upload runs.
             owner.clear()
@@ -782,6 +786,8 @@ class ChatViewModelTest {
             runCurrent()
             load(first)
             first.onAction(ChatAction.Picked(listOf("content://photo"), PickSource.CAMERA))
+            runCurrent()
+            first.onAction(ChatAction.PreviewSend)
             runCurrent()
             assertEquals(1, media.sent.size)
             val second = chatModel(history, media, session, stager, coordinator)
@@ -1328,6 +1334,8 @@ class ChatViewModelTest {
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
         runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
+        runCurrent()
         assertEquals(1, media.sent.size)
         assertEquals(listOf("content://picked"), stager.captures)
         val row = vm.state.value.rows.single() as MessageItem
@@ -1350,6 +1358,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         fun item() = (vm.state.value.rows.single() as MessageItem).attachments.single()
         assertEquals(AttachmentStatus.SENDING, item().status)
@@ -1425,6 +1435,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         assertEquals(AttachmentStatus.PREPARING, vm.only().status)
         vm.onAction(ChatAction.CancelTransfer(vm.only().key))
@@ -1557,6 +1569,8 @@ class ChatViewModelTest {
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
         runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
+        runCurrent()
         val id = vm.row().id
         vm.onAction(ChatAction.CancelTransfer(vm.only().key))
         runCurrent()
@@ -1583,6 +1597,8 @@ class ChatViewModelTest {
             runCurrent()
             load(vm)
             vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+            runCurrent()
+            vm.onAction(ChatAction.PreviewSend)
             runCurrent()
             if (variant == "closed") {
                 vm.onAction(ChatAction.Back)
@@ -1619,6 +1635,8 @@ class ChatViewModelTest {
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
         runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
+        runCurrent()
         assertTrue(media.requests.isEmpty())
         assertTrue(outbox.stored["a/c"].orEmpty().none { it.issued })
     }
@@ -1651,6 +1669,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         vm.onAction(ChatAction.Back)
         runCurrent()
@@ -1685,6 +1705,8 @@ class ChatViewModelTest {
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
         runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
+        runCurrent()
         assertEquals(AttachmentStatus.PAUSED, vm.only().status)
         vm.onAction(ChatAction.ResumeTransfer(vm.only().key))
         runCurrent()
@@ -1701,6 +1723,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         vm.onAction(ChatAction.CancelTransfer(vm.only().key))
         runCurrent()
@@ -1850,6 +1874,8 @@ class ChatViewModelTest {
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
         runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
+        runCurrent()
         val row = vm.row()
         assertEquals(AttachmentStatus.UNSENT, row.attachments.single().status)
         assertEquals(LocalRow.SENT_MAYBE, row.local)
@@ -1872,6 +1898,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         assertEquals(AttachmentStatus.PREPARING, vm.only().status)
         vm.onAction(ChatAction.CancelTransfer(vm.only().key))
@@ -1896,6 +1924,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         // Suspended in the background: still running in the SDK, so waiting, never "Not sent".
         assertEquals(LocalDelivery.QUEUED, vm.row().delivery)
@@ -1924,6 +1954,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         return vm to media
     }
@@ -1960,6 +1992,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         assertEquals(1, media.retired.size)
         vm.onAction(ChatAction.CancelTransfer(vm.only().key))
@@ -2070,6 +2104,8 @@ class ChatViewModelTest {
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
         runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
+        runCurrent()
         assertEquals(LocalDelivery.QUEUED, vm.row().delivery)
         vm.onAction(ChatAction.CancelTransfer(vm.only().key))
         runCurrent()
@@ -2091,6 +2127,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         // The replay of the same key is in "Preparing" again.
         media.prepareGate = CompletableDeferred()
@@ -2116,6 +2154,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         vm.onAction(ChatAction.CancelTransfer(vm.only().key))
         runCurrent()
@@ -2150,6 +2190,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://picked"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         // The common case is a connection lost in the background: it waits and goes again by itself.
         assertEquals(LocalDelivery.QUEUED, (vm.state.value.rows.single() as MessageItem).delivery)
@@ -2218,6 +2260,8 @@ class ChatViewModelTest {
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Picked(listOf("content://capture"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         assertEquals(listOf("content://capture"), stager.captures)
         assertEquals(1, media.sent.size)
@@ -2335,6 +2379,8 @@ class ChatViewModelTest {
         assertNull(vm.state.value.preview)
         assertEquals(uiText(R.string.chat_media_video_too_long), vm.state.value.problem)
         vm.onAction(ChatAction.Picked(listOf("content://capture"), PickSource.CAMERA))
+        runCurrent()
+        vm.onAction(ChatAction.PreviewSend)
         runCurrent()
         assertEquals(uiText(R.string.chat_media_recipient_limit_count, UiText.Number(64)), vm.state.value.problem)
     }
@@ -3036,6 +3082,8 @@ class ChatViewModelTest {
             // Media send returns pending: must stay SENDING (not flip to FAILED) and keep staged file.
             vm.onAction(ChatAction.Picked(listOf("content://photo-1"), PickSource.CAMERA))
             runCurrent()
+            vm.onAction(ChatAction.PreviewSend)
+            runCurrent()
             val op1 = media.sentOperations.single()
             val stagedFile1 = media.sent.single().single().file
             assertEquals(LocalDelivery.SENDING, (vm.state.value.rows.single() as MessageItem).delivery)
@@ -3120,5 +3168,133 @@ class ChatViewModelTest {
         assertEquals(1, rows.size)
         assertEquals("local:op-failed", rows.single().id)
         assertEquals(LocalDelivery.FAILED, rows.single().delivery)
+    }
+
+    @Test fun deliveredSendKeepsRowVisibleUntilMergeSoEmptyChatNeverFlashesLoading() = runTest(timeout = 5.seconds) {
+        val now = System.currentTimeMillis() / 1000
+        val refreshGate = CompletableDeferred<Unit>()
+        var blockRefresh = false
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            sendResult = ClientResult.Ready(SendReceipt(messageId = "srv-first", pending = false))
+            reading = {
+                if (blockRefresh) {
+                    refreshGate.await()
+                    ClientResult.Ready(listOf(MessageSummary("srv-first", "me", true, false, "first hello", now)))
+                } else {
+                    ClientResult.Ready(emptyList())
+                }
+            }
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        assertTrue(vm.state.value.rows.isEmpty())
+
+        blockRefresh = true
+        vm.onAction(ChatAction.Draft("first hello"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+
+        // While post-send read() is in flight, the delivered outbox row remains visible so the empty loading placeholder never flashes.
+        assertTrue(vm.state.value.loading)
+        assertEquals(1, vm.state.value.rows.size)
+        assertEquals(Receipt.SENT, (vm.state.value.rows.single() as MessageItem).receipt)
+
+        // Once merge() ingests the server row, the local placeholder is pruned cleanly with no duplicate.
+        refreshGate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.loading)
+        val rows = vm.state.value.rows.filterIsInstance<MessageItem>()
+        assertEquals(1, rows.size)
+        assertEquals("srv-first", rows.single().id)
+    }
+
+    @Test fun reconcilesAsyncSendingOutboxWithoutMessageIdByPostSendBaseline() = runTest(timeout = 5.seconds) {
+        val now = System.currentTimeMillis() / 1000
+        val serverRows = mutableListOf(MessageSummary("srv-old", "me", true, false, "ping", now - 5))
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            sendResult = ClientResult.Ready(SendReceipt(messageId = null, pending = true, clientMessageId = "cli-2"))
+            reading = { ClientResult.Ready(serverRows.toList()) }
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        vm.onAction(ChatAction.Draft("ping"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        assertEquals(2, vm.state.value.rows.size)
+
+        // Refresh with only the pre-send baseline row keeps the new SENDING bubble intact.
+        vm.onAction(ChatAction.Refresh)
+        runCurrent()
+        assertEquals(2, vm.state.value.rows.size)
+
+        // Once a new post-send own row lands on refresh, the SENDING outbox entry reconciles cleanly even with messageId == null.
+        serverRows += MessageSummary("srv-new", "me", true, false, "ping", now)
+        vm.onAction(ChatAction.Refresh)
+        runCurrent()
+        val rows = vm.state.value.rows.filterIsInstance<MessageItem>()
+        assertEquals(2, rows.size)
+        assertEquals(listOf("srv-old", "srv-new"), rows.map { it.id })
+        assertTrue(rows.all { it.delivery == null })
+    }
+
+    @Test fun cameraAndFilePicksOpenSendPreviewSheetBeforeSending() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }
+        val media = FakeChatMedia()
+        val stager = FakeChatStager().apply {
+            fileResult = { uri -> StagedMedia(java.io.File("/tmp/doc-" + uri.hashCode()), uri.substringAfterLast('/'), "application/pdf") }
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession(), FakeChatDrafts(), media, stager)
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        vm.onAction(ChatAction.Picked(listOf("content://doc-1", "content://doc-2"), PickSource.FILE))
+        runCurrent()
+        assertEquals(0, media.sent.size)
+        assertEquals(2, vm.state.value.preview?.items?.size)
+
+        vm.onAction(ChatAction.PreviewCaption("docs"))
+        vm.onAction(ChatAction.PreviewSend)
+        runCurrent()
+        assertNull(vm.state.value.preview)
+        assertEquals(1, media.sent.size)
+        assertEquals(2, media.sent.single().size)
+
+        vm.onAction(ChatAction.Picked(listOf("content://cam-1"), PickSource.CAMERA))
+        runCurrent()
+        assertEquals(1, media.sent.size)
+        assertEquals(1, vm.state.value.preview?.items?.size)
+        vm.onAction(ChatAction.PreviewSend)
+        runCurrent()
+        assertEquals(2, media.sent.size)
+    }
+
+    @Test fun mlsGroupChatKeepsReplyDraftOnCancelAndRestoresDraftOnAttachmentFailure() = runTest(timeout = 5.seconds) {
+        val session = MlsGroupSession(UnavailableMlsGroups, backgroundScope)
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+        mlsTaking(vm.state)
+        vm.onAction(ChatAction.Load("a", "g", "g", "Team"))
+        runCurrent()
+
+        vm.onAction(ChatAction.Draft("keep me"))
+        vm.onAction(ChatAction.Reply)
+        runCurrent()
+        assertEquals(ComposerMode.REPLY, vm.state.value.composer)
+        vm.onAction(ChatAction.CancelComposer)
+        runCurrent()
+        assertEquals(ComposerMode.SEND, vm.state.value.composer)
+        assertEquals("keep me", vm.state.value.draft)
+
+        vm.sendPickedAttachment("note.txt", "text/plain", byteArrayOf(1, 2, 3))
+        runCurrent()
+        assertEquals("keep me", vm.state.value.draft)
+        assertNotNull(vm.state.value.problem)
     }
 }

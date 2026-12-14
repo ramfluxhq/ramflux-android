@@ -124,4 +124,74 @@ class SettingsAvatarTest {
         assertEquals("/tmp/avatar_v5.png", vm.state.value.avatar.localPath)
         assertTrue(vm.state.value.avatar.problem != null)
     }
+
+    @Test fun refreshSkipsGetOwnWhileAvatarOperationInFlightAndReadFailureShowsInlineError() = runTest(timeout = 5.seconds) {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var getOwnCalls = 0
+        val avatars = object : AvatarRepository {
+            override suspend fun getOwn(account: String, includeBytes: Boolean): ClientResult<OwnAvatarState> {
+                getOwnCalls++
+                return ClientResult.Ready(
+                    OwnAvatarState(AvatarRevision("1", 1uL), true, AvatarAvailability.READY, "published", "/tmp/old.png")
+                )
+            }
+
+            override suspend fun setOwn(
+                account: String,
+                pngBytes: ByteArray,
+                expectedRevision: AvatarRevision?,
+                operationId: String
+            ): ClientResult<OwnAvatarState> = ClientResult.Ready(
+                OwnAvatarState(AvatarRevision("1", 2uL), true, AvatarAvailability.READY, "published", "/tmp/new.png")
+            )
+
+            override suspend fun removeOwn(
+                account: String,
+                expectedRevision: AvatarRevision,
+                operationId: String
+            ): ClientResult<OwnAvatarState> {
+                gate.await()
+                return ClientResult.Ready(
+                    OwnAvatarState(AvatarRevision("1", 3uL), false, AvatarAvailability.NONE, "published", null)
+                )
+            }
+
+            override suspend fun getContact(account: String, contact: String, includeBytes: Boolean): ClientResult<ContactAvatarState> =
+                ClientResult.Ready(ContactAvatarState(contact, AvatarRevision("0", 0uL), false, AvatarAvailability.NONE, null))
+        }
+        val vm = SettingsViewModel(
+            FakeSettingsAccounts(),
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity(),
+            avatars
+        )
+        observe(vm)
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        assertEquals(1, getOwnCalls)
+
+        vm.onAction(SettingsAction.RequestRemoveAvatar)
+        vm.onAction(SettingsAction.ConfirmRemoveAvatar)
+        runCurrent()
+        assertTrue(vm.state.value.avatar.working)
+
+        // ON_RESUME refresh while avatarJob is active must NOT call getOwn or clobber avatar.working.
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        assertEquals(1, getOwnCalls)
+        assertTrue(vm.state.value.avatar.working)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.avatar.working)
+        assertFalse(vm.state.value.avatar.hasAvatar)
+
+        vm.onAction(SettingsAction.AvatarReadFailed)
+        runCurrent()
+        assertTrue(vm.state.value.avatar.problem != null)
+    }
 }

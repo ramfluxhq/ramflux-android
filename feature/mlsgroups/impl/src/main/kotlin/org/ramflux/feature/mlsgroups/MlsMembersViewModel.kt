@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.ramflux.data.MlsAdminKind
 import org.ramflux.data.MlsAdminResult
+import org.ramflux.data.MlsAdminRules
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsScreenEvents
@@ -22,6 +23,7 @@ import org.ramflux.data.admin
 import org.ramflux.data.banMember
 import org.ramflux.data.clearAdminFailure
 import org.ramflux.data.removeMember
+import org.ramflux.data.resetGroupAgent
 import org.ramflux.data.setRole
 
 /**
@@ -47,6 +49,7 @@ class MlsMembersViewModel(
     private val query = MutableStateFlow("")
     private val menu = MutableStateFlow<String?>(null)
     private val ask = MutableStateFlow<Pair<MlsMemberActionKind, String>?>(null)
+    private val resetAgent = MutableStateFlow<MlsResetAgentUi?>(null)
 
     /** A confirmed action waiting for its outcome: its kind, target, name and the id the session reports the outcome under. */
     private class Awaited(val kind: MlsMemberActionKind, val anchor: String, val display: String?, val actionId: String)
@@ -131,6 +134,21 @@ class MlsMembersViewModel(
                     }
                 }
             }
+            is MlsMembersAction.AskResetAgent -> {
+                val row = shown.value.rows.firstOrNull { it.anchor == action.anchor }
+                if (row != null && row.canResetAgent && shown.value.removal == null) {
+                    resetAgent.value = MlsResetAgentUi(action.anchor, action.display ?: row.display)
+                }
+            }
+            MlsMembersAction.CancelResetAgent -> resetAgent.value = null
+            MlsMembersAction.ConfirmResetAgent -> {
+                val chosen = resetAgent.value
+                resetAgent.value = null
+                val row = chosen?.let { c -> shown.value.rows.firstOrNull { it.anchor == c.anchor } }
+                if (chosen != null && row != null && row.canResetAgent && a != null && g != null && inGroup) {
+                    viewModelScope.launch { session.resetGroupAgent(a, g, chosen.anchor) }
+                }
+            }
             MlsMembersAction.Back -> channel.send(MlsMembersEvent.Back)
         }
     }
@@ -139,7 +157,8 @@ class MlsMembersViewModel(
         val admin: org.ramflux.data.MlsAdminState,
         val timeline: org.ramflux.data.MlsTimelineState,
         val menu: String?,
-        val ask: Pair<MlsMemberActionKind, String>?
+        val ask: Pair<MlsMemberActionKind, String>?,
+        val resetAgent: MlsResetAgentUi?
     )
 
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
@@ -201,6 +220,7 @@ class MlsMembersViewModel(
             collector?.cancel()
             menu.value = null
             ask.value = null
+            resetAgent.value = null
             awaited = null
             done.value = null
             expired.value = null
@@ -216,16 +236,24 @@ class MlsMembersViewModel(
                 combine(session.members(account, group), session.info(account, group), query, done, expired) { m, i, q, d, e ->
                     Quad(m, i, q, d to e)
                 },
-                combine(session.admin(account, group), session.timeline(account, group), menu, ask) { a, t, m, k -> Inputs(a, t, m, k) }
+                combine(
+                    session.admin(account, group),
+                    session.timeline(account, group),
+                    menu,
+                    ask,
+                    resetAgent
+                ) { a, t, m, k, r -> Inputs(a, t, m, k, r) }
             ) { (members, info, text, lines), rest ->
                 val (doneLine, expiredFor) = lines
                 val admin = rest.admin
                 val timeline = rest.timeline
                 val menuAnchor = rest.menu
                 val asked = rest.ask
+                val resetAsk = rest.resetAgent
                 val needle = text.trim().lowercase()
                 val readOnly = timeline.readOnly != null
                 val myRole = info.group?.myRole
+                val canAdminReset = myRole != null && MlsAdminRules.isAdmin(myRole) && !readOnly
                 val now = clock()
                 val busyTarget = (admin.slot ?: admin.pending?.action)?.takeIf {
                     it.kind == MlsAdminKind.ROLE || it.kind == MlsAdminKind.REMOVE || it.kind == MlsAdminKind.BAN
@@ -252,7 +280,8 @@ class MlsMembersViewModel(
                             it.devices,
                             it.isMe,
                             actionsFor(myRole, readOnly, it),
-                            busyTarget == it.anchor
+                            busyTarget == it.anchor,
+                            canResetAgent = it.aiFlag && canAdminReset
                         )
                     }
                 val target = asked?.let { k -> members.rows.firstOrNull { it.anchor == k.second } }
@@ -282,7 +311,8 @@ class MlsMembersViewModel(
                     removal = removal,
                     // A member who is no longer in the group is told that, never that an action of theirs completed.
                     done = if (readOnly) null else finished ?: doneLine,
-                    pendingExpired = sentNotice?.takeIf { removal == null }?.let { (anchor, _) -> MlsMemberSentUi(anchor, expiredDisplay) }
+                    pendingExpired = sentNotice?.takeIf { removal == null }?.let { (anchor, _) -> MlsMemberSentUi(anchor, expiredDisplay) },
+                    resetAgent = resetAsk?.takeIf { !readOnly && canAdminReset }
                 )
             }.collect { shown.value = it }
         }

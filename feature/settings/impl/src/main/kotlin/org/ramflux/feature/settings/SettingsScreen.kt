@@ -4,7 +4,6 @@
 package org.ramflux.feature.settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -67,170 +66,189 @@ fun SettingsScreen(
                     onRefresh = { onAction(SettingsAction.Refresh) },
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
-                    LazyColumn(
-                        Modifier.fillMaxSize().padding(horizontal = theme.gap.dp),
-                        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
-                    ) {
-                        val initialLoading = state.loading &&
-                            state.accountLabel == null &&
-                            state.problem == null &&
-                            state.unavailable == null &&
-                            !state.accountRequired
-                        if (initialLoading) {
-                            item("loading") {
-                                KitEmpty("loader-circle", stringResource(R.string.settings_loading), "")
-                            }
-                        }
-                        state.problem?.let { message ->
-                            item("error") {
-                                KitEmpty("circle-alert", stringResource(R.string.settings_error), message.render())
-                            }
-                        }
-                        state.unavailable?.let { message ->
-                            item("unavailable") {
-                                KitEmpty("settings", stringResource(R.string.settings_unavailable), message.render())
-                            }
-                        }
-                        val accountPages = setOf(SettingsPage.GENERAL, SettingsPage.ACCOUNT, SettingsPage.DEVICES)
-                        if (state.accountRequired && state.page in accountPages) {
-                            item("account-required") {
-                                KitEmpty(
-                                    "user-round",
-                                    stringResource(R.string.settings_account),
-                                    stringResource(R.string.settings_account_needed),
-                                    action = stringResource(R.string.settings_open_account),
-                                    onAction = { onAction(SettingsAction.OpenAccount) }
-                                )
-                            }
-                        }
-                        when (state.page) {
-                            SettingsPage.GENERAL -> generalPage(state, onAction)
-                            SettingsPage.ACCOUNT -> accountPage(state, onAction)
-                            SettingsPage.PRIVACY -> privacyPage(state, onAction)
-                            SettingsPage.APP_LOCK -> appLockPage(state, onAction)
-                            SettingsPage.USERNAME -> usernamePage(state, onAction)
-                            SettingsPage.PAIRING -> pairingPage(state, onAction, drawInvitation, drawInvitationQr)
-                            SettingsPage.DIAGNOSTICS -> diagnosticsPage(
-                                state,
-                                { AboutVersion() }
-                            ) { label, value -> StatusRow(label, value) }
-                            SettingsPage.LANGUAGE -> languagePage(state, onAction) { id, label, selected, enabled, select ->
-                                ThemeChoiceRow(id, label, selected, enabled, onSelect = select)
-                            }
-                            SettingsPage.APPEARANCE -> {
-                                item("language") {
-                                    KitSectionCard {
-                                        KitRow(
-                                            stringResource(R.string.settings_language),
-                                            { onAction(SettingsAction.Page(SettingsPage.LANGUAGE)) },
-                                            icon = "languages",
-                                            value = if (state.savedLanguage == AppLanguage.SYSTEM) {
-                                                stringResource(
-                                                    R.string.settings_system
-                                                )
-                                            } else {
-                                                languageName(state.savedLanguage.tag)
-                                            },
-                                            divider = false,
-                                            testTag = "language"
-                                        )
-                                    }
-                                }
-                                item("appearance-help") { KitMeta(stringResource(R.string.settings_appearance_help)) }
-                                item("themes") {
-                                    KitSectionCard {
-                                        ThemeChoiceRow(
-                                            "theme:system",
-                                            stringResource(R.string.settings_system),
-                                            state.selectedTheme == null,
-                                            !state.savingTheme,
-                                            divider = state.themes.isNotEmpty()
-                                        ) { onAction(SettingsAction.Theme(null)) }
-                                        state.themes.forEachIndexed { index, choice ->
-                                            ThemeChoiceRow(
-                                                "theme:" + choice.id,
-                                                choice.label.render(),
-                                                state.selectedTheme == choice.id,
-                                                !state.savingTheme,
-                                                divider = index < state.themes.lastIndex
-                                            ) { onAction(SettingsAction.Theme(choice.id)) }
-                                        }
-                                    }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        LazyColumn(
+                            Modifier
+                                .widthIn(max = theme.column_max.dp)
+                                .fillMaxSize()
+                                .padding(horizontal = theme.gap.dp),
+                            contentPadding = PaddingValues(bottom = theme.gap.dp + LocalKitFloatingBarClearance.current),
+                            verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                        ) {
+                            val initialLoading = state.loading &&
+                                state.accountLabel == null &&
+                                state.problem == null &&
+                                state.unavailable == null &&
+                                !state.accountRequired
+                            if (initialLoading) {
+                                item("loading") {
+                                    KitEmpty("loader-circle", stringResource(R.string.settings_loading), "")
                                 }
                             }
-                            SettingsPage.DEVICES -> {
-                                item("link-device") {
-                                    KitSectionCard {
-                                        KitRow(
-                                            stringResource(R.string.settings_pairing_title),
-                                            { onAction(SettingsAction.Page(SettingsPage.PAIRING)) },
-                                            icon = "link",
-                                            value = stringResource(R.string.settings_pairing_row_help),
-                                            enabled = state.accountLabel != null,
-                                            divider = false,
-                                            testTag = "link-device"
-                                        )
-                                    }
+                            state.problem?.let { message ->
+                                item("error") {
+                                    KitEmpty("circle-alert", stringResource(R.string.settings_error), message.render())
                                 }
-                                state.deviceProblem?.let { problem ->
-                                    item("device-error") { KitTipBar(problem.render(), "circle-alert") }
+                            }
+                            state.unavailable?.let { message ->
+                                item("unavailable") {
+                                    KitEmpty("settings", stringResource(R.string.settings_unavailable), message.render())
                                 }
-                                if (state.devicesLoaded && state.devices.isEmpty()) {
-                                    item("no-devices") { KitMeta(stringResource(R.string.settings_empty_devices)) }
-                                }
-                                state.confirmRevoke?.let { device ->
-                                    item("confirm-revoke") {
-                                        KitSectionCard {
-                                            Column(
-                                                Modifier.padding(theme.gap.dp),
-                                                verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
-                                            ) {
-                                                KitSecurityWarning(
-                                                    stringResource(R.string.settings_revoke_confirm_title),
-                                                    stringResource(R.string.settings_revoke_confirm_body),
-                                                    KitWarningTone.Danger
-                                                )
-                                                LtrCode(device, tag = "revoke-device-id")
-                                                KitButton(
-                                                    stringResource(R.string.settings_revoke_confirm),
-                                                    { onAction(SettingsAction.ConfirmRevoke) },
-                                                    Modifier.fillMaxWidth(),
-                                                    kind = KitButtonKind.Destructive,
-                                                    tag = "confirm-revoke"
-                                                )
-                                                KitButton(
-                                                    stringResource(R.string.settings_cancel),
-                                                    { onAction(SettingsAction.CancelRevoke) },
-                                                    Modifier.fillMaxWidth(),
-                                                    kind = KitButtonKind.Secondary,
-                                                    tag = "cancel-revoke"
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                items(state.devices, key = { "device:" + it.id }, contentType = { "device" }) { device ->
-                                    KitRow(
-                                        // A label another device of the account wrote is isolated like any user-supplied name.
-                                        device.label?.let { Bidi.isolate(it, UntrustedKind.Name) } ?: device.id,
-                                        {},
-                                        value = stringResource(
-                                            if (device.local) R.string.settings_current_device else R.string.settings_other_device
-                                        ),
-                                        leading = { KitAvatar((device.label ?: device.id).take(1), 36f, KitAvatarKind.Person) },
-                                        trailing = KitRowTrailing.None,
-                                        trailingContent = {
-                                            if (!device.local) {
-                                                KitButton(
-                                                    stringResource(R.string.settings_revoke),
-                                                    { onAction(SettingsAction.Revoke(device.id)) },
-                                                    kind = KitButtonKind.QuietDestructive,
-                                                    size = KitButtonSize.Compact
-                                                )
-                                            }
-                                        },
-                                        testTag = device.id
+                            }
+                            val accountPages = setOf(SettingsPage.GENERAL, SettingsPage.ACCOUNT, SettingsPage.DEVICES)
+                            if (state.accountRequired && state.page in accountPages) {
+                                item("account-required") {
+                                    KitEmpty(
+                                        "user-round",
+                                        stringResource(R.string.settings_account),
+                                        stringResource(R.string.settings_account_needed),
+                                        action = stringResource(R.string.settings_open_account),
+                                        onAction = { onAction(SettingsAction.OpenAccount) }
                                     )
+                                }
+                            }
+                            when (state.page) {
+                                SettingsPage.GENERAL -> generalPage(state, onAction)
+                                SettingsPage.ACCOUNT -> accountPage(state, onAction)
+                                SettingsPage.PRIVACY -> privacyPage(state, onAction)
+                                SettingsPage.APP_LOCK -> appLockPage(state, onAction)
+                                SettingsPage.USERNAME -> usernamePage(state, onAction)
+                                SettingsPage.PAIRING -> pairingPage(state, onAction, drawInvitation, drawInvitationQr)
+                                SettingsPage.DIAGNOSTICS -> diagnosticsPage(
+                                    state,
+                                    { AboutVersion() }
+                                ) { label, value, divider -> StatusRow(label, value, divider) }
+                                SettingsPage.LANGUAGE -> languagePage(state, onAction) { id, label, selected, enabled, divider, select ->
+                                    ThemeChoiceRow(id, label, selected, enabled, divider = divider, onSelect = select)
+                                }
+                                SettingsPage.APPEARANCE -> {
+                                    item("language") {
+                                        KitSectionCard {
+                                            KitRow(
+                                                stringResource(R.string.settings_language),
+                                                { onAction(SettingsAction.Page(SettingsPage.LANGUAGE)) },
+                                                icon = "languages",
+                                                value = if (state.savedLanguage == AppLanguage.SYSTEM) {
+                                                    stringResource(
+                                                        R.string.settings_system
+                                                    )
+                                                } else {
+                                                    languageName(state.savedLanguage.tag)
+                                                },
+                                                divider = false,
+                                                testTag = "language"
+                                            )
+                                        }
+                                    }
+                                    item("appearance-help") { KitMeta(stringResource(R.string.settings_appearance_help)) }
+                                    item("themes") {
+                                        KitSectionCard {
+                                            ThemeChoiceRow(
+                                                "theme:system",
+                                                stringResource(R.string.settings_system),
+                                                state.selectedTheme == null,
+                                                !state.savingTheme,
+                                                divider = state.themes.isNotEmpty()
+                                            ) { onAction(SettingsAction.Theme(null)) }
+                                            state.themes.forEachIndexed { index, choice ->
+                                                ThemeChoiceRow(
+                                                    "theme:" + choice.id,
+                                                    choice.label.render(),
+                                                    state.selectedTheme == choice.id,
+                                                    !state.savingTheme,
+                                                    divider = index < state.themes.lastIndex
+                                                ) { onAction(SettingsAction.Theme(choice.id)) }
+                                            }
+                                        }
+                                    }
+                                }
+                                SettingsPage.DEVICES -> {
+                                    item("link-device") {
+                                        KitSectionCard {
+                                            KitRow(
+                                                stringResource(R.string.settings_pairing_title),
+                                                { onAction(SettingsAction.Page(SettingsPage.PAIRING)) },
+                                                icon = "link",
+                                                value = stringResource(R.string.settings_pairing_row_help),
+                                                enabled = state.accountLabel != null,
+                                                divider = false,
+                                                testTag = "link-device"
+                                            )
+                                        }
+                                    }
+                                    state.deviceProblem?.let { problem ->
+                                        item("device-error") { KitTipBar(problem.render(), "circle-alert") }
+                                    }
+                                    if (state.devicesLoaded && state.devices.isEmpty()) {
+                                        item("no-devices") { KitMeta(stringResource(R.string.settings_empty_devices)) }
+                                    }
+                                    state.confirmRevoke?.let { device ->
+                                        item("confirm-revoke") {
+                                            KitSectionCard {
+                                                Column(
+                                                    Modifier.padding(theme.gap.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                                                ) {
+                                                    KitSecurityWarning(
+                                                        stringResource(R.string.settings_revoke_confirm_title),
+                                                        stringResource(R.string.settings_revoke_confirm_body),
+                                                        KitWarningTone.Danger
+                                                    )
+                                                    LtrCode(device, tag = "revoke-device-id")
+                                                    KitButton(
+                                                        stringResource(R.string.settings_revoke_confirm),
+                                                        { onAction(SettingsAction.ConfirmRevoke) },
+                                                        Modifier.fillMaxWidth(),
+                                                        kind = KitButtonKind.Destructive,
+                                                        tag = "confirm-revoke"
+                                                    )
+                                                    KitButton(
+                                                        stringResource(R.string.settings_cancel),
+                                                        { onAction(SettingsAction.CancelRevoke) },
+                                                        Modifier.fillMaxWidth(),
+                                                        kind = KitButtonKind.Secondary,
+                                                        tag = "cancel-revoke"
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (state.devices.isNotEmpty()) {
+                                        item("devices-list") {
+                                            KitSectionCard {
+                                                state.devices.forEachIndexed { index, device ->
+                                                    KitRow(
+                                                        // A label another device of the account wrote is isolated like any user-supplied name.
+                                                        device.label?.let { Bidi.isolate(it, UntrustedKind.Name) } ?: device.id,
+                                                        {},
+                                                        value = stringResource(
+                                                            if (device.local) {
+                                                                R.string.settings_current_device
+                                                            } else {
+                                                                R.string.settings_other_device
+                                                            }
+                                                        ),
+                                                        leading = {
+                                                            KitAvatar((device.label ?: device.id).take(1), 36f, KitAvatarKind.Person)
+                                                        },
+                                                        trailing = KitRowTrailing.None,
+                                                        trailingContent = {
+                                                            if (!device.local) {
+                                                                KitButton(
+                                                                    stringResource(R.string.settings_revoke),
+                                                                    { onAction(SettingsAction.Revoke(device.id)) },
+                                                                    kind = KitButtonKind.QuietDestructive,
+                                                                    size = KitButtonSize.Compact
+                                                                )
+                                                            }
+                                                        },
+                                                        divider = index < state.devices.lastIndex,
+                                                        testTag = device.id
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -246,18 +264,31 @@ private fun AboutVersion() {
     val context = LocalContext.current
     val info = remember(context) { runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() }
     val name = info?.versionName ?: return
-    Column(Modifier.testTag("about-version")) {
-        Text(stringResource(R.string.settings_about), style = MaterialTheme.typography.labelLarge)
-        Text(stringResource(R.string.settings_version, name, info.longVersionCode))
+    KitSectionCard(
+        modifier = Modifier.testTag("about-version"),
+        title = stringResource(R.string.settings_about)
+    ) {
+        KitRow(
+            label = stringResource(R.string.settings_version, name, info.longVersionCode),
+            onClick = {},
+            icon = "info",
+            locked = true,
+            trailing = KitRowTrailing.None,
+            divider = false
+        )
     }
 }
 
 @Composable
-private fun StatusRow(label: String, value: UiText) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        Text(value.render())
-    }
+private fun StatusRow(label: String, value: UiText, divider: Boolean) {
+    KitRow(
+        label = label,
+        onClick = {},
+        value = value.render(),
+        locked = true,
+        trailing = KitRowTrailing.None,
+        divider = divider
+    )
 }
 
 @Composable

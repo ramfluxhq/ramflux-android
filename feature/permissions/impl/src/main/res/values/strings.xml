@@ -64,4 +64,6 @@
     <string name="permissions_microphone_summary">Used only during voice messages and active calls</string>
     <string name="permissions_camera_summary">Scan QR codes, take photos, and join video calls</string>
     <string name="permissions_battery_summary">Keep message and call alerts timely in the background</string>
+    <string name="permissions_microphone_needed">Microphone access needed</string>
+    <string name="permissions_microphone_needed_help">Microphone access is off. Open Settings to allow microphone access for voice messages and calls.</string>
 </resources>
