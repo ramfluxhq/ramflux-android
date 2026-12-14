@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix Release R8 minification stripping JNI callback targets (`core/sdk/consumer-rules.pro`): keep `org.ramflux.sdk.vault.HostCustodyBridge`, `org.ramflux.sdk.vault.HostCustodySession` (invoked by `custody_jni.cpp`), and `org.ramflux.sdk.AttendedCredentialBridge` (looked up by `credential_jni.cpp`) so minified Release APKs/AABs open the native SDK and enter fresh-install onboarding cleanly instead of failing with `LinkageError`.
+
 - Repin Core SDK contract and card fixtures to `cas-pin/472e90de5b0e` (`472e90de5b0eca39f8a75ee0c01927479113a6b4`, Rust `1.100.1`, 0 C ABI changes): adds multi-device MLS rate-limit backoff and replay-storm elimination, slow-uplink elastic timeouts, bounded Welcome drain on shutdown, ICE restart fixes, and full PRX `reply.surface` to `rf-card` 1.0 block mapping.
 
 - Align `app/src/test/resources/shell-previews/expected-deviations.json` with the Grok Titanium & smoked-glass palette, floating smoked-glass `KitTabBar`, and Wave 1–3 UI updates (including the `ConversationsHeader` overflow menu) so `compare-board-captures.py` passes with `BOARD_FAILURES 0`.
