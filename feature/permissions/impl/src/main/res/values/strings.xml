@@ -58,4 +58,10 @@
     <string name="permissions_selection">Selected on this device. No attachment has been sent.</string>
     <string name="permissions_camera_in_chat">To take a photo, use the camera in a chat\'s attachment menu; the camera permission is asked there.</string>
     <string name="permissions_battery_settings_unavailable">This device does not provide a battery optimization settings screen. Open app settings below or find battery settings in the Settings app.</string>
+    <string name="permissions_section_communication">Communication &amp; Calls</string>
+    <string name="permissions_section_media_background">Media &amp; Background</string>
+    <string name="permissions_notifications_summary">Alerts for new messages and incoming calls</string>
+    <string name="permissions_microphone_summary">Used only during voice messages and active calls</string>
+    <string name="permissions_camera_summary">Scan QR codes, take photos, and join video calls</string>
+    <string name="permissions_battery_summary">Keep message and call alerts timely in the background</string>
 </resources>

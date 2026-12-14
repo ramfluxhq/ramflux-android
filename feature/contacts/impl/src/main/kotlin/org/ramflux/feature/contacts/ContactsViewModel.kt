@@ -137,7 +137,7 @@ class ContactsViewModel @Inject constructor(
                 }
                 local.update {
                     it.copy(
-                        address = action.text.take(4096),
+                        address = action.text.take(MAX_ADDRESS),
                         loading = if (lookup != null) false else it.loading,
                         unavailable = null,
                         username = null,
@@ -714,6 +714,7 @@ class ContactsViewModel @Inject constructor(
         /** Six pages of the repository's page size: at most 600 rows held. */
         const val WINDOW_PAGES = 6
         const val MAX_QUERY = 256
+        const val MAX_ADDRESS = 64 * 1024
         const val QUERY_DEBOUNCE_MS = 250L
         const val MAX_CHANGES = 64
     }

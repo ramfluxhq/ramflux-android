@@ -195,4 +195,4 @@ class PermissionsViewModel @Inject constructor(private val repository: OsPermiss
     }
 }
 
-private val RUNTIME = setOf(OsPermission.CAMERA, OsPermission.MICROPHONE)
+private val RUNTIME = setOf(OsPermission.CAMERA, OsPermission.MICROPHONE, OsPermission.NOTIFICATIONS)

@@ -40,4 +40,37 @@ class OwnContactCardDataTest {
             client.close()
         }
     }
+
+    @Test fun largeSignedContactCardExceeding4KbIsAcceptedUpTo64Kb() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            completionBody = buildJsonObject {
+                put(
+                    "contact",
+                    buildJsonObject {
+                        put("principal_id", "rfp1peer")
+                        put("request_state", "pending")
+                    }
+                )
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/large-card", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val adapter = ContactCommandAdapter(SdkRepositoryTransport { client })
+            val largeCard = "ramflux-card:v3:" + "A".repeat(8_192)
+            val result = adapter.submit(
+                ContactCommand("account", "op-large-card", ContactOperation.ADD, largeCard, largeCard),
+                confirmed = true
+            )
+            assertTrue("expected Ready for 8KB card, got $result", result is ClientResult.Ready)
+
+            val oversized = "ramflux-card:v3:" + "A".repeat(65 * 1024)
+            val rejected = adapter.submit(
+                ContactCommand("account", "op-too-large", ContactOperation.ADD, oversized, oversized),
+                confirmed = true
+            )
+            assertTrue("expected Failed for >64KB card, got $rejected", rejected is ClientResult.Failed)
+        } finally {
+            client.close()
+        }
+    }
 }

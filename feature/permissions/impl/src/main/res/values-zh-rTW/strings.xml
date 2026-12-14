@@ -54,4 +54,10 @@
     <string name="permissions_selection">已在此裝置上選取。尚未傳送任何附件。</string>
     <string name="permissions_camera_in_chat">如要拍照，請使用聊天附件選單中的相機；相機權限會在該處詢問。</string>
     <string name="permissions_battery_settings_unavailable">此裝置沒有電池最佳化設定畫面。請在下方開啟 App 設定，或到「設定」App 中尋找電池設定。</string>
+    <string name="permissions_section_communication">通訊與通話</string>
+    <string name="permissions_section_media_background">媒體與背景</string>
+    <string name="permissions_notifications_summary">接收新訊息與來電提醒</string>
+    <string name="permissions_microphone_summary">僅在語音訊息與通話進行時使用</string>
+    <string name="permissions_camera_summary">用於掃描 QR 碼、拍照與視訊通話</string>
+    <string name="permissions_battery_summary">避免背景省電延遲訊息與來電提醒</string>
 </resources>

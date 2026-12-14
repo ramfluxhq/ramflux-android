@@ -17,8 +17,14 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
     }
     suspend fun submit(command: ContactCommand, confirmed: Boolean): ClientResult<Unit> {
         if (!confirmed) return ClientResult.Failed(ClientProblem(ClientFailureKind.AUTHORIZATION, 12, ClientOutcome.REFUSED))
-        if (command.account.isBlank() || command.account.length > 4096 || command.target.isBlank() || command.target.length > 4096 ||
-            !Regex("[a-z0-9-]{1,128}").matches(command.operationId)) return failed(1, ClientOutcome.NONE)
+        val card = command.operation == ContactOperation.ADD &&
+            (command.target.startsWith("ramflux-card:") || command.target.startsWith("ramflux://contact/"))
+        val maxTarget = if (card) MAX_CARD_LENGTH else MAX_TARGET_LENGTH
+        if (command.account.isBlank() || command.account.length > MAX_TARGET_LENGTH || command.target.isBlank() ||
+            command.target.length > maxTarget || !Regex("[a-z0-9-]{1,128}").matches(command.operationId)
+        ) {
+            return failed(1, ClientOutcome.NONE)
+        }
         if (command.operation !in SUPPORTED) {
             return ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
         }
@@ -49,8 +55,6 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
         }
         if (!reserved) return failed(18, ClientOutcome.NONE)
         val context = RepositoryContext(command.account, command.operationId)
-        val card = command.operation == ContactOperation.ADD &&
-            (command.target.startsWith("ramflux-card:") || command.target.startsWith("ramflux://contact/"))
         // "@name" adds through the username directory (`username.contact.add`, admitted on phones since OPEN-USERNAME-ABI-01).
         val username = command.operation == ContactOperation.ADD && command.target.startsWith("@")
         val field = when (command.operation) {
@@ -118,6 +122,8 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
         } finally { body.close() }
     }
     companion object {
+        const val MAX_TARGET_LENGTH = 4096
+        const val MAX_CARD_LENGTH = 64 * 1024
         val SUPPORTED = setOf(
             ContactOperation.ADD, ContactOperation.ACCEPT, ContactOperation.DECLINE, ContactOperation.BLOCK,
             ContactOperation.REMOVE, ContactOperation.BLOCK_CONTACT, ContactOperation.UNBLOCK

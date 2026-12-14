@@ -58,4 +58,10 @@
     <string name="permissions_selection">已在本设备上选择，尚未发送附件。</string>
     <string name="permissions_camera_in_chat">要拍照，请使用聊天附件菜单中的相机；相机权限会在那里请求。</string>
     <string name="permissions_battery_settings_unavailable">本设备未提供电池优化设置页面。请使用下方按钮打开应用设置，或在系统设置中查找电池选项。</string>
+    <string name="permissions_section_communication">通信与通话</string>
+    <string name="permissions_section_media_background">媒体与后台</string>
+    <string name="permissions_notifications_summary">接收新消息与来电提醒</string>
+    <string name="permissions_microphone_summary">仅在语音消息和通话时使用</string>
+    <string name="permissions_camera_summary">用于扫描二维码、拍照和视频通话</string>
+    <string name="permissions_battery_summary">避免后台省电延迟消息与来电提醒</string>
 </resources>

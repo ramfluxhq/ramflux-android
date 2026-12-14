@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Overhaul Android Contacts, native QR contact scanner, and Permissions UI/UX for iOS parity (`:core:designsystem`, `:core:data`, `:feature:contacts`, `:feature:permissions`):
+  - Removed the duplicate bottom-footer and empty-state `Add contact` buttons from `ContactsScreen`, replacing the 4-chip tab strip with `KitPageHeader` `scan-line` and `user-plus` actions and a grouped `KitSectionCard` navigation block (`Strangers`, `Sent`, `Blocked`) with contextual sub-tab headers and native back navigation to Contacts.
+  - Carded Contacts list rows and Add Contact layout with `KitSectionCard`, moved the primary Add/Find CTA inside the input card, added a `Scan QR code` entry row, and aligned `UsernameLookupCard` button hierarchy (`Primary` Send message + `Secondary` Send contact request when `reachOpen` is true).
+  - Implemented `QrCodeDecoder` (`:core:designsystem`, ZXing core) with YUV_420_888 + Bitmap decoding and strict contact payload validation (`ramflux://contact/...`, `ramflux-card:...`, `@username`, principal ID/commitment), plus app-lock-gated full-screen `ContactQrScannerDialog` using native Camera2, torch toggle, runtime camera permission prompt, and `PickVisualMedia` album QR import; raised `ContactCommandAdapter` and `ContactsViewModel` signed contact-card limit to 64 KB.
+  - Redesigned `PermissionsScreen` with padded grouped `KitSectionCard` sections (`Communication & Calls`, `Media & Background`), tonal status icon badges, inline subtitles, semantic status pills, `KitTipBar` notices, polished explanation dialog, and `NOTIFICATIONS` runtime prompt support from Settings when unasked; localized all new strings across all 6 shipped locales (`en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`).
+
 - Fix Release R8 minification stripping JNI callback targets (`core/sdk/consumer-rules.pro`): keep `org.ramflux.sdk.vault.HostCustodyBridge`, `org.ramflux.sdk.vault.HostCustodySession` (invoked by `custody_jni.cpp`), and `org.ramflux.sdk.AttendedCredentialBridge` (looked up by `credential_jni.cpp`) so minified Release APKs/AABs open the native SDK and enter fresh-install onboarding cleanly instead of failing with `LinkageError`.
 
 - Repin Core SDK contract and card fixtures to `cas-pin/472e90de5b0e` (`472e90de5b0eca39f8a75ee0c01927479113a6b4`, Rust `1.100.1`, 0 C ABI changes): adds multi-device MLS rate-limit backoff and replay-storm elimination, slow-uplink elastic timeouts, bounded Welcome drain on shutdown, ICE restart fixes, and full PRX `reply.surface` to `rf-card` 1.0 block mapping.

@@ -54,4 +54,10 @@
     <string name="permissions_selection">이 기기에서 선택했어요. 첨부 파일은 아직 보내지 않았어요.</string>
     <string name="permissions_camera_in_chat">사진을 찍으려면 채팅의 첨부 메뉴에서 카메라를 사용하세요. 카메라 권한은 그곳에서 요청돼요.</string>
     <string name="permissions_battery_settings_unavailable">이 기기에는 배터리 최적화 설정 화면이 없어요. 아래에서 앱 설정을 열거나 설정 앱에서 배터리 설정을 찾아보세요.</string>
+    <string name="permissions_section_communication">통신 및 통화</string>
+    <string name="permissions_section_media_background">미디어 및 백그라운드</string>
+    <string name="permissions_notifications_summary">새 메시지와 수신 통화 알림을 받아요</string>
+    <string name="permissions_microphone_summary">음성 메시지와 통화 중에만 사용해요</string>
+    <string name="permissions_camera_summary">QR 코드 스캔, 사진 촬영 및 영상 통화에 사용해요</string>
+    <string name="permissions_battery_summary">백그라운드에서 메시지와 통화 알림이 지연되지 않도록 해요</string>
 </resources>

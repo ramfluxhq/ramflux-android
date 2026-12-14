@@ -92,4 +92,60 @@ class ContactsScreenTest {
         compose.onNodeWithTag("contacts-batch-s1").performClick()
         compose.runOnIdle { assertEquals(listOf(ContactsAction.Toggle("s1")), actions) }
     }
+
+    @Test fun emptyContactsListHasHeaderActionsGroupedNavRowsAndNoDuplicateAddButtons() {
+        val actions = mutableListOf<ContactsAction>()
+        compose.setContent {
+            RamfluxTheme { ContactsScreen(ContactsState(loaded = true), actions::add) }
+        }
+        compose.onNodeWithTag("contacts-scan").assertExists()
+        compose.onNodeWithTag("contacts-add").assertExists()
+        compose.onAllNodesWithTag("contacts-add").assertCountEquals(1)
+        compose.onNodeWithTag("contacts-empty").assertExists()
+        compose.onNodeWithTag("contacts-empty-action").assertDoesNotExist()
+        compose.onNodeWithTag("tab:STRANGERS").performClick()
+        compose.onNodeWithTag("tab:SENT").performClick()
+        compose.onNodeWithTag("tab:BLOCKED").performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(
+                    ContactsAction.Tab(ContactsTab.STRANGERS),
+                    ContactsAction.Tab(ContactsTab.SENT),
+                    ContactsAction.Tab(ContactsTab.BLOCKED)
+                ),
+                actions
+            )
+        }
+    }
+
+    @Test fun addPageExposesScanRowAndOpenUsernameMessageAndRequestActions() {
+        val actions = mutableListOf<ContactsAction>()
+        val found = UsernameLookup.Found("@alice", "alice", "Alice", "Hello", reachOpen = true)
+        compose.setContent {
+            RamfluxTheme {
+                ContactsScreen(
+                    ContactsState(
+                        page = ContactsPage.ADD,
+                        address = "@alice",
+                        username = found,
+                        openMessage = "Hi"
+                    ),
+                    actions::add
+                )
+            }
+        }
+        compose.onNodeWithTag("contacts-username-message").performScrollTo().performClick()
+        compose.onNodeWithTag("contacts-username-send").performScrollTo().performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("contacts-add-scan"))
+        compose.onNodeWithTag("contacts-add-scan").assertExists()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(
+                    ContactsAction.SendOpenMessage,
+                    ContactsAction.Operate(ContactOperation.ADD)
+                ),
+                actions
+            )
+        }
+    }
 }

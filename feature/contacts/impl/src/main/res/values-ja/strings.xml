@@ -85,4 +85,19 @@
     <string name="contacts_open_recipient_blocked">このメッセージを配信できませんでした。</string>
     <string name="contacts_open_policy_unavailable">メッセージ設定を一時的に取得できません。後でもう一度お試しください。</string>
     <string name="contacts_open_send_cost">送信チェックを完了できませんでした。もう一度お試しください。</string>
+    <string name="contacts_scan_qr">QR コードをスキャン</string>
+    <string name="contacts_scan_qr_subtitle">連絡先カードの QR コードをスキャン、または写真から選択</string>
+    <string name="contacts_scan_title">QR コードをスキャン</string>
+    <string name="contacts_scan_hint">連絡先カードの QR コードを枠内に合わせてください</string>
+    <string name="contacts_scan_close">スキャナーを閉じる</string>
+    <string name="contacts_scan_torch_on">ライトをオン</string>
+    <string name="contacts_scan_torch_off">ライトをオフ</string>
+    <string name="contacts_scan_from_photos">写真から QR コードを選択</string>
+    <string name="contacts_scan_permission_title">カメラへのアクセスが必要です</string>
+    <string name="contacts_scan_permission_body">連絡先の QR コードをスキャンするにはカメラへのアクセスを許可してください。下のボタンから写真を選ぶこともできます。</string>
+    <string name="contacts_scan_permission_allow">カメラを許可</string>
+    <string name="contacts_scan_permission_settings">システム設定を開く</string>
+    <string name="contacts_scan_invalid_qr">有効な Ramflux 連絡先 QR コードではありません</string>
+    <string name="contacts_scan_no_qr_in_photo">この写真から QR コードを検出できませんでした</string>
+    <string name="contacts_scan_camera_unavailable">この端末ではカメラを利用できません。代わりに写真から QR コードを選択してください。</string>
 </resources>

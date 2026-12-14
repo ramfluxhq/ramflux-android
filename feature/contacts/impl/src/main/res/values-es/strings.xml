@@ -86,4 +86,19 @@
     <string name="contacts_open_recipient_blocked">No se pudo entregar este mensaje.</string>
     <string name="contacts_open_policy_unavailable">La configuración de mensajes no está disponible temporalmente. Inténtalo más tarde.</string>
     <string name="contacts_open_send_cost">No se pudo completar la comprobación de entrega. Inténtalo de nuevo.</string>
+    <string name="contacts_scan_qr">Escanear código QR</string>
+    <string name="contacts_scan_qr_subtitle">Escanea el QR de una tarjeta de contacto o elige una foto</string>
+    <string name="contacts_scan_title">Escanear código QR</string>
+    <string name="contacts_scan_hint">Coloca el código QR de la tarjeta de contacto dentro del marco</string>
+    <string name="contacts_scan_close">Cerrar escáner</string>
+    <string name="contacts_scan_torch_on">Encender linterna</string>
+    <string name="contacts_scan_torch_off">Apagar linterna</string>
+    <string name="contacts_scan_from_photos">Elegir QR desde Fotos</string>
+    <string name="contacts_scan_permission_title">Se necesita acceso a la cámara</string>
+    <string name="contacts_scan_permission_body">Permite el acceso a la cámara para escanear un código QR de contacto o elige una imagen de tus fotos abajo.</string>
+    <string name="contacts_scan_permission_allow">Permitir cámara</string>
+    <string name="contacts_scan_permission_settings">Abrir ajustes del sistema</string>
+    <string name="contacts_scan_invalid_qr">No es un código QR de contacto de Ramflux válido</string>
+    <string name="contacts_scan_no_qr_in_photo">No se encontró ningún código QR en esta foto</string>
+    <string name="contacts_scan_camera_unavailable">La cámara no está disponible en este dispositivo. Elige un código QR desde Fotos.</string>
 </resources>

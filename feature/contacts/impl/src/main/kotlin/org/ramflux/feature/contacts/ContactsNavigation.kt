@@ -26,7 +26,10 @@ fun ContactsNavigation(
     LaunchedEffect(initialStrangers) {
         if (initialStrangers) vm.onAction(ContactsAction.Tab(ContactsTab.STRANGERS))
     }
-    BackHandler(enabled = state.page != ContactsPage.LIST) { vm.onAction(ContactsAction.Back) }
+    val inSubTab = state.page == ContactsPage.LIST && state.tab != ContactsTab.CONTACTS && !initialStrangers
+    BackHandler(enabled = state.page != ContactsPage.LIST || inSubTab) {
+        if (inSubTab) vm.onAction(ContactsAction.Tab(ContactsTab.CONTACTS)) else vm.onAction(ContactsAction.Back)
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ContactsAction.Refresh) }
     LifecycleStartEffect(vm) {
         vm.onAction(ContactsAction.Visible(true))
@@ -41,5 +44,5 @@ fun ContactsNavigation(
             }
         }
     }
-    ContactsScreen(state, vm::onAction, modifier = modifier)
+    ContactsScreen(state, vm::onAction, modifier = modifier, rootStrangers = initialStrangers)
 }

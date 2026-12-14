@@ -54,4 +54,10 @@
     <string name="permissions_selection">この端末で選択されました。添付ファイルは送信されていません。</string>
     <string name="permissions_camera_in_chat">写真を撮るには、チャットの添付メニューのカメラを使ってください。カメラの権限はそこで確認されます。</string>
     <string name="permissions_battery_settings_unavailable">この端末にはバッテリー最適化の設定画面がありません。下のアプリ設定を開くか、設定アプリでバッテリー設定を探してください。</string>
+    <string name="permissions_section_communication">通信と通話</string>
+    <string name="permissions_section_media_background">メディアとバックグラウンド</string>
+    <string name="permissions_notifications_summary">新しいメッセージや着信の通知を受け取ります</string>
+    <string name="permissions_microphone_summary">ボイスメッセージや通話中のみ使用します</string>
+    <string name="permissions_camera_summary">QR コードのスキャン、写真撮影、ビデオ通話に使用します</string>
+    <string name="permissions_battery_summary">バックグラウンドでメッセージや着信通知が遅れないようにします</string>
 </resources>

@@ -85,4 +85,19 @@
     <string name="contacts_open_recipient_blocked">無法送達此訊息。</string>
     <string name="contacts_open_policy_unavailable">訊息設定暫時無法使用，請稍後再試。</string>
     <string name="contacts_open_send_cost">未能完成傳送驗證，請重試。</string>
+    <string name="contacts_scan_qr">掃碼新增聯絡人</string>
+    <string name="contacts_scan_qr_subtitle">掃描對方名片 QR 碼或從相簿辨識</string>
+    <string name="contacts_scan_title">掃描 QR 碼</string>
+    <string name="contacts_scan_hint">將聯絡人名片 QR 碼放入框內</string>
+    <string name="contacts_scan_close">關閉掃描</string>
+    <string name="contacts_scan_torch_on">開啟手電筒</string>
+    <string name="contacts_scan_torch_off">關閉手電筒</string>
+    <string name="contacts_scan_from_photos">從相簿選擇 QR 碼</string>
+    <string name="contacts_scan_permission_title">需要相機權限</string>
+    <string name="contacts_scan_permission_body">允許使用相機以掃描聯絡人名片 QR 碼，或直接從下方相簿選擇 QR 碼圖片。</string>
+    <string name="contacts_scan_permission_allow">允許使用相機</string>
+    <string name="contacts_scan_permission_settings">開啟系統設定</string>
+    <string name="contacts_scan_invalid_qr">這不是有效的 Ramflux 聯絡人 QR 碼</string>
+    <string name="contacts_scan_no_qr_in_photo">未在圖片中辨識到 QR 碼</string>
+    <string name="contacts_scan_camera_unavailable">此裝置無法啟動相機，請改從相簿選擇 QR 碼。</string>
 </resources>

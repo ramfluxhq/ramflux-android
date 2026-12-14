@@ -97,4 +97,19 @@
     <string name="contacts_open_recipient_blocked">Could not deliver this message.</string>
     <string name="contacts_open_policy_unavailable">Messaging settings are temporarily unavailable. Try again later.</string>
     <string name="contacts_open_send_cost">Could not complete delivery check. Try again.</string>
+    <string name="contacts_scan_qr">Scan QR code</string>
+    <string name="contacts_scan_qr_subtitle">Scan a contact card QR code or choose from photos</string>
+    <string name="contacts_scan_title">Scan QR code</string>
+    <string name="contacts_scan_hint">Align the contact card QR code within the frame</string>
+    <string name="contacts_scan_close">Close scanner</string>
+    <string name="contacts_scan_torch_on">Turn flashlight on</string>
+    <string name="contacts_scan_torch_off">Turn flashlight off</string>
+    <string name="contacts_scan_from_photos">Choose QR from photos</string>
+    <string name="contacts_scan_permission_title">Camera access needed</string>
+    <string name="contacts_scan_permission_body">Allow camera access to scan a contact QR code, or pick an image from your photos below.</string>
+    <string name="contacts_scan_permission_allow">Allow camera</string>
+    <string name="contacts_scan_permission_settings">Open system settings</string>
+    <string name="contacts_scan_invalid_qr">Not a valid Ramflux contact QR code</string>
+    <string name="contacts_scan_no_qr_in_photo">No QR code found in this photo</string>
+    <string name="contacts_scan_camera_unavailable">Camera unavailable on this device. Choose a QR code from photos instead.</string>
 </resources>
