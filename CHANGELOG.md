@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Align `app/src/test/resources/shell-previews/expected-deviations.json` with the Grok Titanium & smoked-glass palette, floating smoked-glass `KitTabBar`, and Wave 1–3 UI updates (including the `ConversationsHeader` overflow menu) so `compare-board-captures.py` passes with `BOARD_FAILURES 0`.
+
 - Repin Core SDK contract to `cas-pin/8b96ca6888a4` (`8b96ca6888a461808e6b27d86169cd903f78ea66`) and bump Android native CI Rust toolchain from `1.99.0` to `1.100.1` (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`, `.github/workflows/ci.yml`), bringing 1.55× faster account creation (`RFCORE-172` single Argon2id derivation), device-lease expiry message hold (`RFCORE-170`), per-sender typing isolation on held messages (`RFCORE-177`), and `STOP-WELCOME-FLUSH-01`.
 
 - Wave 3 secondary screens polish: Kit controls, header subtitles, post-load overlays, and profile cards (`:core:designsystem`, `:feature:settings`, `:feature:contacts`, `:feature:agents`, `:feature:calls`, `:feature:conversations`, `:feature:app-shell`, `:feature:onboarding`):
