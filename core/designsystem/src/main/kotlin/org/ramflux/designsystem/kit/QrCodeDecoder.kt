@@ -130,19 +130,19 @@ object QrCodeDecoder {
      */
     fun extractV3CardPrincipalId(cardOrLink: String): String? {
         val trimmed = cardOrLink.trim()
-        if (trimmed.isEmpty() || trimmed.length > MAX_CONTACT_PAYLOAD) return null
+        if (trimmed.isEmpty() || trimmed.length > MAX_V3_CARD_EXTRACT_BYTES) return null
         val encoded = when {
             trimmed.startsWith(CONTACT_LINK_V3_PREFIX) -> trimmed.substring(CONTACT_LINK_V3_PREFIX.length)
             trimmed.startsWith(CONTACT_CARD_V3_PREFIX) -> trimmed.substring(CONTACT_CARD_V3_PREFIX.length)
             else -> return null
         }
-        if (encoded.isEmpty() || encoded.length > MAX_CONTACT_PAYLOAD) return null
+        if (encoded.isEmpty() || encoded.length > MAX_V3_CARD_EXTRACT_BYTES) return null
         val decoded = try {
             Base64.getUrlDecoder().decode(encoded)
         } catch (_: IllegalArgumentException) {
             return null
         }
-        if (decoded.isEmpty() || decoded.size > MAX_CONTACT_PAYLOAD) return null
+        if (decoded.isEmpty() || decoded.size > MAX_V3_CARD_EXTRACT_BYTES) return null
         val candidate = JsonFieldExtractor(String(decoded, Charsets.UTF_8)).extractBodyPrincipalId() ?: return null
         if (candidate.startsWith(CONTACT_LINK_PREFIX) ||
             candidate.startsWith(CONTACT_CARD_PREFIX) ||
@@ -213,6 +213,7 @@ object QrCodeDecoder {
 
     private const val MAX_DECODE_DIMENSION = 1280
     private const val MAX_CONTACT_PAYLOAD = 64 * 1024
+    private const val MAX_V3_CARD_EXTRACT_BYTES = 256 * 1024
     private const val COMPACT_QR_LINK_MAX_BYTES = 1500
     private const val MAX_USERNAME_LENGTH = 64
     private const val MIN_PRINCIPAL_BODY = 8

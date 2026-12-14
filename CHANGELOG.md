@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix Settings "My contact card" becoming disabled after closing once (`SettingsViewModel` no longer clears `accountLabel` when opening the in-place card overlay) and raise v3 contact card QR principal extraction headroom to 256 KB for multi-device post-quantum cards.
+
 - Fix born-v3 post-quantum Contact Card QR generation and unify My Contact Card across Contacts and Settings (`:core:designsystem`, `:feature:contacts`, `:feature:settings`, `:app`):
   - Updated `QrCodeDecoder.parseContactQr` to accept Core's born-v3 `principal-<base64url>` identifiers, added bounded zero-dependency `extractV3CardPrincipalId` and `selectContactCardQrPayload` (`@username` > compact `<= 1500`-byte link > extracted v3 `principal_id` > fallback) so 10–20 KB post-quantum cards always render crisp scannable QR codes instead of failing QR Version 40 capacity.
   - Built shared `KitMyContactCardContent` in `:core:designsystem` with centered display name + `@username` badge, rounded white QR frame, payload-aware caption, side-by-side `Copy card` / `Share card` actions, a `Scan QR to add contact` row, and a collapsed-by-default expandable `Full encrypted contact card` section across all 6 shipped locales (`en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`).
