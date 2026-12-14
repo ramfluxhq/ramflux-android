@@ -35,6 +35,8 @@ import org.ramflux.data.ContactDirectoryRepository
 import org.ramflux.data.OwnContactCard
 import org.ramflux.data.UnavailableAccountSecurityRepository
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.UiText
+import org.ramflux.designsystem.failureSentence
 import org.ramflux.designsystem.kit.ContactCardQrKind
 import org.ramflux.designsystem.kit.InvitationQr
 import org.ramflux.designsystem.kit.KitMyContactCardContent
@@ -53,6 +55,7 @@ import org.ramflux.feature.settings.impl.R
     val text: String? = null,
     val qrModules: Int = 0,
     val failed: Boolean = false,
+    val failureMessage: UiText? = null,
     val displayName: String? = null,
     val username: String? = null,
     val qrPayload: String? = null,
@@ -83,6 +86,7 @@ class MyContactCardViewModel @Inject constructor(
             }
             if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
             if (active == null) {
+                failureSentence(0, "my_card_active_null", null)
                 local.value = MyCardState(loading = false, failed = true)
                 return@launch
             }
@@ -90,7 +94,21 @@ class MyContactCardViewModel @Inject constructor(
             if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
             val ready = (card as? ClientResult.Ready)?.value
             if (ready == null) {
-                local.value = MyCardState(loading = false, failed = true, displayName = active.label)
+                val failureMessage = when (card) {
+                    is ClientResult.Failed -> failureSentence(
+                        card.problem.code,
+                        card.problem.statusName,
+                        card.problem.check
+                    )
+                    is ClientResult.Unavailable -> failureSentence(0, "my_card_unavailable", card.reason.name)
+                    is ClientResult.Ready -> null
+                }
+                local.value = MyCardState(
+                    loading = false,
+                    failed = true,
+                    failureMessage = failureMessage,
+                    displayName = active.label
+                )
                 return@launch
             }
             publish(active.label, ready, username = null)
@@ -153,6 +171,7 @@ internal fun MyContactCard(
                 model = KitMyContactCardModel(
                     loading = state.loading,
                     failed = state.failed,
+                    failureMessage = state.failureMessage,
                     displayName = state.displayName,
                     username = state.username,
                     cardText = state.text,

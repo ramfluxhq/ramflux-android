@@ -35,7 +35,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.UntrustedKind
+import org.ramflux.designsystem.render
 
 /**
  * UI model for the unified My Contact Card screen shared across Contacts and Settings.
@@ -46,6 +48,7 @@ import org.ramflux.designsystem.UntrustedKind
 data class KitMyContactCardModel(
     val loading: Boolean = true,
     val failed: Boolean = false,
+    val failureMessage: UiText? = null,
     val displayName: String? = null,
     val username: String? = null,
     val cardText: String? = null,
@@ -85,7 +88,7 @@ fun KitMyContactCardContent(
                 }
             }
             model.failed -> {
-                KitTipBar(stringResource(R.string.kit_my_card_failed), "circle-alert")
+                KitTipBar(model.failureMessage?.render() ?: stringResource(R.string.kit_my_card_failed), "circle-alert")
                 KitButton(
                     stringResource(R.string.kit_my_card_retry),
                     onRetry,

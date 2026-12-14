@@ -266,6 +266,7 @@ class ContactsViewModel @Inject constructor(
             }
             if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
             if (active == null) {
+                failureSentence(0, "my_card_active_null", null)
                 local.update { it.copy(myCard = KitMyContactCardModel(loading = false, failed = true)) }
                 return@launch
             }
@@ -273,8 +274,23 @@ class ContactsViewModel @Inject constructor(
             if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) return@launch
             val ready = (cardResult as? ClientResult.Ready)?.value
             if (ready == null) {
+                val failureMessage = when (cardResult) {
+                    is ClientResult.Failed -> cardResult.problem.message()
+                    is ClientResult.Unavailable -> {
+                        failureSentence(0, "my_card_unavailable", cardResult.reason.name)
+                        cardResult.reason.message()
+                    }
+                    is ClientResult.Ready -> null
+                }
                 local.update {
-                    it.copy(myCard = KitMyContactCardModel(loading = false, failed = true, displayName = active.label))
+                    it.copy(
+                        myCard = KitMyContactCardModel(
+                            loading = false,
+                            failed = true,
+                            failureMessage = failureMessage,
+                            displayName = active.label
+                        )
+                    )
                 }
                 return@launch
             }

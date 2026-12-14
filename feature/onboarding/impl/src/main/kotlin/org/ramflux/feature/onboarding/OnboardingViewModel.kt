@@ -260,7 +260,16 @@ class OnboardingViewModel @Inject constructor(
                     val result = nodes.select(selected.id)
                     checkCurrent()
                     when (result) {
-                        is ClientResult.Ready -> local.update { it.copy(page = OnboardingPage.WELCOME, selectedNode = null) }
+                        is ClientResult.Ready -> {
+                            savedNodes = savedNodes.map { it.copy(isDefault = it.id == selected.id) }
+                            local.update {
+                                it.copy(
+                                    page = OnboardingPage.WELCOME,
+                                    nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
+                                    selectedNode = selected.copy(isDefault = true)
+                                )
+                            }
+                        }
                         else -> failure(result)
                     }
                 }
@@ -367,6 +376,9 @@ class OnboardingViewModel @Inject constructor(
         val accountRows = (accountResult as? ClientResult.Ready)?.value
         val nodeRows = (nodeResult as? ClientResult.Ready)?.value
         savedNodes = nodeRows ?: emptyList()
+        val selected = local.value.selectedNode?.takeIf { sel ->
+            savedNodes.any { it.id == sel.id && it.enabled && !it.keyChanged }
+        } ?: preferredSavedNode()?.item()
         local.update {
             it.copy(
                 accounts = accountRows?.accounts?.map { row ->
@@ -384,6 +396,7 @@ class OnboardingViewModel @Inject constructor(
                 }?.toPersistentList() ?: kotlinx.collections.immutable.persistentListOf(),
                 nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
                 builtinNodes = unsavedBuiltins(),
+                selectedNode = selected,
                 accountsLoaded = accountRows != null,
                 nodesLoaded = nodeRows != null,
                 // With accounts listed the node list is not needed here; core refuses it while its active account is
@@ -483,7 +496,25 @@ class OnboardingViewModel @Inject constructor(
             when (result) {
                 is ClientResult.Ready -> {
                     candidate = null
-                    local.update { it.copy(page = OnboardingPage.SAVED, identity = null, nodesLoaded = false) }
+                    val selectedAsDefault = savedNodes.none { it.isDefault } &&
+                        nodes.select(current.node.id) is ClientResult.Ready
+                    checkCurrent()
+                    val saved = current.node.copy(
+                        isDefault = current.node.isDefault || selectedAsDefault,
+                        keyChanged = false,
+                        pinSource = if (key.isBlank()) "tofu" else "operator"
+                    )
+                    savedNodes = savedNodes.filterNot { it.id == saved.id } + saved
+                    local.update {
+                        it.copy(
+                            page = OnboardingPage.SAVED,
+                            identity = null,
+                            selectedNode = saved.item(),
+                            nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
+                            builtinNodes = unsavedBuiltins(),
+                            nodesLoaded = false
+                        )
+                    }
                 }
                 else -> {
                     candidate = null
@@ -962,11 +993,100 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
+    private fun preferredSavedNode(): SavedNode? = savedNodes.firstOrNull { it.isDefault && it.enabled && !it.keyChanged }
+        ?: savedNodes.firstOrNull { it.enabled && !it.keyChanged }
+
+    private fun resolveCreateNodeId(): String? = local.value.selectedNode?.takeIf { it.enabled && !it.keyChanged }?.id
+        ?: preferredSavedNode()?.id
+
+    /**
+     * Discovers, verifies the factory operator pin, confirms, and selects a built-in node when the user
+     * enters account creation directly from the Official Node gateway screen without visiting node setup first.
+     */
+    private suspend fun ensureBuiltinNode(builtin: BuiltinNode): String? {
+        val discovered = when (val result = nodes.discover(builtin.address)) {
+            is ClientResult.Ready -> result.value
+            else -> {
+                checkCurrent()
+                failure(result)
+                return null
+            }
+        }
+        checkCurrent()
+        if (builtin.pin.isNotBlank() && discovered.node.publicKey != builtin.pin) {
+            local.update {
+                it.copy(
+                    page = OnboardingPage.ADDRESS,
+                    address = builtin.address,
+                    operatorKey = builtin.pin,
+                    operatorKeyIssue = OperatorKeyIssue.MISMATCH
+                )
+            }
+            return null
+        }
+        if (builtin.pin.isBlank() && (discovered.node.keyChanged || !discovered.node.url.startsWith("https://"))) {
+            local.update {
+                it.copy(
+                    page = OnboardingPage.ADDRESS,
+                    address = builtin.address,
+                    operatorKey = "",
+                    operatorKeyIssue = null
+                )
+            }
+            return null
+        }
+        val confirmed = nodes.confirm(discovered, builtin.pin)
+        checkCurrent()
+        if (confirmed !is ClientResult.Ready) {
+            failure(confirmed)
+            return null
+        }
+        val selected = nodes.select(discovered.node.id) is ClientResult.Ready
+        checkCurrent()
+        val saved = discovered.node.copy(
+            isDefault = discovered.node.isDefault || selected,
+            keyChanged = false,
+            pinSource = if (builtin.pin.isBlank()) "tofu" else "operator"
+        )
+        savedNodes = savedNodes.filterNot { it.id == saved.id } + saved
+        local.update {
+            it.copy(
+                nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
+                builtinNodes = unsavedBuiltins(),
+                nodesLoaded = true,
+                selectedNode = saved.item()
+            )
+        }
+        return saved.id
+    }
+
     private fun beginCreate() {
         val name = local.value.displayName.trim()
         if (name.isEmpty()) return
-        val nodeId = local.value.selectedNode?.id ?: savedNodes.firstOrNull { it.isDefault }?.id
         launch {
+            var nodeId = resolveCreateNodeId()
+            if (nodeId == null && !local.value.nodesLoaded) {
+                val refreshed = nodes.list()
+                checkCurrent()
+                if (refreshed is ClientResult.Ready) {
+                    savedNodes = refreshed.value
+                    local.update {
+                        it.copy(
+                            nodes = savedNodes.map { row -> row.item() }.toPersistentList(),
+                            builtinNodes = unsavedBuiltins(),
+                            nodesLoaded = true,
+                            selectedNode = preferredSavedNode()?.item() ?: it.selectedNode
+                        )
+                    }
+                    nodeId = resolveCreateNodeId()
+                }
+            }
+            if (nodeId == null) {
+                val builtin = nodes.builtinNodes.firstOrNull()
+                if (builtin != null) {
+                    nodeId = ensureBuiltinNode(builtin) ?: return@launch
+                }
+            }
             when (val pending = ceremony.beginCreate(name, nodeId)) {
                 is ClientResult.Ready -> when (val shown = ceremony.showPhrase()) {
                     is ClientResult.Ready -> {

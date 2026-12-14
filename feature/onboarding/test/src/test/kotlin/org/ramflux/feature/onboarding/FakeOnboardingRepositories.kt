@@ -136,14 +136,20 @@ class FakeNodeSetup : NodeSetupRepository {
             confirmResult
         }
     }
-    override suspend fun select(id: String): ClientResult<Unit> = when (val result = list()) {
-        is ClientResult.Ready -> if (result.value.any { it.id == id && !it.keyChanged && it.enabled }) {
-            ClientResult.Ready(Unit)
-        } else {
-            ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+    var selections = 0
+    var lastSelected: String? = null
+    override suspend fun select(id: String): ClientResult<Unit> {
+        selections++
+        lastSelected = id
+        return when (val result = list()) {
+            is ClientResult.Ready -> if (result.value.any { it.id == id && !it.keyChanged && it.enabled }) {
+                ClientResult.Ready(Unit)
+            } else {
+                ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+            }
+            is ClientResult.Failed -> result
+            is ClientResult.Unavailable -> result
         }
-        is ClientResult.Failed -> result
-        is ClientResult.Unavailable -> result
     }
     companion object {
         fun candidate(changed: Boolean = false, pinSource: String? = null) =

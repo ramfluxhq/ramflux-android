@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Fix Android fresh-install account creation leaving accounts without a home node (`home_profile_missing` on My Contact Card) and surface explicit failure reasons on My Contact Card (`:core:designsystem`, `:feature:onboarding`, `:feature:contacts`, `:feature:settings`):
+  - Updated `OnboardingViewModel.beginCreate` to refresh saved nodes when not yet loaded and automatically discover, verify the bundled factory operator pin, confirm, and set default for the built-in official node when entering account creation directly from the Official Node gateway screen; pin mismatches are refused as `OperatorKeyIssue.MISMATCH`.
+  - Updated `OnboardingViewModel.confirm`, `UseNode`, and `read` to select a newly confirmed node as default when no default node exists yet and retain `selectedNode` across onboarding steps so `account.create.begin` receives a confirmed `node_id`.
+  - Mapped `home_profile_missing` and `home_profile_stale` in `FailureText` across all 6 shipped locales (`en`, `zh-rCN`, `zh-rTW`, `ja`, `ko`, `es`), and surfaced `failureMessage` via `KitTipBar` in `KitMyContactCardContent` (`ContactsViewModel` and `MyContactCard`).
+
 - Fix Settings "My contact card" becoming disabled after closing once (`SettingsViewModel` no longer clears `accountLabel` when opening the in-place card overlay) and raise v3 contact card QR principal extraction headroom to 256 KB for multi-device post-quantum cards.
 
 - Fix born-v3 post-quantum Contact Card QR generation and unify My Contact Card across Contacts and Settings (`:core:designsystem`, `:feature:contacts`, `:feature:settings`, `:app`):

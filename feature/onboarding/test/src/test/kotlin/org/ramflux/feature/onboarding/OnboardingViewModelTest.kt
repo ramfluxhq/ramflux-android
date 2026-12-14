@@ -1009,6 +1009,70 @@ class OnboardingViewModelTest {
         assertTrue(short.isEmpty())
         assertEquals(R.string.ui_enter_the_account_code, (vm.state.value.notice?.message as UiText.Resource).id)
     }
+
+    @Test fun beginCreateAutoConfirmsAndSelectsBuiltinNodeWhenNoneSaved() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup().apply {
+            builtinNodes = listOf(BuiltinNode("https://node.example", "public-key", "Ramflux official node"))
+        }
+        val ceremony = FakeAccountCeremony()
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession(), ceremony)
+        vm.requestEntry(create = true, unlockId = "")
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.DisplayName("Ada"))
+        vm.onAction(OnboardingAction.BeginCreate)
+        runCurrent()
+        assertEquals("https://node.example", nodes.lastAddress)
+        assertEquals(1, nodes.confirmations)
+        assertEquals("public-key", nodes.lastOperatorKey)
+        assertEquals("node", nodes.lastSelected)
+        assertEquals(1, ceremony.begins)
+        assertEquals("node", ceremony.lastNode)
+        assertEquals(OnboardingPage.PHRASE, vm.state.value.page)
+    }
+
+    @Test fun beginCreateRefusesBuiltinPinMismatchBeforeCreatingAccount() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup().apply {
+            builtinNodes = listOf(BuiltinNode("https://node.example", "wrong-pin", "Ramflux official node"))
+        }
+        val ceremony = FakeAccountCeremony()
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession(), ceremony)
+        vm.requestEntry(create = true, unlockId = "")
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.DisplayName("Ada"))
+        vm.onAction(OnboardingAction.BeginCreate)
+        runCurrent()
+        assertEquals(0, nodes.confirmations)
+        assertEquals(0, ceremony.begins)
+        assertEquals(OnboardingPage.ADDRESS, vm.state.value.page)
+        assertEquals(OperatorKeyIssue.MISMATCH, vm.state.value.operatorKeyIssue)
+    }
+
+    @Test fun confirmSelectsNodeAsDefaultAndFeedsBeginCreate() = runTest(timeout = 5.seconds) {
+        val nodes = FakeNodeSetup()
+        val ceremony = FakeAccountCeremony()
+        val vm = OnboardingViewModel(FakeAccountAccess(), nodes, FakeOnboardingSession(), ceremony)
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.Page(OnboardingPage.ADDRESS))
+        vm.onAction(OnboardingAction.Address("https://node.example"))
+        vm.onAction(OnboardingAction.OperatorKey("public-key"))
+        vm.onAction(OnboardingAction.ReviewAddress)
+        vm.onAction(OnboardingAction.Discover)
+        runCurrent()
+        vm.onAction(OnboardingAction.Confirm)
+        runCurrent()
+        assertEquals(OnboardingPage.SAVED, vm.state.value.page)
+        assertEquals("node", nodes.lastSelected)
+        assertEquals("node", vm.state.value.selectedNode?.id)
+        vm.onAction(OnboardingAction.Page(OnboardingPage.CREATE))
+        vm.onAction(OnboardingAction.DisplayName("Ada"))
+        vm.onAction(OnboardingAction.BeginCreate)
+        runCurrent()
+        assertEquals("node", ceremony.lastNode)
+        assertEquals(OnboardingPage.PHRASE, vm.state.value.page)
+    }
 }
 
 private fun challengeBuffers(first: String, second: String, third: String): List<ErasableBuffer> {

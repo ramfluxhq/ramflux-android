@@ -46,6 +46,8 @@ fun failureWords(reason: String?): UiText? = when (reason) {
     "directory_unavailable" -> uiText(R.string.failure_directory_unavailable)
     // The provider refused or the person cancelled a pairing or local credential prompt (account code, passphrase).
     "credential_input_refused" -> uiText(R.string.failure_credential_input_refused)
+    "home_profile_missing" -> uiText(R.string.failure_home_profile_missing)
+    "home_profile_stale" -> uiText(R.string.failure_home_profile_stale)
     else -> null
 }
 
