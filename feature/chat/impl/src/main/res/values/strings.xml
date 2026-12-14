@@ -525,4 +525,11 @@
     <string name="direct_details_conversation_id">Conversation ID</string>
     <string name="group_chat_attachment_too_large">This file is too large to send.</string>
     <string name="group_chat_attachment_read_failed">Couldn\'t read that file. Try again.</string>
+    <string name="chat_expression_open">Stickers and emoji</string>
+    <string name="chat_expression_close">Close expression tray</string>
+    <string name="chat_expression_tab_stickers">Stickers</string>
+    <string name="chat_expression_tab_emoji">Emoji</string>
+    <string name="chat_stickers_recents">Recents</string>
+    <string name="chat_media_sticker">Sticker</string>
+    <string name="chat_sticker_send_failed">Sticker could not be sent.</string>
 </resources>

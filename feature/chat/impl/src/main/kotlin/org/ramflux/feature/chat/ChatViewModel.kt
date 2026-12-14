@@ -353,6 +353,7 @@ class ChatViewModel @Inject constructor(
                     compose(local.value.composer)
                 }
             }
+            is ChatAction.SendSticker -> sendSticker(action.packId, action.stickerId)
             ChatAction.Back -> {
                 sealDraft()
                 request?.cancel()
@@ -1701,7 +1702,8 @@ class ChatViewModel @Inject constructor(
                 AttachmentItem(
                     id, index, kindOf(staged.mime), staged.fileName, staged.size,
                     stagedAspect(staged), status, staged.file.path, staged.mime,
-                    progress = progress, durationMs = staged.durationMs, note = note, issued = outgoing.issued
+                    progress = progress, durationMs = staged.durationMs, note = note, issued = outgoing.issued,
+                    width = staged.width, height = staged.height, animatedFlag = staged.animated, thumbnail = staged.thumbnail
                 )
             }.toPersistentList()
             MessageItem(
@@ -2472,7 +2474,11 @@ class ChatViewModel @Inject constructor(
             progress = transfer.fraction,
             durationMs = attachment.durationMs,
             note = note,
-            playable = transfer is TransferState.Playable
+            playable = transfer is TransferState.Playable,
+            width = attachment.width,
+            height = attachment.height,
+            animatedFlag = attachment.animated,
+            thumbnail = attachment.thumbnail
         )
     }
 
@@ -2723,7 +2729,8 @@ class ChatViewModel @Inject constructor(
                     // The person's own staged copy, kept until the delete ends or they remove it: the row shows what it is about.
                     AttachmentItem(
                         job.id, index, kindOf(item.mime), item.fileName, item.size ?: 0L,
-                        stagedAspect(staged), status, item.path, item.mime, durationMs = item.durationMs
+                        stagedAspect(staged), status, item.path, item.mime, durationMs = item.durationMs,
+                        width = item.width, height = item.height, animatedFlag = item.animated, thumbnail = item.thumbnail
                     )
                 }.toPersistentList()
                 MessageItem(
@@ -2897,6 +2904,45 @@ class ChatViewModel @Inject constructor(
         local.update { it.copy(preview = null) }
         publish()
         deliver(currentTarget, id)
+    }
+
+    /**
+     * Stages a bundled sticker directly via [MediaStager.sticker] (bypassing photo normalization and
+     * caption preview) and immediately submits it through the standard outbox/media pipeline.
+     */
+    private fun sendSticker(packId: String, stickerId: String) {
+        val currentTarget = target ?: return
+        if (!local.value.canSend || session.status.value.phase != ClientPhase.OPEN || outbox.size >= OUTBOX_LIMIT) return
+        val generation = session.status.value.generation
+        viewModelScope.launch {
+            val staged = stager.sticker(currentTarget.account, packId, stickerId)
+            if (target != currentTarget || generation != session.status.value.generation) {
+                staged?.file?.delete()
+                return@launch
+            }
+            if (staged == null) {
+                local.update { it.copy(problem = uiText(R.string.chat_sticker_send_failed)) }
+                return@launch
+            }
+            if (outbox.size >= OUTBOX_LIMIT) {
+                staged.file.delete()
+                return@launch
+            }
+            val operation = UUID.randomUUID().toString()
+            val id = LOCAL_PREFIX + operation
+            val now = System.currentTimeMillis() / 1000
+            outbox[id] = Outgoing(
+                operation = operation,
+                text = "",
+                sentAt = now,
+                delivery = LocalDelivery.SENDING,
+                staged = listOf(staged),
+                baselineOwnIds = currentOwnIds()
+            )
+            local.update { it.copy(problem = null) }
+            publish()
+            deliver(currentTarget, id)
+        }
     }
 
     private fun previewCancel() {

@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -60,7 +61,12 @@ fun KitComposer(
     attachLabel: String = "plus",
     closeLabel: String = "x",
     tag: String? = null,
-    bottomInset: WindowInsets = WindowInsets(0)
+    bottomInset: WindowInsets = WindowInsets(0),
+    onExpression: (() -> Unit)? = null,
+    expressionActive: Boolean = false,
+    expressionEnabled: Boolean = attachEnabled,
+    expressionLabel: String = "smile-plus",
+    onInputFocused: (() -> Unit)? = null
 ) {
     val theme = LocalRFTheme.current
     val dark = theme.bg.luminance() < COMPOSER_DARK_LUMINANCE
@@ -209,7 +215,13 @@ fun KitComposer(
                     maxLines = maxLines,
                     textStyle = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.text, RfMetrics.lineTitle).forScript(value),
                     cursorBrush = SolidColor(theme.focus),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).then(
+                        if (onInputFocused != null) {
+                            Modifier.onFocusChanged { if (it.isFocused) onInputFocused() }
+                        } else {
+                            Modifier
+                        }
+                    ),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (value.isEmpty()) {
@@ -222,6 +234,29 @@ fun KitComposer(
                         }
                     }
                 )
+                if (onExpression != null) {
+                    HitOverlap(
+                        onExpression,
+                        slotWidth = RfMetrics.send,
+                        slotHeight = RfMetrics.send,
+                        enabled = expressionEnabled,
+                        label = expressionLabel,
+                        tag = if (tag == null) null else tag + "-expression"
+                    ) {
+                        Box(
+                            Modifier
+                                .size(dp(RfMetrics.send))
+                                .alpha(if (expressionEnabled) 1f else RfMetrics.disabledAlpha),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            KitIcon(
+                                "smile-plus",
+                                RfMetrics.expressionIcon,
+                                if (expressionActive) theme.accent else theme.secondary
+                            )
+                        }
+                    }
+                }
                 HitOverlap(
                     onSend,
                     slotWidth = RfMetrics.send,

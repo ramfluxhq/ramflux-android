@@ -153,7 +153,14 @@ fun ChatScreen(
     // Bubble bounds relative to this box, captured on long press so the actions attach to the pressed bubble.
     val anchors = remember { BubbleAnchors() }
     var attachMenu by remember { mutableStateOf(false) }
-    // The attach menu opens at the bottom edge: the keyboard is closed first, or it would cover the menu.
+    var expressionTrayOpen by remember { mutableStateOf(false) }
+    val appLockCovered = LocalAppLockCovered.current
+    LaunchedEffect(appLockCovered, state.canSend, state.mls?.readOnly, state.mls?.limitedUntil) {
+        if (appLockCovered || !state.canSend || state.mls?.readOnly != null || state.mls?.limitedUntil != null) {
+            expressionTrayOpen = false
+        }
+    }
+    // The attach menu and expression tray open at the bottom edge: the keyboard is closed first, or it would cover them.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     var chatMenu by remember { mutableStateOf(false) }
@@ -245,10 +252,36 @@ fun ChatScreen(
                         if (mls != null && mls.hasMentionCandidates && state.canSend) {
                             MlsMentionTriggerPill(onAction)
                         }
-                        Composer(state, onAction, bottomInset) {
-                            keyboard?.hide()
-                            focus.clearFocus()
-                            attachMenu = true
+                        Composer(
+                            state = state,
+                            onAction = onAction,
+                            bottomInset = if (expressionTrayOpen) WindowInsets(0) else bottomInset,
+                            expressionOpen = expressionTrayOpen,
+                            onToggleExpression = {
+                                if (expressionTrayOpen) {
+                                    expressionTrayOpen = false
+                                } else {
+                                    keyboard?.hide()
+                                    focus.clearFocus()
+                                    attachMenu = false
+                                    expressionTrayOpen = true
+                                }
+                            },
+                            onInputFocused = { expressionTrayOpen = false },
+                            onAttach = {
+                                expressionTrayOpen = false
+                                keyboard?.hide()
+                                focus.clearFocus()
+                                attachMenu = true
+                            }
+                        )
+                        if (expressionTrayOpen && state.canSend && !state.sending) {
+                            ChatExpressionTray(
+                                bottomInset = bottomInset,
+                                onSticker = { packId, stickerId -> onAction(ChatAction.SendSticker(packId, stickerId)) },
+                                onEmoji = { emoji -> onAction(ChatAction.Draft(state.draft + emoji)) },
+                                onClose = { expressionTrayOpen = false }
+                            )
                         }
                     }
                 }
@@ -769,12 +802,25 @@ private fun Message(
                     horizontalAlignment = if (own) Alignment.End else Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy((LocalRFTheme.current.gap * .25f).dp)
                 ) {
-                    Attachments(row.attachments, own, stamps.time(row.sentAt), cap, onAction)
-                    val text = (row.content as? UiText.Data)?.value
-                    if (row.attachments.isEmpty() || !text.isNullOrBlank()) {
-                        Bubble(row, own, state.groupId != null, stamps, cap, press, onAction)
+                    if (isStickerMessage(row)) {
+                        StickerMessage(
+                            row = row,
+                            own = own,
+                            group = state.groupId != null,
+                            time = stamps.time(row.sentAt),
+                            modifier = Modifier.onGloballyPositioned { bubble[0] = it },
+                            longClickLabel = if (open) actionsLabel else null,
+                            onLongClick = if (open) select else null,
+                            onAction = onAction
+                        )
                     } else {
-                        Box(press)
+                        Attachments(row.attachments, own, stamps.time(row.sentAt), cap, onAction)
+                        val text = (row.content as? UiText.Data)?.value
+                        if (row.attachments.isEmpty() || !text.isNullOrBlank()) {
+                            Bubble(row, own, state.groupId != null, stamps, cap, press, onAction)
+                        } else {
+                            Box(press)
+                        }
                     }
                 }
             }
@@ -1044,7 +1090,15 @@ private fun Notices(state: ChatState, onAction: (ChatAction) -> Unit) {
 }
 
 @Composable
-private fun Composer(state: ChatState, onAction: (ChatAction) -> Unit, bottomInset: WindowInsets, onAttach: () -> Unit) {
+private fun Composer(
+    state: ChatState,
+    onAction: (ChatAction) -> Unit,
+    bottomInset: WindowInsets,
+    expressionOpen: Boolean,
+    onToggleExpression: () -> Unit,
+    onInputFocused: () -> Unit,
+    onAttach: () -> Unit
+) {
     val target = state.actionTarget?.let { id -> state.rows.firstOrNull { it.id == id } as? MessageItem }
     val author = when (state.composer) {
         ComposerMode.SEND -> null
@@ -1070,7 +1124,12 @@ private fun Composer(state: ChatState, onAction: (ChatAction) -> Unit, bottomIns
         attachLabel = stringResource(R.string.ui_attach),
         closeLabel = stringResource(R.string.ui_cancel),
         tag = "composer",
-        bottomInset = bottomInset
+        bottomInset = bottomInset,
+        onExpression = onToggleExpression,
+        expressionActive = expressionOpen,
+        expressionEnabled = state.canSend && !state.sending,
+        expressionLabel = stringResource(if (expressionOpen) R.string.chat_expression_close else R.string.chat_expression_open),
+        onInputFocused = onInputFocused
     )
 }
 
@@ -1284,7 +1343,7 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
         // An MLS group row: copy for any text; Discard only for a send that was not accepted; "Delete for everyone" for an
         // own posted row. A queued or delayed post belongs to the SDK and can be neither dropped nor deleted here.
         val state = row.groupDelivery
-        val text = row.content is UiText.Data && row.line == null
+        val text = (row.content as? UiText.Data)?.value?.isNotBlank() == true && row.line == null
         if (state != null || row.delivery != null) {
             if (text) {
                 add(MessageAction.COPY)
@@ -1323,11 +1382,13 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
     }
     if (!row.deleted && !row.placeholder) add(MessageAction.REPLY)
     if (forwardable(row)) add(MessageAction.FORWARD)
-    if (!row.deleted && !row.placeholder && row.content is UiText.Data) {
+    if (!row.deleted && !row.placeholder && (row.content as? UiText.Data)?.value?.isNotBlank() == true) {
         add(MessageAction.COPY)
         add(MessageAction.SELECT_TEXT)
     }
-    if (row.own && !row.deleted && !row.placeholder && !row.service && row.content is UiText.Data) add(MessageAction.EDIT)
+    if (row.own && !row.deleted && !row.placeholder && !row.service && (row.content as? UiText.Data)?.value?.isNotBlank() == true) {
+        add(MessageAction.EDIT)
+    }
     if (!row.deleted) {
         add(MessageAction.DELETE_FOR_ME)
         // Only the author can erase a message for everyone.
@@ -1400,7 +1461,8 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onAction(ChatAction.Dismiss) }
             .testTag("message-actions-scrim")
     )
-    val reactions = !row.deleted && !row.placeholder && row.delivery == null && state.mls == null
+    val reactions = !row.deleted && !row.placeholder && row.delivery == null &&
+        row.groupDelivery == null && row.line == null && state.mls?.readOnly == null
     var picker by remember(row.id) { mutableStateOf(false) }
     // The sheet closes when the app-lock cover rises, so it is not there after unlock either.
     val covered = LocalAppLockCovered.current
@@ -1426,7 +1488,11 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
         } else {
             Spacer(Modifier)
         }
-        Bubble(row, own, state.groupId != null, stamps, null)
+        if (isStickerMessage(row)) {
+            StickerMessage(row, own, state.groupId != null, stamps.time(row.sentAt), onAction = {})
+        } else {
+            Bubble(row, own, state.groupId != null, stamps, null)
+        }
         KitContextMenu(entries, { index ->
             when (actions[index]) {
                 MessageAction.SELECT_TEXT -> {

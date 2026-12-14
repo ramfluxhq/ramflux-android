@@ -364,4 +364,11 @@
     <string name="direct_details_conversation_id">会話 ID</string>
     <string name="group_chat_attachment_too_large">このファイルは大きすぎて送信できません。</string>
     <string name="group_chat_attachment_read_failed">ファイルを読み込めませんでした。もう一度お試しください。</string>
+    <string name="chat_expression_open">ステッカーと絵文字</string>
+    <string name="chat_expression_close">ステッカーと絵文字パネルを閉じる</string>
+    <string name="chat_expression_tab_stickers">ステッカー</string>
+    <string name="chat_expression_tab_emoji">絵文字</string>
+    <string name="chat_stickers_recents">最近</string>
+    <string name="chat_media_sticker">ステッカー</string>
+    <string name="chat_sticker_send_failed">ステッカーを送信できませんでした。</string>
 </resources>

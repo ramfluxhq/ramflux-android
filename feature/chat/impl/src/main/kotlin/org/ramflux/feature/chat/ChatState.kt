@@ -445,10 +445,45 @@ enum class AttachmentStatus {
     /** A video that can play while it downloads (the viewer reads the verified part through the SDK). */
     val playable: Boolean = false,
     /** An own send whose request may have left: its cancel control is the delete for everyone. */
-    val issued: Boolean = false
+    val issued: Boolean = false,
+    /** Pixel dimensions declared in message metadata, required by the strict sticker presentation guard. */
+    val width: Int? = null,
+    val height: Int? = null,
+    /** Explicit animation flag from message metadata (`false` for static WebP stickers). */
+    val animatedFlag: Boolean? = null,
+    /** Optional inline thumbnail bytes carried by the message (e.g. 192x192 transparent WebP). */
+    val thumbnail: org.ramflux.data.MediaThumbnail? = null
 ) {
     val key: String get() = messageId + "/" + index
     override fun toString() = "AttachmentItem(<redacted>)"
+}
+
+/** Strict attachment check for chromeless sticker rendering (STICKER-MEDIA-SPEC-01 section 3). */
+fun isStickerAttachment(item: AttachmentItem): Boolean = org.ramflux.data.StickerGuard.isStickerAttachment(
+    fileName = item.fileName,
+    mimeType = item.mime,
+    width = item.width,
+    height = item.height,
+    sizeBytes = item.size
+)
+
+/**
+ * Strict message check for chromeless sticker rendering (STICKER-MEDIA-SPEC-01 section 3):
+ * non-deleted, non-service message with empty/blank text and exactly 1 attachment passing [isStickerAttachment].
+ */
+fun isStickerMessage(row: MessageItem): Boolean {
+    if (row.deleted || row.placeholder || row.service || row.line != null) return false
+    val text = (row.content as? UiText.Data)?.value
+    val first = row.attachments.singleOrNull() ?: return false
+    return org.ramflux.data.StickerGuard.isStickerMessage(
+        text = text,
+        attachmentCount = row.attachments.size,
+        fileName = first.fileName,
+        mimeType = first.mime,
+        width = first.width,
+        height = first.height,
+        sizeBytes = first.size
+    )
 }
 
 /** A delete of [id] that waits for the person to confirm it; [scope] picks the wording and the delete that runs. */

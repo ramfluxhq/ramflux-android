@@ -56,5 +56,14 @@ class AndroidMediaStager(context: Context, private val media: MediaRepository) :
         }
     }
 
+    /** Copies a bundled static RGBA WebP sticker and its WebP thumbnail straight into the outbox. */
+    override suspend fun sticker(account: String, packId: String, stickerId: String): StagedMedia? {
+        val outbox = media.outbox(account) ?: return null
+        return withContext(Dispatchers.IO) {
+            val manifest = StickerCatalog.load(app)
+            StickerStager.stage(outbox, packId, stickerId, manifest) { path -> app.assets.open(path) }
+        }
+    }
+
     override fun dropMemory() = MediaImages.clear()
 }

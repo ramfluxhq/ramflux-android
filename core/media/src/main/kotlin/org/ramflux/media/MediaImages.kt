@@ -88,6 +88,15 @@ fun rememberMediaImage(path: String?, targetPx: Int): ImageBitmap? {
     }.value
 }
 
+/** A decoded inline thumbnail for [thumbnail] at [targetPx] on the long edge; null until decoded or invalid. */
+@Composable
+fun rememberMediaThumbnail(key: String, thumbnail: org.ramflux.data.MediaThumbnail?, targetPx: Int): ImageBitmap? {
+    val source = LocalMediaBytesSource.current
+    return produceState<ImageBitmap?>(null, key, thumbnail, targetPx, source) {
+        value = thumbnail?.let { source(key, it.bytes, targetPx) }
+    }.value
+}
+
 /**
  * How [rememberMediaImage] decodes a file: [MediaImages.file] everywhere in the app. Only previews and screenshot tests
  * provide another source (the platform decoder is not available on the test JVM).
@@ -98,3 +107,12 @@ val LocalMediaImageSource = staticCompositionLocalOf<
         Int
     ) -> ImageBitmap?
     > { { file, target -> MediaImages.file(file, target) } }
+
+/** How [rememberMediaThumbnail] decodes inline bytes: [MediaImages.bytes] everywhere in the app. */
+val LocalMediaBytesSource = staticCompositionLocalOf<
+    suspend (
+        String,
+        ByteArray,
+        Int
+    ) -> ImageBitmap?
+    > { { key, bytes, target -> MediaImages.bytes(key, bytes, target) } }

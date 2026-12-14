@@ -78,8 +78,16 @@ internal object MlsGroupMapping {
 
     fun reaction(value: MlsReactionMetadata) = MlsGroupReaction(value.token, value.count, value.mine, value.by)
 
-    fun attachment(value: MlsAttachmentMetadata) =
-        MlsGroupAttachment(value.attachmentId, value.name, value.mime, value.size, value.expired)
+    fun attachment(value: MlsAttachmentMetadata) = MlsGroupAttachment(
+        value.attachmentId,
+        value.name,
+        value.mime,
+        value.size,
+        value.expired,
+        value.width,
+        value.height,
+        value.animated,
+    )
 
     fun edit(value: MlsEditResultMetadata) =
         MlsGroupEdit(value.postId, value.revision, value.editedAt, value.logSeq, queued = value.state == "queued")

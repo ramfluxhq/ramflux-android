@@ -71,6 +71,7 @@ import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSegmented
 import org.ramflux.designsystem.kit.KitStatusGlyph
+import org.ramflux.designsystem.kit.KitStickerBubble
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.KitTransferRing
@@ -83,10 +84,13 @@ import org.ramflux.media.MediaVideoSurface
 import org.ramflux.media.rememberAutoplayAllowed
 import org.ramflux.media.rememberLocalVideoPlayer
 import org.ramflux.media.rememberMediaImage
+import org.ramflux.media.rememberMediaThumbnail
 import org.ramflux.media.rememberVideoDuration
 import org.ramflux.media.rememberVideoPoster
 
-/** Pictures and videos of one message: one box, or an album grid from two items on; files as rows. */
+/**
+ * Pictures and videos of one message: one box, or an album grid from two items on; files as rows.
+ */
 @Composable
 internal fun Attachments(items: List<AttachmentItem>, own: Boolean, time: String?, cap: Dp, onAction: (ChatAction) -> Unit) {
     val visual = items.filter { it.kind != AttachmentKind.FILE }
@@ -97,6 +101,95 @@ internal fun Attachments(items: List<AttachmentItem>, own: Boolean, time: String
     }
     items.filter { it.kind == AttachmentKind.FILE }.forEach { FileAttachment(it, time, cap, onAction) }
 }
+
+/**
+ * Chromeless transparent 160x160 sticker message (STICKER-MEDIA-SPEC-01 sections 3 and 4).
+ * Routes static WebP (`animated != true`) through static [rememberMediaImage] / [rememberMediaThumbnail]
+ * with [ContentScale.Fit], enforces [AttachmentStatus.HIDDEN] for untrusted senders, and preserves
+ * long-press actions and compact timestamp + receipt ticks underneath.
+ */
+@Composable
+internal fun StickerMessage(
+    row: MessageItem,
+    own: Boolean,
+    group: Boolean,
+    time: String?,
+    modifier: Modifier = Modifier,
+    longClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onAction: (ChatAction) -> Unit
+) {
+    val item = row.attachments.firstOrNull() ?: return
+    val target = with(LocalDensity.current) { STICKER_DECODE_EDGE.dp.roundToPx() }
+    val hidden = item.status == AttachmentStatus.HIDDEN
+    val fullPath = if (hidden) null else item.decodable
+    val fullImage = rememberMediaImage(fullPath, target)
+    val thumbImage = if (!hidden && fullImage == null && item.thumbnail != null) {
+        rememberMediaThumbnail(item.key, item.thumbnail, target)
+    } else {
+        null
+    }
+    val image = fullImage ?: thumbImage
+    val paused = item.status == AttachmentStatus.PAUSED
+    val timeLabel = when {
+        paused -> stringResource(R.string.chat_media_paused)
+        else -> when (row.delivery) {
+            LocalDelivery.QUEUED -> stringResource(R.string.chat_queued)
+            LocalDelivery.SENDING -> stringResource(R.string.chat_sending)
+            LocalDelivery.FAILED, null -> time
+        }
+    }
+    val pending = row.delivery == LocalDelivery.QUEUED || row.delivery == LocalDelivery.SENDING ||
+        (row.groupDelivery != null && row.groupDelivery.kind != GroupDeliveryKind.NOT_SENT)
+    val ticks = row.receipt != null && row.delivery == null && !row.deleted
+    val receiptText = row.receipt?.let {
+        stringResource(
+            when (it) {
+                Receipt.SENT -> R.string.ui_receipt_sent
+                Receipt.DELIVERED -> R.string.ui_receipt_delivered
+                Receipt.READ -> R.string.ui_receipt_read
+            }
+        )
+    }
+    val transferring = item.status in TRANSFERRING
+    val dimmed = item.status in DIMMED
+    val canTapFetch = item.status == AttachmentStatus.HIDDEN ||
+        item.status == AttachmentStatus.AVAILABLE ||
+        item.status == AttachmentStatus.FAILED ||
+        item.status == AttachmentStatus.PAUSED
+    KitStickerBubble(
+        image = image,
+        own = own,
+        modifier = modifier,
+        sender = if (group && !own) row.sender.ifBlank { stringResource(R.string.chat_member_fallback) } else null,
+        agentTag = if (group && !own && row.senderAi) stringResource(org.ramflux.core.designsystem.R.string.kit_ai_marker) else null,
+        icon = if (transferring) null else statusIcon(item),
+        status = if (transferring) null else statusText(item),
+        time = timeLabel,
+        pending = pending,
+        read = row.receipt == Receipt.READ,
+        sentOnly = row.receipt == Receipt.SENT,
+        ticks = ticks,
+        receiptLabel = receiptText,
+        description = stringResource(R.string.chat_media_sticker),
+        onClick = if (canTapFetch) ({ onAction(ChatAction.OpenAttachment(item.key)) }) else null,
+        onLongClick = onLongClick,
+        longClickLabel = longClickLabel,
+        tag = "sticker-" + row.id,
+        overlay = if (transferring && !item.outgoing) {
+            {
+                BoxWithConstraints(Modifier.matchParentSize()) {
+                    TransferOverlay(item, compact = true, onAction = onAction, edge = maxWidth, height = maxHeight)
+                }
+            }
+        } else {
+            null
+        },
+        dimmed = dimmed
+    )
+}
+
+private const val STICKER_DECODE_EDGE = 256f
 
 /** A whole percent, floor; null while the transfer has no byte count yet. */
 /** The whole percent of [progress], formatted for the locale ("45%", "٤٥٪"); null while unknown. */
@@ -302,7 +395,11 @@ private fun BoxScope.TransferOverlay(
 }
 
 private val AttachmentItem.animated: Boolean
-    get() = kind == AttachmentKind.ANIMATED || mime == "image/webp"
+    get() = when {
+        kind == AttachmentKind.ANIMATED -> true
+        mime == "image/webp" -> if (isStickerAttachment(this)) animatedFlag == true else animatedFlag != false
+        else -> false
+    }
 
 @Composable
 private fun description(item: AttachmentItem) = stringResource(

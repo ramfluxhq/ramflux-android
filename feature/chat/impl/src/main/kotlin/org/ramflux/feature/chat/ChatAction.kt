@@ -39,6 +39,9 @@ sealed interface ChatAction {
     data object JumpToNewest : ChatAction
     data class Draft(val text: String) : ChatAction
     data object Send : ChatAction
+
+    /** Sends a curated bundled sticker immediately without opening a caption preview sheet. */
+    data class SendSticker(val packId: String, val stickerId: String) : ChatAction
     data object Back : ChatAction
     data class Select(val id: String) : ChatAction
     data object Dismiss : ChatAction

@@ -269,6 +269,12 @@ interface MediaStager {
     /** [image] for a photo the system camera wrote into the app's capture folder; the capture is deleted afterwards. */
     suspend fun camera(account: String, uri: String): StagedMedia? = image(account, uri)
 
+    /**
+     * Stages a bundled static RGBA WebP sticker directly into the account outbox, bypassing photo
+     * re-encoding so transparency, deterministic filename and WebP thumbnail are preserved verbatim.
+     */
+    suspend fun sticker(account: String, packId: String, stickerId: String): StagedMedia? = null
+
     /** Drops decoded images held in memory (lock, account change). */
     fun dropMemory()
 }

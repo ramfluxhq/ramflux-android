@@ -31,3 +31,10 @@ Bundled UI fonts, both under the SIL Open Font License 1.1:
 - Hanken Grotesk, Copyright 2021 The Hanken Grotesk Project Authors. See third_party/hanken-grotesk/OFL.txt.
 - JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors. See third_party/jetbrains-mono/OFL.txt.
 Chinese text uses the platform Noto Sans CJK font and is not bundled.
+
+Bundled curated sticker packs (static RGBA WebP assets):
+- Pack "fluent3d" (24 stickers) derived from Microsoft Fluent Emoji (https://github.com/microsoft/fluentui-emoji,
+  Copyright (c) Microsoft Corporation), licensed under the MIT License.
+- Pack "blobs" (24 stickers) derived from Blobmoji (https://github.com/C1710/blobmoji, Google Noto Color Emoji
+  and Blobmoji contributors), licensed under the Apache License, Version 2.0.
+See third_party/stickers/THIRD_PARTY_NOTICES.txt; the text is also shown in the app's notices.

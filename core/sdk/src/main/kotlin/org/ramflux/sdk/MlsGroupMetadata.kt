@@ -171,6 +171,9 @@ data class MlsAttachmentMetadata(
     val mime: String,
     val size: Long,
     val expired: Boolean,
+    val width: Int? = null,
+    val height: Int? = null,
+    val animated: Boolean? = null,
 ) {
     override fun toString() = "MlsAttachmentMetadata(size=$size, expired=$expired)"
 }
@@ -1208,12 +1211,19 @@ object MlsGroupMetadataReader {
         return array.children.mapNotNull { item ->
             if (item.kind != 123) return@mapNotNull null
             val id = text(f, item, "attachment_id", BOUND)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val width = f.optionalUnsigned(item, "width")?.takeIf { it in 1L..16_384L }?.toInt()
+            val height = f.optionalUnsigned(item, "height")?.takeIf { it in 1L..16_384L }?.toInt()
+            val sized = width != null && height != null
+            val animated = runCatching { f.optionalBoolean(item, "animated") }.getOrNull()
             MlsAttachmentMetadata(
                 attachmentId = id,
                 name = text(f, item, "name", NAME).orEmpty(),
                 mime = text(f, item, "mime", 128).orEmpty(),
                 size = f.optionalUnsigned(item, "size") ?: 0L,
                 expired = token(text(f, item, "state", 64)) == "expired",
+                width = width.takeIf { sized },
+                height = height.takeIf { sized },
+                animated = animated,
             )
         }
     }

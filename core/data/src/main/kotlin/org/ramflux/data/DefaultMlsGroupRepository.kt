@@ -496,6 +496,10 @@ internal class DefaultMlsGroupRepository(
         fileName: String,
         mime: String,
         bytes: ByteArray,
+        width: Int?,
+        height: Int?,
+        animated: Boolean?,
+        thumbnail: MediaThumbnail?,
     ): ClientResult<String> {
         if (!valid(account) || !valid(groupId) || fileName.isBlank() || mime.isBlank() || bytes.isEmpty()) return invalid()
         val opId = newOpId()
@@ -528,7 +532,30 @@ internal class DefaultMlsGroupRepository(
             }
             offset = end
         }
-        val finishBody = SecretBody.fields { publicText("prepare_id", prepareId) }
+        val finishJson = buildJsonObject {
+            put("prepare_id", prepareId)
+            if (width != null && height != null && width in 1..MAX_DIMENSION && height in 1..MAX_DIMENSION) {
+                put("width", width)
+                put("height", height)
+            }
+            animated?.let { put("animated", it) }
+            thumbnail?.takeIf {
+                (it.mime == "image/jpeg" || it.mime == "image/webp") &&
+                    it.width in 1..THUMBNAIL_EDGE && it.height in 1..THUMBNAIL_EDGE &&
+                    it.bytes.isNotEmpty() && it.bytes.size <= StickerGuard.THUMB_MAX_BYTES
+            }?.let { thumb ->
+                put(
+                    "thumbnail",
+                    buildJsonObject {
+                        put("mime_type", thumb.mime)
+                        put("width", thumb.width)
+                        put("height", thumb.height)
+                        put("encoded_image_base64", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(thumb.bytes))
+                    },
+                )
+            }
+        }
+        val finishBody = SecretBody.takeJson(finishJson.toString().toByteArray(Charsets.UTF_8))
         return when (val res = attachments.prepareFinish(RepositoryContext(account), finishBody)) {
             is CoreResult.Failure -> failed(res)
             is CoreResult.Success -> {
@@ -671,6 +698,8 @@ internal class DefaultMlsGroupRepository(
         private const val MAX_ATTACHMENTS = 16
         private const val CHUNK_BYTES = 65_536
         private const val OP_DEADLINE_MS = 30_000L
+        private const val MAX_DIMENSION = 16_384
+        private const val THUMBNAIL_EDGE = 320
     }
 }
 

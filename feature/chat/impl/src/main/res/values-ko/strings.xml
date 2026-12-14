@@ -364,4 +364,11 @@
     <string name="direct_details_conversation_id">대화 ID</string>
     <string name="group_chat_attachment_too_large">파일이 너무 커서 보낼 수 없습니다.</string>
     <string name="group_chat_attachment_read_failed">파일을 읽을 수 없습니다. 다시 시도하세요.</string>
+    <string name="chat_expression_open">스티커 및 이모지</string>
+    <string name="chat_expression_close">표현 패널 닫기</string>
+    <string name="chat_expression_tab_stickers">스티커</string>
+    <string name="chat_expression_tab_emoji">이모지</string>
+    <string name="chat_stickers_recents">최근</string>
+    <string name="chat_media_sticker">스티커</string>
+    <string name="chat_sticker_send_failed">스티커를 보낼 수 없습니다.</string>
 </resources>

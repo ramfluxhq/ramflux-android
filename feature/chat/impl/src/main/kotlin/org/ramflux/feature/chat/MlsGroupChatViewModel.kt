@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,8 +20,11 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.ramflux.data.AgentDirectoryRepository
+import org.ramflux.data.ChatReaction
 import org.ramflux.data.ClientResult
+import org.ramflux.data.MediaStager
 import org.ramflux.data.MlsAdminKind
 import org.ramflux.data.MlsAdminRules
 import org.ramflux.data.MlsAdminState
@@ -34,6 +38,8 @@ import org.ramflux.data.MlsMembersState
 import org.ramflux.data.MlsReadOnly
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.MlsTimelineState
+import org.ramflux.data.NoMediaStager
+import org.ramflux.data.StickerGuard
 import org.ramflux.data.UnavailableAgentDirectory
 import org.ramflux.data.admin
 import org.ramflux.data.downloadAttachment
@@ -61,13 +67,15 @@ class MlsGroupChatViewModel(
     private val session: MlsGroupSession,
     private val notices: MlsGroupNotices,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val agents: AgentDirectoryRepository = UnavailableAgentDirectory
+    private val agents: AgentDirectoryRepository = UnavailableAgentDirectory,
+    private val stager: MediaStager = NoMediaStager
 ) : ViewModel() {
     @Inject constructor(
         session: MlsGroupSession,
         notices: MlsGroupNotices,
-        agents: AgentDirectoryRepository
-    ) : this(session, notices, System::currentTimeMillis, agents)
+        agents: AgentDirectoryRepository,
+        stager: MediaStager
+    ) : this(session, notices, System::currentTimeMillis, agents, stager)
     private data class Ids(val account: String, val group: String, val title: String?)
 
     private data class Local(
@@ -316,6 +324,7 @@ class MlsGroupChatViewModel(
                 }
             }
             ChatAction.Send -> send(target)
+            is ChatAction.SendSticker -> sendSticker(target, action.packId, action.stickerId)
             // A service row cannot be selected, except the head commit's row (its one action is "Undo this change").
             is ChatAction.Select -> if (rowOf(action.id)?.line == null || action.id == state.value.mls?.voidableRowId) {
                 local.value = local.value.copy(selectedId = action.id)
@@ -450,6 +459,58 @@ class MlsGroupChatViewModel(
         }
     }
 
+    /** Stages a bundled static WebP sticker directly (bypassing MediaNormalizer) and sends it via `group.send`. */
+    private fun sendSticker(target: Ids?, packId: String, stickerId: String) {
+        if (target == null || !state.value.canSend) return
+        local.value = local.value.copy(attachmentError = null)
+        viewModelScope.launch {
+            val staged = stager.sticker(target.account, packId, stickerId)
+            if (staged == null) {
+                if (ids.value == target) {
+                    local.value = local.value.copy(attachmentError = UiText.Resource(R.string.chat_sticker_send_failed))
+                }
+                return@launch
+            }
+            val bytes = try {
+                withContext(Dispatchers.IO) { staged.file.readBytes() }
+            } catch (_: Exception) {
+                null
+            } finally {
+                withContext(Dispatchers.IO) { staged.file.delete() }
+            }
+            if (bytes == null || bytes.isEmpty()) {
+                if (ids.value == target) {
+                    local.value = local.value.copy(attachmentError = UiText.Resource(R.string.chat_sticker_send_failed))
+                }
+                return@launch
+            }
+            when (
+                val res = session.sendAttachment(
+                    account = target.account,
+                    groupId = target.group,
+                    fileName = staged.fileName,
+                    mime = staged.mime,
+                    bytes = bytes,
+                    caption = null,
+                    width = staged.width,
+                    height = staged.height,
+                    animated = staged.animated,
+                    thumbnail = staged.thumbnail
+                )
+            ) {
+                is ClientResult.Ready -> session.refreshGroup(target.account, target.group)
+                is ClientResult.Failed -> if (ids.value == target) {
+                    local.value = local.value.copy(
+                        attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                    )
+                }
+                is ClientResult.Unavailable -> if (ids.value == target) {
+                    local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_error_unavailable))
+                }
+            }
+        }
+    }
+
     /** Reports that a picked attachment exceeded the local group attachment size limit. */
     fun reportAttachmentTooLarge() {
         local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_attachment_too_large))
@@ -467,9 +528,18 @@ class MlsGroupChatViewModel(
         val post = postOf(rowId) ?: return
         val att = post.attachments.getOrNull(index) ?: return
         if (att.expired) return
+        val sticker = StickerGuard.isStickerMessage(
+            text = post.text,
+            attachmentCount = post.attachments.size,
+            fileName = att.name,
+            mimeType = att.mime,
+            width = att.width,
+            height = att.height,
+            sizeBytes = att.size
+        )
         val existing = local.value.downloads[key]
         if (existing != null) {
-            channel.send(ChatEvent.File(existing, att.mime, att.name, FileUse.OPEN))
+            if (!sticker) channel.send(ChatEvent.File(existing, att.mime, att.name, FileUse.OPEN))
             return
         }
         if (key in local.value.downloading || post.postId.isEmpty()) return
@@ -482,7 +552,7 @@ class MlsGroupChatViewModel(
                 downloading = cur.downloading - key,
                 downloads = if (path != null) cur.downloads + (key to path) else cur.downloads
             )
-            if (path != null) channel.send(ChatEvent.File(path, att.mime, att.name, FileUse.OPEN))
+            if (path != null && !sticker) channel.send(ChatEvent.File(path, att.mime, att.name, FileUse.OPEN))
         }
     }
 
@@ -528,6 +598,7 @@ class MlsGroupChatViewModel(
         ids.value = next
         channel.reopened()
         local.value = Local()
+        autoDownloadAttempted.clear()
         lockWatch?.cancel()
         avatarWatch?.cancel()
         groupAvatarPath.value = null
@@ -537,6 +608,7 @@ class MlsGroupChatViewModel(
             session.epoch(action.accountId).drop(1).collect {
                 avatarWatch?.cancel()
                 groupAvatarPath.value = null
+                autoDownloadAttempted.clear()
                 local.value = Local()
                 ids.value = null
                 channel.lockBack(ChatEvent.Back)
@@ -609,6 +681,7 @@ class MlsGroupChatViewModel(
     private fun react(target: Ids?, token: String) {
         val id = local.value.selectedId
         local.value = local.value.copy(selectedId = null)
+        if (!ChatReaction.accepts(token)) return
         val post = postOf(id) ?: return
         if (target == null || post.postId.isEmpty() || state.value.mls?.readOnly != null) return
         val remove = post.reactions.any { it.token == token && it.mine }
@@ -664,6 +737,32 @@ class MlsGroupChatViewModel(
 
     private fun membersNow(target: Ids): List<org.ramflux.data.MlsGroupMember>? = loadedMembers.takeIf { ids.value == target }
 
+    private val autoDownloadAttempted = HashSet<String>()
+
+    private fun autoDownloadStickers(target: Ids, timeline: MlsTimelineState) {
+        if (timeline.readOnly != null) return
+        for (post in timeline.window.posts) {
+            if (post.postId.isEmpty() || post.attachments.size != 1 || !post.text.isNullOrBlank()) continue
+            val att = post.attachments[0]
+            if (att.expired) continue
+            if (!StickerGuard.isStickerAttachment(att.name, att.mime, att.width, att.height, att.size)) continue
+            val key = MlsGroupChatMapping.POSTED + post.logSeq + "/0"
+            val cur = local.value
+            if (key in cur.downloads || key in cur.downloading || !autoDownloadAttempted.add(key)) continue
+            local.value = cur.copy(downloading = cur.downloading + key)
+            viewModelScope.launch {
+                val res = session.downloadAttachment(target.account, target.group, post.postId, 0)
+                if (ids.value != target) return@launch
+                val now = local.value
+                val path = (res as? ClientResult.Ready)?.value
+                local.value = now.copy(
+                    downloading = now.downloading - key,
+                    downloads = if (path != null) now.downloads + (key to path) else now.downloads
+                )
+            }
+        }
+    }
+
     init {
         // Keep the latest session values for the lookups of an action (post ids and member names); the screen state is separate.
         viewModelScope.launch {
@@ -672,7 +771,10 @@ class MlsGroupChatViewModel(
                 latestInfo = it.info
                 latestAdmin = it.admin
                 loadedMembers = it.members.rows
-                ids.value?.let { target -> followShow(target) }
+                ids.value?.let { target ->
+                    followShow(target)
+                    autoDownloadStickers(target, it.timeline)
+                }
             }
         }
     }

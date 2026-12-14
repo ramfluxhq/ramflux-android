@@ -194,16 +194,29 @@ internal object MlsGroupChatMapping {
                     key in downloading -> AttachmentStatus.LOADING
                     else -> AttachmentStatus.AVAILABLE
                 }
+                val width = att.width
+                val height = att.height
+                val aspect = if (width != null && height != null && width > 0 && height > 0) {
+                    (width.toFloat() / height).coerceIn(
+                        org.ramflux.data.MediaAttachment.MIN_RATIO,
+                        org.ramflux.data.MediaAttachment.MAX_RATIO
+                    )
+                } else {
+                    1f
+                }
                 AttachmentItem(
                     messageId = id,
                     index = index,
                     kind = kind,
                     fileName = att.name.ifBlank { "attachment" },
                     size = att.size,
-                    aspect = 1f,
+                    aspect = aspect,
                     status = status,
                     localPath = localPath,
-                    mime = att.mime
+                    mime = att.mime,
+                    width = width,
+                    height = height,
+                    animatedFlag = att.animated
                 )
             }
         }

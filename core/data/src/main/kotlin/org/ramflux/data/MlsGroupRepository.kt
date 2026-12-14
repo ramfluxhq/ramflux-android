@@ -112,6 +112,9 @@ data class MlsGroupAttachment(
     val mime: String,
     val size: Long,
     val expired: Boolean,
+    val width: Int? = null,
+    val height: Int? = null,
+    val animated: Boolean? = null,
 ) {
     override fun toString() = "MlsGroupAttachment(size=$size, expired=$expired)"
 }
@@ -611,6 +614,10 @@ interface MlsGroupRepository {
         fileName: String,
         mime: String,
         bytes: ByteArray,
+        width: Int? = null,
+        height: Int? = null,
+        animated: Boolean? = null,
+        thumbnail: MediaThumbnail? = null,
     ): ClientResult<String> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** `group.send` with prepared attachment ids (`prepares: [{prepare_id}]`) and optional text/reply/mentions. */

@@ -372,4 +372,11 @@
     <string name="direct_details_conversation_id">ID de conversación</string>
     <string name="group_chat_attachment_too_large">Este archivo es demasiado grande para enviarlo.</string>
     <string name="group_chat_attachment_read_failed">No se pudo leer ese archivo. Inténtalo de nuevo.</string>
+    <string name="chat_expression_open">Stickers y emojis</string>
+    <string name="chat_expression_close">Cerrar panel de expresiones</string>
+    <string name="chat_expression_tab_stickers">Stickers</string>
+    <string name="chat_expression_tab_emoji">Emojis</string>
+    <string name="chat_stickers_recents">Recientes</string>
+    <string name="chat_media_sticker">Sticker</string>
+    <string name="chat_sticker_send_failed">No se pudo enviar el sticker.</string>
 </resources>

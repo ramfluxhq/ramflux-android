@@ -110,7 +110,11 @@ internal object RfMetrics {
     val capsulePad = 6f
     val send = 32f
     val sendIcon = 18f
+    val expressionIcon = 20f
     val attachIcon = 24f
+    val stickerSize = 160f
+    val stickerMetaAlpha = 0.72f
+    val stickerPlaceholderAlpha = 0.55f
     val modeChip = 30f
     val modePad = 8f
     val optionRow = 36f

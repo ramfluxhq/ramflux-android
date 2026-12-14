@@ -3,9 +3,12 @@
 
 package org.ramflux.designsystem.kit
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,9 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -164,6 +170,164 @@ fun KitMediaBubble(
                             )
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Chromeless transparent 160x160 sticker visual (STICKER-MEDIA-SPEC-01 section 4): no bubble box and no
+ * rounded clipping card around ready stickers, [ContentScale.Fit] preserving full alpha transparency, with a
+ * compact subtle timestamp and receipt ticks pill aligned cleanly underneath.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun KitStickerBubble(
+    image: ImageBitmap?,
+    own: Boolean,
+    modifier: Modifier = Modifier,
+    sender: String? = null,
+    agentTag: String? = null,
+    icon: String? = null,
+    status: String? = null,
+    time: String? = null,
+    pending: Boolean = false,
+    read: Boolean = false,
+    sentOnly: Boolean = false,
+    ticks: Boolean = false,
+    receiptLabel: String? = null,
+    description: String? = null,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    longClickLabel: String? = null,
+    tag: String? = null,
+    overlay: (@Composable BoxScope.() -> Unit)? = null,
+    dimmed: Boolean = false
+) {
+    val theme = LocalRFTheme.current
+    val align = if (own) Alignment.End else Alignment.Start
+    Column(
+        modifier,
+        horizontalAlignment = align,
+        verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))
+    ) {
+        if (!own && (!sender.isNullOrEmpty() || !agentTag.isNullOrEmpty())) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!sender.isNullOrEmpty()) {
+                    KitText(
+                        untrustedDisplay(sender, org.ramflux.designsystem.UntrustedKind.Name),
+                        Modifier.weight(1f, fill = false),
+                        style = kitStyle(theme.size_secondary, FontWeight.SemiBold, theme.text, RfMetrics.lineSecondary),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+                if (!agentTag.isNullOrEmpty()) {
+                    Box(
+                        Modifier
+                            .heightIn(min = dp(RfMetrics.agentTag))
+                            .background(theme.surface_white, shapeOf(theme.radius_chip))
+                            .padding(horizontal = dp(RfMetrics.chipPadH)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        KitText(
+                            agentTag,
+                            style = kitStyle(
+                                theme.size_mobile_caption,
+                                FontWeight.SemiBold,
+                                theme.secondary,
+                                RfMetrics.lineTitle,
+                                RfFonts.latin
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        val interaction = if (onClick != null || onLongClick != null) {
+            Modifier.combinedClickable(
+                role = Role.Button,
+                onClickLabel = description,
+                onLongClickLabel = longClickLabel,
+                onLongClick = onLongClick,
+                onClick = { onClick?.invoke() }
+            )
+        } else {
+            Modifier
+        }
+        Box(
+            Modifier
+                .size(dp(RfMetrics.stickerSize))
+                .background(Color.Transparent)
+                .then(interaction)
+                .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
+                .kitTag(tag),
+            contentAlignment = Alignment.Center
+        ) {
+            if (image != null) {
+                Image(
+                    image,
+                    null,
+                    Modifier.fillMaxSize().alpha(if (dimmed) RfMetrics.disabledAlpha else 1f),
+                    contentScale = ContentScale.Fit
+                )
+            } else {
+                val shape = shapeOf(theme.radius_bubble)
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .clip(shape)
+                        .background(theme.surface.copy(alpha = RfMetrics.stickerPlaceholderAlpha))
+                        .border(dp(RfMetrics.stroke), theme.line, shape)
+                        .padding(horizontal = dp(RfMetrics.bubblePadH)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap), Alignment.CenterVertically)
+                ) {
+                    if (icon != null) KitIcon(icon, RfMetrics.fileGlyph, theme.secondary)
+                    if (!status.isNullOrEmpty()) {
+                        KitText(
+                            status,
+                            style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, theme.secondary, RfMetrics.lineTitle)
+                                .copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        )
+                    }
+                }
+            }
+            overlay?.invoke(this)
+        }
+        val showTicks = own && !pending && ticks && (read || !time.isNullOrEmpty())
+        if (!time.isNullOrEmpty() || pending || showTicks) {
+            Row(
+                Modifier
+                    .background(theme.surface.copy(alpha = RfMetrics.stickerMetaAlpha), shapeOf(theme.radius_chip))
+                    .padding(horizontal = dp(RfMetrics.chipPadH), vertical = dp(RfMetrics.tagPadV)),
+                horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.replyRadius)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!time.isNullOrEmpty()) {
+                    KitText(
+                        time,
+                        style = kitStyle(
+                            theme.size_mobile_caption,
+                            FontWeight.Normal,
+                            theme.secondary,
+                            RfMetrics.lineTitle,
+                            RfFonts.latin
+                        )
+                    )
+                }
+                if (pending) KitIcon("clock-3", RfMetrics.metaIcon, theme.secondary)
+                if (showTicks) {
+                    KitIcon(
+                        if (sentOnly && !read) "check" else "check-check",
+                        RfMetrics.metaIcon,
+                        if (read) theme.accent else theme.secondary,
+                        description = receiptLabel
+                    )
                 }
             }
         }

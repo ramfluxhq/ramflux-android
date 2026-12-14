@@ -500,4 +500,11 @@
     <string name="direct_details_conversation_id">会话 ID</string>
     <string name="group_chat_attachment_too_large">此文件过大，无法发送。</string>
     <string name="group_chat_attachment_read_failed">无法读取该文件，请重试。</string>
+    <string name="chat_expression_open">表情包与表情</string>
+    <string name="chat_expression_close">关闭表情面板</string>
+    <string name="chat_expression_tab_stickers">表情包</string>
+    <string name="chat_expression_tab_emoji">表情</string>
+    <string name="chat_stickers_recents">最近使用</string>
+    <string name="chat_media_sticker">贴纸</string>
+    <string name="chat_sticker_send_failed">无法发送表情包。</string>
 </resources>

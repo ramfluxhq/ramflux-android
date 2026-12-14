@@ -152,8 +152,24 @@ suspend fun MlsGroupSession.sendAttachment(
     mime: String,
     bytes: ByteArray,
     caption: String? = null,
+    width: Int? = null,
+    height: Int? = null,
+    animated: Boolean? = null,
+    thumbnail: MediaThumbnail? = null,
 ): ClientResult<MlsGroupSend> {
-    val prepared = when (val res = repository.prepareGroupFile(account, groupId, fileName, mime, bytes)) {
+    val prepared = when (
+        val res = repository.prepareGroupFile(
+            account,
+            groupId,
+            fileName,
+            mime,
+            bytes,
+            width = width,
+            height = height,
+            animated = animated,
+            thumbnail = thumbnail,
+        )
+    ) {
         is ClientResult.Ready -> res.value
         is ClientResult.Failed -> return res
         is ClientResult.Unavailable -> return res
