@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Prefer Google's Maven Central mirror ahead of `mavenCentral()` in Gradle settings (`settings.gradle.kts`, `build-logic/settings.gradle.kts`) with `mavenCentral()` kept as fallback to prevent transient HTTP 429 rate-limit failures on large Robolectric artifacts in CI.
+
 - Update `app/src/test/resources/shell-previews/expected-deviations.json` for reviewed UI/UX parity changes across Conversations (`MOB-B01`), Device Unlock Info (`MOB-A07`), MLS Groups (`MOB-C01`, `MOB-C15`), Agents (`MOB-D01`, `MOB-D01E`), More Hub (`MOB-G01`), and Create Account (`MOB-N01`) so `compare-board-captures.py` passes with `BOARD_FAILURES 0`.
 
 - Repin Core SDK contract and card fixtures to `c08189f7fada` (`c08189f7fadae8964aecbb0fc86ee91c2787dbfe`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`; no ABI, JNI, or runtime method changes).
