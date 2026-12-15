@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Update `app/src/test/resources/shell-previews/expected-deviations.json` for reviewed UI/UX parity changes across Conversations (`MOB-B01`), Device Unlock Info (`MOB-A07`), MLS Groups (`MOB-C01`, `MOB-C15`), Agents (`MOB-D01`, `MOB-D01E`), More Hub (`MOB-G01`), and Create Account (`MOB-N01`) so `compare-board-captures.py` passes with `BOARD_FAILURES 0`.
+
 - Repin Core SDK contract and card fixtures to `c08189f7fada` (`c08189f7fadae8964aecbb0fc86ee91c2787dbfe`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`; no ABI, JNI, or runtime method changes).
 
 - Repin Core SDK contract and card fixtures to `afbdf059e7f9` (`afbdf059e7f964aed4b742766e4ed7e91356e538`) and wire OS default-network transition notifications (`ramflux_v2_network_changed`) end-to-end (`:core:sdk`, `:core:data`, `:app`):
