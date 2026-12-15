@@ -20,6 +20,12 @@ interface NativeCore {
     fun suspendClient(core: Long): Int = UNSUPPORTED
     /** Reopens files and reconnects without the account code. Blocking: call on the IO dispatcher. */
     fun resumeClient(core: Long): Int = UNSUPPORTED
+
+    /**
+     * `ramflux_v2_network_changed`: non-blocking notification of a host default-network transition
+     * (`0 = available`, `1 = changed`, `2 = lost`). Safe to invoke from OS network callback threads.
+     */
+    fun networkChanged(core: Long, kind: Int, label: ByteArray? = null): Int = UNSUPPORTED
     /**
      * `ramflux_v2_username_authorize`: [publicRequest] is the public JSON, [phrase] the recovery phrase as UTF-8. Code 0
      * carries the signed JSON, any other code the error JSON. Blocking: the caller erases both arrays.
@@ -105,6 +111,7 @@ class JniCore : NativeCore {
     override external fun eventPoll(core: Long): NativeReply
     override external fun suspendClient(core: Long): Int
     override external fun resumeClient(core: Long): Int
+    override external fun networkChanged(core: Long, kind: Int, label: ByteArray?): Int
     override external fun usernameAuthorize(core: Long, publicRequest: ByteArray, phrase: ByteArray): NativeReply
     override external fun setCredentialProvider(core: Long, enabled: Boolean, account: String?): Int
     override external fun credentialReply(core: Long, passphrase: ByteArray?)

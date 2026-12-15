@@ -100,3 +100,10 @@ sealed interface CoreUpdate {
 /** Cancellation is not evidence of rollback; reconcile the original operation identity. */
 class CoreCancellation(val operationId: String?) :
     kotlinx.coroutines.CancellationException("SDK waiter cancelled; execution may require reconciliation")
+
+/** Host operating-system default-network transition kinds for `ramflux_v2_network_changed`. */
+enum class NetworkChangeKind(val code: Int) {
+    AVAILABLE(0),
+    CHANGED(1),
+    LOST(2),
+}

@@ -34,6 +34,9 @@ internal interface ClientLifecycleDriver {
 
     /** [account] reads open again: a subscription the core closed for good on its lock opens afresh. */
     fun resubscribeAfterUnlock(account: String) = Unit
+
+    /** Non-blocking OS default-network transition notification forwarded to the running core client. */
+    fun notifyNetworkChanged(kind: NetworkChangeKind, label: String? = null) = Unit
 }
 internal class AndroidClientLifecycleDriver(
     private val context: Context,
@@ -76,6 +79,15 @@ internal class AndroidClientLifecycleDriver(
         terminated = listener
     }
     override fun resubscribeAfterUnlock(account: String) = transport.resubscribeAfterUnlock(account)
+
+    override fun notifyNetworkChanged(kind: NetworkChangeKind, label: String?) {
+        val sdkKind = when (kind) {
+            NetworkChangeKind.AVAILABLE -> org.ramflux.sdk.NetworkChangeKind.AVAILABLE
+            NetworkChangeKind.CHANGED -> org.ramflux.sdk.NetworkChangeKind.CHANGED
+            NetworkChangeKind.LOST -> org.ramflux.sdk.NetworkChangeKind.LOST
+        }
+        host?.notifyNetworkChanged(sdkKind, label)
+    }
 
     /** Follows the terminal closes of the client that is open now; a later open follows its own client. */
     private fun watchTerminations() {

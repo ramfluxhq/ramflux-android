@@ -261,6 +261,7 @@ object SdkMethodPolicy {
         "conversation.react" to MethodPolicy(true, true, false, false, true, "conversation"),
         "conversation.reply" to MethodPolicy(true, true, false, false, true, "conversation"),
         "conversation.delete" to MethodPolicy(true, true, false, false, true, "conversation"),
+        "network.changed" to MethodPolicy(false, false, false, false, true, "bus"),
         "node.add" to MethodPolicy(false, false, false, false, true, "node"),
         "node.confirm" to MethodPolicy(false, false, false, false, true, "node"),
         "node.list" to MethodPolicy(false, false, false, false, true, "node"),

@@ -97,4 +97,10 @@ interface ClientSessionRepository {
 
     /** The screen went off or the device locked: an open, running client arms the app-lock deadlines (`device_locked`). */
     suspend fun deviceLocked() {}
+
+    /**
+     * Forwards an OS default-network transition to the running native client.
+     * Non-blocking and safe to call from any OS network callback thread; ignored when not open or while suspended.
+     */
+    fun notifyNetworkChanged(kind: NetworkChangeKind, label: String? = null) {}
 }

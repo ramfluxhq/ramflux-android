@@ -194,6 +194,12 @@ internal class DefaultClientSessionRepository(
         }
     }
 
+    override fun notifyNetworkChanged(kind: NetworkChangeKind, label: String?) {
+        val current = mutable.value
+        if (current.phase != ClientPhase.OPEN || current.suspended) return
+        driver.notifyNetworkChanged(kind, label)
+    }
+
     /** Whether the lock was on, engaged or unread before the session left OPEN: a later failure keeps the cover up. */
     private fun holdsLock(current: ClientSnapshot): Boolean =
         current.appLockEnabled || lockEngaged || current.appLock != AppLockPhase.OPEN

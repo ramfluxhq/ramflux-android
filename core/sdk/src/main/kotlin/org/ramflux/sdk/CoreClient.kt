@@ -507,12 +507,34 @@ class CoreClient internal constructor(
     fun videoStatus(account: ByteArray, callId: ByteArray, statusOut: IntArray): Int =
         if (closing) CLOSED_STATUS else native.videoStatus(core, account, callId, statusOut)
 
+    /**
+     * Notify the native client that the host operating system's default network changed.
+     * Non-blocking and safe to call from any OS network callback thread; returns [CLOSED_STATUS] if closing.
+     */
+    fun notifyNetworkChanged(kind: NetworkChangeKind, label: String? = null): Int {
+        if (closing) return CLOSED_STATUS
+        val raw = if (kind == NetworkChangeKind.LOST) null else label?.takeIf { it.isNotEmpty() }
+        val bytes = raw?.encodeToByteArray()
+        val bounded = if (bytes != null && bytes.size > MAX_NETWORK_LABEL_BYTES) {
+            bytes.copyOf(MAX_NETWORK_LABEL_BYTES)
+        } else {
+            bytes
+        }
+        return try {
+            native.networkChanged(core, kind.code, bounded)
+        } finally {
+            bytes?.fill(0)
+            if (bounded !== bytes) bounded?.fill(0)
+        }
+    }
+
     companion object {
         const val PENDING = 24
         const val CLOSED_STATUS = 26
         const val RESYNC_REQUIRED = 27
         private const val REQUEST_TIMEOUT_MS = 30_000L
         private const val MAX_FRAME = 1 shl 20
+        private const val MAX_NETWORK_LABEL_BYTES = 256
         private const val CLEANUP_ATTEMPTS = 5
         private val SUBSCRIPTION_METHODS = setOf("subscription.open", "bus.subscribe", "subscription.close")
 

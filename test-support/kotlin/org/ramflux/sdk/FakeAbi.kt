@@ -8,6 +8,7 @@ import kotlinx.serialization.json.*
 
 /** Stateful ABI oracle: ownership, bounded credit, cancellation, subscriptions and leases. */
 class FakeAbi : NativeCore {
+    data class NetworkChangeEvent(val core: Long, val kind: Int, val label: String?)
     data class Operation(val method: String, val account: String?, var completion: ByteArray?, var admitted: Boolean, var detached: Boolean = false, var generation: ULong? = null)
     data class Client(val root: String, val operations: MutableMap<Long, Operation> = mutableMapOf(),
         var subscription: Long? = null, val events: ArrayDeque<ByteArray> = ArrayDeque(), var bytes: Int = 0, var resync: Boolean = false, var waitingClose: Boolean = false, var carrierClosed: Boolean = false, var generation: ULong = 0uL)
@@ -22,6 +23,7 @@ class FakeAbi : NativeCore {
     val released: MutableList<Long> = CopyOnWriteArrayList()
     val cancelled: MutableList<Long> = CopyOnWriteArrayList()
     val returnedBuffers: MutableList<ByteArray> = CopyOnWriteArrayList()
+    val networkChanges: MutableList<NetworkChangeEvent> = CopyOnWriteArrayList()
     var cancelFailures = 0
     var releaseFailures = 0
     var submitReplyOom = false
@@ -223,6 +225,15 @@ class FakeAbi : NativeCore {
         val state = clients[core] ?: return 1
         if (state.generation.toLong() != generation) return 1
         state.events.forEach { it.fill(0) }; state.events.clear(); state.bytes = 0; state.resync = false
+        return 0
+    }
+    override fun networkChanged(core: Long, kind: Int, label: ByteArray?): Int {
+        val state = clients[core] ?: return 1
+        if (state.waitingClose || state.carrierClosed) return 26
+        if (kind !in 0..2) return 1
+        if (label != null && label.size > 256) return 1
+        val text = label?.takeIf { it.isNotEmpty() }?.decodeToString()
+        networkChanges.add(NetworkChangeEvent(core, kind, text))
         return 0
     }
 }

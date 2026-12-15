@@ -103,4 +103,13 @@ class AndroidCoreHost internal constructor(private val native: NativeCore, priva
             }
         }
     }
+
+    /**
+     * Forwards a host default-network transition to the running native client.
+     * Non-blocking and safe when the host is stopped, failed, or suspended (no-op returning null).
+     */
+    fun notifyNetworkChanged(kind: NetworkChangeKind, label: String? = null): Int? {
+        val running = mutableState.value as? HostState.Running ?: return null
+        return running.client.notifyNetworkChanged(kind, label)
+    }
 }

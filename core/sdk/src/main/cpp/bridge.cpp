@@ -16,6 +16,7 @@ constexpr size_t kMaxFrame = 1024 * 1024;
 constexpr size_t kMaxVideoAu = 48000;
 constexpr size_t kMaxAccountId = 4096;
 constexpr size_t kMaxCallId = 256;
+constexpr size_t kMaxNetworkLabel = 256;
 
 // Erase temporary native copies before their storage is released.
 void wipe(void* bytes, size_t len) {
@@ -155,6 +156,34 @@ Java_org_ramflux_sdk_JniCore_suspendClient(JNIEnv*, jobject, jlong core) {
 extern "C" JNIEXPORT jint JNICALL
 Java_org_ramflux_sdk_JniCore_resumeClient(JNIEnv*, jobject, jlong core) {
     return ramflux_v2_client_resume(static_cast<uint64_t>(core));
+}
+
+// Non-blocking OS default-network transition notification; safe from ConnectivityManager callback threads.
+extern "C" JNIEXPORT jint JNICALL
+Java_org_ramflux_sdk_JniCore_networkChanged(
+    JNIEnv* env, jobject, jlong core, jint kind, jbyteArray label) {
+    if (kind < 0 || kind > 2) return 1;
+    if (label == nullptr) {
+        return ramflux_v2_network_changed(static_cast<uint64_t>(core), static_cast<uint32_t>(kind), nullptr, 0);
+    }
+    const jsize length = env->GetArrayLength(label);
+    if (length < 0 || static_cast<size_t>(length) > kMaxNetworkLabel) return 1;
+    if (length == 0) {
+        return ramflux_v2_network_changed(static_cast<uint64_t>(core), static_cast<uint32_t>(kind), nullptr, 0);
+    }
+    uint8_t buf[kMaxNetworkLabel];
+    env->GetByteArrayRegion(label, 0, length, reinterpret_cast<jbyte*>(buf));
+    if (env->ExceptionCheck()) {
+        wipe(buf, static_cast<size_t>(length));
+        return 1;
+    }
+    const int32_t code = ramflux_v2_network_changed(
+        static_cast<uint64_t>(core),
+        static_cast<uint32_t>(kind),
+        buf,
+        static_cast<size_t>(length));
+    wipe(buf, static_cast<size_t>(length));
+    return code;
 }
 
 // Signs a username draft with the account's recovery phrase. The phrase is borrowed for this call only: the native copy

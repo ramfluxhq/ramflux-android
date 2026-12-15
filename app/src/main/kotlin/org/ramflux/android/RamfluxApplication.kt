@@ -54,6 +54,9 @@ class RamfluxApplication : Application() {
         DeviceLockReceiver.register(this) { sessionLifecycle.deviceLocked() }
         notifications.start()
         pushRoutes.start()
+        connectivity.onTransition { change ->
+            session.notifyNetworkChanged(change.kind, change.label)
+        }
         (outbox as? ChatOutboxCoordinator)?.startNetworkFlush(connectivity, session, history)
     }
 
