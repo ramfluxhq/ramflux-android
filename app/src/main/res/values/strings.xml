@@ -88,10 +88,6 @@
     <string name="startup_unlock_with_code">Unlock with account code</string>
     <!-- Detail of the row that explains unlocking with the account code. -->
     <string name="startup_unlock_with_code_detail">Enter the six-digit account code you set when you created the account</string>
-    <!-- Row title: this version cannot unlock with a fingerprint or face. -->
-    <string name="startup_no_biometric">No biometric unlock yet</string>
-    <!-- Detail of the row about biometric unlock. -->
-    <string name="startup_no_biometric_detail">This version unlocks with the six-digit account code only</string>
     <!-- Row title: the app has no PIN apart from the account code. -->
     <string name="startup_no_app_pin">No separate app PIN</string>
     <!-- Detail of the row about an app PIN. -->

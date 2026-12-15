@@ -317,9 +317,7 @@ internal class CallTonePlayer(context: Context) {
                             .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            player.isLooping = true
-                        }
+                        player.isLooping = true
                         player.play()
                     }
                     ringtone = player

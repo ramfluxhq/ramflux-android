@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix Android Lint errors across `:core:designsystem`, `:core:media`, `:app`, and `:feature:calls:impl`: use AndroidX KTX `Bitmap.scale` (`QrCodeDecoder.kt`) and `SharedPreferences.edit { ... }` (`StickerRecents.kt`), remove unused `startup_no_biometric*` string resources across all 6 locales, guard `MediaFormat.KEY_MAX_B_FRAMES` with `Build.VERSION_CODES.Q` (API 29), and drop redundant `SDK_INT` checks below `minSdk 28` (`CallVideoController.kt`, `CallSystem.kt`).
+
 - Prefer Google's Maven Central mirror ahead of `mavenCentral()` in Gradle settings (`settings.gradle.kts`, `build-logic/settings.gradle.kts`) with `mavenCentral()` kept as fallback to prevent transient HTTP 429 rate-limit failures on large Robolectric artifacts in CI.
 
 - Update `app/src/test/resources/shell-previews/expected-deviations.json` for reviewed UI/UX parity changes across Conversations (`MOB-B01`), Device Unlock Info (`MOB-A07`), MLS Groups (`MOB-C01`, `MOB-C15`), Agents (`MOB-D01`, `MOB-D01E`), More Hub (`MOB-G01`), and Create Account (`MOB-N01`) so `compare-board-captures.py` passes with `BOARD_FAILURES 0`.

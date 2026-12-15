@@ -73,8 +73,6 @@
     <string name="startup_unlock_info_body">잠금 해제는 이 휴대폰에서만 이뤄져요. 계정 코드는 노드나 다른 기기로 전송되지 않아요.</string>
     <string name="startup_unlock_with_code">계정 코드로 잠금 해제</string>
     <string name="startup_unlock_with_code_detail">계정을 만들 때 설정한 6자리 계정 코드를 입력하세요</string>
-    <string name="startup_no_biometric">아직 생체 인증 잠금 해제는 없어요</string>
-    <string name="startup_no_biometric_detail">이 버전은 6자리 계정 코드로만 잠금을 해제해요</string>
     <string name="startup_no_app_pin">별도의 앱 PIN 없음</string>
     <string name="startup_no_app_pin_detail">앱이 요구하는 코드는 6자리 계정 코드뿐이에요</string>
     <string name="startup_forgot_code">계정 코드를 잊었어요</string>

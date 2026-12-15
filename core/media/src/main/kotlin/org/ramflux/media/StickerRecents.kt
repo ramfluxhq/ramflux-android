@@ -5,6 +5,7 @@ package org.ramflux.media
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import androidx.core.content.edit
 import org.ramflux.data.StickerGuard
 
 /** Stable `(packId, stickerId)` pair for local sticker recents. */
@@ -37,9 +38,9 @@ object StickerRecents {
         val updated = push(current, packId, stickerId)
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_ITEMS, encode(updated))
-            .apply()
+            .edit {
+                putString(KEY_ITEMS, encode(updated))
+            }
         return updated
     }
 

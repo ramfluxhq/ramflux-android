@@ -73,8 +73,6 @@
     <string name="startup_unlock_info_body">ロック解除はこの端末でのみ行われます。アカウントコードがノードや他の端末に送信されることはありません。</string>
     <string name="startup_unlock_with_code">アカウントコードでロック解除</string>
     <string name="startup_unlock_with_code_detail">アカウント作成時に設定した6桁のアカウントコードを入力</string>
-    <string name="startup_no_biometric">まだ生体認証でのロック解除はできません</string>
-    <string name="startup_no_biometric_detail">このバージョンは6桁のアカウントコードでのみロック解除できます</string>
     <string name="startup_no_app_pin">個別のアプリ PIN はありません</string>
     <string name="startup_no_app_pin_detail">アプリが求めるコードは6桁のアカウントコードだけです</string>
     <string name="startup_forgot_code">アカウントコードを忘れた</string>

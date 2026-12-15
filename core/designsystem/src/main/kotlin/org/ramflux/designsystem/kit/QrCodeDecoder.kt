@@ -5,6 +5,7 @@ package org.ramflux.designsystem.kit
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
+import androidx.core.graphics.scale
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -66,7 +67,7 @@ object QrCodeDecoder {
                 val scale = MAX_DECODE_DIMENSION.toFloat() / longest.toFloat()
                 val newW = (readable.width * scale).roundToInt().coerceAtLeast(1)
                 val newH = (readable.height * scale).roundToInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(readable, newW, newH, true).also { scaled = it }
+                readable.scale(newW, newH).also { scaled = it }
             } else {
                 readable
             }

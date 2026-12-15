@@ -83,10 +83,6 @@
     <string name="startup_unlock_with_code">用账户码解锁</string>
     <!-- Detail of the row that explains unlocking with the account code. -->
     <string name="startup_unlock_with_code_detail">输入创建账户时设置的六位账户码</string>
-    <!-- Row title: this version cannot unlock with a fingerprint or face. -->
-    <string name="startup_no_biometric">暂不支持生物识别解锁</string>
-    <!-- Detail of the row about biometric unlock. -->
-    <string name="startup_no_biometric_detail">此版本只能用六位账户码解锁</string>
     <!-- Row title: the app has no PIN apart from the account code. -->
     <string name="startup_no_app_pin">没有单独的应用 PIN</string>
     <!-- Detail of the row about an app PIN. -->

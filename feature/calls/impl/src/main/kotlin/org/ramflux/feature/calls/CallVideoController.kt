@@ -593,7 +593,7 @@ internal class CallVideoController(
                 setInteger(MediaFormat.KEY_BIT_RATE, INITIAL_BITRATE_BPS)
                 setInteger(MediaFormat.KEY_FRAME_RATE, VIDEO_FPS)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, I_FRAME_INTERVAL_SEC)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                 }
                 if (profile != null) {
@@ -605,9 +605,7 @@ internal class CallVideoController(
                 }
             }
         val candidates = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                add(buildFormat(MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline))
-            }
+            add(buildFormat(MediaCodecInfo.CodecProfileLevel.AVCProfileConstrainedBaseline))
             add(buildFormat(MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline))
             add(buildFormat(null))
         }

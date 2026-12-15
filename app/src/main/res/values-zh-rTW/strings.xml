@@ -73,8 +73,6 @@
     <string name="startup_unlock_info_body">解鎖只會在這支手機上進行。你的帳號碼絕不會傳送到節點或你的其他裝置。</string>
     <string name="startup_unlock_with_code">使用帳號碼解鎖</string>
     <string name="startup_unlock_with_code_detail">輸入你建立帳號時設定的六位數帳號碼</string>
-    <string name="startup_no_biometric">尚不支援生物辨識解鎖</string>
-    <string name="startup_no_biometric_detail">此版本只能使用六位數帳號碼解鎖</string>
     <string name="startup_no_app_pin">沒有獨立的應用程式 PIN</string>
     <string name="startup_no_app_pin_detail">六位數帳號碼是應用程式唯一會要求的代碼</string>
     <string name="startup_forgot_code">忘記帳號碼</string>

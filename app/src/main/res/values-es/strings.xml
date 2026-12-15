@@ -73,8 +73,6 @@
     <string name="startup_unlock_info_body">El desbloqueo se hace solo en este teléfono. Tu código de cuenta nunca se envía al nodo ni a tus otros dispositivos.</string>
     <string name="startup_unlock_with_code">Desbloquear con código de cuenta</string>
     <string name="startup_unlock_with_code_detail">Introduce el código de cuenta de seis dígitos que elegiste al crear la cuenta</string>
-    <string name="startup_no_biometric">Aún no hay desbloqueo biométrico</string>
-    <string name="startup_no_biometric_detail">Esta versión solo se desbloquea con el código de cuenta de seis dígitos</string>
     <string name="startup_no_app_pin">Sin PIN de app independiente</string>
     <string name="startup_no_app_pin_detail">El código de cuenta de seis dígitos es el único código que pide la app</string>
     <string name="startup_forgot_code">He olvidado mi código de cuenta</string>
