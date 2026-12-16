@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -748,12 +752,13 @@ fun mediaClock(ms: Long): String {
 internal fun BoxScope.Viewer(
     item: AttachmentItem,
     position: ViewerPosition?,
+    bottomInset: WindowInsets,
     onAction: (ChatAction) -> Unit,
     stream: org.ramflux.data.ImportReader? = null
 ) {
     // The viewer is dark in both themes, as media viewers are on Android, so a picture never sits on white.
     androidx.compose.runtime.CompositionLocalProvider(LocalRFTheme provides org.ramflux.generated.RFDesign.dark) {
-        ViewerContent(item, position, onAction, stream)
+        ViewerContent(item, position, bottomInset, onAction, stream)
     }
 }
 
@@ -761,6 +766,7 @@ internal fun BoxScope.Viewer(
 private fun BoxScope.ViewerContent(
     item: AttachmentItem,
     position: ViewerPosition?,
+    bottomInset: WindowInsets,
     onAction: (ChatAction) -> Unit,
     stream: org.ramflux.data.ImportReader?
 ) {
@@ -772,9 +778,15 @@ private fun BoxScope.ViewerContent(
         // Where a stream stopped, so the finished file continues from there when the download completes.
         val resumeAt = remember(item.key) { longArrayOf(0L) }
         when {
-            stream != null && item.kind == AttachmentKind.VIDEO -> StreamPane(item.key, stream, resumeAt, Modifier.fillMaxSize())
+            stream != null && item.kind == AttachmentKind.VIDEO -> StreamPane(
+                item.key,
+                stream,
+                resumeAt,
+                bottomInset,
+                Modifier.fillMaxSize()
+            )
             path == null -> Unit
-            item.kind == AttachmentKind.VIDEO -> VideoPane(path, resumeAt, Modifier.fillMaxSize()) {
+            item.kind == AttachmentKind.VIDEO -> VideoPane(path, resumeAt, bottomInset, Modifier.fillMaxSize()) {
                 onAction(ChatAction.OpenElsewhere(item.key))
             }
             item.animated -> {
@@ -784,7 +796,10 @@ private fun BoxScope.ViewerContent(
                     if (paused) "play" else "pause",
                     stringResource(if (paused) R.string.chat_viewer_play else R.string.chat_viewer_pause),
                     { paused = !paused },
-                    Modifier.align(Alignment.BottomCenter).padding(theme.gap.dp),
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+                        .padding(theme.gap.dp),
                     tag = "viewer-pause"
                 )
             }
@@ -824,7 +839,7 @@ private fun MediaActions(item: AttachmentItem, onAction: (ChatAction) -> Unit) {
 }
 
 @Composable
-private fun VideoPane(path: String, resumeAt: LongArray, modifier: Modifier, openElsewhere: () -> Unit) {
+private fun VideoPane(path: String, resumeAt: LongArray, bottomInset: WindowInsets, modifier: Modifier, openElsewhere: () -> Unit) {
     val player = rememberLocalVideoPlayer(path)
     LaunchedEffect(player, player.durationMs) {
         if (resumeAt[0] > 0 && player.durationMs > 0) {
@@ -833,19 +848,30 @@ private fun VideoPane(path: String, resumeAt: LongArray, modifier: Modifier, ope
             player.toggle()
         }
     }
-    PlayerPane(player, modifier, openElsewhere)
+    PlayerPane(player, bottomInset, modifier, openElsewhere)
 }
 
 /** Plays a video while it downloads; seeking past the verified part buffers until it arrives. */
 @Composable
-private fun StreamPane(key: String, stream: org.ramflux.data.ImportReader, resumeAt: LongArray, modifier: Modifier) {
+private fun StreamPane(
+    key: String,
+    stream: org.ramflux.data.ImportReader,
+    resumeAt: LongArray,
+    bottomInset: WindowInsets,
+    modifier: Modifier
+) {
     val player = org.ramflux.media.rememberRangeVideoPlayer(key, stream)
     LaunchedEffect(player, player.positionMs) { resumeAt[0] = player.positionMs }
-    PlayerPane(player, modifier)
+    PlayerPane(player, bottomInset, modifier)
 }
 
 @Composable
-private fun PlayerPane(player: org.ramflux.media.LocalVideoPlayer, modifier: Modifier, openElsewhere: (() -> Unit)? = null) {
+private fun PlayerPane(
+    player: org.ramflux.media.LocalVideoPlayer,
+    bottomInset: WindowInsets,
+    modifier: Modifier,
+    openElsewhere: (() -> Unit)? = null
+) {
     val theme = LocalRFTheme.current
     // Nothing plays behind the lock cover: leaving the foreground stops the player; the person starts it again.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { player.pause() }
@@ -881,7 +907,13 @@ private fun PlayerPane(player: org.ramflux.media.LocalVideoPlayer, modifier: Mod
         }
         // Media time and the scrubber run left to right with Western digits, also in right-to-left layouts (design 8).
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(theme.gap.dp)) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+                    .padding(theme.gap.dp)
+            ) {
                 val duration = player.durationMs
                 KitMediaScrubber(
                     if (duration > 0) player.positionMs.toFloat() / duration else 0f,
@@ -921,11 +953,17 @@ private fun PlayerPane(player: org.ramflux.media.LocalVideoPlayer, modifier: Mod
  * list, both keyed by attachment; the next history pages load near the end of the window.
  */
 @Composable
-internal fun BoxScope.Gallery(sheet: GallerySheet, onAction: (ChatAction) -> Unit) {
+internal fun BoxScope.Gallery(sheet: GallerySheet, bottomInset: WindowInsets, onAction: (ChatAction) -> Unit) {
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.CloseGallery) }
     val more = { if (sheet.hasMore && !sheet.loading) onAction(ChatAction.GalleryMore) }
-    Column(Modifier.matchParentSize().background(theme.bg).testTag("gallery")) {
+    Column(
+        Modifier
+            .matchParentSize()
+            .background(theme.bg)
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .testTag("gallery")
+    ) {
         KitPageHeader(stringResource(R.string.gallery_title), onBack = { onAction(ChatAction.CloseGallery) }, tag = "gallery-header")
         KitSegmented(
             listOf(stringResource(R.string.gallery_media), stringResource(R.string.gallery_files)),
@@ -997,10 +1035,16 @@ private fun nearEnd(last: Int?, total: Int) = (last ?: 0) >= total - GALLERY_PRE
  * device's own work, then the items in album order with move-earlier and remove, a caption and send.
  */
 @Composable
-internal fun BoxScope.SendPreviewSheet(preview: SendPreview, onAction: (ChatAction) -> Unit) {
+internal fun BoxScope.SendPreviewSheet(preview: SendPreview, bottomInset: WindowInsets, onAction: (ChatAction) -> Unit) {
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.PreviewCancel) }
-    Column(Modifier.matchParentSize().background(theme.bg).testTag("send-preview")) {
+    Column(
+        Modifier
+            .matchParentSize()
+            .background(theme.bg)
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .testTag("send-preview")
+    ) {
         KitPageHeader(
             stringResource(R.string.chat_preview_title),
             actionLabel = stringResource(R.string.chat_preview_cancel),

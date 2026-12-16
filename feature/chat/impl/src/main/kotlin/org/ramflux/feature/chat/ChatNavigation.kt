@@ -10,7 +10,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -221,24 +224,26 @@ fun ChatNavigation(
             showStorage = onStorage != null
         )
         if (directDetails && groupId == null) {
-            DirectDetails(
-                detailsState,
-                detailsVm::onAction,
-                onGallery = {
-                    directDetails = false
-                    detailsVm.close()
-                    vm.onAction(ChatAction.OpenGallery)
-                },
-                onReview = {
-                    directDetails = false
-                    detailsVm.close()
-                    vm.onAction(ChatAction.ReviewIdentity)
-                },
-                onClose = {
-                    directDetails = false
-                    detailsVm.close()
-                }
-            )
+            Box(Modifier.matchParentSize().windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))) {
+                DirectDetails(
+                    detailsState,
+                    detailsVm::onAction,
+                    onGallery = {
+                        directDetails = false
+                        detailsVm.close()
+                        vm.onAction(ChatAction.OpenGallery)
+                    },
+                    onReview = {
+                        directDetails = false
+                        detailsVm.close()
+                        vm.onAction(ChatAction.ReviewIdentity)
+                    },
+                    onClose = {
+                        directDetails = false
+                        detailsVm.close()
+                    }
+                )
+            }
         }
         notice?.let { text ->
             KitTipBar(

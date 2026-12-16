@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,7 +54,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
@@ -74,6 +78,45 @@ import org.ramflux.media.StickerRecents
 import org.ramflux.media.rememberStickerAsset
 
 /**
+ * Removes the software keyboard height from a shell bottom inset (typically `WindowInsets.safeDrawing`
+ * bottom = `max(navigationBars, displayCutout, ime)`) so an anchored bottom tray keeps a constant
+ * navigation-bar inset throughout the IME hide animation instead of double-stacking `ime + trayHeight`.
+ * Preserves caller-supplied test insets when `ime` is zero.
+ */
+class NonImeBottomInsets(
+    private val source: WindowInsets,
+    private val ime: WindowInsets,
+    private val navigationBars: WindowInsets
+) : WindowInsets {
+    override fun getLeft(density: Density, layoutDirection: LayoutDirection): Int = 0
+
+    override fun getTop(density: Density): Int = 0
+
+    override fun getRight(density: Density, layoutDirection: LayoutDirection): Int = 0
+
+    override fun getBottom(density: Density): Int {
+        val total = source.getBottom(density)
+        if (total <= 0) return 0
+        val keyboard = ime.getBottom(density)
+        if (keyboard <= 0) return total
+        val nav = navigationBars.getBottom(density)
+        return minOf(total, maxOf(total - keyboard, nav))
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is NonImeBottomInsets && source == other.source && ime == other.ime && navigationBars == other.navigationBars
+
+    override fun hashCode(): Int = 31 * (31 * source.hashCode() + ime.hashCode()) + navigationBars.hashCode()
+}
+
+@Composable
+internal fun rememberNonImeBottomInsets(source: WindowInsets): WindowInsets {
+    val ime = WindowInsets.ime
+    val navBars = WindowInsets.navigationBars
+    return remember(source, ime, navBars) { NonImeBottomInsets(source, ime, navBars) }
+}
+
+/**
  * Bottom expression tray anchored beneath the chat composer (STICKER-MEDIA-SPEC-01 section 4):
  * - Tab 0: Curated offline Stickers (Recents + bundled packs, 4-column grid, single-tap immediate send)
  * - Tab 1: Platform Emoji picker (`androidx.emoji2.emojipicker.EmojiPickerView`) inserting into the draft
@@ -84,13 +127,17 @@ internal fun ChatExpressionTray(
     onSticker: (packId: String, stickerId: String) -> Unit,
     onEmoji: (String) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    maxHeight: Dp = TRAY_HEIGHT.dp
 ) {
     val theme = LocalRFTheme.current
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val covered = LocalAppLockCovered.current
     val coveredNow = rememberAppLockCoveredNow()
+    val trayBottomInset = rememberNonImeBottomInsets(bottomInset.only(WindowInsetsSides.Bottom))
+    val trayHeight = minOf(TRAY_HEIGHT.dp, maxHeight)
     LaunchedEffect(covered) { if (covered) onClose() }
     BackHandler(onBack = onClose)
 
@@ -107,8 +154,8 @@ internal fun ChatExpressionTray(
         modifier
             .fillMaxWidth()
             .background(theme.bg)
-            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
-            .height(TRAY_HEIGHT.dp)
+            .windowInsetsPadding(trayBottomInset)
+            .height(trayHeight)
             .testTag("expression-tray")
     ) {
         Box(Modifier.fillMaxWidth().height(Dp.Hairline).background(theme.line))
@@ -144,16 +191,18 @@ internal fun ChatExpressionTray(
                 locale = locale,
                 onSelectPack = { selectedPackId = it },
                 onPickSticker = { packId, stickerId ->
+                    if (!enabled) return@StickerTrayBody
                     recents = StickerRecents.record(context, packId, stickerId)
                     onSticker(packId, stickerId)
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )
         } else if (!covered) {
+            val enabledRef = androidx.compose.runtime.rememberUpdatedState(enabled)
             AndroidView(
                 factory = { viewContext ->
                     androidx.emoji2.emojipicker.EmojiPickerView(viewContext.appLockWindowContext()).apply {
-                        setOnEmojiPickedListener { picked -> if (!coveredNow()) onEmoji(picked.emoji) }
+                        setOnEmojiPickedListener { picked -> if (!coveredNow() && enabledRef.value) onEmoji(picked.emoji) }
                     }
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("expression-emoji-picker")

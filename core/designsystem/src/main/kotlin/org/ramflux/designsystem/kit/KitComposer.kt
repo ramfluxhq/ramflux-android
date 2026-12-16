@@ -21,7 +21,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -30,7 +34,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
@@ -156,6 +162,7 @@ fun KitComposer(
         if (!attachmentName.isNullOrEmpty()) {
             Row(
                 Modifier
+                    .fillMaxWidth()
                     .heightIn(min = dp(RfMetrics.attachment))
                     .background(theme.surface, shapeOf(theme.radius_md))
                     .padding(start = dp(RfMetrics.headerGap)),
@@ -169,17 +176,46 @@ fun KitComposer(
                     KitIcon("file-text", RfMetrics.fileGlyph, theme.text)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.labelGap))) {
-                    KitText(attachmentName, style = kitStyle(theme.size_body, FontWeight.Medium, theme.text, RfMetrics.lineBody))
+                    KitText(
+                        attachmentName,
+                        style = kitStyle(theme.size_body, FontWeight.Medium, theme.text, RfMetrics.lineBody),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     if (!attachmentState.isNullOrEmpty()) {
-                        KitText(attachmentState, style = kitStyle(theme.size_meta, FontWeight.Normal, theme.secondary, RfMetrics.lineTitle))
+                        KitText(
+                            attachmentState,
+                            style = kitStyle(theme.size_meta, FontWeight.Normal, theme.secondary, RfMetrics.lineTitle),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
                 if (onRemoveAttachment != null) IconHit("x", RfMetrics.fieldIcon, theme.secondary, onRemoveAttachment, label = closeLabel)
             }
         }
+        // Keep the local TextFieldValue intact during typing and CJK IME composition; when `value` changes
+        // externally (emoji/mention insertion, edit prefill, draft restore, send clear), place cursor at end.
+        var textFieldValueState by remember {
+            mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
+        }
+        val textFieldValue = if (textFieldValueState.text == value) {
+            textFieldValueState
+        } else {
+            TextFieldValue(text = value, selection = TextRange(value.length))
+        }
+        SideEffect {
+            if (textFieldValue.selection != textFieldValueState.selection ||
+                textFieldValue.composition != textFieldValueState.composition ||
+                textFieldValue.text != textFieldValueState.text
+            ) {
+                textFieldValueState = textFieldValue
+            }
+        }
+        var lastTextValue by remember(value) { mutableStateOf(value) }
         Row(
             Modifier.fillMaxWidth().heightIn(min = dp(RfMetrics.composerRow)),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))
         ) {
             IconHit(
@@ -204,18 +240,23 @@ fun KitComposer(
                         end = dp(RfMetrics.capsulePad),
                         bottom = dp(RfMetrics.capsulePad)
                     ),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
             ) {
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValue,
+                    value = textFieldValue,
+                    onValueChange = { next ->
+                        textFieldValueState = next
+                        val changed = lastTextValue != next.text
+                        lastTextValue = next.text
+                        if (changed) onValue(next.text)
+                    },
                     enabled = enabled,
                     singleLine = maxLines == 1,
                     maxLines = maxLines,
                     textStyle = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.text, RfMetrics.lineTitle).forScript(value),
                     cursorBrush = SolidColor(theme.focus),
-                    modifier = Modifier.weight(1f).then(
+                    modifier = Modifier.weight(1f).heightIn(min = dp(RfMetrics.send)).then(
                         if (onInputFocused != null) {
                             Modifier.onFocusChanged { if (it.isFocused) onInputFocused() }
                         } else {
@@ -227,7 +268,9 @@ fun KitComposer(
                             if (value.isEmpty()) {
                                 KitText(
                                     placeholder,
-                                    style = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.secondary, RfMetrics.lineTitle)
+                                    style = kitStyle(theme.size_mobile_body, FontWeight.Normal, theme.secondary, RfMetrics.lineTitle),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             inner()

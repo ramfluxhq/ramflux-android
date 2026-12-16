@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -155,20 +156,39 @@ fun ChatScreen(
     var attachMenu by remember { mutableStateOf(false) }
     var expressionTrayOpen by remember { mutableStateOf(false) }
     val appLockCovered = LocalAppLockCovered.current
+    // The attach menu and expression tray open at the bottom edge: the keyboard is closed first, or it would cover them.
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(appLockCovered, state.canSend, state.mls?.readOnly, state.mls?.limitedUntil) {
         if (appLockCovered || !state.canSend || state.mls?.readOnly != null || state.mls?.limitedUntil != null) {
             expressionTrayOpen = false
         }
+        if (state.mls?.readOnly != null || state.mls?.limitedUntil != null) {
+            keyboard?.hide()
+            focus.clearFocus()
+        }
     }
-    // The attach menu and expression tray open at the bottom edge: the keyboard is closed first, or it would cover them.
-    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val overlayBlocksInput = selected != null ||
+        state.mls?.confirmDelete == true ||
+        state.mls?.confirmSkip == true ||
+        state.mls?.confirmVoid == true ||
+        state.mls?.mention != null ||
+        state.gallery != null ||
+        state.forward != null
+    LaunchedEffect(overlayBlocksInput) {
+        if (overlayBlocksInput) {
+            keyboard?.hide()
+            focus.clearFocus()
+        }
+    }
+    var focusSnapToken by remember { mutableIntStateOf(0) }
     var chatMenu by remember { mutableStateOf(false) }
     var selectTextContent by remember { mutableStateOf<String?>(null) }
     // Animated images share two playing slots per chat (media design 4.2).
     val slots = remember { AnimationSlots() }
     CompositionLocalProvider(LocalAnimationSlots provides slots) {
-        Box(modifier.fillMaxSize().background(theme.bg).onGloballyPositioned { anchors.root = it }) {
+        BoxWithConstraints(modifier.fillMaxSize().background(theme.bg).onGloballyPositioned { anchors.root = it }) {
+            val maxTrayHeight = (maxHeight * TRAY_MAX_FRACTION).coerceAtLeast(TRAY_MIN_HEIGHT.dp)
             Column(Modifier.fillMaxSize()) {
                 ChatHeader(state, rooted, onAction, showCall, showVideoCall, showDetails) { chatMenu = true }
                 state.headerProblem?.let { problem ->
@@ -198,14 +218,14 @@ fun ChatScreen(
                     MlsWarningBanners(mls, onAction)
                 }
                 if (mls == null) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) { TimelineBody(state, stamps, anchors, onAction) }
+                    Box(Modifier.weight(1f).fillMaxWidth()) { TimelineBody(state, stamps, anchors, focusSnapToken, onAction) }
                 } else {
                     // An MLS group chat: pull to refresh calls `group.refresh`.
                     PullToRefreshBox(
                         isRefreshing = mls.refreshing,
                         onRefresh = { onAction(ChatAction.Refresh) },
                         modifier = Modifier.weight(1f).fillMaxWidth()
-                    ) { Box(Modifier.fillMaxSize()) { TimelineBody(state, stamps, anchors, onAction) } }
+                    ) { Box(Modifier.fillMaxSize()) { TimelineBody(state, stamps, anchors, focusSnapToken, onAction) } }
                 }
                 if (mls?.trimmed == true) {
                     KitButton(
@@ -249,14 +269,15 @@ fun ChatScreen(
                         tag = "mls-limited"
                     )
                     else -> {
+                        val showExpressionTray = expressionTrayOpen && state.canSend
                         if (mls != null && mls.hasMentionCandidates && state.canSend) {
                             MlsMentionTriggerPill(onAction)
                         }
                         Composer(
                             state = state,
                             onAction = onAction,
-                            bottomInset = if (expressionTrayOpen) WindowInsets(0) else bottomInset,
-                            expressionOpen = expressionTrayOpen,
+                            bottomInset = if (showExpressionTray) WindowInsets(0) else bottomInset,
+                            expressionOpen = showExpressionTray,
                             onToggleExpression = {
                                 if (expressionTrayOpen) {
                                     expressionTrayOpen = false
@@ -267,7 +288,10 @@ fun ChatScreen(
                                     expressionTrayOpen = true
                                 }
                             },
-                            onInputFocused = { expressionTrayOpen = false },
+                            onInputFocused = {
+                                expressionTrayOpen = false
+                                focusSnapToken++
+                            },
                             onAttach = {
                                 expressionTrayOpen = false
                                 keyboard?.hide()
@@ -275,21 +299,23 @@ fun ChatScreen(
                                 attachMenu = true
                             }
                         )
-                        if (expressionTrayOpen && state.canSend && !state.sending) {
+                        if (showExpressionTray) {
                             ChatExpressionTray(
                                 bottomInset = bottomInset,
                                 onSticker = { packId, stickerId -> onAction(ChatAction.SendSticker(packId, stickerId)) },
                                 onEmoji = { emoji -> onAction(ChatAction.Draft(state.draft + emoji)) },
-                                onClose = { expressionTrayOpen = false }
+                                onClose = { expressionTrayOpen = false },
+                                enabled = !state.sending,
+                                maxHeight = maxTrayHeight
                             )
                         }
                     }
                 }
             }
             val undoRow = state.mls?.voidableRowId?.takeIf { it == state.selectedId }
-            if (undoRow != null && selected != null) MlsVoidActionSheet(selected, onAction)
+            if (undoRow != null && selected != null) MlsVoidActionSheet(selected, bottomInset, onAction)
             if (selected != null && undoRow == null && actionsFor(selected, state.mls != null).isNotEmpty()) {
-                MessageActions(selected, state, stamps, anchors.pressed, onAction) { text ->
+                MessageActions(selected, state, stamps, anchors.pressed, bottomInset, onAction) { text ->
                     selectTextContent = text
                 }
             }
@@ -299,7 +325,7 @@ fun ChatScreen(
             selectTextContent?.let { text ->
                 SelectTextSheet(text) { selectTextContent = null }
             }
-            state.viewer?.let { Viewer(it, state.viewerPosition, onAction, state.viewerStream) }
+            state.viewer?.let { Viewer(it, state.viewerPosition, bottomInset, onAction, state.viewerStream) }
             if (state.cancelSend != null) {
                 // Cancelling a send the SDK is already uploading deletes it for everyone.
                 org.ramflux.designsystem.kit.KitConfirmDialog(
@@ -342,8 +368,8 @@ fun ChatScreen(
             }
             if (chatMenu) ChatMenu(showDetails, showStorage, state.mls != null, onAction) { chatMenu = false }
             if (state.mls?.confirmDelete == true) GroupDeleteConfirm(bottomInset, onAction)
-            if (state.mls?.confirmSkip == true) MlsSkipDialog(onAction)
-            if (state.mls?.confirmVoid == true) MlsVoidDialog(onAction)
+            if (state.mls?.confirmSkip == true) MlsSkipDialog(bottomInset, onAction)
+            if (state.mls?.confirmVoid == true) MlsVoidDialog(bottomInset, onAction)
             state.mls?.confirmResetAgent?.let { agentName ->
                 org.ramflux.designsystem.kit.KitConfirmDialog(
                     stringResource(R.string.group_agent_reset_title, agentName),
@@ -356,10 +382,10 @@ fun ChatScreen(
                     destructive = true
                 )
             }
-            state.mls?.mention?.let { MentionPicker(it, onAction) }
-            state.gallery?.let { Gallery(it, onAction) }
-            state.preview?.let { SendPreviewSheet(it, onAction) }
-            state.forward?.let { ForwardChooser(it, onAction) }
+            state.mls?.mention?.let { MentionPicker(it, bottomInset, onAction) }
+            state.gallery?.let { Gallery(it, bottomInset, onAction) }
+            state.preview?.let { SendPreviewSheet(it, bottomInset, onAction) }
+            state.forward?.let { ForwardChooser(it, bottomInset, onAction) }
             state.review?.let { sheet ->
                 KitIdentityChangeSheet(
                     name = state.peerName.orEmpty(),
@@ -387,12 +413,13 @@ private fun androidx.compose.foundation.layout.BoxScope.TimelineBody(
     state: ChatState,
     stamps: Stamps,
     anchors: BubbleAnchors,
+    focusSnapToken: Int,
     onAction: (ChatAction) -> Unit
 ) {
     if (state.rows.isEmpty()) {
         EmptyTimeline(state, onAction, Modifier.align(Alignment.Center))
     } else {
-        Timeline(state, stamps, anchors, onAction)
+        Timeline(state, stamps, anchors, focusSnapToken, onAction)
     }
 }
 
@@ -594,7 +621,7 @@ private fun entries(state: ChatState, zone: ZoneId): List<Entry> {
 }
 
 @Composable
-private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, onAction: (ChatAction) -> Unit) {
+private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, focusSnapToken: Int, onAction: (ChatAction) -> Unit) {
     val list = remember(state.rows, state.firstUnreadId, state.peerTyping, state.loadingOlder, stamps.zone) {
         placed(entries(state, stamps.zone)).asReversed()
     }
@@ -608,6 +635,12 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, o
     }
     LaunchedEffect(scrollToBottomToken) {
         if (scrollToBottomToken > 0) listState.animateScrollToItem(0)
+    }
+    // If the reader is on the newest row with a partial offset and focuses the composer, uncover the full newest row.
+    LaunchedEffect(focusSnapToken) {
+        if (focusSnapToken > 0 && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+            listState.animateScrollToItem(0)
+        }
     }
     val nearOldest by remember {
         derivedStateOf {
@@ -710,6 +743,7 @@ private fun TimelineList(
     LazyColumn(
         Modifier.fillMaxSize().testTag("chat-timeline"),
         state = listState,
+        contentPadding = PaddingValues(bottom = (gap * .5f).dp),
         reverseLayout = true,
         verticalArrangement = Arrangement.Bottom
     ) {
@@ -1280,7 +1314,11 @@ private fun androidx.compose.foundation.layout.BoxScope.ChatMenu(
  * directory page near its end. Titles are peer-controlled names.
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.ForwardChooser(sheet: ForwardSheet, onAction: (ChatAction) -> Unit) {
+private fun androidx.compose.foundation.layout.BoxScope.ForwardChooser(
+    sheet: ForwardSheet,
+    bottomInset: WindowInsets,
+    onAction: (ChatAction) -> Unit
+) {
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.CloseForward) }
     val listState = rememberLazyListState()
@@ -1293,7 +1331,13 @@ private fun androidx.compose.foundation.layout.BoxScope.ForwardChooser(sheet: Fo
     LaunchedEffect(nearEnd, sheet.hasMore, sheet.rows.size) {
         if (nearEnd && sheet.hasMore && !sheet.loading) onAction(ChatAction.ForwardMore)
     }
-    Column(Modifier.matchParentSize().background(theme.bg).testTag("forward-chooser")) {
+    Column(
+        Modifier
+            .matchParentSize()
+            .background(theme.bg)
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .testTag("forward-chooser")
+    ) {
         KitPageHeader(
             stringResource(R.string.chat_forward_title),
             actionLabel = stringResource(R.string.chat_forward_close),
@@ -1414,6 +1458,7 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     state: ChatState,
     stamps: Stamps,
     anchor: Rect?,
+    bottomInset: WindowInsets,
     onAction: (ChatAction) -> Unit,
     onSelectText: (String) -> Unit
 ) {
@@ -1470,14 +1515,14 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     val covered = LocalAppLockCovered.current
     LaunchedEffect(covered) { if (covered) picker = false }
     if (picker && !covered) {
-        EmojiSheet({ onAction(ChatAction.React(it)) }, { picker = false })
+        EmojiSheet(bottomInset, { onAction(ChatAction.React(it)) }, { picker = false })
         return
     }
     AnchoredActions(
         anchor,
         own,
         gap.dp,
-        Modifier.matchParentSize().testTag("message-actions")
+        Modifier.matchParentSize().windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom)).testTag("message-actions")
     ) {
         if (reactions) {
             KitReactionBar(
@@ -1528,11 +1573,21 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
  * (on every API level), and a pick that arrives while the cover is up, from that popup or the grid, is dropped.
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.EmojiSheet(onPick: (String) -> Unit, onClose: () -> Unit) {
+private fun androidx.compose.foundation.layout.BoxScope.EmojiSheet(
+    bottomInset: WindowInsets,
+    onPick: (String) -> Unit,
+    onClose: () -> Unit
+) {
     val theme = LocalRFTheme.current
     val coveredNow = rememberAppLockCoveredNow()
     BackHandler(onBack = onClose)
-    Column(Modifier.matchParentSize().background(theme.bg).testTag("emoji-picker")) {
+    Column(
+        Modifier
+            .matchParentSize()
+            .background(theme.bg)
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .testTag("emoji-picker")
+    ) {
         KitPageHeader(stringResource(R.string.chat_react_more), actionLabel = stringResource(R.string.ui_cancel), onAction = onClose)
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { context ->
@@ -1613,6 +1668,8 @@ private const val MENTION_PILL_HIT = 48f
 private const val MENTION_PILL_ICON = 20f
 private const val SELECT_TEXT_LINE = 1.45f
 private const val COMPOSER_LINES = 4
+private const val TRAY_MAX_FRACTION = 0.48f
+private const val TRAY_MIN_HEIGHT = 160f
 private const val MESSAGE_SPACE = .625f
 private const val CHIP_SPACE = .125f
 private const val OLDER_PREFETCH = 8
@@ -1664,7 +1721,11 @@ private fun androidx.compose.foundation.layout.BoxScope.GroupDeleteConfirm(botto
 
 /** The mention picker: the loaded members of the group, paged lazily; a pick puts the name in the draft. */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.MentionPicker(sheet: MentionSheet, onAction: (ChatAction) -> Unit) {
+private fun androidx.compose.foundation.layout.BoxScope.MentionPicker(
+    sheet: MentionSheet,
+    bottomInset: WindowInsets,
+    onAction: (ChatAction) -> Unit
+) {
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.MentionClose) }
     val listState = rememberLazyListState()
@@ -1677,7 +1738,13 @@ private fun androidx.compose.foundation.layout.BoxScope.MentionPicker(sheet: Men
     LaunchedEffect(nearEnd, sheet.hasMore, sheet.rows.size) {
         if (nearEnd && sheet.hasMore && !sheet.loading) onAction(ChatAction.MentionMore)
     }
-    Column(Modifier.matchParentSize().background(theme.bg).testTag("mls-mention-picker")) {
+    Column(
+        Modifier
+            .matchParentSize()
+            .background(theme.bg)
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .testTag("mls-mention-picker")
+    ) {
         KitPageHeader(
             stringResource(R.string.group_chat_mention),
             actionLabel = stringResource(R.string.group_chat_mention_close),

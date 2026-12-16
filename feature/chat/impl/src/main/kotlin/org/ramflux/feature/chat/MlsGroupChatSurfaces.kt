@@ -14,9 +14,13 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -297,7 +301,7 @@ internal fun MlsServiceRow(row: MessageItem, voidable: Boolean, modifier: Modifi
  * It opens the confirmation; nothing is sent by it.
  */
 @Composable
-internal fun BoxScope.MlsVoidActionSheet(row: MessageItem, onAction: (ChatAction) -> Unit) {
+internal fun BoxScope.MlsVoidActionSheet(row: MessageItem, bottomInset: WindowInsets, onAction: (ChatAction) -> Unit) {
     if (LocalAppLockCovered.current) return
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.Dismiss) }
@@ -305,7 +309,9 @@ internal fun BoxScope.MlsVoidActionSheet(row: MessageItem, onAction: (ChatAction
     Column(
         Modifier.align(
             Alignment.BottomCenter
-        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(vertical = theme.gap.dp)
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet))
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .padding(vertical = theme.gap.dp)
             .testTag("mls-void-action-sheet"),
         verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
     ) {
@@ -335,7 +341,7 @@ internal fun BoxScope.MlsVoidActionSheet(row: MessageItem, onAction: (ChatAction
 
 /** The skip dialog: the fixed sentence, a destructive "Skip" and the default "Keep catching up". The only path to the skip call. */
 @Composable
-internal fun BoxScope.MlsSkipDialog(onAction: (ChatAction) -> Unit) {
+internal fun BoxScope.MlsSkipDialog(bottomInset: WindowInsets, onAction: (ChatAction) -> Unit) {
     if (LocalAppLockCovered.current) return
     val theme = LocalRFTheme.current
     val cancelFocus = rememberCancelFocus()
@@ -344,7 +350,9 @@ internal fun BoxScope.MlsSkipDialog(onAction: (ChatAction) -> Unit) {
     Column(
         Modifier.align(
             Alignment.BottomCenter
-        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(theme.gap.dp)
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet))
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .padding(theme.gap.dp)
             .confirmPane(stringResource(R.string.group_skip_title)).testTag("mls-skip-dialog"),
         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {
@@ -371,7 +379,7 @@ internal fun BoxScope.MlsSkipDialog(onAction: (ChatAction) -> Unit) {
 
 /** The void confirmation: nothing is undone until "Undo" is tapped. */
 @Composable
-internal fun BoxScope.MlsVoidDialog(onAction: (ChatAction) -> Unit) {
+internal fun BoxScope.MlsVoidDialog(bottomInset: WindowInsets, onAction: (ChatAction) -> Unit) {
     if (LocalAppLockCovered.current) return
     val theme = LocalRFTheme.current
     val cancelFocus = rememberCancelFocus()
@@ -380,7 +388,9 @@ internal fun BoxScope.MlsVoidDialog(onAction: (ChatAction) -> Unit) {
     Column(
         Modifier.align(
             Alignment.BottomCenter
-        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet)).padding(theme.gap.dp)
+        ).fillMaxWidth().background(theme.overlay, sheetShape(theme.radius_sheet))
+            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
+            .padding(theme.gap.dp)
             .confirmPane(stringResource(R.string.group_void_title)).testTag("mls-void-dialog"),
         verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
     ) {
