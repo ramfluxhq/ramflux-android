@@ -14,17 +14,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,17 +32,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -86,25 +81,22 @@ import org.ramflux.designsystem.AppLockFocusGuard
 import org.ramflux.designsystem.LocalAppLockCoverFocus
 import org.ramflux.designsystem.LocalAppLockCoverReader
 import org.ramflux.designsystem.LocalAppLockCovered
-import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.LocalSecureWindows
 import org.ramflux.designsystem.ThemeCatalog
 import org.ramflux.designsystem.focusBlockedWhileCovered
 import org.ramflux.designsystem.hiddenWhileCovered
-import org.ramflux.designsystem.kit.KitIcon
-import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.LocalAccountDialogSecure
-import org.ramflux.designsystem.kit.kitStyle
 import org.ramflux.feature.appshell.AppShellNavigation
 import org.ramflux.feature.appshell.ShellPage
 import org.ramflux.feature.appshell.api.ShellHome
+import org.ramflux.feature.calls.ActiveCallSnapshot
 import org.ramflux.feature.calls.CallForegroundService
 import org.ramflux.feature.calls.CallManager
 import org.ramflux.feature.calls.CallNotificationBus
 import org.ramflux.feature.calls.CallNotificationCommand
+import org.ramflux.feature.calls.CallReturnBar
 import org.ramflux.feature.calls.CallSessionNavigation
 import org.ramflux.feature.calls.api.CallRoute
-import org.ramflux.feature.calls.impl.R as CallsR
 import org.ramflux.feature.chat.api.ChatRoute
 import org.ramflux.feature.onboarding.AppLockCover
 import org.ramflux.feature.onboarding.AppLockViewModel
@@ -297,34 +289,42 @@ class MainActivity : FragmentActivity() {
                                             Column(Modifier.fillMaxSize()) {
                                                 val liveCall = activeCall
                                                 val onCallScreen = liveCall != null && (
-                                                    rootStack.any { (it as? CallRoute)?.callId == liveCall.callId } ||
-                                                        (tabs.current.lastOrNull() as? CallRoute)?.callId == liveCall.callId
+                                                    rootStack.any { it.matchesLiveCall(liveCall) } ||
+                                                        tabs.current.lastOrNull()?.matchesLiveCall(liveCall) == true
                                                     )
-                                                if (liveCall != null && !onCallScreen) {
-                                                    val theme = LocalRFTheme.current
-                                                    Row(
-                                                        Modifier
-                                                            .fillMaxWidth()
-                                                            .background(theme.primary)
-                                                            .statusBarsPadding()
-                                                            .clickable { navigate(CallRoute(liveCall.accountId, callId = liveCall.callId)) }
-                                                            .padding(horizontal = theme.gap.dp, vertical = (theme.gap / 2).dp)
-                                                            .testTag("return-to-call-bar"),
-                                                        horizontalArrangement = Arrangement.spacedBy((theme.gap / 2).dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        KitIcon("phone", theme.size_body, theme.on_primary)
-                                                        KitText(
-                                                            stringResource(CallsR.string.calls_return_to_call),
-                                                            style = kitStyle(theme.size_body, FontWeight.SemiBold, theme.on_primary, 1.3f)
-                                                        )
+                                                val showReturnToCallBar = liveCall != null && !onCallScreen && liveCall.showReturnBar
+                                                if (showReturnToCallBar && liveCall != null) {
+                                                    SideEffect {
+                                                        WindowCompat.getInsetsController(window, window.decorView)
+                                                            .isAppearanceLightStatusBars = false
                                                     }
+                                                    DisposableEffect(isDark) {
+                                                        onDispose {
+                                                            WindowCompat.getInsetsController(window, window.decorView)
+                                                                .isAppearanceLightStatusBars = !isDark
+                                                        }
+                                                    }
+                                                    CallReturnBar(
+                                                        peer = liveCall.peer,
+                                                        stage = liveCall.stage,
+                                                        answeredAtMonotonicMs = liveCall.answeredAtMonotonicMs,
+                                                        muted = liveCall.muted,
+                                                        onOpenCall = { navigate(CallRoute(liveCall.accountId, callId = liveCall.callId)) },
+                                                        onToggleMute = callManager::toggleMute,
+                                                        onEndCall = callManager::hangUpActive
+                                                    )
+                                                }
+                                                val shellInsets = if (showReturnToCallBar) {
+                                                    WindowInsets.safeDrawing.exclude(WindowInsets.statusBars)
+                                                } else {
+                                                    WindowInsets.safeDrawing
                                                 }
                                                 Box(Modifier.weight(1f).fillMaxWidth()) {
                                                     RamfluxShell(
                                                         tabs,
                                                         SHELL_ROUTE_POLICY,
                                                         navigate,
+                                                        insets = shellInsets,
                                                         badges = badges,
                                                         onJoinGroupLink = { _, link ->
                                                             pendingJoinLink = link
@@ -350,18 +350,30 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
                                     entry<CallRoute> { route ->
-                                        ShellPage {
-                                            CallSessionNavigation(
-                                                route.accountId,
-                                                route.conversationId,
-                                                route.callId,
-                                                onClose = onBack,
-                                                onMicrophonePermission = { navigate(PermissionsRoute(PermissionEntry.MICROPHONE)) },
-                                                modifier = it,
-                                                video = route.video,
-                                                onCameraPermission = { navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) }
-                                            )
+                                        SideEffect {
+                                            WindowCompat.getInsetsController(window, window.decorView).apply {
+                                                isAppearanceLightStatusBars = false
+                                                isAppearanceLightNavigationBars = false
+                                            }
                                         }
+                                        DisposableEffect(isDark) {
+                                            onDispose {
+                                                WindowCompat.getInsetsController(window, window.decorView).apply {
+                                                    isAppearanceLightStatusBars = !isDark
+                                                    isAppearanceLightNavigationBars = !isDark
+                                                }
+                                            }
+                                        }
+                                        CallSessionNavigation(
+                                            route.accountId,
+                                            route.conversationId,
+                                            route.callId,
+                                            onClose = onBack,
+                                            onMicrophonePermission = { navigate(PermissionsRoute(PermissionEntry.MICROPHONE)) },
+                                            modifier = Modifier.fillMaxSize(),
+                                            video = route.video,
+                                            onCameraPermission = { navigate(PermissionsRoute(PermissionEntry.CAMERA_PHOTO)) }
+                                        )
                                     }
                                     entry<DeliveryRoute> { ShellPage { DeliveryNavigation(onBack, modifier = it) } }
                                     entry<BackupRoute> { route ->
@@ -469,6 +481,15 @@ class MainActivity : FragmentActivity() {
         intent?.removeExtra(AndroidMessageNotifier.EXTRA_TOKEN)
         intent?.removeExtra(AndroidMessageNotifier.EXTRA_WAKE)
     }
+}
+
+/** True when [this] route is showing the active [liveCall] (by call id or initial outgoing conversation). */
+private fun NavKey.matchesLiveCall(liveCall: ActiveCallSnapshot): Boolean {
+    val route = this as? CallRoute ?: return false
+    if (route.accountId != liveCall.accountId) return false
+    return route.callId == liveCall.callId ||
+        (route.callId == null && route.conversationId != null && route.conversationId == liveCall.conversationId) ||
+        (route.callId == null && route.conversationId == null)
 }
 
 /** The cover as [appLockCovers] decides it, split into an unread lock state (held results wait) and a locked one. */

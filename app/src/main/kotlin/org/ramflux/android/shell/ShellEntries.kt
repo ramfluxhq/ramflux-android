@@ -71,7 +71,7 @@ private const val TAB_AGENTS = 2
  * The application's routing policy. [OnboardingRoute] opens over the whole shell. Account-scoped keys
  * declare themselves through [org.ramflux.navigation.AccountScoped] in their API module.
  */
-val SHELL_ROUTE_POLICY = RoutePolicy(isGlobal = { it is OnboardingRoute || it is BackupRoute })
+val SHELL_ROUTE_POLICY = RoutePolicy(isGlobal = { it is OnboardingRoute || it is BackupRoute || it is CallRoute })
 
 /** Production tab entries. Conversations and groups are lists whose chat opens as their detail. */
 fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {

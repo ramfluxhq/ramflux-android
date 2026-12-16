@@ -5,38 +5,48 @@ package org.ramflux.feature.calls
 
 import android.app.KeyguardManager
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.appLockCovers
 import org.ramflux.designsystem.RamfluxTheme
-import org.ramflux.designsystem.kit.KitButton
-import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.designsystem.kit.KitIcon
-import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitText
+import org.ramflux.designsystem.kit.UntrustedText
 import org.ramflux.designsystem.kit.kitStyle
 import org.ramflux.feature.calls.impl.R
 
@@ -49,6 +59,8 @@ import org.ramflux.feature.calls.impl.R
 class IncomingCallActivity : ComponentActivity() {
     @Inject lateinit var callManager: CallManager
 
+    @Inject lateinit var session: ClientSessionRepository
+
     private data class IncomingIntentInfo(
         val accountId: String = "",
         val callId: String = "",
@@ -59,15 +71,19 @@ class IncomingCallActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         updateFromIntent(intent)
         setContent {
-            RamfluxTheme {
-                val theme = LocalRFTheme.current
+            RamfluxTheme(dark = true) {
                 val info by intentInfo.collectAsStateWithLifecycle()
                 val active by callManager.activeCall.collectAsStateWithLifecycle()
+                val snapshot by session.status.collectAsStateWithLifecycle()
 
                 // Auto-dismiss if the incoming call ended or transitioned to an active call elsewhere.
                 LaunchedEffect(active, info.callId) {
@@ -80,64 +96,134 @@ class IncomingCallActivity : ComponentActivity() {
                 val accountId = active?.accountId?.takeIf { it.isNotBlank() } ?: info.accountId
                 val callId = active?.callId?.takeIf { it.isNotBlank() } ?: info.callId
                 val videoOffered = active?.videoOffered ?: info.videoOffered
+                val keyguardLocked = remember(this) {
+                    getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+                }
+                val privacyLocked = keyguardLocked || snapshot.appLockCovers()
+                val rawPeer = active?.peer.orEmpty()
+                val showPeerIdentity = !privacyLocked && rawPeer.isNotBlank()
 
-                Column(
+                Box(
                     Modifier
                         .fillMaxSize()
-                        .background(theme.bg)
-                        .statusBarsPadding()
-                        .padding(theme.gap.dp)
-                        .testTag("incoming-call-lockscreen"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                        .background(CallVisualTokens.VideoStageBase)
+                        .testTag("incoming-call-lockscreen")
                 ) {
-                    Spacer(Modifier.weight(1f))
-                    KitIcon("phone", ICON_SIZE, theme.primary)
-                    KitText(
-                        stringResource(R.string.call_system_label),
-                        style = kitStyle(theme.size_title, FontWeight.SemiBold, theme.text, LINE_HEIGHT)
-                    )
-                    KitMeta(stringResource(R.string.call_stage_incoming), centered = true, tag = "incoming-call-stage")
-                    Spacer(Modifier.weight(1f))
-                    if (videoOffered) {
-                        KitButton(
-                            stringResource(R.string.call_answer_video),
-                            { answerAndOpen(accountId, callId, video = true) },
-                            Modifier.fillMaxWidth(),
-                            tag = "incoming-call-answer-video"
+                    CallAmbientBackdrop(stage = CallStage.INCOMING)
+
+                    Column(
+                        Modifier
+                            .fillMaxSize()
+                            .navigationBarsPadding(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CallTopChromeBar(
+                            showMinimize = false,
+                            quality = CallSignalQuality.GOOD,
+                            stage = CallStage.INCOMING,
+                            onMinimize = {}
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                            KitButton(
-                                stringResource(R.string.call_decline),
-                                { declineAndClose(accountId, callId) },
-                                Modifier.weight(1f),
-                                kind = KitButtonKind.Destructive,
-                                tag = "incoming-call-decline"
+
+                        Spacer(Modifier.weight(CallVisualTokens.HERO_WEIGHT_TOP))
+
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = dpToken(CallVisualTokens.TOP_BAR_PAD_H_VALUE)),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(dpToken(CallVisualTokens.HERO_GAP_VALUE))
+                        ) {
+                            Row(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(CallVisualTokens.GlassSubtleFill)
+                                    .padding(
+                                        horizontal = dpToken(CallVisualTokens.HERO_BADGE_PAD_H_VALUE),
+                                        vertical = dpToken(CallVisualTokens.HERO_BADGE_PAD_V_VALUE)
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(dpToken(CallVisualTokens.HERO_BADGE_GAP_VALUE))
+                            ) {
+                                KitIcon(
+                                    if (videoOffered) "video" else "phone-incoming",
+                                    CallVisualTokens.HERO_BADGE_ICON_VALUE,
+                                    CallVisualTokens.WhiteInkHigh
+                                )
+                                KitText(
+                                    stringResource(
+                                        if (videoOffered) R.string.call_incoming_video_badge else R.string.call_incoming_voice_badge
+                                    ),
+                                    style = kitStyle(
+                                        CallVisualTokens.HERO_BADGE_TEXT_SP_VALUE,
+                                        FontWeight.SemiBold,
+                                        CallVisualTokens.WhiteInkHigh,
+                                        CallVisualTokens.STAGE_SUBTITLE_LINE_HEIGHT
+                                    )
+                                )
+                            }
+
+                            CallPulsingAvatarHero(
+                                peerName = if (showPeerIdentity) rawPeer else "",
+                                avatarPath = null,
+                                avatarSizeDp = CallVisualTokens.HERO_AVATAR_VALUE,
+                                stage = CallStage.INCOMING,
+                                privacyIcon = if (showPeerIdentity) null else if (videoOffered) "video" else "phone-incoming"
                             )
-                            KitButton(
-                                stringResource(R.string.call_answer_audio_only),
-                                { answerAndOpen(accountId, callId, video = false) },
-                                Modifier.weight(1f),
-                                kind = KitButtonKind.Secondary,
-                                tag = "incoming-call-answer"
+
+                            if (showPeerIdentity) {
+                                UntrustedText(
+                                    rawPeer,
+                                    kind = UntrustedKind.Name,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = kitStyle(
+                                        CallVisualTokens.PEER_NAME_SP_VALUE,
+                                        FontWeight.SemiBold,
+                                        Color.White,
+                                        CallVisualTokens.PEER_NAME_LINE_HEIGHT
+                                    ).copy(textAlign = TextAlign.Center)
+                                )
+                            } else {
+                                KitText(
+                                    stringResource(R.string.call_system_label),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = kitStyle(
+                                        CallVisualTokens.PEER_NAME_SP_VALUE,
+                                        FontWeight.SemiBold,
+                                        Color.White,
+                                        CallVisualTokens.PEER_NAME_LINE_HEIGHT
+                                    ),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+
+                            KitText(
+                                stringResource(R.string.call_stage_incoming),
+                                modifier = Modifier.testTag("incoming-call-stage"),
+                                style = kitStyle(
+                                    CallVisualTokens.STAGE_SUBTITLE_SP_VALUE,
+                                    FontWeight.Normal,
+                                    CallVisualTokens.WhiteInkSubtle,
+                                    CallVisualTokens.STAGE_SUBTITLE_LINE_HEIGHT
+                                ),
+                                textAlign = TextAlign.Center
                             )
+                            Spacer(Modifier.height(dpToken(CallVisualTokens.VOICE_BUTTON_GAP_VALUE)))
                         }
-                    } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                            KitButton(
-                                stringResource(R.string.call_decline),
-                                { declineAndClose(accountId, callId) },
-                                Modifier.weight(1f),
-                                kind = KitButtonKind.Destructive,
-                                tag = "incoming-call-decline"
-                            )
-                            KitButton(
-                                stringResource(R.string.call_answer),
-                                { answerAndOpen(accountId, callId, video = false) },
-                                Modifier.weight(1f),
-                                tag = "incoming-call-answer"
-                            )
-                        }
+
+                        Spacer(Modifier.weight(CallVisualTokens.HERO_WEIGHT_BOTTOM))
+
+                        CallIncomingDock(
+                            videoOffered = videoOffered,
+                            busy = false,
+                            onDecline = { declineAndClose(accountId, callId) },
+                            onAnswerAudio = { answerAndOpen(accountId, callId, video = false) },
+                            onAnswerVideo = { answerAndOpen(accountId, callId, video = true) },
+                            declineTag = "incoming-call-decline",
+                            answerTag = "incoming-call-answer",
+                            answerVideoTag = "incoming-call-answer-video"
+                        )
                     }
                 }
             }
@@ -178,10 +264,5 @@ class IncomingCallActivity : ComponentActivity() {
     private fun declineAndClose(accountId: String, callId: String) {
         callManager.declineIncoming(accountId, callId)
         finish()
-    }
-
-    private companion object {
-        const val ICON_SIZE = 48f
-        const val LINE_HEIGHT = 1.3f
     }
 }

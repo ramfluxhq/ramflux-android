@@ -286,6 +286,11 @@ class ShellNavigationTest {
         SHELL_TAB_ROOTS.forEach { assertFalse("$it", SHELL_ROUTE_POLICY.isAccountScoped(it)) }
     }
 
+    @Test fun callRouteIsGlobalSoCallsAlwaysOpenFullScreen() {
+        assertTrue(SHELL_ROUTE_POLICY.isGlobal(CallRoute("a", "c")))
+        assertTrue(SHELL_ROUTE_POLICY.isGlobal(CallRoute("a", callId = "call-1", video = true)))
+    }
+
     @Test fun lockedSessionDropsAccountRoutesFromEveryTab() {
         compose.setContent { Shell(1000) }
         compose.onNodeWithText("open c1").performClick()

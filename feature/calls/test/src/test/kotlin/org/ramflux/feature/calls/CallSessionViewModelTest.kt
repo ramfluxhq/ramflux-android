@@ -575,5 +575,83 @@ class CallSessionViewModelTest {
         vm.onAction(CallSessionAction.HangUp)
         runCurrent()
         assertEquals(null, vm.state.value.elapsedSeconds)
+        assertEquals(3L, vm.state.value.endedDurationSeconds)
+    }
+
+    @Test fun minimizeStopsLocalCameraAndKeepsCallAliveWhileSelectAudioRouteForwardsToEngine() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val trace = mutableListOf<String>()
+        val selectedRoutes = mutableListOf<CallAudioDeviceOption>()
+        val events = mutableListOf<CallSessionEvent>()
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun selectAudioRoute(option: CallAudioDeviceOption) {
+                selectedRoutes.add(option)
+            }
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
+                trace.add("camera:$enabled")
+                return enabled
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val active = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
+            direction = CallDirection.OUTGOING,
+            video = CallVideoState(
+                offered = true,
+                negotiated = true,
+                localEnabled = true,
+                peerReceiveEnabled = true,
+                localRevision = 2
+            )
+        )
+        calls.reading = { ClientResult.Ready(listOf(active)) }
+        calls.setVideoHandler = { _, enabled ->
+            trace.add("setVideo:$enabled")
+            ClientResult.Ready(active.copy(sequence = active.sequence + 1u, video = active.video.copy(localEnabled = enabled)))
+        }
+        val manager = CallManager(calls, engine, NoOpCallSystemController)
+        val vm = CallSessionViewModel(
+            calls = calls,
+            session = FakeCallSession(),
+            engine = engine,
+            avatars = org.ramflux.data.NoOpAvatarRepository,
+            system = NoOpCallSystemController,
+            callManager = manager
+        )
+        observe(vm)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+
+        vm.onAction(
+            CallSessionAction.Load(
+                accountId = "a",
+                conversationId = "conversation",
+                callId = "call",
+                microphoneGranted = true,
+                cameraGranted = true,
+                videoRequested = true
+            )
+        )
+        runCurrent()
+        vm.onAction(CallSessionAction.ToggleCamera)
+        runCurrent()
+        assertTrue(vm.state.value.localVideoEnabled)
+
+        val bt = CallAudioDeviceOption(3, CallAudioDeviceKind.BLUETOOTH, "Headset")
+        vm.onAction(CallSessionAction.SelectAudioRoute(bt))
+        runCurrent()
+        assertEquals(listOf(bt), selectedRoutes)
+        assertFalse(vm.state.value.speaker)
+
+        vm.onAction(CallSessionAction.Minimize)
+        runCurrent()
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertTrue(CallSessionEvent.Close in events)
+        assertTrue(manager.activeCall.value != null)
+        assertTrue(manager.activeCall.value?.showReturnBar == true)
+        assertTrue("camera:false" in trace)
+        assertTrue("setVideo:false" in trace)
     }
 }

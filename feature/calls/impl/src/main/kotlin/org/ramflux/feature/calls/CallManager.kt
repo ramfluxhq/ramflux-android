@@ -33,10 +33,21 @@ data class ActiveCallSnapshot(
     val muted: Boolean = false,
     val speaker: Boolean = false,
     val localVideoEnabled: Boolean = false,
-    val mediaStarted: Boolean = false
+    val mediaStarted: Boolean = false,
+    val answeredAtMonotonicMs: Long? = null
 ) {
+    val showReturnBar: Boolean
+        get() = stage in RETURN_TO_CALL_STAGES
+
     override fun toString(): String = "ActiveCallSnapshot(<redacted>)"
 }
+
+internal val RETURN_TO_CALL_STAGES = setOf(
+    CallStage.OUTGOING,
+    CallStage.CONNECTING,
+    CallStage.IN_CALL,
+    CallStage.CONNECTION_LOST
+)
 
 /**
  * Process-scoped lifecycle owner for an active 1:1 voice/video call. Keeps [CallMediaEngine] and
@@ -49,7 +60,8 @@ class CallManager internal constructor(
     private val calls: org.ramflux.data.CallDirectoryRepository,
     private val engine: CallMediaEngine,
     private val system: CallSystemController,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val monotonicMs: () -> Long = { System.nanoTime() / NANOS_PER_MS }
 ) {
     @Inject constructor(
         calls: org.ramflux.data.CallDirectoryRepository,
@@ -90,24 +102,56 @@ class CallManager internal constructor(
             stopDetachedWatch()
             return
         }
-        _activeCall.value = snapshot
+        val previous = _activeCall.value?.takeIf { it.accountId == snapshot.accountId && it.callId == snapshot.callId }
+        val anchor = when {
+            snapshot.stage != CallStage.IN_CALL -> null
+            else -> snapshot.answeredAtMonotonicMs ?: previous?.answeredAtMonotonicMs ?: monotonicMs()
+        }
+        _activeCall.value = snapshot.copy(answeredAtMonotonicMs = anchor)
     }
 
     /**
      * Called when [CallSessionViewModel.onCleared] runs while a call is still active: detaches video
-     * surfaces and keeps audio, [CallForegroundService], and remote-end monitoring alive in the
-     * application scope until the call ends or the user returns to the call screen.
+     * surfaces, ensures local camera is released for privacy, and keeps audio, [CallForegroundService],
+     * and remote-end monitoring alive in the application scope until the call ends or the user returns.
      */
-    fun detachUiKeepAlive(snapshot: ActiveCallSnapshot) {
+    fun detachUiKeepAlive(snapshot: ActiveCallSnapshot, hadLocalVideo: Boolean = false) {
         uiAttached = false
         engine.setLocalPreviewSurface(null)
         engine.setRemoteVideoSurface(null)
+        if (hadLocalVideo) {
+            engine.setLocalVideo(false)
+            scope.launch {
+                calls.setVideo(snapshot.accountId, snapshot.callId, enabled = false)
+            }
+        }
         if (snapshot.stage !in ACTIVE_CALL_STAGES) {
             teardown()
             return
         }
-        _activeCall.value = snapshot
+        val previous = _activeCall.value?.takeIf { it.accountId == snapshot.accountId && it.callId == snapshot.callId }
+        val anchor = if (snapshot.stage == CallStage.IN_CALL) {
+            snapshot.answeredAtMonotonicMs ?: previous?.answeredAtMonotonicMs ?: monotonicMs()
+        } else {
+            null
+        }
+        _activeCall.value = snapshot.copy(localVideoEnabled = false, answeredAtMonotonicMs = anchor)
         startDetachedWatch(snapshot.accountId, snapshot.callId)
+    }
+
+    /** Toggles mute on the active call while the call screen is minimized. */
+    fun toggleMute() {
+        val current = _activeCall.value ?: return
+        if (current.stage != CallStage.IN_CALL) return
+        val next = !current.muted
+        engine.setMuted(next)
+        _activeCall.value = current.copy(muted = next)
+    }
+
+    /** Ends the currently active call from the persistent return-to-call bar. */
+    fun hangUpActive() {
+        val current = _activeCall.value ?: return
+        hangUp(current.accountId, current.callId)
     }
 
     /** Reports an incoming ringing call detected during a background push wake before any Activity opens. */
@@ -217,7 +261,18 @@ class CallManager internal constructor(
         if (nextStage !in ACTIVE_CALL_STAGES) {
             teardown()
         } else {
-            _activeCall.value = _activeCall.value?.copy(stage = nextStage)
+            val previous = _activeCall.value
+            val anchor = if (nextStage == CallStage.IN_CALL) {
+                previous?.answeredAtMonotonicMs ?: monotonicMs()
+            } else {
+                null
+            }
+            _activeCall.value = previous?.copy(
+                stage = nextStage,
+                peer = row.peer.ifBlank { previous.peer },
+                videoOffered = row.video.offered,
+                answeredAtMonotonicMs = anchor
+            )
             system.onCallState(
                 accountId = accountId,
                 callId = callId,
@@ -237,5 +292,6 @@ class CallManager internal constructor(
 
     private companion object {
         const val DETACHED_POLL_MS = 2_000L
+        const val NANOS_PER_MS = 1_000_000L
     }
 }

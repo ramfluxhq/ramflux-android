@@ -20,6 +20,7 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.os.Build
 import android.os.Process
 import android.view.Surface
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -61,6 +62,21 @@ sealed interface CallMediaResult {
     data class Refused(val reason: CallMediaRefusal) : CallMediaResult
 }
 
+/** Visual network quality tiers mapped from active call media state. */
+enum class CallSignalQuality { GOOD, FAIR, POOR }
+
+/** Physical audio output route categories surfaced in the call audio-output sheet. */
+enum class CallAudioDeviceKind { EARPIECE, SPEAKER, WIRED_HEADSET, BLUETOOTH }
+
+@Immutable
+data class CallAudioDeviceOption(
+    val id: Int?,
+    val kind: CallAudioDeviceKind,
+    val name: String = ""
+) {
+    override fun toString() = "CallAudioDeviceOption(<redacted>)"
+}
+
 /**
  * The audio and video engine boundary. An engine receives the live call and drives the core's
  * in-process `call.media.*` controls and SPSC PCM bridge, so relay credentials and media keys
@@ -70,6 +86,7 @@ interface CallMediaEngine {
     suspend fun start(account: String, call: CallRecord, video: Boolean): CallMediaResult
     fun setMuted(muted: Boolean)
     fun setSpeaker(on: Boolean)
+    fun selectAudioRoute(option: CallAudioDeviceOption) = setSpeaker(option.kind == CallAudioDeviceKind.SPEAKER)
     fun setLocalVideo(enabled: Boolean, trackRevision: Int = 0): Boolean = false
     fun setPeerVideoEnabled(enabled: Boolean) = Unit
     fun switchCamera()
@@ -77,6 +94,14 @@ interface CallMediaEngine {
     fun setRemoteVideoSurface(surface: Surface?) = Unit
     val remoteRotation: StateFlow<Int> get() = MutableStateFlow(0)
     val remoteVideoActive: StateFlow<Boolean> get() = MutableStateFlow(false)
+    val remoteVideoSize: StateFlow<Pair<Int, Int>>
+        get() = MutableStateFlow(CallVideoController.VIDEO_WIDTH to CallVideoController.VIDEO_HEIGHT)
+    val localVideoSize: StateFlow<Pair<Int, Int>>
+        get() = MutableStateFlow(CallVideoController.VIDEO_HEIGHT to CallVideoController.VIDEO_WIDTH)
+    val localPreviewMirrored: StateFlow<Boolean> get() = MutableStateFlow(true)
+    val signalQuality: StateFlow<CallSignalQuality> get() = MutableStateFlow(CallSignalQuality.GOOD)
+    val availableAudioRoutes: StateFlow<List<CallAudioDeviceOption>> get() = MutableStateFlow(emptyList())
+    val activeAudioRoute: StateFlow<CallAudioDeviceOption?> get() = MutableStateFlow(null)
     val mediaFailed: StateFlow<Boolean> get() = MutableStateFlow(false)
     fun stop()
 }
@@ -96,6 +121,9 @@ internal interface CallMediaPlatformHooks {
     fun hasMicPermission(): Boolean
     fun acquireAudio(onRouteChanged: () -> Unit): Boolean
     fun setSpeaker(on: Boolean)
+    fun selectDevice(option: CallAudioDeviceOption) = setSpeaker(option.kind == CallAudioDeviceKind.SPEAKER)
+    fun availableRoutes(): List<CallAudioDeviceOption> = emptyList()
+    fun activeRoute(speakerRequested: Boolean): CallAudioDeviceOption? = null
     fun currentRoute(speakerRequested: Boolean): CallAudioRoute
     fun releaseAudio()
     fun startAudioIo(token: ULong, ioGeneration: AtomicLong, running: AtomicBoolean): AudioIoHandle?
@@ -107,6 +135,11 @@ internal interface CallMediaPlatformHooks {
     fun setRemoteVideoSurface(surface: Surface?)
     val remoteRotation: StateFlow<Int>
     val remoteVideoActive: StateFlow<Boolean>
+    val remoteVideoSize: StateFlow<Pair<Int, Int>>
+        get() = MutableStateFlow(CallVideoController.VIDEO_WIDTH to CallVideoController.VIDEO_HEIGHT)
+    val localVideoSize: StateFlow<Pair<Int, Int>>
+        get() = MutableStateFlow(CallVideoController.VIDEO_HEIGHT to CallVideoController.VIDEO_WIDTH)
+    val localPreviewMirrored: StateFlow<Boolean> get() = MutableStateFlow(true)
     fun stopVideo()
 }
 
@@ -144,6 +177,15 @@ class InProcessCallMediaEngine internal constructor(
     private val _mediaFailed = MutableStateFlow(false)
     override val mediaFailed: StateFlow<Boolean> = _mediaFailed.asStateFlow()
 
+    private val _signalQuality = MutableStateFlow(CallSignalQuality.GOOD)
+    override val signalQuality: StateFlow<CallSignalQuality> = _signalQuality.asStateFlow()
+
+    private val _availableAudioRoutes = MutableStateFlow<List<CallAudioDeviceOption>>(emptyList())
+    override val availableAudioRoutes: StateFlow<List<CallAudioDeviceOption>> = _availableAudioRoutes.asStateFlow()
+
+    private val _activeAudioRoute = MutableStateFlow<CallAudioDeviceOption?>(null)
+    override val activeAudioRoute: StateFlow<CallAudioDeviceOption?> = _activeAudioRoute.asStateFlow()
+
     @Volatile private var activeAccount: String? = null
 
     @Volatile private var currentSpeaker: Boolean = false
@@ -164,6 +206,7 @@ class InProcessCallMediaEngine internal constructor(
         lifecycleMutex.withLock {
             if (running.get()) return@withContext CallMediaResult.Started
             _mediaFailed.value = false
+            _signalQuality.value = CallSignalQuality.GOOD
             audioActive.set(false)
             lastReportedRoute = null
 
@@ -203,6 +246,7 @@ class InProcessCallMediaEngine internal constructor(
             }
 
             val route = platform.currentRoute(speakerRequested = false)
+            refreshAudioRoutesSnapshot(speakerRequested = false)
             val aecState = aecFor(route, aecActive)
             val routed = controlMutex.withLock {
                 executeWithStaleIoRetryLocked(account, opened.mediaToken) { ioGen ->
@@ -313,10 +357,12 @@ class InProcessCallMediaEngine internal constructor(
         if (row.phase == "closed" || row.phase == "failed") {
             if (running.get()) {
                 _mediaFailed.value = true
+                _signalQuality.value = CallSignalQuality.POOR
                 stop()
             }
             return
         }
+        _signalQuality.value = if (row.authorized) CallSignalQuality.GOOD else CallSignalQuality.FAIR
         if (row.phase == "ready" && row.authorized && !row.audioActive && running.get()) {
             tryActivateAudio(account, row.mediaToken)
         }
@@ -393,12 +439,31 @@ class InProcessCallMediaEngine internal constructor(
     override fun setSpeaker(on: Boolean) {
         currentSpeaker = on
         platform.setSpeaker(on)
+        refreshAudioRoutesSnapshot(speakerRequested = on)
         val account = activeAccount ?: return
         val token = mediaToken.get().toULong()
         if (token == 0uL || !running.get()) return
         scope.launch {
             applyAudioRoute(account, token, speakerRequested = on, forceReport = true)
         }
+    }
+
+    override fun selectAudioRoute(option: CallAudioDeviceOption) {
+        val speakerOn = option.kind == CallAudioDeviceKind.SPEAKER
+        currentSpeaker = speakerOn
+        platform.selectDevice(option)
+        refreshAudioRoutesSnapshot(speakerRequested = speakerOn)
+        val account = activeAccount ?: return
+        val token = mediaToken.get().toULong()
+        if (token == 0uL || !running.get()) return
+        scope.launch {
+            applyAudioRoute(account, token, speakerRequested = speakerOn, forceReport = true)
+        }
+    }
+
+    private fun refreshAudioRoutesSnapshot(speakerRequested: Boolean) {
+        _availableAudioRoutes.value = platform.availableRoutes()
+        _activeAudioRoute.value = platform.activeRoute(speakerRequested)
     }
 
     private fun onAudioRouteChanged() {
@@ -410,6 +475,7 @@ class InProcessCallMediaEngine internal constructor(
             // Re-evaluate BT/wired preference when a headset connects or disconnects while speaker is off.
             platform.setSpeaker(false)
         }
+        refreshAudioRoutesSnapshot(speakerRequested = speakerOn)
         scope.launch {
             applyAudioRoute(account, token, speakerRequested = speakerOn, forceReport = false)
         }
@@ -480,6 +546,15 @@ class InProcessCallMediaEngine internal constructor(
     override val remoteVideoActive: StateFlow<Boolean>
         get() = platform.remoteVideoActive
 
+    override val remoteVideoSize: StateFlow<Pair<Int, Int>>
+        get() = platform.remoteVideoSize
+
+    override val localVideoSize: StateFlow<Pair<Int, Int>>
+        get() = platform.localVideoSize
+
+    override val localPreviewMirrored: StateFlow<Boolean>
+        get() = platform.localPreviewMirrored
+
     override fun stop() {
         val snapshot = snapshotResources(clearRunning = true)
         if (!snapshot.hasWork()) return
@@ -532,6 +607,8 @@ class InProcessCallMediaEngine internal constructor(
         if (snapshot.wasRunning || snapshot.handle != null) {
             platform.releaseAudio()
         }
+        _availableAudioRoutes.value = emptyList()
+        _activeAudioRoute.value = null
         if (closeInCore && snapshot.account != null && snapshot.token != 0uL) {
             calls.mediaClose(snapshot.account, snapshot.token)
         }
@@ -567,6 +644,12 @@ private class AndroidCallMediaPlatformHooks(
     override fun acquireAudio(onRouteChanged: () -> Unit): Boolean = callAudio.acquire(onRouteChanged)
 
     override fun setSpeaker(on: Boolean) = callAudio.speaker(on)
+
+    override fun selectDevice(option: CallAudioDeviceOption) = callAudio.selectDevice(option)
+
+    override fun availableRoutes(): List<CallAudioDeviceOption> = callAudio.availableRoutes()
+
+    override fun activeRoute(speakerRequested: Boolean): CallAudioDeviceOption? = callAudio.activeRoute(speakerRequested)
 
     override fun currentRoute(speakerRequested: Boolean): CallAudioRoute = callAudio.currentRoute(speakerRequested)
 
@@ -653,6 +736,12 @@ private class AndroidCallMediaPlatformHooks(
     override val remoteRotation: StateFlow<Int> get() = videoController.remoteRotation
 
     override val remoteVideoActive: StateFlow<Boolean> get() = videoController.remoteVideoActive
+
+    override val remoteVideoSize: StateFlow<Pair<Int, Int>> get() = videoController.remoteVideoSize
+
+    override val localVideoSize: StateFlow<Pair<Int, Int>> get() = videoController.localVideoSize
+
+    override val localPreviewMirrored: StateFlow<Boolean> get() = videoController.localPreviewMirrored
 
     override fun stopVideo() = videoController.stop()
 
@@ -762,6 +851,78 @@ class CallAudio(context: Context) {
         }
     }
 
+    fun selectDevice(option: CallAudioDeviceOption) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val devices = audio.availableCommunicationDevices
+            val exact = option.id?.let { id -> devices.firstOrNull { it.id == id } }
+            val byKind = devices.firstOrNull { kindForDeviceType(it.type) == option.kind }
+            val target = exact ?: byKind
+            if (target != null) {
+                runCatching { audio.setCommunicationDevice(target) }
+                return
+            }
+        }
+        speaker(option.kind == CallAudioDeviceKind.SPEAKER)
+    }
+
+    fun availableRoutes(): List<CallAudioDeviceOption> {
+        val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audio.availableCommunicationDevices
+        } else {
+            audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        }
+        val mapped = mutableListOf<CallAudioDeviceOption>()
+        var hasEarpiece = false
+        var hasSpeaker = false
+        for (device in raw) {
+            val kind = kindForDeviceType(device.type) ?: continue
+            when (kind) {
+                CallAudioDeviceKind.EARPIECE -> if (!hasEarpiece) {
+                    hasEarpiece = true
+                    mapped += CallAudioDeviceOption(device.id, kind)
+                }
+                CallAudioDeviceKind.SPEAKER -> if (!hasSpeaker) {
+                    hasSpeaker = true
+                    mapped += CallAudioDeviceOption(device.id, kind)
+                }
+                CallAudioDeviceKind.BLUETOOTH, CallAudioDeviceKind.WIRED_HEADSET -> {
+                    val label = device.productName?.toString()?.trim().orEmpty()
+                    if (mapped.none { it.kind == kind && it.name == label }) {
+                        mapped += CallAudioDeviceOption(device.id, kind, label)
+                    }
+                }
+            }
+        }
+        if (!hasEarpiece) mapped += CallAudioDeviceOption(null, CallAudioDeviceKind.EARPIECE)
+        if (!hasSpeaker) mapped += CallAudioDeviceOption(null, CallAudioDeviceKind.SPEAKER)
+        return mapped.sortedBy { routeSortOrder(it.kind) }
+    }
+
+    fun activeRoute(speakerRequested: Boolean): CallAudioDeviceOption? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val device = audio.communicationDevice
+            if (device != null) {
+                val kind = kindForDeviceType(device.type)
+                if (kind != null) {
+                    val label = if (kind == CallAudioDeviceKind.BLUETOOTH || kind == CallAudioDeviceKind.WIRED_HEADSET) {
+                        device.productName?.toString()?.trim().orEmpty()
+                    } else {
+                        ""
+                    }
+                    return CallAudioDeviceOption(device.id, kind, label)
+                }
+            }
+        }
+        val routes = availableRoutes()
+        return when (currentRoute(speakerRequested)) {
+            CallAudioRoute.SPEAKER -> routes.firstOrNull { it.kind == CallAudioDeviceKind.SPEAKER }
+            CallAudioRoute.WIRED -> routes.firstOrNull { it.kind == CallAudioDeviceKind.BLUETOOTH }
+                ?: routes.firstOrNull { it.kind == CallAudioDeviceKind.WIRED_HEADSET }
+            CallAudioRoute.RECEIVER -> routes.firstOrNull { it.kind == CallAudioDeviceKind.EARPIECE }
+            CallAudioRoute.UNAVAILABLE -> null
+        }
+    }
+
     fun currentRoute(speakerRequested: Boolean): CallAudioRoute {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val device = audio.communicationDevice
@@ -847,6 +1008,31 @@ class CallAudio(context: Context) {
             type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> CallAudioRoute.RECEIVER
             isHeadsetOrBluetooth(type) -> CallAudioRoute.WIRED
             else -> if (speakerRequested) CallAudioRoute.SPEAKER else CallAudioRoute.RECEIVER
+        }
+
+        private fun kindForDeviceType(type: Int): CallAudioDeviceKind? = when {
+            type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> CallAudioDeviceKind.SPEAKER
+            type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> CallAudioDeviceKind.EARPIECE
+            isBluetoothDeviceType(type) -> CallAudioDeviceKind.BLUETOOTH
+            type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                type == AudioDeviceInfo.TYPE_USB_DEVICE ->
+                CallAudioDeviceKind.WIRED_HEADSET
+            else -> null
+        }
+
+        private fun isBluetoothDeviceType(type: Int): Boolean {
+            if (type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return true
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_HEARING_AID)
+        }
+
+        private fun routeSortOrder(kind: CallAudioDeviceKind): Int = when (kind) {
+            CallAudioDeviceKind.BLUETOOTH -> 0
+            CallAudioDeviceKind.WIRED_HEADSET -> 1
+            CallAudioDeviceKind.EARPIECE -> 2
+            CallAudioDeviceKind.SPEAKER -> 3
         }
 
         private val NON_SPEAKER_PRIORITY: List<Int> = buildList {

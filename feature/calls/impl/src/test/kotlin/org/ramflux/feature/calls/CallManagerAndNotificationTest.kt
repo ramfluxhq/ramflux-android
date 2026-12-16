@@ -100,4 +100,40 @@ class CallManagerAndNotificationTest {
         assertEquals(1, systemStops)
         assertFalse(ActiveCallGuard.isActive)
     }
+
+    @Test fun returnBarExcludesIncomingAndToggleMuteUpdatesSnapshot() = runTest(timeout = 5.seconds) {
+        val calls = object : CallDirectoryRepository {
+            override suspend fun list(account: String): ClientResult<List<CallRecord>> = ClientResult.Ready(emptyList())
+            override fun pending(account: String): CallSignal? = null
+            override suspend fun signal(account: String, attempt: CallSignal): ClientResult<CallRecord> =
+                ClientResult.Unavailable(org.ramflux.data.ClientFeature.CALLS, org.ramflux.data.UnavailableReason.UNSUPPORTED_BY_CORE)
+            override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override fun updates(account: String): Flow<ClientResult<Unit>> = MutableSharedFlow()
+        }
+        var lastMuted: Boolean? = null
+        val engine = object : CallMediaEngine by RefusingCallMediaEngine() {
+            override fun setMuted(muted: Boolean) {
+                lastMuted = muted
+            }
+        }
+        val system = object : CallSystemController {
+            override fun onCallState(
+                accountId: String,
+                callId: String,
+                stage: CallStage,
+                localVideoActive: Boolean,
+                videoOffered: Boolean
+            ) = Unit
+            override fun stop() = Unit
+        }
+        val manager = CallManager(calls, engine, system, backgroundScope)
+        assertFalse(ActiveCallSnapshot("a", "c1", stage = CallStage.INCOMING).showReturnBar)
+        assertFalse(ActiveCallSnapshot("a", "c1", stage = CallStage.ENDED).showReturnBar)
+        val live = ActiveCallSnapshot("a", "c1", peer = "Alice", stage = CallStage.IN_CALL)
+        org.junit.Assert.assertTrue(live.showReturnBar)
+        manager.syncFromSession(live)
+        manager.toggleMute()
+        assertEquals(true, lastMuted)
+        assertEquals(true, manager.activeCall.value?.muted)
+    }
 }

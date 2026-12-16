@@ -12,6 +12,8 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.SessionConfiguration
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -22,6 +24,7 @@ import android.os.HandlerThread
 import android.util.Range
 import android.view.Surface
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -50,7 +53,7 @@ internal class CallVideoController(
     private val running = AtomicBoolean(false)
     private val localVideoEnabled = AtomicBoolean(false)
     private val peerVideoEnabled = AtomicBoolean(false)
-    private val facingFront = AtomicBoolean(true)
+    private val facingFrontFlag = AtomicBoolean(true)
     private val frameId = AtomicLong(0L)
     private val lastSubmittedPtsUs = AtomicLong(-1L)
     private val lastAdmittedWallUs = AtomicLong(0L)
@@ -66,6 +69,18 @@ internal class CallVideoController(
 
     private val _remoteVideoActive = MutableStateFlow(false)
     val remoteVideoActive: StateFlow<Boolean> = _remoteVideoActive.asStateFlow()
+
+    private val _remoteVideoSize = MutableStateFlow(VIDEO_WIDTH to VIDEO_HEIGHT)
+    val remoteVideoSize: StateFlow<Pair<Int, Int>> = _remoteVideoSize.asStateFlow()
+
+    private val _localVideoSize = MutableStateFlow(VIDEO_HEIGHT to VIDEO_WIDTH)
+    val localVideoSize: StateFlow<Pair<Int, Int>> = _localVideoSize.asStateFlow()
+
+    private val _facingFront = MutableStateFlow(true)
+    val facingFront: StateFlow<Boolean> = _facingFront.asStateFlow()
+
+    private val _localPreviewMirrored = MutableStateFlow(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+    val localPreviewMirrored: StateFlow<Boolean> = _localPreviewMirrored.asStateFlow()
 
     @Volatile private var activeAccount: String? = null
 
@@ -109,6 +124,7 @@ internal class CallVideoController(
         if (!enabled && (wasEnabled || _remoteVideoActive.value)) {
             _remoteVideoActive.value = false
             _remoteRotation.value = 0
+            _remoteVideoSize.value = VIDEO_WIDTH to VIDEO_HEIGHT
             synchronized(decoderLock) {
                 releaseDecoderLocked()
             }
@@ -135,7 +151,10 @@ internal class CallVideoController(
     /** Switches between front and back cameras when local camera capture is active without changing Core's track revision. */
     fun switchCamera() {
         if (!localVideoEnabled.get()) return
-        facingFront.set(!facingFront.get())
+        val nextFront = !facingFrontFlag.get()
+        facingFrontFlag.set(nextFront)
+        _facingFront.value = nextFront
+        _localPreviewMirrored.value = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && nextFront
         configRevision.incrementAndGet()
         stopLocalCamera()
         startLocalCamera()
@@ -174,6 +193,7 @@ internal class CallVideoController(
         }
         _remoteVideoActive.value = false
         _remoteRotation.value = 0
+        _remoteVideoSize.value = VIDEO_WIDTH to VIDEO_HEIGHT
         lastSubmittedPtsUs.set(-1L)
         lastAdmittedWallUs.set(0L)
         activeAccount = null
@@ -184,10 +204,12 @@ internal class CallVideoController(
     private fun startLocalCamera(): Boolean {
         synchronized(cameraLock) {
             val manager = context.getSystemService(CameraManager::class.java) ?: return false
-            val selectedId = selectCameraId(manager, facingFront.get()) ?: return false
+            val selectedId = selectCameraId(manager, facingFrontFlag.get()) ?: return false
             val characteristics = runCatching { manager.getCameraCharacteristics(selectedId) }.getOrNull() ?: return false
             val sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
-            captureRotation.set((((sensorOrientation % 360) + 360) % 360) / 90)
+            val quarterTurns = (((sensorOrientation % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG) / QUARTER_TURN_DEG
+            captureRotation.set(quarterTurns)
+            _localVideoSize.value = if (quarterTurns % 2 == 1) VIDEO_HEIGHT to VIDEO_WIDTH else VIDEO_WIDTH to VIDEO_HEIGHT
             targetFpsRange = selectTargetFpsRange(characteristics)
             configRevision.incrementAndGet()
             cachedConfigNalus = emptyList()
@@ -287,6 +309,39 @@ internal class CallVideoController(
                 runCatching { session.close() }
             }
         }
+        val frontNow = facingFrontFlag.get()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val modernConfigured = runCatching {
+                val configs = buildList {
+                    if (inputSurface.isValid) add(OutputConfiguration(inputSurface))
+                    val preview = localPreviewSurface
+                    if (preview != null && preview.isValid) {
+                        add(
+                            OutputConfiguration(preview).apply {
+                                mirrorMode = OutputConfiguration.MIRROR_MODE_NONE
+                            }
+                        )
+                    }
+                }
+                if (configs.isNotEmpty()) {
+                    val sessionConfig = SessionConfiguration(
+                        SessionConfiguration.SESSION_REGULAR,
+                        configs,
+                        Executor { runnable -> handler.post(runnable) },
+                        callback
+                    )
+                    camera.createCaptureSession(sessionConfig)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (modernConfigured) {
+                _localPreviewMirrored.value = frontNow
+                return
+            }
+        }
+        _localPreviewMirrored.value = false
         runCatching {
             @Suppress("DEPRECATION")
             camera.createCaptureSession(surfaces, callback, handler)
@@ -545,7 +600,16 @@ internal class CallVideoController(
             }
             while (true) {
                 val outIdx = runCatching { codec.dequeueOutputBuffer(info, 0L) }.getOrElse { break }
-                if (outIdx >= 0) {
+                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val fmt = runCatching { codec.outputFormat }.getOrNull()
+                    if (fmt != null) {
+                        val width = extractDecodedWidth(fmt)
+                        val height = extractDecodedHeight(fmt)
+                        if (width > 0 && height > 0) {
+                            _remoteVideoSize.value = width to height
+                        }
+                    }
+                } else if (outIdx >= 0) {
                     runCatching { codec.releaseOutputBuffer(outIdx, true) }
                 } else {
                     break
@@ -644,9 +708,31 @@ internal class CallVideoController(
         }
     }
 
-    private companion object {
+    private fun extractDecodedWidth(format: MediaFormat): Int {
+        if (format.containsKey(CROP_RIGHT) && format.containsKey(CROP_LEFT)) {
+            val cropped = format.getInteger(CROP_RIGHT) - format.getInteger(CROP_LEFT) + 1
+            if (cropped > 0) return cropped
+        }
+        return if (format.containsKey(MediaFormat.KEY_WIDTH)) format.getInteger(MediaFormat.KEY_WIDTH) else VIDEO_WIDTH
+    }
+
+    private fun extractDecodedHeight(format: MediaFormat): Int {
+        if (format.containsKey(CROP_BOTTOM) && format.containsKey(CROP_TOP)) {
+            val cropped = format.getInteger(CROP_BOTTOM) - format.getInteger(CROP_TOP) + 1
+            if (cropped > 0) return cropped
+        }
+        return if (format.containsKey(MediaFormat.KEY_HEIGHT)) format.getInteger(MediaFormat.KEY_HEIGHT) else VIDEO_HEIGHT
+    }
+
+    internal companion object {
         const val VIDEO_WIDTH = 640
         const val VIDEO_HEIGHT = 480
+        private const val FULL_TURN_DEG = 360
+        private const val QUARTER_TURN_DEG = 90
+        private const val CROP_LEFT = "crop-left"
+        private const val CROP_RIGHT = "crop-right"
+        private const val CROP_TOP = "crop-top"
+        private const val CROP_BOTTOM = "crop-bottom"
         const val MIN_VIDEO_FPS = 15
         const val VIDEO_FPS = 30
         const val MIN_PTS_STEP_US = 25_000L

@@ -70,7 +70,14 @@ enum class CallStage { PERMISSION, STARTING, OUTGOING, INCOMING, CONNECTING, IN_
     val elapsedSeconds: Long? = null,
     val endNotice: UiText? = null,
     val busy: Boolean = false,
-    val problem: UiText? = null
+    val problem: UiText? = null,
+    val remoteVideoSize: Pair<Int, Int> = CallVideoController.VIDEO_WIDTH to CallVideoController.VIDEO_HEIGHT,
+    val localVideoSize: Pair<Int, Int> = CallVideoController.VIDEO_HEIGHT to CallVideoController.VIDEO_WIDTH,
+    val localPreviewMirrored: Boolean = true,
+    val signalQuality: CallSignalQuality = CallSignalQuality.GOOD,
+    val availableAudioRoutes: List<CallAudioDeviceOption> = emptyList(),
+    val activeAudioRoute: CallAudioDeviceOption? = null,
+    val endedDurationSeconds: Long? = null
 ) {
     override fun toString() = "CallSessionState(<redacted>)"
 }
@@ -90,8 +97,10 @@ sealed interface CallSessionAction {
     data object HangUp : CallSessionAction
     data object ToggleMute : CallSessionAction
     data object ToggleSpeaker : CallSessionAction
+    data class SelectAudioRoute(val option: CallAudioDeviceOption) : CallSessionAction
     data object ToggleCamera : CallSessionAction
     data object SwitchCamera : CallSessionAction
+    data object Minimize : CallSessionAction
     data object AppLocked : CallSessionAction
     data object OpenCameraPermission : CallSessionAction
     data object Retry : CallSessionAction
@@ -160,6 +169,9 @@ class CallSessionViewModel @Inject constructor(
     private var avatarJob: Job? = null
     private var loadedAvatarPeer: Pair<String, String>? = null
     private var mediaStarted = false
+    private var initialElapsedSeconds = 0L
+    private var currentElapsedSeconds: Long? = null
+    private var answeredAtMonotonicMs: Long? = null
 
     @Volatile private var teardownRequested = false
 
@@ -190,32 +202,80 @@ class CallSessionViewModel @Inject constructor(
         .distinctUntilChanged()
         .flatMapLatest { inCall ->
             if (!inCall) {
+                currentElapsedSeconds = null
                 flowOf(null)
             } else {
                 flow {
-                    var elapsed = 0L
+                    var elapsed = initialElapsedSeconds
+                    currentElapsedSeconds = elapsed
                     emit(elapsed)
                     while (true) {
                         delay(TIMER_TICK_MS)
                         elapsed += 1L
+                        currentElapsedSeconds = elapsed
                         emit(elapsed)
                     }
                 }
             }
         }
 
+    private data class VideoEngineSnapshot(
+        val remoteRotation: Int,
+        val remoteVideoActive: Boolean,
+        val mediaFailed: Boolean,
+        val remoteVideoSize: Pair<Int, Int>,
+        val localVideoSize: Pair<Int, Int>
+    )
+
+    private data class AudioEngineSnapshot(
+        val localPreviewMirrored: Boolean,
+        val signalQuality: CallSignalQuality,
+        val availableAudioRoutes: List<CallAudioDeviceOption>,
+        val activeAudioRoute: CallAudioDeviceOption?
+    )
+
     private data class EngineSnapshot(
         val remoteRotation: Int,
         val remoteVideoActive: Boolean,
-        val mediaFailed: Boolean
+        val mediaFailed: Boolean,
+        val remoteVideoSize: Pair<Int, Int>,
+        val localVideoSize: Pair<Int, Int>,
+        val localPreviewMirrored: Boolean,
+        val signalQuality: CallSignalQuality,
+        val availableAudioRoutes: List<CallAudioDeviceOption>,
+        val activeAudioRoute: CallAudioDeviceOption?
     )
 
-    private val engineFlow: Flow<EngineSnapshot> = combine(
+    private val videoEngineFlow: Flow<VideoEngineSnapshot> = combine(
         engine.remoteRotation,
         engine.remoteVideoActive,
         engine.mediaFailed,
-        ::EngineSnapshot
+        engine.remoteVideoSize,
+        engine.localVideoSize,
+        ::VideoEngineSnapshot
     )
+
+    private val audioEngineFlow: Flow<AudioEngineSnapshot> = combine(
+        engine.localPreviewMirrored,
+        engine.signalQuality,
+        engine.availableAudioRoutes,
+        engine.activeAudioRoute,
+        ::AudioEngineSnapshot
+    )
+
+    private val engineFlow: Flow<EngineSnapshot> = combine(videoEngineFlow, audioEngineFlow) { video, audio ->
+        EngineSnapshot(
+            remoteRotation = video.remoteRotation,
+            remoteVideoActive = video.remoteVideoActive,
+            mediaFailed = video.mediaFailed,
+            remoteVideoSize = video.remoteVideoSize,
+            localVideoSize = video.localVideoSize,
+            localPreviewMirrored = audio.localPreviewMirrored,
+            signalQuality = audio.signalQuality,
+            availableAudioRoutes = audio.availableAudioRoutes,
+            activeAudioRoute = audio.activeAudioRoute
+        )
+    }
 
     /** Bounded 2 s fallback poll active strictly while the call screen is subscribed and a call is live. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -253,22 +313,39 @@ class CallSessionViewModel @Inject constructor(
         } else {
             screen
         }
-        val withVideo = if (withMedia.stage == CallStage.IN_CALL && !withMedia.mediaUnavailable) {
+        val withEngine = if (withMedia.stage == CallStage.IN_CALL && !withMedia.mediaUnavailable) {
             withMedia.copy(
                 peerVideoEnabled = withMedia.peerVideoEnabled || eng.remoteVideoActive,
                 remoteRotation = eng.remoteRotation and 3,
+                remoteVideoSize = eng.remoteVideoSize,
+                localVideoSize = eng.localVideoSize,
+                localPreviewMirrored = eng.localPreviewMirrored,
+                signalQuality = eng.signalQuality,
+                availableAudioRoutes = eng.availableAudioRoutes,
+                activeAudioRoute = eng.activeAudioRoute,
                 elapsedSeconds = elapsed
             )
         } else {
-            withMedia.copy(elapsedSeconds = if (withMedia.stage == CallStage.IN_CALL) elapsed else null)
+            withMedia.copy(
+                signalQuality = eng.signalQuality,
+                availableAudioRoutes = eng.availableAudioRoutes,
+                activeAudioRoute = eng.activeAudioRoute,
+                elapsedSeconds = if (withMedia.stage == CallStage.IN_CALL) elapsed else null
+            )
         }
         // A closed session ends the signalling path; the call is not shown as connected.
         if (
-            status.phase == ClientPhase.OPEN || withVideo.stage == CallStage.ENDED
+            status.phase == ClientPhase.OPEN || withEngine.stage == CallStage.ENDED
         ) {
-            withVideo
+            withEngine
         } else {
-            withVideo.copy(stage = CallStage.CONNECTION_LOST, localVideoEnabled = false, busy = false, elapsedSeconds = null)
+            withEngine.copy(
+                stage = CallStage.CONNECTION_LOST,
+                localVideoEnabled = false,
+                busy = false,
+                signalQuality = CallSignalQuality.POOR,
+                elapsedSeconds = null
+            )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), CallSessionState())
 
@@ -308,6 +385,13 @@ class CallSessionViewModel @Inject constructor(
                     pendingOutgoingVideoPermission = false
                     avatarJob?.cancel()
                     loadedAvatarPeer = null
+                    val anchor = existingLive?.answeredAtMonotonicMs
+                    answeredAtMonotonicMs = anchor
+                    initialElapsedSeconds = if (existingLive?.stage == CallStage.IN_CALL && anchor != null) {
+                        ((monotonicMs() - anchor) / TIMER_TICK_MS).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                     if (existingLive != null) {
                         local.value = CallSessionState(
                             stage = existingLive.stage,
@@ -364,11 +448,21 @@ class CallSessionViewModel @Inject constructor(
                     local.update { it.copy(speaker = next) }
                 }
             }
+            is CallSessionAction.SelectAudioRoute -> {
+                if (local.value.stage == CallStage.IN_CALL && !local.value.mediaUnavailable && !engine.mediaFailed.value) {
+                    engine.selectAudioRoute(action.option)
+                    local.update { it.copy(speaker = action.option.kind == CallAudioDeviceKind.SPEAKER) }
+                }
+            }
             CallSessionAction.ToggleCamera -> toggleCamera()
             CallSessionAction.SwitchCamera -> {
                 if (local.value.stage == CallStage.IN_CALL && local.value.localVideoEnabled && !local.value.mediaUnavailable) {
                     engine.switchCamera()
                 }
+            }
+            CallSessionAction.Minimize -> {
+                disableLocalCameraImmediately()
+                viewModelScope.launch { channel.send(CallSessionEvent.Close) }
             }
             CallSessionAction.AppLocked -> disableLocalCameraImmediately()
             CallSessionAction.Close -> {
@@ -589,6 +683,16 @@ class CallSessionViewModel @Inject constructor(
         }
 
         val finalStage = stageFor(effective.phase)
+        if (finalStage == CallStage.IN_CALL && answeredAtMonotonicMs == null) {
+            answeredAtMonotonicMs = monotonicMs()
+        }
+        val endedDuration = if (finalStage == CallStage.ENDED) {
+            currentElapsedSeconds ?: answeredAtMonotonicMs?.let { anchor ->
+                ((monotonicMs() - anchor) / TIMER_TICK_MS).coerceAtLeast(0L)
+            }
+        } else {
+            null
+        }
         loadPeerAvatarIfNeeded(id, effective.peer)
         if (finalStage == CallStage.ENDED) {
             teardownRequested = true
@@ -597,6 +701,8 @@ class CallSessionViewModel @Inject constructor(
             pendingOutgoingVideoPermission = false
             localVideoWanted = false
             localVideoOn = false
+            answeredAtMonotonicMs = null
+            initialElapsedSeconds = 0L
             callManager.teardown()
             if (effective.endReason == "answered_elsewhere") {
                 local.value = CallSessionState(
@@ -625,7 +731,8 @@ class CallSessionViewModel @Inject constructor(
                     muted = local.value.muted,
                     speaker = local.value.speaker,
                     localVideoEnabled = localVideoOn,
-                    mediaStarted = mediaStarted
+                    mediaStarted = mediaStarted,
+                    answeredAtMonotonicMs = answeredAtMonotonicMs
                 )
             )
         }
@@ -651,7 +758,8 @@ class CallSessionViewModel @Inject constructor(
             cameraPermissionDenied = if (finalStage == CallStage.ENDED) false else camDenied,
             avatarPath = local.value.avatarPath,
             endNotice = endNotice,
-            problem = effective.failure?.let(::localizedCallReason)
+            problem = effective.failure?.let(::localizedCallReason),
+            endedDurationSeconds = endedDuration
         )
     }
 
@@ -762,8 +870,10 @@ class CallSessionViewModel @Inject constructor(
                     muted = stateNow.muted,
                     speaker = stateNow.speaker,
                     localVideoEnabled = false,
-                    mediaStarted = mediaStarted
-                )
+                    mediaStarted = mediaStarted,
+                    answeredAtMonotonicMs = answeredAtMonotonicMs
+                ),
+                hadLocalVideo = stateNow.localVideoEnabled
             )
         } else {
             teardownRequested = true
@@ -775,6 +885,9 @@ class CallSessionViewModel @Inject constructor(
 
 private const val TIMER_TICK_MS = 1_000L
 private const val ACTIVE_FALLBACK_POLL_MS = 2_000L
+private const val NANOS_PER_MS = 1_000_000L
+
+private fun monotonicMs(): Long = System.nanoTime() / NANOS_PER_MS
 
 internal val ACTIVE_CALL_STAGES = setOf(
     CallStage.IN_CALL,
