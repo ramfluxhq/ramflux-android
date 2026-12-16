@@ -123,8 +123,15 @@ class FakeAccountSecurity : AccountSecurityRepository {
         calls += "lock-app:$account"
         return lockApp
     }
-    override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long): ClientResult<PairingInvitation> {
-        calls += "begin"
+    val beginRendezvousQrs = mutableListOf<String?>()
+    override suspend fun beginPairing(
+        account: String,
+        displayName: String,
+        leaseSeconds: Long,
+        rendezvousQr: String?
+    ): ClientResult<PairingInvitation> {
+        calls += if (rendezvousQr != null) "begin:qr" else "begin"
+        beginRendezvousQrs += rendezvousQr
         return begin ?: ClientResult.Unavailable(ClientFeature.SETTINGS)
     }
     override suspend fun pairingStatus(account: String, operationId: String, generation: ULong): ClientResult<PairingState> {

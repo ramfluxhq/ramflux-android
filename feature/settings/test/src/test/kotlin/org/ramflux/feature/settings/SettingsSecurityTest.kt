@@ -21,7 +21,7 @@ class SettingsSecurityTest {
         override fun starting(description: Description) = Dispatchers.setMain(StandardTestDispatcher())
         override fun finished(description: Description) = Dispatchers.resetMain()
     }
-    private fun TestScope.open(security: FakeAccountSecurity): SettingsViewModel {
+    private fun TestScope.open(security: AccountSecurityRepository): SettingsViewModel {
         val vm = SettingsViewModel(
             FakeSettingsAccounts(),
             FakeDeviceDirectory(),
@@ -249,5 +249,144 @@ class SettingsSecurityTest {
         runCurrent()
         assertFalse("finalizing pairing must not be cancelled on Back", security.calls.any { it.startsWith("cancel:") })
         assertNotNull("persisted operation stays stored when finalizing", store.load("a"))
+    }
+
+    private fun validDesktopRendezvousQr(): String {
+        val k1 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 1 })
+        val k2 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 2 })
+        val k3 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 3 })
+        val json = """{"exp":1765872000,"jpk":"$k3","nk":"$k1","o":"https://vd2-rf.sylvode.org:8443","rid":"$k2","v":2}"""
+        return PairingRendezvousQr.PREFIX +
+            java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray(Charsets.UTF_8))
+    }
+
+    @Test fun scanningDesktopQrTransitionsDirectlyToSasAndApprove() = runTest(timeout = 5.seconds) {
+        val qr = validDesktopRendezvousQr()
+        val token = "{\"schema\":\"ramflux.pairing.InviteToken.v2\",\"recipient_token\":\"secret\"}".toByteArray()
+        val security = FakeAccountSecurity().apply {
+            begin = ClientResult.Ready(PairingInvitation("op-qr", 2u, 2_000_000_000, SecretBytes.take(token)))
+            statuses += ClientResult.Ready(state(PairingPhase.INVITED).copy(operationId = "op-qr"))
+            statuses += ClientResult.Ready(
+                state(PairingPhase.SAS_PENDING, emoji = listOf(0, 1, 2, 3, 4, 5, 63)).copy(operationId = "op-qr")
+            )
+        }
+        val vm = open(security)
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm.onAction(SettingsAction.ScanPairingQr("  $qr  "))
+        runCurrent()
+
+        assertTrue("scanned rendezvous token bytes are erased immediately", token.all { it == 0.toByte() })
+        assertEquals(listOf("begin:qr"), security.calls.filter { it.startsWith("begin") })
+        assertEquals(listOf<String?>(qr), security.beginRendezvousQrs)
+        // While waiting for Desktop to join (phase still INVITED), phone stays in WORKING instead of showing phone QR.
+        assertEquals(PairingStep.WORKING, vm.state.value.pairing.step)
+        assertEquals(0, vm.state.value.pairing.invitationChunks)
+        assertEquals(0, vm.state.value.pairing.invitationModules)
+        assertTrue(vm.state.value.pairing.canCancel)
+
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(PairingStep.COMPARE, vm.state.value.pairing.step)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 63), vm.state.value.pairing.emoji)
+
+        security.step = ClientResult.Ready(state(PairingPhase.PROPOSAL_PENDING, proposal = "ph").copy(operationId = "op-qr"))
+        vm.onAction(SettingsAction.ComparePairing(true))
+        runCurrent()
+        assertEquals(PairingStep.REVIEW, vm.state.value.pairing.step)
+
+        vm.onAction(SettingsAction.ApprovePairing)
+        security.step = ClientResult.Ready(state(PairingPhase.COMPLETED, result = "Completed").copy(operationId = "op-qr"))
+        vm.onAction(SettingsAction.ConfirmApprovePairing)
+        runCurrent()
+        assertEquals(PairingStep.ENDED, vm.state.value.pairing.step)
+        assertEquals(PairingEnd.COMPLETED, vm.state.value.pairing.ended)
+
+        vm.onAction(SettingsAction.RestartPairingScan)
+        runCurrent()
+        assertEquals(PairingStep.IDLE, vm.state.value.pairing.step)
+        assertEquals(1, vm.state.value.pairing.scanAttempt)
+    }
+
+    @Test fun duplicateScanCallbacksWhileInFlightAreIgnored() = runTest(timeout = 5.seconds) {
+        val qr = validDesktopRendezvousQr()
+        val gate = CompletableDeferred<ClientResult<PairingInvitation>>()
+        var beginCount = 0
+        val security = object : AccountSecurityRepository by FakeAccountSecurity() {
+            override suspend fun beginPairing(
+                account: String,
+                displayName: String,
+                leaseSeconds: Long,
+                rendezvousQr: String?
+            ): ClientResult<PairingInvitation> {
+                beginCount++
+                return gate.await()
+            }
+        }
+        val vm = open(security)
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm.onAction(SettingsAction.ScanPairingQr(qr))
+        vm.onAction(SettingsAction.ScanPairingQr(qr))
+        runCurrent()
+        assertEquals(PairingStep.STARTING, vm.state.value.pairing.step)
+        assertEquals(1, beginCount)
+        gate.complete(
+            ClientResult.Failed(
+                ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = PairingWireResult.EXPIRED)
+            )
+        )
+        runCurrent()
+        assertEquals(PairingStep.IDLE, vm.state.value.pairing.step)
+        assertEquals(1, vm.state.value.pairing.scanAttempt)
+    }
+
+    @Test fun scanErrorsStayRetryableInIdleAndShowQrInsteadEntersInvitedFlow() = runTest(timeout = 5.seconds) {
+        val qr = validDesktopRendezvousQr()
+        val security = FakeAccountSecurity()
+        val vm = open(security)
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+
+        // Invalid QR (contact card) keeps scanner active with inline error.
+        vm.onAction(SettingsAction.ScanPairingQr("ramflux://contact/v3/abc"))
+        runCurrent()
+        assertEquals(PairingStep.IDLE, vm.state.value.pairing.step)
+        assertEquals(1, vm.state.value.pairing.scanAttempt)
+        assertEquals(
+            org.ramflux.feature.settings.impl.R.string.settings_pairing_scan_invalid_qr,
+            (vm.state.value.pairing.problem as org.ramflux.designsystem.UiText.Resource).id
+        )
+        assertTrue(security.calls.none { it.startsWith("begin") })
+
+        // Core refusal codes keep scanner active with localized retryable copy.
+        val cases = listOf(
+            PairingWireResult.NODE_MISMATCH to org.ramflux.feature.settings.impl.R.string.settings_pairing_node_mismatch,
+            PairingWireResult.EXPIRED to org.ramflux.feature.settings.impl.R.string.settings_pairing_scan_expired,
+            PairingWireResult.REPLAY to org.ramflux.feature.settings.impl.R.string.settings_pairing_scan_replay,
+            PairingWireResult.NOT_FOUND to org.ramflux.feature.settings.impl.R.string.settings_pairing_scan_not_found
+        )
+        var expectedAttempt = 1
+        for ((wireCode, expectedStringRes) in cases) {
+            security.begin = ClientResult.Failed(
+                ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = wireCode)
+            )
+            vm.onAction(SettingsAction.ScanPairingQr(qr))
+            runCurrent()
+            expectedAttempt++
+            assertEquals(PairingStep.IDLE, vm.state.value.pairing.step)
+            assertEquals(expectedAttempt, vm.state.value.pairing.scanAttempt)
+            assertEquals(wireCode, vm.state.value.pairing.result)
+            assertEquals(
+                expectedStringRes,
+                (vm.state.value.pairing.problem as org.ramflux.designsystem.UiText.Resource).id
+            )
+        }
+
+        // Secondary action ("Show QR code instead") switches cleanly to the phone-generates-QR flow.
+        security.begin = ClientResult.Ready(PairingInvitation("op-show", 1u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+        security.statuses += ClientResult.Ready(state(PairingPhase.INVITED).copy(operationId = "op-show"))
+        vm.onAction(SettingsAction.StartPairing)
+        runCurrent()
+        assertEquals(PairingStep.INVITED, vm.state.value.pairing.step)
+        assertNull(security.beginRendezvousQrs.last())
+        assertTrue(vm.state.value.pairing.invitationModules > 0)
     }
 }

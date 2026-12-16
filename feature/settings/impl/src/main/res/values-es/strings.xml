@@ -91,8 +91,7 @@
     <string name="settings_blocked_by_sdk">Aún no disponible.</string>
     <string name="settings_pairing_title">Vincular un dispositivo nuevo</string>
     <string name="settings_pairing_row_help">Este teléfono lo invita y lo aprueba</string>
-    <string name="settings_pairing_help">Este teléfono crea una invitación de un solo uso para tu otro dispositivo, compara un código con él y lo aprueba. Unirse a una cuenta desde un teléfono aún no está disponible.</string>
-    <string name="settings_pairing_start">Crear invitación</string>
+    <string name="settings_pairing_help">Este teléfono crea una invitación de un solo uso para tu otro dispositivo, compara un código con él y lo aprueba.</string>
     <string name="settings_pairing_working">Procesando…</string>
     <string name="settings_pairing_compare">Comprueba que el otro dispositivo muestre los mismos símbolos en el mismo orden.</string>
     <string name="settings_pairing_match">Coinciden</string>
@@ -238,4 +237,21 @@
     <string name="settings_app_lock_biometric_available">Disponible en este dispositivo</string>
     <string name="settings_app_lock_biometric_not_enrolled">Configura la biometría en los ajustes del sistema</string>
     <string name="settings_app_lock_biometric_unavailable">No disponible en este dispositivo</string>
+    <string name="settings_pairing_scan_prompt">Escanea el código QR que aparece en tu computadora</string>
+    <string name="settings_pairing_scan_help">Abre Ramflux en tu otro dispositivo para mostrar su código QR de vinculación.</string>
+    <string name="settings_pairing_show_qr_instead">Mostrar código QR en su lugar</string>
+    <string name="settings_pairing_scan_again">Escanear código QR</string>
+    <string name="settings_pairing_scan_connecting">Conectando con tu otro dispositivo…</string>
+    <string name="settings_pairing_node_mismatch">El otro dispositivo está conectado a un servidor diferente. Cámbialo al nodo de esta cuenta y vuelve a escanear.</string>
+    <string name="settings_pairing_scan_expired">Este código QR ha caducado. Actualízalo en tu otro dispositivo y vuelve a escanear.</string>
+    <string name="settings_pairing_scan_replay">Este código QR ya fue utilizado. Muestra un código QR nuevo en tu otro dispositivo y vuelve a escanear.</string>
+    <string name="settings_pairing_scan_not_found">No se encontró esa solicitud de vinculación. Actualiza el código QR en tu otro dispositivo y vuelve a escanear.</string>
+    <string name="settings_pairing_scan_invalid_qr">No es un código QR válido para vincular dispositivos de Ramflux. Escanea el código QR que aparece en tu computadora.</string>
+    <string name="settings_pairing_camera_permission_title">Se necesita acceso a la cámara</string>
+    <string name="settings_pairing_camera_permission_body">Permite el acceso a la cámara para escanear el código QR de tu computadora o muestra un código QR en este teléfono.</string>
+    <string name="settings_pairing_camera_unavailable">La cámara no está disponible en este dispositivo. Muestra un código QR en este teléfono.</string>
+    <string name="settings_pairing_camera_allow">Permitir cámara</string>
+    <string name="settings_pairing_camera_settings">Abrir ajustes del sistema</string>
+    <string name="settings_pairing_torch_on">Encender linterna</string>
+    <string name="settings_pairing_torch_off">Apagar linterna</string>
 </resources>

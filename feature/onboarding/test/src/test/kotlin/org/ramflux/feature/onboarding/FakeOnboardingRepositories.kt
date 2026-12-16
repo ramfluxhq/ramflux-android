@@ -89,7 +89,7 @@ class FakeOnboardingSecurity : AccountSecurityRepository {
             PairingState(operationId, generation, PairingPhase.CANCELLED, 0L, null, null, null, null, emptyList(), 0L, null, "Cancelled")
         )
     }
-    override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long) =
+    override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long, rendezvousQr: String?) =
         ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
     override suspend fun approvePairing(account: String, state: PairingState, approved: Boolean) =
         ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)

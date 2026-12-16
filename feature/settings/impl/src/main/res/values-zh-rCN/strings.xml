@@ -144,9 +144,7 @@
     <!-- Value under the link-device row. -->
     <string name="settings_pairing_row_help">由此手机邀请并批准</string>
     <!-- Explains the inviting side and that joining from a phone is not available. -->
-    <string name="settings_pairing_help">此手机为你的另一台设备生成一次性邀请，与其核对代码后批准。暂不支持从手机加入账户。</string>
-    <!-- Button that creates a pairing invitation. -->
-    <string name="settings_pairing_start">生成邀请</string>
+    <string name="settings_pairing_help">此手机为你的另一台设备生成一次性邀请，与其核对代码后批准。</string>
     <!-- Shown while the pairing step runs. -->
     <string name="settings_pairing_working">处理中…</string>
     <!-- Instruction to compare the emoji on both devices. -->
@@ -332,4 +330,21 @@
     <string name="settings_app_lock_biometric_available">本设备支持生物识别</string>
     <string name="settings_app_lock_biometric_not_enrolled">请在系统设置中录入生物识别</string>
     <string name="settings_app_lock_biometric_unavailable">本设备不支持</string>
+    <string name="settings_pairing_scan_prompt">扫描电脑屏幕上显示的二维码</string>
+    <string name="settings_pairing_scan_help">在另一台设备上打开 Ramflux 以显示关联二维码。</string>
+    <string name="settings_pairing_show_qr_instead">改用本机出示二维码</string>
+    <string name="settings_pairing_scan_again">扫描二维码</string>
+    <string name="settings_pairing_scan_connecting">正在连接另一台设备…</string>
+    <string name="settings_pairing_node_mismatch">另一台设备连接到了不同的服务器。请将其切换到当前账户所在的节点后重新扫描。</string>
+    <string name="settings_pairing_scan_expired">此二维码已过期。请在另一台设备上刷新二维码后重新扫描。</string>
+    <string name="settings_pairing_scan_replay">此二维码已被使用。请在另一台设备上生成新二维码后重新扫描。</string>
+    <string name="settings_pairing_scan_not_found">未找到该关联请求。请在另一台设备上刷新二维码后重新扫描。</string>
+    <string name="settings_pairing_scan_invalid_qr">这不是有效的 Ramflux 设备关联二维码。请扫描电脑屏幕上显示的二维码。</string>
+    <string name="settings_pairing_camera_permission_title">需要相机权限</string>
+    <string name="settings_pairing_camera_permission_body">允许相机权限以扫描电脑屏幕上显示的二维码，或改用本机出示二维码。</string>
+    <string name="settings_pairing_camera_unavailable">此设备无法使用相机。请改用本机出示二维码。</string>
+    <string name="settings_pairing_camera_allow">允许相机</string>
+    <string name="settings_pairing_camera_settings">打开系统设置</string>
+    <string name="settings_pairing_torch_on">打开手电筒</string>
+    <string name="settings_pairing_torch_off">关闭手电筒</string>
 </resources>

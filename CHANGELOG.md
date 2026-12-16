@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Implement Mobile Sponsor QR Scanner ("Scan Desktop QR") device-linking flow (`:core:data`, `:core:designsystem`, `:feature:contacts`, `:feature:settings`):
+  - Added pure `PairingRendezvousQr` parser/validator (`ramflux-pair-qr-v2:<unpadded_base64url>` with closed `v=2`, `o`, `nk`, `rid`, `jpk`, `exp` checks and redacted `toString()`), extended `AccountSecurityRepository.beginPairing` / `DefaultAccountSecurityRepository` to serialize optional `"rendezvous_qr"` into `ramflux.pairing.Begin.v2` only when non-null, and added `PairingWireResult.NODE_MISMATCH` (`"NodeMismatch"`) and `PairingWireResult.REPLAY` (`"Replay"`).
+  - Extracted reusable Camera2 QR scanner primitives (`KitQrCameraPreview`, `KitQrViewfinderOverlay`, `KitQrCircleButton`, `KitQrTorchGlyph`, `hasQrCameraPermission`) into `:core:designsystem` (`KitQrScanner.kt`) and reused them across both `ContactQrScannerDialog` and `PairingQrScannerCard`.
+  - Updated `Settings -> Devices -> Link a new device` (`SettingsPages`, `SettingsViewModel`, `PairingQrScanner`) to open the live "Scan Desktop QR" flow by default with camera permission / unavailable handling, duplicate-scan in-flight guard, immediate token erasure on rendezvous delivery, direct transition into 7-symbol SAS verification and Approve, inline retryable errors (`NodeMismatch`, `Expired`, `Replay`, `NotFound`, invalid QR), and a secondary "Show QR code instead" fallback to the phone-generates-QR flow across all 6 beta locales (`en`, `es`, `ja`, `ko`, `zh-rCN`, `zh-rTW`).
+
 - Simplify the Conversations list top header to a single trailing action button (`:feature:conversations`, `:app`):
   - Removed the left compose (`square-pen`) button and the old overflow popup menu (`Contacts` / `Strangers`) from `ConversationsHeader`, leaving a single trailing three-dots (`ellipsis`) button that directly navigates to the Contacts/compose destination (`ConversationsAction.Compose` -> `ContactsRoute`).
   - Cleaned up unused menu actions/events/callbacks (`OpenContacts`, `OpenStrangers`, `Contacts`, `Strangers`, `onContacts`, `onStrangers`) and removed unused `conversations_menu*` string resources across all 6 locales (`en`, `es`, `ja`, `ko`, `zh-rCN`, `zh-rTW`).

@@ -925,29 +925,82 @@ internal fun LazyListScope.pairingPage(
     drawInvitationQr: (((Int, Int) -> Boolean) -> Unit) -> Unit
 ) {
     val pairing = state.pairing
-    item("pairing-help") {
-        KitSecurityWarning(
-            stringResource(R.string.settings_pairing_title),
-            stringResource(R.string.settings_pairing_help),
-            KitWarningTone.Warning
-        )
+    if (pairing.step == PairingStep.IDLE) {
+        item("pairing-scan-header") {
+            val theme = LocalRFTheme.current
+            Column(verticalArrangement = Arrangement.spacedBy((theme.gap * .35f).dp)) {
+                Text(
+                    stringResource(R.string.settings_pairing_scan_prompt),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = theme.text,
+                    modifier = Modifier.testTag("pairing-scan-prompt")
+                )
+                KitMeta(stringResource(R.string.settings_pairing_scan_help))
+            }
+        }
     }
     pairing.problem?.let { problem ->
         item("pairing-error") { KitTipBar(problem.render(), "circle-alert", tag = "pairing-error") }
     }
     when (pairing.step) {
-        PairingStep.IDLE, PairingStep.ENDED -> {
-            pairing.ended?.let { end -> item("pairing-ended") { PairingEnded(end, pairing.result) } }
+        PairingStep.IDLE -> {
+            item("pairing-scanner") {
+                PairingQrScannerCard(
+                    enabled = state.accountLabel != null,
+                    scanAttempt = pairing.scanAttempt,
+                    onValidQr = { onAction(SettingsAction.ScanPairingQr(it)) },
+                    onInvalidQr = { onAction(SettingsAction.InvalidPairingQr) }
+                )
+            }
             item("pairing-start") {
-                KitButton(stringResource(R.string.settings_pairing_start), {
-                    onAction(SettingsAction.StartPairing)
-                }, enabled = state.accountLabel != null, tag = "pairing-start")
+                KitButton(
+                    stringResource(R.string.settings_pairing_show_qr_instead),
+                    { onAction(SettingsAction.StartPairing) },
+                    kind = KitButtonKind.Secondary,
+                    enabled = state.accountLabel != null,
+                    tag = "pairing-start"
+                )
+            }
+        }
+        PairingStep.ENDED -> {
+            pairing.ended?.let { end -> item("pairing-ended") { PairingEnded(end, pairing.result) } }
+            item("pairing-scan-again") {
+                KitButton(
+                    stringResource(R.string.settings_pairing_scan_again),
+                    { onAction(SettingsAction.RestartPairingScan) },
+                    enabled = state.accountLabel != null,
+                    tag = "pairing-scan-again"
+                )
+            }
+            item("pairing-start") {
+                KitButton(
+                    stringResource(R.string.settings_pairing_show_qr_instead),
+                    { onAction(SettingsAction.StartPairing) },
+                    kind = KitButtonKind.Secondary,
+                    enabled = state.accountLabel != null,
+                    tag = "pairing-start"
+                )
             }
         }
         PairingStep.STARTING, PairingStep.WORKING -> item("pairing-working") {
-            KitEmpty("loader-circle", stringResource(R.string.settings_pairing_working), "")
+            KitEmpty(
+                "loader-circle",
+                stringResource(
+                    if (pairing.fromQrScan) R.string.settings_pairing_scan_connecting else R.string.settings_pairing_working
+                ),
+                ""
+            )
         }
-        PairingStep.INVITED -> item("pairing-invitation") { Invitation(pairing, onAction, drawInvitation, drawInvitationQr) }
+        PairingStep.INVITED -> {
+            item("pairing-help") {
+                KitSecurityWarning(
+                    stringResource(R.string.settings_pairing_title),
+                    stringResource(R.string.settings_pairing_help),
+                    KitWarningTone.Warning
+                )
+            }
+            item("pairing-invitation") { Invitation(pairing, onAction, drawInvitation, drawInvitationQr) }
+        }
         PairingStep.COMPARE -> item("pairing-compare") {
             Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
                 Text(stringResource(R.string.settings_pairing_compare))
@@ -1061,6 +1114,8 @@ private fun PairingEnded(end: PairingEnd, result: String?) {
         PairingWireResult.WRONG_CONTEXT -> R.string.settings_pairing_wrong_context
         PairingWireResult.UPDATE_REQUIRED -> R.string.settings_pairing_update_required
         PairingWireResult.VAULT_UNAVAILABLE -> R.string.settings_pairing_vault_unavailable
+        PairingWireResult.NODE_MISMATCH -> R.string.settings_pairing_node_mismatch
+        PairingWireResult.REPLAY -> R.string.settings_pairing_scan_replay
         PairingWireResult.NOT_FOUND -> R.string.settings_pairing_not_offered
         else -> null
     }

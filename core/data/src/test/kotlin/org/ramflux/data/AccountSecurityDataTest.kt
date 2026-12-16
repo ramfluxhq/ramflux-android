@@ -36,8 +36,45 @@ class AccountSecurityDataTest {
             assertEquals(listOf("call", "group", "message", "register", "sync"), body["capabilities"]!!.jsonArray.map { it.jsonPrimitive.content })
             assertEquals(1_000L, body["lease_not_before"]?.jsonPrimitive?.long)
             assertEquals(1_000L + AccountSecurityRepository.DEFAULT_LEASE_SECONDS, body["lease_expires_at"]?.jsonPrimitive?.long)
+            assertFalse("rendezvous_qr must be omitted when null", "rendezvous_qr" in body)
             assertTrue(repo.beginPairing("account", "") is ClientResult.Failed)
             assertEquals(1, abi.submitted.size)
+        } finally { client.close() }
+    }
+
+    @Test fun beginWithRendezvousQrSerializesFieldAndMapsNodeMismatchAndReplay() = runTest(timeout = 5.seconds) {
+        val keyA = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 1 })
+        val keyB = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 2 })
+        val keyC = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 3 })
+        val payloadJson = """{"exp":1765872000,"jpk":"$keyC","nk":"$keyA","o":"https://vd2-rf.sylvode.org:8443","rid":"$keyB","v":2}"""
+        val qr = PairingRendezvousQr.PREFIX +
+            java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(payloadJson.toByteArray(Charsets.UTF_8))
+
+        val abi = FakeAbi().apply {
+            completionBody = result("""{"tag":"begin","value":{"schema":"ramflux.pairing.BeginResult.v2","version":2,"operation_id":"op-qr","generation":1,"expires_at":2000000000,"invite_token":{"schema":"ramflux.pairing.InviteToken.v2","recipient_token":"secret-token"}}}""")
+        }
+        val client = (CoreClient.open(abi, "/test/pair-begin-qr", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAccountSecurityRepository(SdkRepositoryTransport { client }) { 1_000L }
+            // Invalid QR fails locally before reaching the SDK.
+            assertTrue(repo.beginPairing("account", "Pixel", rendezvousQr = "ramflux://contact/v3/abc") is ClientResult.Failed)
+            assertEquals(0, abi.submitted.size)
+
+            val invitation = (repo.beginPairing("account", "Pixel", rendezvousQr = "  $qr\n") as ClientResult.Ready).value
+            assertEquals("op-qr", invitation.operationId)
+            invitation.close()
+            val body = abi.submitted.single()["body"]!!.jsonObject
+            assertEquals(qr, body["rendezvous_qr"]?.jsonPrimitive?.content)
+
+            abi.completionBody = result("""{"tag":"error","error":{"schema":"ramflux.pairing.Failure.v2","version":2,"code":"NodeMismatch","retry_after_ms":null}}""")
+            val mismatch = repo.beginPairing("account", "Pixel", rendezvousQr = qr) as ClientResult.Failed
+            assertEquals(PairingWireResult.NODE_MISMATCH, mismatch.problem.statusName)
+            assertEquals(ClientOutcome.REFUSED, mismatch.problem.outcome)
+
+            abi.completionBody = result("""{"tag":"error","error":{"schema":"ramflux.pairing.Failure.v2","version":2,"code":"Replay","retry_after_ms":null}}""")
+            val replay = repo.beginPairing("account", "Pixel", rendezvousQr = qr) as ClientResult.Failed
+            assertEquals(PairingWireResult.REPLAY, replay.problem.statusName)
+            assertEquals(ClientOutcome.REFUSED, replay.problem.outcome)
         } finally { client.close() }
     }
 

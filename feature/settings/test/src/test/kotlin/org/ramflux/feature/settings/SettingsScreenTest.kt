@@ -182,4 +182,55 @@ class SettingsScreenTest {
         compose.onNodeWithText("Reading account state…").assertDoesNotExist()
         compose.onNodeWithTag("settings-own-avatar", useUnmergedTree = true).assertExists()
     }
+
+    @Test fun pairingPrimaryFlowShowsScannerPromptErrorAndShowQrInsteadFallback() {
+        var locale by mutableStateOf("en")
+        var state by mutableStateOf(
+            SettingsState(
+                page = SettingsPage.PAIRING,
+                accountLabel = "Alice",
+                pairing = SettingsPairing(step = PairingStep.IDLE)
+            )
+        )
+        val actions = mutableListOf<SettingsAction>()
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
+                RamfluxTheme { SettingsScreen(state, actions::add) }
+            }
+        }
+        compose.onNodeWithTag("pairing-scan-prompt").assertTextEquals("Scan the QR code shown on your computer")
+        compose.onNodeWithTag("pairing-camera-permission").assertExists()
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("pairing-start")
+        compose.onNodeWithTag("pairing-start").assertTextContains("Show QR code instead").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf<SettingsAction>(SettingsAction.StartPairing), actions)
+            state = state.copy(
+                pairing = state.pairing.copy(
+                    problem = uiText(org.ramflux.feature.settings.impl.R.string.settings_pairing_node_mismatch)
+                )
+            )
+        }
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("pairing-error")
+        compose.onNodeWithTag("pairing-error").assertExists()
+        compose.onNodeWithText(
+            "The other device is using a different server. Switch it to this account's node and scan again."
+        ).assertExists()
+        compose.runOnIdle { locale = "zh-CN" }
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("pairing-scan-header")
+        compose.onNodeWithTag("pairing-scan-prompt").assertTextEquals("扫描电脑屏幕上显示的二维码")
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("pairing-start")
+        compose.onNodeWithTag("pairing-start").assertTextContains("改用本机出示二维码")
+
+        compose.runOnIdle {
+            locale = "en"
+            state = state.copy(
+                pairing = SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.CANCELLED)
+            )
+        }
+        compose.onNode(hasScrollToKeyAction()).performScrollToKey("pairing-scan-again")
+        compose.onNodeWithTag("pairing-scan-again").performClick()
+        compose.runOnIdle {
+            assertEquals(SettingsAction.RestartPairingScan, actions.last())
+        }
+    }
 }

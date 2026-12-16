@@ -48,9 +48,11 @@ object PairingWireResult {
     const val BUSY = "Busy"
     const val EXPIRED = "Expired"
     const val HEAD_CHANGED = "HeadChanged"
+    const val NODE_MISMATCH = "NodeMismatch"
     const val NOT_FOUND = "NotFound"
     const val PRIMARY_REQUIRED = "PrimaryRequired"
     const val PUBLICATION_PENDING = "PublicationPending"
+    const val REPLAY = "Replay"
     const val RETIRED = "Retired"
     const val SAS_MISMATCH = "SasMismatch"
     const val UPDATE_REQUIRED = "UpdateRequired"
@@ -112,8 +114,17 @@ interface AccountSecurityRepository {
         return ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
     }
 
-    /** `device.pair.begin` with every linked-device capability for [leaseSeconds]; [displayName] names this phone. */
-    suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long = DEFAULT_LEASE_SECONDS): ClientResult<PairingInvitation>
+    /**
+     * `device.pair.begin` with every linked-device capability for [leaseSeconds]; [displayName] names this phone.
+     * When [rendezvousQr] is non-null (`ramflux-pair-qr-v2:<base64url>`), Core seals and delivers the invitation
+     * directly to the joining device's rendezvous slot before returning.
+     */
+    suspend fun beginPairing(
+        account: String,
+        displayName: String,
+        leaseSeconds: Long = DEFAULT_LEASE_SECONDS,
+        rendezvousQr: String? = null,
+    ): ClientResult<PairingInvitation>
 
     /**
      * Joins an existing account on this device using a primary device's invitation token (`device.pair.join`).
@@ -198,7 +209,7 @@ interface AccountSecurityRepository {
 /** Fallback repository for tests and previews that do not wire account security. */
 object UnavailableAccountSecurityRepository : AccountSecurityRepository {
     private fun unavailable() = ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
-    override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long) = unavailable()
+    override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long, rendezvousQr: String?) = unavailable()
     override suspend fun pairingStatus(account: String, operationId: String, generation: ULong) = unavailable()
     override suspend fun confirmPairing(account: String, state: PairingState, match: Boolean) = unavailable()
     override suspend fun approvePairing(account: String, state: PairingState, approved: Boolean) = unavailable()

@@ -317,6 +317,13 @@ class SettingsViewModel @Inject constructor(
                 }
             }
             SettingsAction.StartPairing -> startPairing()
+            is SettingsAction.ScanPairingQr -> scanPairingQr(action.payload)
+            SettingsAction.InvalidPairingQr -> if (local.value.pairing.step == PairingStep.IDLE && pairingJob?.isActive != true) {
+                pairing { it.copy(problem = uiText(R.string.settings_pairing_scan_invalid_qr), result = null) }
+            }
+            SettingsAction.RestartPairingScan -> if (local.value.pairing.step == PairingStep.ENDED && pairingJob?.isActive != true) {
+                pairing { SettingsPairing(step = PairingStep.IDLE, scanAttempt = it.scanAttempt + 1) }
+            }
             is SettingsAction.InvitationAsText -> pairing { it.copy(invitationAsText = action.text) }
             is SettingsAction.ComparePairing -> pairingStep(
                 PairingStep.COMPARE
@@ -503,6 +510,105 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /** Starts pairing by delivering a sealed invitation to a scanned desktop rendezvous QR code. */
+    private fun scanPairingQr(rawPayload: String) {
+        val account = activeAccount ?: return
+        if (pairingJob?.isActive == true || local.value.pairing.step !in setOf(PairingStep.IDLE, PairingStep.ENDED)) return
+        val parsed = PairingRendezvousQr.parse(rawPayload)
+        if (parsed == null) {
+            pairing {
+                SettingsPairing(
+                    step = PairingStep.IDLE,
+                    scanAttempt = it.scanAttempt + 1,
+                    problem = uiText(R.string.settings_pairing_scan_invalid_qr)
+                )
+            }
+            return
+        }
+        eraseInvitation()
+        pairingState = null
+        pairingOperation = null
+        pairingAccount = account
+        val attempt = local.value.pairing.scanAttempt
+        local.update {
+            it.copy(
+                pairing = SettingsPairing(
+                    step = PairingStep.STARTING,
+                    scanAttempt = attempt,
+                    fromQrScan = true
+                )
+            )
+        }
+        pairingJob = viewModelScope.launch {
+            var begun = withBusyRetry {
+                security.beginPairing(account, DEVICE_NAME, rendezvousQr = parsed.canonicalPayload)
+            }
+            if (begun is ClientResult.Failed && begun.problem.statusName == PAIRING_BUSY) {
+                val saved = pairingStore.load(account)
+                if (saved != null) {
+                    when (val status = security.pairingStatus(account, saved.operationId, saved.generation)) {
+                        is ClientResult.Ready -> if (!status.value.phase.terminal) {
+                            pairingAccount = account
+                            pairingOperation = saved.operationId to saved.generation
+                            if (!apply(status.value)) follow(account, saved.operationId, saved.generation)
+                            return@launch
+                        } else {
+                            pairingStore.clear(account)
+                            begun = security.beginPairing(account, DEVICE_NAME, rendezvousQr = parsed.canonicalPayload)
+                        }
+                        is ClientResult.Failed -> if (status.problem.statusName in TERMINAL_PAIRING_ERRORS) {
+                            pairingStore.clear(account)
+                            begun = security.beginPairing(account, DEVICE_NAME, rendezvousQr = parsed.canonicalPayload)
+                        }
+                        is ClientResult.Unavailable -> Unit
+                    }
+                }
+            }
+            when (val startedResult = begun) {
+                is ClientResult.Ready -> {
+                    val started = startedResult.value
+                    // Core delivered the sealed invitation via rendezvous; erase local token bytes immediately before polling.
+                    started.close()
+                    pairingOperation = started.operationId to started.generation
+                    pairingStore.save(account, SavedPairingOperation(started.operationId, started.generation))
+                    pairing {
+                        it.copy(
+                            step = PairingStep.WORKING,
+                            expiresAt = started.expiresAt,
+                            fromQrScan = true,
+                            canCancel = true,
+                            problem = null
+                        )
+                    }
+                    follow(account, started.operationId, started.generation)
+                }
+                is ClientResult.Failed -> {
+                    clearPairingSession()
+                    pairing {
+                        SettingsPairing(
+                            step = PairingStep.IDLE,
+                            scanAttempt = attempt + 1,
+                            fromQrScan = true,
+                            result = startedResult.problem.statusName,
+                            problem = startedResult.problem.pairingMessage(fromScan = true)
+                        )
+                    }
+                }
+                is ClientResult.Unavailable -> {
+                    clearPairingSession()
+                    pairing {
+                        SettingsPairing(
+                            step = PairingStep.IDLE,
+                            scanAttempt = attempt + 1,
+                            fromQrScan = true,
+                            problem = startedResult.reason.message()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     /** Resumes any non-terminal pairing operation persisted for the active account when reopening Pairing. */
     private fun resumePersistedPairingIfAny() {
         val account = activeAccount ?: return
@@ -599,7 +705,7 @@ class SettingsViewModel @Inject constructor(
             state.phase.terminal -> PairingStep.ENDED
             state.phase == PairingPhase.SAS_PENDING && state.emojiIndices != null -> PairingStep.COMPARE
             state.phase == PairingPhase.PROPOSAL_PENDING && state.proposalHash != null -> PairingStep.REVIEW
-            state.phase == PairingPhase.INVITED -> PairingStep.INVITED
+            state.phase == PairingPhase.INVITED && invitation != null -> PairingStep.INVITED
             else -> PairingStep.WORKING
         }
         val ended = when (state.phase) {
@@ -1562,7 +1668,7 @@ private fun ClientProblem.codeMessage(): UiText = when (statusName) {
     else -> if (outcome == ClientOutcome.REFUSED) uiText(R.string.settings_code_refused) else message()
 }
 
-private fun ClientProblem.pairingMessage(): UiText = when (statusName) {
+private fun ClientProblem.pairingMessage(fromScan: Boolean = false): UiText = when (statusName) {
     PAIRING_BUSY -> uiText(R.string.settings_pairing_busy)
     PairingWireResult.PRIMARY_REQUIRED -> uiText(R.string.settings_pairing_primary_required)
     PairingWireResult.SAS_MISMATCH -> uiText(R.string.settings_pairing_sas_mismatch)
@@ -1570,7 +1676,10 @@ private fun ClientProblem.pairingMessage(): UiText = when (statusName) {
     PairingWireResult.WRONG_CONTEXT -> uiText(R.string.settings_pairing_wrong_context)
     PairingWireResult.UPDATE_REQUIRED -> uiText(R.string.settings_pairing_update_required)
     PairingWireResult.VAULT_UNAVAILABLE -> uiText(R.string.settings_pairing_vault_unavailable)
-    PairingWireResult.NOT_FOUND -> uiText(R.string.settings_pairing_not_offered)
+    PairingWireResult.NODE_MISMATCH -> uiText(R.string.settings_pairing_node_mismatch)
+    PairingWireResult.EXPIRED -> uiText(if (fromScan) R.string.settings_pairing_scan_expired else R.string.settings_pairing_expired)
+    PairingWireResult.REPLAY -> uiText(R.string.settings_pairing_scan_replay)
+    PairingWireResult.NOT_FOUND -> uiText(if (fromScan) R.string.settings_pairing_scan_not_found else R.string.settings_pairing_not_offered)
     else -> message()
 }
 

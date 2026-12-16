@@ -44,6 +44,10 @@ enum class PairingEnd { COMPLETED, CANCELLED, EXPIRED, REJECTED, FAILED }
     val invitationModules: Int = 0,
     /** The invitation is shown as numbered text chunks instead of the QR code. */
     val invitationAsText: Boolean = false,
+    /** Increments whenever a scanned rendezvous QR fails retryably so the camera scanner re-arms. */
+    val scanAttempt: Int = 0,
+    /** True while a pairing ceremony was started by scanning a desktop rendezvous QR code. */
+    val fromQrScan: Boolean = false,
     val emoji: ImmutableList<Int> = persistentListOf(),
     val peerName: String? = null,
     val peerDevice: String? = null,

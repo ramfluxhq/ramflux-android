@@ -91,8 +91,7 @@
     <string name="settings_blocked_by_sdk">尚無法使用。</string>
     <string name="settings_pairing_title">連結新裝置</string>
     <string name="settings_pairing_row_help">此手機會邀請並核准該裝置</string>
-    <string name="settings_pairing_help">此手機會為你的另一台裝置建立一次性邀請，與其比對代碼，然後核准它。目前尚無法從手機加入帳號。</string>
-    <string name="settings_pairing_start">建立邀請</string>
+    <string name="settings_pairing_help">此手機會為你的另一台裝置建立一次性邀請，與其比對代碼，然後核准它。</string>
     <string name="settings_pairing_working">處理中…</string>
     <string name="settings_pairing_compare">請確認另一台裝置顯示的符號相同，且順序一致。</string>
     <string name="settings_pairing_match">相符</string>
@@ -238,4 +237,21 @@
     <string name="settings_app_lock_biometric_available">此裝置支援生物辨識</string>
     <string name="settings_app_lock_biometric_not_enrolled">請在系統設定中設定生物辨識</string>
     <string name="settings_app_lock_biometric_unavailable">此裝置不支援</string>
+    <string name="settings_pairing_scan_prompt">掃描電腦螢幕上顯示的 QR 碼</string>
+    <string name="settings_pairing_scan_help">在另一台裝置上開啟 Ramflux 以顯示連結 QR 碼。</string>
+    <string name="settings_pairing_show_qr_instead">改用本機顯示 QR 碼</string>
+    <string name="settings_pairing_scan_again">掃描 QR 碼</string>
+    <string name="settings_pairing_scan_connecting">正在連線至另一台裝置…</string>
+    <string name="settings_pairing_node_mismatch">另一台裝置連線到不同的伺服器。請將其切換至此帳號所在的節點後重新掃描。</string>
+    <string name="settings_pairing_scan_expired">此 QR 碼已過期。請在另一台裝置上重新整理後再次掃描。</string>
+    <string name="settings_pairing_scan_replay">此 QR 碼已被使用。請在另一台裝置上產生新的 QR 碼後重新掃描。</string>
+    <string name="settings_pairing_scan_not_found">找不到該連結要求。請在另一台裝置上重新整理 QR 碼後再次掃描。</string>
+    <string name="settings_pairing_scan_invalid_qr">這不是有效的 Ramflux 裝置連結 QR 碼。請掃描電腦螢幕上顯示的 QR 碼。</string>
+    <string name="settings_pairing_camera_permission_title">需要相機權限</string>
+    <string name="settings_pairing_camera_permission_body">允許相機權限以掃描電腦螢幕上顯示的 QR 碼，或改用本機顯示 QR 碼。</string>
+    <string name="settings_pairing_camera_unavailable">此裝置無法使用相機。請改用本機顯示 QR 碼。</string>
+    <string name="settings_pairing_camera_allow">允許相機</string>
+    <string name="settings_pairing_camera_settings">開啟系統設定</string>
+    <string name="settings_pairing_torch_on">開啟手電筒</string>
+    <string name="settings_pairing_torch_off">關閉手電筒</string>
 </resources>

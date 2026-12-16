@@ -59,8 +59,18 @@ internal class DefaultAccountSecurityRepository(
         }
     }
 
-    override suspend fun beginPairing(account: String, displayName: String, leaseSeconds: Long): ClientResult<PairingInvitation> {
+    override suspend fun beginPairing(
+        account: String,
+        displayName: String,
+        leaseSeconds: Long,
+        rendezvousQr: String?,
+    ): ClientResult<PairingInvitation> {
         if (!valid(account) || displayName.isBlank() || displayName.length > 128 || leaseSeconds !in 3600L..MAX_LEASE_SECONDS) return invalid()
+        val normalizedQr = if (rendezvousQr != null) {
+            PairingRendezvousQr.parse(rendezvousQr)?.canonicalPayload ?: return invalid()
+        } else {
+            null
+        }
         val now = clock()
         val body = SecretBody.fields {
             header("Begin")
@@ -70,6 +80,9 @@ internal class DefaultAccountSecurityRepository(
             publicText("display_name", displayName)
             publicText("device_label", displayName)
             publicText("platform", "android")
+            if (normalizedQr != null) {
+                publicText("rendezvous_qr", normalizedQr)
+            }
         }
         return when (val reply = devices.pairBegin(context(account), body)) {
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())

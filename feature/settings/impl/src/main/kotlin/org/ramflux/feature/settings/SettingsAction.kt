@@ -31,8 +31,13 @@ sealed interface SettingsAction {
     data class ExitUnderstood(val checked: Boolean) : SettingsAction
     data object CancelAccountExit : SettingsAction
 
-    /** Linking a new device: this phone invites, compares, reviews and approves. */
+    /** Linking a new device: this phone scans a desktop QR (primary) or shows an invitation QR (fallback). */
     data object StartPairing : SettingsAction
+    class ScanPairingQr(val payload: String) : SettingsAction {
+        override fun toString(): String = "ScanPairingQr(<redacted>)"
+    }
+    data object InvalidPairingQr : SettingsAction
+    data object RestartPairingScan : SettingsAction
     data class InvitationAsText(val text: Boolean) : SettingsAction
     data class ComparePairing(val match: Boolean) : SettingsAction
     data object ApprovePairing : SettingsAction

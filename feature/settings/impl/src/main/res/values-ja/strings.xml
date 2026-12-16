@@ -91,8 +91,7 @@
     <string name="settings_blocked_by_sdk">まだ利用できません。</string>
     <string name="settings_pairing_title">新しい端末をリンク</string>
     <string name="settings_pairing_row_help">この端末が招待して承認します</string>
-    <string name="settings_pairing_help">この端末が、もう一方の端末向けに一度だけ有効な招待を作成し、コードを照合してから承認します。端末からアカウントに参加する機能はまだ利用できません。</string>
-    <string name="settings_pairing_start">招待を作成</string>
+    <string name="settings_pairing_help">この端末が、もう一方の端末向けに一度だけ有効な招待を作成し、コードを照合してから承認します。</string>
     <string name="settings_pairing_working">処理中…</string>
     <string name="settings_pairing_compare">もう一方の端末に同じ記号が同じ順序で表示されているか確認してください。</string>
     <string name="settings_pairing_match">一致</string>
@@ -238,4 +237,21 @@
     <string name="settings_app_lock_biometric_available">このデバイスで利用可能</string>
     <string name="settings_app_lock_biometric_not_enrolled">システム設定で生体認証を登録してください</string>
     <string name="settings_app_lock_biometric_unavailable">このデバイスでは利用できません</string>
+    <string name="settings_pairing_scan_prompt">コンピューターに表示された QR コードをスキャンしてください</string>
+    <string name="settings_pairing_scan_help">別の端末で Ramflux を開き、リンク用の QR コードを表示してください。</string>
+    <string name="settings_pairing_show_qr_instead">代わりにこの端末で QR コードを表示</string>
+    <string name="settings_pairing_scan_again">QR コードをスキャン</string>
+    <string name="settings_pairing_scan_connecting">別の端末に接続しています…</string>
+    <string name="settings_pairing_node_mismatch">もう一方の端末が異なるサーバーに接続されています。このアカウントのノードに切り替えてからもう一度スキャンしてください。</string>
+    <string name="settings_pairing_scan_expired">この QR コードは期限切れです。別の端末で更新してからもう一度スキャンしてください。</string>
+    <string name="settings_pairing_scan_replay">この QR コードはすでに使用されています。別の端末で新しい QR コードを表示してからもう一度スキャンしてください。</string>
+    <string name="settings_pairing_scan_not_found">そのリンク要求が見つかりませんでした。別の端末で QR コードを更新してからもう一度スキャンしてください。</string>
+    <string name="settings_pairing_scan_invalid_qr">有効な Ramflux 端末リンク用 QR コードではありません。コンピューターに表示された QR コードをスキャンしてください。</string>
+    <string name="settings_pairing_camera_permission_title">カメラへのアクセスが必要です</string>
+    <string name="settings_pairing_camera_permission_body">コンピューターの QR コードをスキャンするにはカメラへのアクセスを許可してください。代わりにこの端末で QR コードを表示することもできます。</string>
+    <string name="settings_pairing_camera_unavailable">この端末ではカメラを利用できません。代わりにこの端末で QR コードを表示してください。</string>
+    <string name="settings_pairing_camera_allow">カメラを許可</string>
+    <string name="settings_pairing_camera_settings">システム設定を開く</string>
+    <string name="settings_pairing_torch_on">ライトをオンにする</string>
+    <string name="settings_pairing_torch_off">ライトをオフにする</string>
 </resources>
