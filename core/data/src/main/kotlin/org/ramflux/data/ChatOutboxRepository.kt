@@ -80,6 +80,8 @@ data class QueuedSend(
      * person's resend after the review sends it, under a new key; a whole-list save never clears it.
      */
     val blocked: Boolean = false,
+    /** Sub-second creation timestamp (epoch milliseconds) for exact chronological timeline merging. */
+    val sentAtMs: Long? = null,
 ) {
     /** Its request may have been issued: a body or a prepare id is stored. */
     val issued: Boolean get() = prepares.isNotEmpty() || body != null
@@ -470,6 +472,7 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                     put("operation", JsonPrimitive(send.operation))
                     put("text", JsonPrimitive(send.text))
                     put("sent_at", JsonPrimitive(send.sentAt))
+                    send.sentAtMs?.let { put("sent_at_ms", JsonPrimitive(it)) }
                     put("definite", JsonPrimitive(send.definite))
                     if (send.blocked) put("blocked", JsonPrimitive(true))
                     if (send.paused) put("paused", JsonPrimitive(true))
@@ -564,7 +567,8 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
             optional(row, "body"),
             (row["cancelled"] as? JsonPrimitive)?.booleanOrNull ?: false,
             (row["generations"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.longOrNull }.take(MAX_PREPARES),
-            (row["blocked"] as? JsonPrimitive)?.booleanOrNull ?: false
+            (row["blocked"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            (row["sent_at_ms"] as? JsonPrimitive)?.longOrNull
         )
     }
 

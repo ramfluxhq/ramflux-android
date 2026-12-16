@@ -42,6 +42,8 @@ data class MlsLocalSend(
     val sendAfter: Long? = null,
     val failure: MlsSendFailure? = null,
     val createdAt: Long = 0,
+    /** Newest confirmed `log_seq` already visible when this local send was created (guards against clock skew). */
+    val anchorLogSeq: Long? = null,
 ) {
     override fun toString() = "MlsLocalSend(<redacted>)"
 }

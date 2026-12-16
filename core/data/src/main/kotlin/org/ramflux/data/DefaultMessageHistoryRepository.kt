@@ -139,9 +139,10 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                 row.replyPreview, row.placeholder, row.service,
                 if (row.deleted) emptyList() else row.attachments.map { attachment(row, it) },
                 senderName = author?.name, senderAi = author?.ai == true, serviceAction = row.serviceAction,
+                hlcMs = row.hlcMs,
             )
         }
-        is CallHistoryEntry -> CallSummary(row.id, row.createdAt, row.own)
+        is CallHistoryEntry -> CallSummary(row.id, row.createdAt, row.own, row.hlcMs)
     }
 
     /** The SDK reader's attachment reference as the media layer's model; key material never reaches either. */

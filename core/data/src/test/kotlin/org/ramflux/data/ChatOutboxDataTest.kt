@@ -189,4 +189,18 @@ class ChatOutboxDataTest {
             root.deleteRecursively()
         }
     }
+
+    @Test fun sentAtMsRoundTripsAndLegacyRowsDecodeWithoutIt() = runTest {
+        val root = Files.createTempDirectory("outbox").toFile()
+        try {
+            val outbox = EncryptedChatOutboxRepository(root, AesGcmDraftCipher { key })
+            val withMs = QueuedSend("local:1", "op-1", "precise", 1_700_000_000L, sentAtMs = 1_700_000_000_450L)
+            val withoutMs = QueuedSend("local:2", "op-2", "legacy", 1_700_000_001L)
+            assertTrue(outbox.save("a", "c", listOf(withMs, withoutMs)) is ClientResult.Ready)
+            val restored = EncryptedChatOutboxRepository(root, AesGcmDraftCipher { key }).load("a", "c")
+            assertEquals(listOf(1_700_000_000_450L, null), restored.map { it.sentAtMs })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

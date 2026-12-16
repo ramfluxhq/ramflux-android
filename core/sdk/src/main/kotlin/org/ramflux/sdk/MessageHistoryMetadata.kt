@@ -5,7 +5,12 @@ package org.ramflux.sdk
 
 import java.text.BreakIterator
 
-sealed interface TimelineMetadata { val id: String; val conversationId: String; val createdAt: Long? }
+sealed interface TimelineMetadata {
+    val id: String
+    val conversationId: String
+    val createdAt: Long?
+    val hlcMs: Long? get() = null
+}
 data class TimelineReaction(val token: String, val count: Int) {
     override fun toString() = "TimelineReaction(<redacted>)"
 }
@@ -33,6 +38,8 @@ data class MessageHistoryEntry(
     val senderRoot: String? = null,
     /** A service row's action without its `SERVICE_` prefix, lower case (`member_added`, ...); null otherwise. */
     val serviceAction: String? = null,
+    /** Millisecond hybrid logical clock timestamp from `hlc_ms`, when present. */
+    override val hlcMs: Long? = null,
 ) : TimelineMetadata {
     override fun toString() = "MessageHistoryEntry(<redacted>)"
 }
@@ -70,6 +77,7 @@ data class CallHistoryEntry(
     override val conversationId: String,
     override val createdAt: Long?,
     val own: Boolean = false,
+    override val hlcMs: Long? = null,
 ) : TimelineMetadata {
     override fun toString() = "CallHistoryEntry(<redacted>)"
 }
@@ -358,16 +366,17 @@ object MessageHistoryMetadataReader {
     ): TimelineMetadata {
         val id = requireNotNull(fields.text(row, "id", true))
         val own = fields.optionalBoolean(row, "is_own") == true
-        val createdAt = displaySeconds(fields, row)
+        val hlcMs = displayMillis(fields, row)
+        val createdAt = hlcMs?.div(1000L)
         val erasure = fields.field(row, "erasure")?.takeIf { it.kind == 123 }
         val state = fields.text(row, "state")
-        if (state == "tombstone" || erasure != null) return deleted(id, conversation, own, createdAt)
-        if (kind == "call") return CallHistoryEntry(id, conversation, createdAt, own)
+        if (state == "tombstone" || erasure != null) return deleted(id, conversation, own, createdAt, hlcMs)
+        if (kind == "call") return CallHistoryEntry(id, conversation, createdAt, own, hlcMs)
         val sequence = fields.field(row, "device_sequence")
         val sequenceOk = sequence == null || sequence.kind == 110 ||
             (sequence.kind == 34 && fields.text(row, "device_sequence")?.matches(Regex("\\d{20}")) == true)
         if (!sequenceOk || state == "unsupported" || kind == "unsupported" || kind !in setOf("message", "service")) {
-            return placeholder(id, conversation, own, createdAt, kind == "service")
+            return placeholder(id, conversation, own, createdAt, kind == "service", hlcMs)
         }
         val revision = fields.optionalUnsigned(row, "revision") ?: 0L
         var resolved = messageText(fields, row, kind)
@@ -389,6 +398,7 @@ object MessageHistoryMetadataReader {
             replyTo = replyTo(fields, row), placeholder = !usable, service = kind == "service",
             attachments = attachments(fields, row), senderRoot = if (usable) senderRoot(fields, row) else null,
             serviceAction = action,
+            hlcMs = hlcMs,
         )
     }
 
@@ -515,11 +525,11 @@ object MessageHistoryMetadataReader {
         }
     }
 
-    private fun deleted(id: String, conversation: String, own: Boolean, createdAt: Long?) =
-        MessageHistoryEntry(id, conversation, null, own, true, null, createdAt)
+    private fun deleted(id: String, conversation: String, own: Boolean, createdAt: Long?, hlcMs: Long?) =
+        MessageHistoryEntry(id, conversation, null, own, true, null, createdAt, hlcMs = hlcMs)
 
-    private fun placeholder(id: String, conversation: String, own: Boolean, createdAt: Long?, service: Boolean) =
-        MessageHistoryEntry(id, conversation, null, own, false, null, createdAt, placeholder = true, service = service)
+    private fun placeholder(id: String, conversation: String, own: Boolean, createdAt: Long?, service: Boolean, hlcMs: Long?) =
+        MessageHistoryEntry(id, conversation, null, own, false, null, createdAt, placeholder = true, service = service, hlcMs = hlcMs)
 
     private fun senderRoot(fields: DisplayFields, row: ByteJson.Node): String? {
         val author = fields.field(row, "author")?.takeIf { it.kind == 123 } ?: return null
@@ -602,7 +612,7 @@ object MessageHistoryMetadataReader {
     }
 
     /** `hlc_ms` is milliseconds. A present value that is not a millisecond integer fails the page. */
-    private fun displaySeconds(fields: DisplayFields, row: ByteJson.Node): Long? {
+    private fun displayMillis(fields: DisplayFields, row: ByteJson.Node): Long? {
         val value = fields.field(row, "hlc_ms") ?: return null
         if (value.kind == 110) return null
         if (value.kind !in 48..57) throw IllegalArgumentException("hlc_ms")
@@ -610,7 +620,7 @@ object MessageHistoryMetadataReader {
         if (raw < 0 || raw > MAX_MS) throw IllegalArgumentException("hlc_ms")
         val seconds = raw / 1000
         if (seconds !in 0..MAX_SECONDS) throw IllegalArgumentException("hlc_ms")
-        return seconds
+        return raw
     }
 
     /** The bus event carries the update in `body`. Identity is not a root field of that frame. */

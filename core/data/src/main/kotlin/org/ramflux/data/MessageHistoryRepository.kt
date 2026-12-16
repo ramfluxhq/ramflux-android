@@ -7,7 +7,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import org.ramflux.sdk.HistoryErase
 
-sealed interface TimelineSummary { val id: String; val createdAt: Long? }
+sealed interface TimelineSummary {
+    val id: String
+    val createdAt: Long?
+    val hlcMs: Long? get() = null
+}
 data class MessageReaction(val token: String, val count: Int) {
     override fun toString() = "MessageReaction(<redacted>)"
 }
@@ -36,6 +40,8 @@ data class MessageSummary(
     val senderAi: Boolean = false,
     /** A service row's action (`member_added`, `member_removed`, `name_changed`, ..., `other`). */
     val serviceAction: String? = null,
+    /** Millisecond hybrid logical clock timestamp from Core, when available. */
+    override val hlcMs: Long? = null,
 ) : TimelineSummary {
     override fun toString() = "MessageSummary(<redacted>)"
 }
@@ -43,6 +49,7 @@ data class CallSummary(
     override val id: String,
     override val createdAt: Long?,
     val own: Boolean = false,
+    override val hlcMs: Long? = null,
 ) : TimelineSummary {
     override fun toString() = "CallSummary(<redacted>)"
 }

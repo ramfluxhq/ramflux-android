@@ -3297,4 +3297,285 @@ class ChatViewModelTest {
         assertEquals("keep me", vm.state.value.draft)
         assertNotNull(vm.state.value.problem)
     }
+
+    @Test fun olderOutboxMessagesStayBeforeNewerConfirmedWhilePreservingServerOrder() = runTest(timeout = 5.seconds) {
+        val serverRows = mutableListOf(
+            MessageSummary("m1", "peer", false, false, "first", 100L, hlcMs = 100_000L),
+            MessageSummary("m2", "me", true, false, "second confirmed", 120L, hlcMs = 120_000L),
+            // Intentional slightly earlier timestamp after m2 to verify confirmed rows never reorder out of Core seq order.
+            MessageSummary("m3", "peer", false, false, "third confirmed", 119L, hlcMs = 119_000L),
+            MessageSummary("m4", "me", true, false, "fourth confirmed", 130L, hlcMs = 130_000L)
+        )
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            reading = { ClientResult.Ready(serverRows.toList()) }
+            pendingSendsResult = ClientResult.Ready(
+                PendingSendPage(
+                    listOf(
+                        PendingSendSummary("op-sending", "cli-sending", "delivering", false, true, 9_999_999L, "c", emptyList())
+                    ),
+                    null
+                )
+            )
+            sendStatusFor = { op ->
+                when (op) {
+                    "op-failed" -> ClientResult.Ready(SendStatusSummary("failed", false, "none", false, null))
+                    else -> ClientResult.Failed(
+                        ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "not_found")
+                    )
+                }
+            }
+        }
+        val outbox = FakeChatOutbox().apply {
+            stored["a/c"] = listOf(
+                QueuedSend("local:op-failed", "op-failed", "old failed", 105L, sentAtMs = 105_000L),
+                QueuedSend("local:op-sending", "op-sending", "old sending", 110L, sentAtMs = 110_000L)
+            )
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            queue(media, session), FakeChatCards(), coordinator(outbox),
+            UnavailableContactIdentity, NoOpAvatarRepository, UnavailableAgentDirectory,
+            NetworkConnectivity { true }
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        assertEquals(
+            listOf("m1", "local:op-failed", "local:op-sending", "m2", "m3", "m4"),
+            vm.state.value.rows.map { it.id }
+        )
+
+        // Once op-sending settles and Core returns m5, local:op-sending reconciles cleanly while local:op-failed stays in place.
+        serverRows += MessageSummary("m5", "me", true, false, "old sending", 135L, hlcMs = 135_000L)
+        history.signal(
+            ChatSignal(
+                refresh = false,
+                sendChanged = SendChangedSignal(
+                    operationId = "op-sending",
+                    clientMessageId = "cli-sending",
+                    conversationId = "c",
+                    deliveryState = SendDeliveryState.SUBMITTED,
+                    messageId = "m5"
+                )
+            )
+        )
+        runCurrent()
+
+        assertEquals(
+            listOf("m1", "local:op-failed", "m2", "m3", "m4", "m5"),
+            vm.state.value.rows.map { it.id }
+        )
+    }
+
+    @Test fun subSecondOutboxAndConfirmedMessagesOrderChronologicallyByMillis() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            reading = {
+                ClientResult.Ready(
+                    listOf(
+                        MessageSummary("srv-newer", "me", true, false, "newer same second", 1_000L, hlcMs = 1_000_600L)
+                    )
+                )
+            }
+            pendingSendsResult = ClientResult.Ready(PendingSendPage(emptyList(), null))
+            sendStatusFor = { ClientResult.Ready(SendStatusSummary("failed", false, "none", false, null)) }
+        }
+        val outbox = FakeChatOutbox().apply {
+            stored["a/c"] = listOf(
+                QueuedSend("local:op-earlier", "op-earlier", "earlier same second", 1_000L, sentAtMs = 1_000_100L)
+            )
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            queue(media, session), FakeChatCards(), coordinator(outbox),
+            UnavailableContactIdentity, NoOpAvatarRepository, UnavailableAgentDirectory,
+            NetworkConnectivity { true }
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        assertEquals(listOf("local:op-earlier", "srv-newer"), vm.state.value.rows.map { it.id })
+    }
+
+    @Test fun newlySentLocalMessageAnchorsAfterAlreadyLoadedPeerClockSkewMessage() = runTest(timeout = 5.seconds) {
+        val now = System.currentTimeMillis() / 1000L
+        val serverRows = mutableListOf(
+            MessageSummary("srv-skew", "peer", false, false, "peer clock ahead", now + 10L, hlcMs = (now + 10L) * 1000L)
+        )
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            reading = { ClientResult.Ready(serverRows.toList()) }
+            sendResult = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.REFUSED, statusName = "refused"))
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        vm.onAction(ChatAction.Draft("my reply"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        val localId = vm.state.value.rows.last().id
+        assertEquals(listOf("srv-skew", localId), vm.state.value.rows.map { it.id })
+
+        // A later confirmed message still appears after the failed reply, never leaving the reply stuck at the bottom.
+        serverRows += MessageSummary("srv-after", "me", true, false, "later confirmed", now + 20L, hlcMs = (now + 20L) * 1000L)
+        vm.onAction(ChatAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("srv-skew", localId, "srv-after"), vm.state.value.rows.map { it.id })
+    }
+
+    @Test fun restoreOutboxReconcilesAlreadyLoadedServerRowAndAvoidsFalseDuplicateMatch() = runTest(timeout = 5.seconds) {
+        val now = System.currentTimeMillis() / 1000L
+        val serverRows = mutableListOf(
+            MessageSummary("srv-1", "me", true, false, "ok", now - 5L),
+            MessageSummary("srv-2", "peer", false, false, "newer", now)
+        )
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            reading = { ClientResult.Ready(serverRows.toList()) }
+            sendResult = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.REFUSED, statusName = "refused"))
+            pendingSendsResult = ClientResult.Ready(PendingSendPage(emptyList(), null))
+            sendStatusFor = { op ->
+                when (op) {
+                    "op-old-fail" -> ClientResult.Ready(SendStatusSummary("failed", false, "none", false, null))
+                    else -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "not_found"))
+                }
+            }
+        }
+        val outbox = FakeChatOutbox().apply {
+            stored["a/c"] = listOf(
+                QueuedSend("local:op-dup", "op-dup", "ok", now - 5L),
+                QueuedSend("local:op-old-fail", "op-old-fail", "failed older", now - 3L)
+            )
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history, FakeChatAccounts(), session, FakeChatDrafts(), media, FakeChatStager(),
+            queue(media, session), FakeChatCards(), coordinator(outbox),
+            UnavailableContactIdentity, NoOpAvatarRepository, UnavailableAgentDirectory,
+            NetworkConnectivity { true }
+        )
+        observe(vm)
+        runCurrent()
+        load(vm)
+
+        // local:op-dup was already confirmed as srv-1 and pruned on restore; local:op-old-fail sits chronologically before srv-2.
+        assertEquals(listOf("srv-1", "local:op-old-fail", "srv-2"), vm.state.value.rows.map { it.id })
+
+        // Sending another "ok" that fails must NOT be falsely pruned by pre-existing baseline row srv-1.
+        vm.onAction(ChatAction.Draft("ok"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        vm.onAction(ChatAction.Refresh)
+        runCurrent()
+        val failedOks = vm.state.value.rows.filterIsInstance<MessageItem>()
+            .filter { it.delivery == LocalDelivery.FAILED && (it.content as? UiText.Data)?.value == "ok" }
+        assertEquals(1, failedOks.size)
+    }
+
+    @Test fun mlsGroupOlderPendingAndFailedPostsStayBeforeNewerConfirmedPosts() = runTest(timeout = 5.seconds) {
+        var clockMs = 10_000L
+        val bus = MutableSharedFlow<MlsGroupSignal>(extraBufferCapacity = 16)
+        val sendQueue = ArrayDeque<ClientResult<MlsGroupSend>>()
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override fun events(account: String): Flow<MlsGroupSignal> = bus
+            override suspend fun history(
+                account: String,
+                groupId: String,
+                afterLogSeq: Long?,
+                beforeLogSeq: Long?,
+                limit: Int
+            ): ClientResult<MlsGroupHistory> {
+                val rows = if (afterLogSeq == null) {
+                    listOf(
+                        MlsGroupPost(
+                            1L, "p1", MlsGroupAuthor("a-ana", "Ana", false, false), 10_000L, MlsGroupPostKind.TEXT,
+                            "first", null, emptyList(), MlsGroupPostState.Sent(1L), emptyList(), null, null, null
+                        )
+                    )
+                } else {
+                    emptyList()
+                }
+                return ClientResult.Ready(MlsGroupHistory(rows, 1L, 1L, false))
+            }
+
+            override suspend fun send(
+                account: String,
+                groupId: String,
+                text: String,
+                replyTo: String?,
+                mentions: List<String>
+            ): ClientResult<MlsGroupSend> = sendQueue.removeFirst()
+        }
+        var nextLocalId = 1
+        val session = MlsGroupSession(repo, backgroundScope, clock = { clockMs }, newId = { "loc-${nextLocalId++}" })
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices(), clock = { clockMs })
+        mlsTaking(vm.state)
+        vm.onAction(ChatAction.Load("a", "g", "g", "Team"))
+        runCurrent()
+
+        // t=15s: failed post
+        clockMs = 15_000L
+        sendQueue += ClientResult.Ready(MlsGroupSend("p-fail", MlsGroupPostState.Failed("host_unreachable")))
+        vm.onAction(ChatAction.Draft("failed post"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+
+        // t=16s: queued post
+        clockMs = 16_000L
+        sendQueue += ClientResult.Ready(MlsGroupSend("p-queued", MlsGroupPostState.Queued(MlsGroupQueuedReason.HOST_UNREACHABLE)))
+        vm.onAction(ChatAction.Draft("queued post"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+
+        // t=17s: delayed post
+        clockMs = 17_000L
+        sendQueue += ClientResult.Ready(MlsGroupSend("p-delayed", MlsGroupPostState.Delayed(45_000L)))
+        vm.onAction(ChatAction.Draft("delayed post"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+
+        // t=20s: newer own post succeeds at logSeq=2, followed by peer post at logSeq=3 (t=25s)
+        clockMs = 20_000L
+        sendQueue += ClientResult.Ready(MlsGroupSend("p2", MlsGroupPostState.Sent(2L)))
+        vm.onAction(ChatAction.Draft("succeeded post"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+
+        bus.emit(
+            MlsGroupSignal.Post(
+                "g",
+                MlsGroupPost(
+                    3L, "p3", MlsGroupAuthor("a-ana", "Ana", false, false), 25_000L, MlsGroupPostKind.TEXT,
+                    "peer newer", null, emptyList(), MlsGroupPostState.Sent(3L), emptyList(), null, null, null
+                )
+            )
+        )
+        runCurrent()
+
+        // Floor stays at index 0; older failed/queued/delayed posts sit chronologically before newer confirmed l2 & l3.
+        assertEquals(
+            listOf("floor", "l1", "uloc-1", "uloc-2", "uloc-3", "l2", "l3"),
+            vm.state.value.rows.map { it.id }
+        )
+
+        // When the queued post finally confirms at logSeq=4, it reconciles cleanly into l4 with no duplicate.
+        clockMs = 30_000L
+        bus.emit(MlsGroupSignal.PostState("g", "p-queued", MlsGroupPostState.Sent(4L), 4L))
+        runCurrent()
+
+        assertEquals(
+            listOf("floor", "l1", "uloc-1", "uloc-3", "l2", "l3", "l4"),
+            vm.state.value.rows.map { it.id }
+        )
+    }
 }

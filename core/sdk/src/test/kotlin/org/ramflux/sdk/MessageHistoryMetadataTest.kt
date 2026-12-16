@@ -15,6 +15,7 @@ class MessageHistoryMetadataTest {
         val rows = read(raw)
         assertEquals(listOf("one", "call", "deleted"), rows.map { it.id })
         assertEquals(listOf(10L, 11L, 12L), rows.map { it.createdAt })
+        assertEquals(listOf(10_000L, 11_000L, 12_000L), rows.map { it.hlcMs })
         assertTrue(rows[1] is CallHistoryEntry)
         assertFalse((rows[1] as CallHistoryEntry).own)
         assertNull((rows[2] as MessageHistoryEntry).text)

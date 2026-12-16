@@ -987,7 +987,16 @@ class MlsGroupSession(
             val locked = a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || timeline.limitedUntil?.let { it > clock() } == true
             if (old == null || locked) a to null
             else a.withGroup(group) { it.copy(timeline = it.timeline.copy(locals = it.timeline.locals.filterNot { l -> l.localId == localId })) } to
-                old.copy(localId = newId(), postId = null, phase = MlsLocalPhase.SUBMITTING, queuedReason = null, sendAfter = null, failure = null, createdAt = clock())
+                old.copy(
+                    localId = newId(),
+                    postId = null,
+                    phase = MlsLocalPhase.SUBMITTING,
+                    queuedReason = null,
+                    sendAfter = null,
+                    failure = null,
+                    createdAt = clock(),
+                    anchorLogSeq = null,
+                )
         } ?: return@launchFor
         if (local != null) submit(account, epoch, group, local)
     }
@@ -1004,7 +1013,10 @@ class MlsGroupSession(
             val t = (a.groups[group] ?: MlsGroupData()).timeline
             val limited = t.limitedUntil?.let { it > clock() } == true
             if (a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || limited) a to null
-            else a.withGroup(group) { it.copy(timeline = it.timeline.copy(locals = it.timeline.locals + local)) } to a.versionOf(group)
+            else {
+                val anchored = if (local.anchorLogSeq != null) local else local.copy(anchorLogSeq = t.window.newest.takeIf { it > 0L })
+                a.withGroup(group) { it.copy(timeline = it.timeline.copy(locals = it.timeline.locals + anchored)) } to a.versionOf(group)
+            }
         } ?: return
         val result = repository.send(account, group, local.text, local.replyTo, local.mentions)
         val moves = mutableListOf<MlsMembershipMove>()
@@ -1393,7 +1405,9 @@ class MlsGroupSession(
         val unsent = marked.filter { it.logSeq == null && it.postId.isNotEmpty() }
         var t = g.timeline
         var window = t.window
-        var locals = t.locals.filterNot { local -> local.postId != null && posted.any { it.postId == local.postId } }
+        var locals = t.locals.filterNot { local ->
+            local.postId != null && (posted.any { it.postId == local.postId } || window.contains(local.postId))
+        }
         if (live) {
             // An own post of a trimmed window that reaches its slot by an event restarts the window there, so it never vanishes.
             val own = if (event && window.trimmedNewest) posted.firstOrNull { row -> t.locals.any { it.postId != null && it.postId == row.postId } } else null
@@ -1405,7 +1419,8 @@ class MlsGroupSession(
                 val phase = if (row.state is MlsGroupPostState.Delayed) MlsLocalPhase.DELAYED else MlsLocalPhase.QUEUED
                 locals = locals + MlsLocalSend(
                     "post:" + row.postId, row.text.orEmpty(), row.replyTo, row.mentions, row.postId, phase,
-                    (row.state as? MlsGroupPostState.Queued)?.reason, (row.state as? MlsGroupPostState.Delayed)?.sendAfter, createdAt = clock(),
+                    (row.state as? MlsGroupPostState.Queued)?.reason, (row.state as? MlsGroupPostState.Delayed)?.sendAfter,
+                    createdAt = row.appendedAt ?: clock(),
                 )
             }
         }

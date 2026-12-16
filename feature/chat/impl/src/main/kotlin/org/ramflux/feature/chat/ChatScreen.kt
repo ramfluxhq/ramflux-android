@@ -543,8 +543,8 @@ private fun EmptyTimeline(state: ChatState, onAction: (ChatAction) -> Unit, modi
 private sealed interface Entry {
     val key: String
 
-    data class Day(val date: LocalDate) : Entry {
-        override val key = "day:$date"
+    data class Day(val date: LocalDate, val occurrence: Int = 0) : Entry {
+        override val key = if (occurrence == 0) "day:$date" else "day:$date:$occurrence"
     }
 
     data object Unread : Entry {
@@ -577,10 +577,13 @@ private fun entries(state: ChatState, zone: ZoneId): List<Entry> {
     val result = ArrayList<Entry>(state.rows.size + 8)
     if (state.loadingOlder) result += Entry.Older
     var day: LocalDate? = null
+    val seenDays = HashMap<LocalDate, Int>()
     state.rows.forEach { row ->
         val date = row.sentAt?.let { Instant.ofEpochSecond(it).atZone(zone).toLocalDate() }
         if (date != null && date != day) {
-            result += Entry.Day(date)
+            val occurrence = seenDays[date] ?: 0
+            seenDays[date] = occurrence + 1
+            result += Entry.Day(date, occurrence)
             day = date
         }
         if (row.id == state.firstUnreadId) result += Entry.Unread

@@ -31,10 +31,13 @@ internal object MlsGroupChatMapping {
     /** The placeholder row of an `undecryptable` warning, followed by its `from_log_seq`. */
     const val PLACEHOLDER = "x"
 
+    private data class ConfirmedRow(val item: TimelineItem, val logSeq: Long?, val orderMs: Long?)
+
     /**
      * The rows of the timeline. [voided] are the commits a void row undid (the session's record plus the void rows of the window):
      * their service rows carry the "Undone" mark. [undecryptable] adds one placeholder row at its `from_log_seq`, only once the
-     * window covers that position (the older pages load by the M2 paging path).
+     * window covers that position (the older pages load by the M2 paging path). Confirmed rows stay strictly in `log_seq` order;
+     * local pending/queued/delayed/failed sends merge chronologically relative to confirmed rows instead of staying pinned at the bottom.
      */
     fun rows(
         timeline: MlsTimelineState,
@@ -46,25 +49,28 @@ internal object MlsGroupChatMapping {
     ): List<TimelineItem> {
         val window = timeline.window
         val undone = voided + MlsAdminRules.voidedBy(window)
-        val out = ArrayList<TimelineItem>(window.posts.size + timeline.locals.size + 2)
+        val confirmed = ArrayList<ConfirmedRow>(window.posts.size + 2)
         var placeholder = undecryptable?.takeIf { it.count > 0 && it.fromLogSeq != null && coversPosition(window, it.fromLogSeq ?: 0L) }
 
         // Rows go in log order; the placeholder goes before the first row at or after its position.
-        fun push(item: TimelineItem, logSeq: Long?) {
+        fun push(item: TimelineItem, logSeq: Long?, orderMs: Long? = null) {
             val ph = placeholder
             if (ph != null && logSeq != null && logSeq >= (ph.fromLogSeq ?: Long.MAX_VALUE)) {
-                out += placeholderRow(ph)
+                confirmed += ConfirmedRow(placeholderRow(ph), ph.fromLogSeq, null)
                 placeholder = null
             }
-            out += item
+            confirmed += ConfirmedRow(item, logSeq, orderMs)
         }
-        if (window.reachedFloor && !window.hasOlder && window.posts.isNotEmpty()) out += service("floor", GroupLine.Floor, null, undone)
+        if (window.reachedFloor && !window.hasOlder && window.posts.isNotEmpty()) {
+            confirmed += ConfirmedRow(service("floor", GroupLine.Floor, null, undone), null, null)
+        }
         val byPost = window.posts.associateBy { it.postId }
         MlsLines.collapse(window.posts).forEach { line ->
             when (line) {
                 is MlsLine.Row -> push(
                     row(line.post, timeline, byPost, undone, isAdmin, downloads, downloading),
-                    line.post.logSeq
+                    line.post.logSeq,
+                    line.post.appendedAt
                 )
                 is MlsLine.Group -> push(
                     service(
@@ -113,8 +119,43 @@ internal object MlsGroupChatMapping {
                 }
             }
         }
-        placeholder?.let { out += placeholderRow(it) }
-        timeline.locals.sortedBy { it.createdAt }.forEach { out += local(it) }
+        placeholder?.let { confirmed += ConfirmedRow(placeholderRow(it), it.fromLogSeq, null) }
+        if (timeline.locals.isEmpty()) return confirmed.map { it.item }
+        return mergeLocals(confirmed, timeline.locals)
+    }
+
+    private fun mergeLocals(confirmed: List<ConfirmedRow>, locals: List<MlsLocalSend>): List<TimelineItem> {
+        val sorted = locals.sortedWith(compareBy<MlsLocalSend>({ if (it.createdAt > 0L) 0 else 1 }, { it.createdAt }))
+        val buckets = HashMap<Int, ArrayList<TimelineItem>>()
+        for (send in sorted) {
+            val slot = if (send.createdAt <= 0L) {
+                confirmed.size
+            } else {
+                val anchor = send.anchorLogSeq
+                val minSlot = if (anchor != null) {
+                    val idx = confirmed.indexOfLast { it.logSeq != null && it.logSeq <= anchor }
+                    if (idx >= 0) idx + 1 else 0
+                } else {
+                    0
+                }
+                var target = confirmed.size
+                for (i in minSlot until confirmed.size) {
+                    val rowMs = confirmed[i].orderMs
+                    if (rowMs != null && rowMs > send.createdAt) {
+                        target = i
+                        break
+                    }
+                }
+                target
+            }
+            buckets.getOrPut(slot) { ArrayList() }.add(local(send))
+        }
+        val out = ArrayList<TimelineItem>(confirmed.size + sorted.size)
+        for (i in confirmed.indices) {
+            buckets[i]?.let { out.addAll(it) }
+            out.add(confirmed[i].item)
+        }
+        buckets[confirmed.size]?.let { out.addAll(it) }
         return out
     }
 

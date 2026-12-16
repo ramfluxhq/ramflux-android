@@ -1938,6 +1938,52 @@ class MlsGroupSessionTest {
         runCurrent()
         assertNull(s.groupNow().timeline.mutationNotice)
     }
+
+    @Test fun unsentHistoryRowsKeepOriginalTimestampAndLocalsAnchorToNewestLogSeq() = runTest {
+        val now = 50_000L
+        val fake = Fake()
+        fake.history = { _, _ ->
+            ClientResult.Ready(
+                MlsGroupHistory(
+                    posts = listOf(
+                        post(10L, "p-10", "older").copy(appendedAt = 10_000L),
+                        MlsGroupPost(
+                            logSeq = null,
+                            postId = "p-pending",
+                            author = MlsGroupAuthor("a-me", "Me", aiFlag = false, isMe = true),
+                            appendedAt = 15_000L,
+                            kind = MlsGroupPostKind.TEXT,
+                            text = "still queued",
+                            replyTo = null,
+                            mentions = emptyList(),
+                            state = MlsGroupPostState.Queued(MlsGroupQueuedReason.HOST_UNREACHABLE),
+                            changes = emptyList(),
+                            settingsName = null,
+                            settingsApproval = null,
+                            by = null,
+                        ),
+                        post(11L, "p-11", "newer").copy(appendedAt = 20_000L),
+                    ),
+                    floorLogSeq = 1L,
+                    lastLogSeq = 11L,
+                    more = false,
+                )
+            )
+        }
+        fake.sendGate = CompletableDeferred(
+            ClientResult.Ready(MlsGroupSend("p-new", MlsGroupPostState.Queued(MlsGroupQueuedReason.HOST_UNREACHABLE)))
+        )
+        val s = MlsGroupSession(fake, scope(this), clock = { now })
+        s.openGroup(account, group)
+        runCurrent()
+        val pendingFromHistory = s.timeline(account, group).first().locals.single { it.postId == "p-pending" }
+        assertEquals(15_000L, pendingFromHistory.createdAt)
+        s.send(account, group, "fresh queued", null, emptyList())
+        runCurrent()
+        val freshLocal = s.timeline(account, group).first().locals.single { it.postId == "p-new" }
+        assertEquals(11L, freshLocal.anchorLogSeq)
+        assertEquals(50_000L, freshLocal.createdAt)
+    }
 }
 
 /** A group row of [id]: an owner of an approval group unless told otherwise. */

@@ -79,6 +79,9 @@ class ChatViewModel @Inject constructor(
 
     /** The loaded window in reading order (oldest first), mapped once per page, bounded by [WINDOW]. */
     private val window = ArrayList<TimelineItem>()
+
+    /** Millisecond HLC timestamps of confirmed rows in [window], keyed by row id, when supplied by Core. */
+    private val windowHlcMs = HashMap<String, Long>()
     private var older: String? = null
 
     /** Rows were trimmed from the newest end; live pages are not merged until the window is reset. */
@@ -186,7 +189,8 @@ class ChatViewModel @Inject constructor(
     private var pendingChange: IdentityChange? = null
 
     /** Local service lines (identity changed, accepted, fork recovered), in arrival order; never message rows. */
-    private val serviceLines = ArrayList<MessageItem>()
+    private data class LocalServiceLine(val item: MessageItem, val atMs: Long, val anchorId: String?)
+    private val serviceLines = ArrayList<LocalServiceLine>()
     private val lineKeys = HashSet<Any>()
     val state = combine(local, session.status, review.state) { screen, status, sheet ->
         if (status.phase == ClientPhase.OPEN) {
@@ -741,12 +745,15 @@ class ChatViewModel @Inject constructor(
         if (outbox.size >= OUTBOX_LIMIT) return
         val operation = UUID.randomUUID().toString()
         val id = LOCAL_PREFIX + operation
+        val nowMs = System.currentTimeMillis()
         outbox[id] = Outgoing(
             operation,
             text,
-            System.currentTimeMillis() / 1000,
+            nowMs / 1000L,
             LocalDelivery.SENDING,
-            baselineOwnIds = currentOwnIds()
+            baselineOwnIds = currentOwnIds(),
+            sentAtMs = nowMs,
+            anchorId = window.lastOrNull()?.id
         )
         draftJob?.cancel()
         local.update { it.copy(draft = "", problem = null) }
@@ -1457,7 +1464,8 @@ class ChatViewModel @Inject constructor(
         // A cancel whose own write failed is still stored as cancelled by a later whole-list save (never sent again).
         outgoing.cancelled,
         outgoing.generations,
-        outgoing.blocked
+        outgoing.blocked,
+        outgoing.sentAtMs
     )
 
     private suspend fun accountStillOpen(expectedTarget: Target, generation: Long): Boolean {
@@ -1492,6 +1500,8 @@ class ChatViewModel @Inject constructor(
         if (overlap < 0) {
             // More new rows than one page: the gap cannot be filled forwards, so the window restarts.
             window.clear()
+            windowHlcMs.clear()
+            page.rows.forEach { row -> row.hlcMs?.let { windowHlcMs[row.id] = it } }
             window.addAll(mapped)
             older = page.older
         } else {
@@ -1516,50 +1526,57 @@ class ChatViewModel @Inject constructor(
         val matchedIds = ArrayList<String>()
         for ((id, outgoing) in outbox) {
             if (outgoing.delivered) {
-                val matchedById = (outgoing.messageId != null && ownRows.any { it.id == outgoing.messageId }) ||
-                    (outgoing.clientMessageId != null && ownRows.any { it.id == outgoing.clientMessageId })
-                val matchedByFreshPage = readTicket != null && outgoing.deliveredAtTicket <= readTicket
-                val matchedByText = outgoing.staged.isEmpty() && outgoing.media.isEmpty() && ownRows.any { row ->
-                    row.id !in usedRowIds &&
-                        row.id !in outgoing.baselineOwnIds &&
-                        (row.content as? UiText.Data)?.value == outgoing.text &&
-                        (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
+                val idMatch = ownRows.firstOrNull { row ->
+                    row.id !in usedRowIds && (
+                        (outgoing.messageId != null && row.id == outgoing.messageId) ||
+                            (outgoing.clientMessageId != null && row.id == outgoing.clientMessageId)
+                        )
                 }
-                if (matchedById || matchedByFreshPage || matchedByText) {
+                val textMatch = if (idMatch == null && outgoing.staged.isEmpty() && outgoing.media.isEmpty()) {
+                    ownRows.firstOrNull { row ->
+                        row.id !in usedRowIds &&
+                            row.id !in outgoing.baselineOwnIds &&
+                            (row.content as? UiText.Data)?.value == outgoing.text &&
+                            (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
+                    }
+                } else {
+                    null
+                }
+                val matchedRow = idMatch ?: textMatch
+                val matchedByFreshPage = readTicket != null && outgoing.deliveredAtTicket <= readTicket
+                if (matchedRow != null) {
+                    usedRowIds.add(matchedRow.id)
+                    matchedIds.add(id)
+                } else if (matchedByFreshPage) {
                     matchedIds.add(id)
                 }
                 continue
             }
-            if (ownRows.isEmpty()) continue
-            if (outgoing.staged.isNotEmpty() || outgoing.media.isNotEmpty() || outgoing.blocked || outgoing.deleting) continue
-            if (outgoing.delivery == LocalDelivery.SENDING) {
-                val boundId = outgoing.messageId
-                val clientId = outgoing.clientMessageId
-                val idMatch = ownRows.firstOrNull { row ->
+            if (ownRows.isEmpty() || outgoing.deleting) continue
+            val boundId = outgoing.messageId
+            val clientId = outgoing.clientMessageId
+            if (boundId != null || clientId != null) {
+                val exactIdMatch = ownRows.firstOrNull { row ->
                     row.id !in usedRowIds && (
                         (boundId != null && row.id == boundId) ||
                             (clientId != null && row.id == clientId)
                         )
                 }
-                val baselineMatch = idMatch ?: ownRows.firstOrNull { row ->
-                    row.id !in usedRowIds &&
-                        row.id !in outgoing.baselineOwnIds &&
-                        (row.content as? UiText.Data)?.value == outgoing.text &&
-                        (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
-                }
-                if (baselineMatch != null) {
-                    usedRowIds.add(baselineMatch.id)
+                if (exactIdMatch != null) {
+                    usedRowIds.add(exactIdMatch.id)
                     matchedIds.add(id)
+                    continue
                 }
-                continue
             }
-            val match = ownRows.firstOrNull { row ->
+            if (outgoing.staged.isNotEmpty() || outgoing.media.isNotEmpty() || outgoing.blocked) continue
+            val textMatch = ownRows.firstOrNull { row ->
                 row.id !in usedRowIds &&
+                    row.id !in outgoing.baselineOwnIds &&
                     (row.content as? UiText.Data)?.value == outgoing.text &&
                     (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
             }
-            if (match != null) {
-                usedRowIds.add(match.id)
+            if (textMatch != null) {
+                usedRowIds.add(textMatch.id)
                 matchedIds.add(id)
             }
         }
@@ -1685,7 +1702,18 @@ class ChatViewModel @Inject constructor(
     /** Publishes the window plus the outbox as the timeline, and places the unread divider once. */
     private fun publish() {
         val uploads = queue.current.value
-        val pending = outbox.map { (id, outgoing) ->
+        val localEntries = ArrayList<LocalTimelineEntry>(serviceLines.size + outbox.size + 4)
+        var order = 0
+        serviceLines.forEach { line ->
+            localEntries += LocalTimelineEntry(
+                item = line.item,
+                sec = line.item.sentAt ?: 0L,
+                ms = line.atMs,
+                anchorId = line.anchorId,
+                order = order++
+            )
+        }
+        outbox.forEach { (id, outgoing) ->
             // A local send is never a failed download: it is preparing, uploading, paused, waiting or refused.
             val account = target?.account.orEmpty()
             val live = uploads[MediaTransfers.uploadKey(account, outgoing.operation)]
@@ -1724,7 +1752,7 @@ class ChatViewModel @Inject constructor(
                     width = staged.width, height = staged.height, animatedFlag = staged.animated, thumbnail = staged.thumbnail
                 )
             }.toPersistentList()
-            MessageItem(
+            val item = MessageItem(
                 id,
                 "",
                 true,
@@ -1747,14 +1775,30 @@ class ChatViewModel @Inject constructor(
                 // is never sent again either.
                 canRetry = !outgoing.markFailed && !outgoing.mediaLost
             )
-        } + deleteRows()
+            localEntries += LocalTimelineEntry(
+                item = item,
+                sec = outgoing.sentAt,
+                ms = outgoing.sentAtMs,
+                anchorId = outgoing.anchorId,
+                order = order++
+            )
+        }
+        deleteRows().forEach { row ->
+            localEntries += LocalTimelineEntry(
+                item = row,
+                sec = row.sentAt ?: 0L,
+                ms = null,
+                anchorId = null,
+                order = order++
+            )
+        }
         if (!dividerPlaced && window.isNotEmpty()) {
             dividerPlaced = true
             local.update { it.copy(firstUnreadId = firstUnread()) }
         }
         local.update {
             it.copy(
-                rows = withCards(window + serviceLines + pending).toPersistentList(),
+                rows = withCards(mergeLocalRows(window, localEntries)).toPersistentList(),
                 hasOlder = older != null,
                 queued = !network.isOnline() && outbox.values.any { item ->
                     item.delivery == LocalDelivery.QUEUED && !item.paused && !item.deleting
@@ -1762,6 +1806,46 @@ class ChatViewModel @Inject constructor(
             )
         }
         persistOutbox()
+    }
+
+    /**
+     * Merges local entries (outbox rows, delete-for-everyone rows, local service lines) chronologically into [confirmed]
+     * without ever altering the relative Core-authoritative order of [confirmed].
+     */
+    private fun mergeLocalRows(confirmed: List<TimelineItem>, locals: List<LocalTimelineEntry>): List<TimelineItem> {
+        if (locals.isEmpty()) return confirmed
+        if (confirmed.isEmpty()) {
+            return locals.sortedWith(LOCAL_TIMELINE_ORDER).map { it.item }
+        }
+        val indexById = HashMap<String, Int>(confirmed.size)
+        confirmed.forEachIndexed { idx, row -> indexById[row.id] = idx }
+        val sorted = locals.sortedWith(LOCAL_TIMELINE_ORDER)
+        val buckets = HashMap<Int, ArrayList<TimelineItem>>()
+        for (entry in sorted) {
+            val minSlot = entry.anchorId?.let { anchor -> indexById[anchor]?.plus(1) } ?: 0
+            var slot = confirmed.size
+            for (i in minSlot until confirmed.size) {
+                val row = confirmed[i]
+                if (isConfirmedStrictlyAfter(row.sentAt, windowHlcMs[row.id], entry.sec, entry.ms)) {
+                    slot = i
+                    break
+                }
+            }
+            buckets.getOrPut(slot) { ArrayList() }.add(entry.item)
+        }
+        val merged = ArrayList<TimelineItem>(confirmed.size + sorted.size)
+        for (i in confirmed.indices) {
+            buckets[i]?.let { merged.addAll(it) }
+            merged.add(confirmed[i])
+        }
+        buckets[confirmed.size]?.let { merged.addAll(it) }
+        return merged
+    }
+
+    private fun isConfirmedStrictlyAfter(confirmedSec: Long?, confirmedMs: Long?, localSec: Long, localMs: Long?): Boolean {
+        if (confirmedMs != null && localMs != null) return confirmedMs > localMs
+        val cSec = confirmedSec ?: return false
+        return cSec > localSec
     }
 
     /**
@@ -1810,7 +1894,13 @@ class ChatViewModel @Inject constructor(
                     else -> LocalDelivery.QUEUED
                 }
                 outbox[send.id] = Outgoing(
-                    send.operation, send.text, send.sentAt, restoredDelivery, send.definite, if (complete) staged else emptyList()
+                    send.operation,
+                    send.text,
+                    send.sentAt,
+                    restoredDelivery,
+                    send.definite,
+                    if (complete) staged else emptyList(),
+                    sentAtMs = send.sentAtMs
                 ).also {
                     it.paused = send.paused && complete && !cancelled
                     it.fraction = send.fraction
@@ -1839,6 +1929,7 @@ class ChatViewModel @Inject constructor(
             // Downloads that were running when the process stopped continue under their operation ids.
             queue.resumePending(next.account)
             mediaLimits = media.limits(next.account)
+            reconcileTextOutbox()
             publish()
             if (sendReady) resendQueued()
         }
@@ -1895,6 +1986,7 @@ class ChatViewModel @Inject constructor(
         transferWatch?.cancel()
         transferWatch = null
         window.clear()
+        windowHlcMs.clear()
         older = null
         detached = false
         cancelAllOnlineRetries()
@@ -2122,8 +2214,10 @@ class ChatViewModel @Inject constructor(
     }
 
     private fun addServiceLine(text: UiText) {
-        val at = System.currentTimeMillis() / 1000
-        serviceLines += MessageItem(IDENTITY_LINE + serviceLines.size + ":" + at, "", false, false, text, at, service = true)
+        val nowMs = System.currentTimeMillis()
+        val at = nowMs / 1000L
+        val item = MessageItem(IDENTITY_LINE + serviceLines.size + ":" + at, "", false, false, text, at, service = true)
+        serviceLines += LocalServiceLine(item, nowMs, window.lastOrNull()?.id)
         publish()
     }
 
@@ -2456,6 +2550,7 @@ class ChatViewModel @Inject constructor(
         val currentTarget = target ?: return
         val fresh = ArrayList<MediaAttachment>()
         rows.forEach { row ->
+            row.hlcMs?.let { windowHlcMs[row.id] = it }
             val message = row as? MessageSummary ?: return@forEach
             if (message.deleted) {
                 if (references.values.any { it.messageId == message.id }) {
@@ -2929,14 +3024,16 @@ class ChatViewModel @Inject constructor(
         if (sheet.preparing || previewItems.isEmpty() || outbox.size >= OUTBOX_LIMIT) return
         val operation = UUID.randomUUID().toString()
         val id = LOCAL_PREFIX + operation
-        val now = System.currentTimeMillis() / 1000
+        val nowMs = System.currentTimeMillis()
         outbox[id] = Outgoing(
             operation,
             sheet.caption,
-            now,
+            nowMs / 1000L,
             LocalDelivery.SENDING,
             staged = previewItems.toList(),
-            baselineOwnIds = currentOwnIds()
+            baselineOwnIds = currentOwnIds(),
+            sentAtMs = nowMs,
+            anchorId = window.lastOrNull()?.id
         )
         previewItems.clear()
         local.update { it.copy(preview = null) }
@@ -2968,14 +3065,16 @@ class ChatViewModel @Inject constructor(
             }
             val operation = UUID.randomUUID().toString()
             val id = LOCAL_PREFIX + operation
-            val now = System.currentTimeMillis() / 1000
+            val nowMs = System.currentTimeMillis()
             outbox[id] = Outgoing(
                 operation = operation,
                 text = "",
-                sentAt = now,
+                sentAt = nowMs / 1000L,
                 delivery = LocalDelivery.SENDING,
                 staged = listOf(staged),
-                baselineOwnIds = currentOwnIds()
+                baselineOwnIds = currentOwnIds(),
+                sentAtMs = nowMs,
+                anchorId = window.lastOrNull()?.id
             )
             local.update { it.copy(problem = null) }
             publish()
@@ -3128,7 +3227,7 @@ class ChatViewModel @Inject constructor(
         cardRefs.values.sortedBy { it.createdAt ?: Long.MAX_VALUE }.forEach { meta ->
             val item = cards.state(account, meta.ref)?.let { cardItem(meta, it) } ?: return@forEach
             val at = meta.createdAt
-            val later = if (at == null) -1 else out.indexOfFirst { (it.sentAt ?: Long.MAX_VALUE) > at }
+            val later = if (at == null) -1 else out.indexOfFirst { it.sentAt?.let { sent -> sent > at } == true }
             val index = if (later < 0) out.size else later
             out.add(index, item)
         }
@@ -3396,6 +3495,17 @@ class ChatViewModel @Inject constructor(
     }
 }
 
+private data class LocalTimelineEntry(
+    val item: MessageItem,
+    val sec: Long,
+    val ms: Long?,
+    val anchorId: String?,
+    val order: Int
+)
+
+private val LOCAL_TIMELINE_ORDER: Comparator<LocalTimelineEntry> =
+    compareBy<LocalTimelineEntry>({ it.sec }, { it.ms ?: Long.MAX_VALUE }, { it.order })
+
 private data class Outgoing(
     val operation: String,
     val text: String,
@@ -3406,7 +3516,11 @@ private data class Outgoing(
     /** Refused until a changed identity is reviewed; never resent by itself. */
     var blocked: Boolean = false,
     /** Own server row ids already present in the window when this send was created. */
-    val baselineOwnIds: Set<String> = emptySet()
+    val baselineOwnIds: Set<String> = emptySet(),
+    /** Creation time in epoch milliseconds for sub-second chronological placement relative to confirmed rows. */
+    val sentAtMs: Long? = null,
+    /** Last confirmed row id already in [window] when this send was created (guards against peer clock skew). */
+    val anchorId: String? = null
 ) {
     /** The person paused the upload (kept in the sealed outbox entry). */
     var paused: Boolean = false
