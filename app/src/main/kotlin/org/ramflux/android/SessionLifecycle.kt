@@ -4,28 +4,81 @@
 package org.ramflux.android
 
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.ramflux.data.ActiveCallGuard
 import org.ramflux.data.AppLockPhase
 import org.ramflux.data.AttendedAccountCode
+import org.ramflux.data.ChatOutboxCoordinator
+import org.ramflux.data.ChatOutboxRepository
+import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.MessageHistoryRepository
+import org.ramflux.data.NetworkChangeKind
+import org.ramflux.data.NetworkConnectivity
 import org.ramflux.data.SystemPromptGuard
+import org.ramflux.data.clientDebugEvent
 
 /**
  * Application-owned lifecycle work survives Activity/configuration and ViewModel destruction. The app lock's countdown
  * starts only from these states: process ON_STOP sends `background`, ON_START `foreground`, and the screen going off
  * ([DeviceLockReceiver]) `device_locked`.
+ *
+ * Also serializes UI foreground/background transitions with background push wakes ([org.ramflux.android.push.AppWakeSink])
+ * so a finishing push wake can never suspend Core after the user opens the app (for example by tapping an offline
+ * notification), and forwards a network reconnect hint + outbox flush when returning to foreground online.
  */
 @Singleton
-class SessionLifecycle @Inject constructor(private val session: ClientSessionRepository) : DefaultLifecycleObserver {
+class SessionLifecycle internal constructor(
+    private val session: ClientSessionRepository,
+    private val connectivity: NetworkConnectivity = NetworkConnectivity { false },
+    private val onForegroundReady: (() -> Unit)? = null,
+    private val isProcessForeground: () -> Boolean = { false },
+    private val clock: () -> Long = System::currentTimeMillis
+) : DefaultLifecycleObserver {
+    @Inject constructor(
+        session: ClientSessionRepository,
+        connectivity: NetworkConnectivity,
+        outbox: ChatOutboxRepository,
+        history: MessageHistoryRepository
+    ) : this(
+        session = session,
+        connectivity = connectivity,
+        onForegroundReady = {
+            (outbox as? ChatOutboxCoordinator)?.triggerFlush(session, connectivity, history)
+        },
+        isProcessForeground = ::isProcessLifecycleStarted
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val lifecycleMutex = Mutex()
     private var foreground: Job? = null
     private var background: Job? = null
 
+    @Volatile private var uiForeground = false
+
     @Volatile private var deferredDeviceLock = false
+
+    private var activeBackgroundWakes = 0
+    private var deferredBackgroundAfterWake = false
+
+    @Volatile private var lastReconnectHintMs = Long.MIN_VALUE
+
+    /** True while the UI owns or is entering the foreground session (from notification tap / `onStart` until `onStop`). */
+    val isUiForeground: Boolean
+        get() = uiForeground || isProcessForeground()
 
     init {
         ActiveCallGuard.onCallEnded {
@@ -37,8 +90,17 @@ class SessionLifecycle @Inject constructor(private val session: ClientSessionRep
     }
 
     override fun onStart(owner: LifecycleOwner) {
-        deferredDeviceLock = false
-        foreground = scope.launch { session.foreground() }
+        scheduleForeground(forceReconnect = false)
+    }
+
+    /**
+     * Called synchronously from [MainActivity] when launched or brought forward by tapping a message or wake
+     * notification, claiming UI foreground ownership before [ProcessLifecycleOwner] finishes transitioning so an
+     * in-flight background push wake cannot suspend Core underneath the opening activity.
+     */
+    fun onNotificationWakeOpened() {
+        clientDebugEvent("session.notification_wake_opened")
+        scheduleForeground(forceReconnect = true)
     }
 
     override fun onStop(owner: LifecycleOwner) {
@@ -56,10 +118,74 @@ class SessionLifecycle @Inject constructor(private val session: ClientSessionRep
         ) {
             return
         }
+        uiForeground = false
+        lastReconnectHintMs = Long.MIN_VALUE
         // A pending account-code request is refused first: its sheet closes, bounded, before the client suspends.
+        background?.cancel()
         background = scope.launch {
             AttendedAccountCode.refuseAndAwait(REFUSAL_WAIT_MS)
-            session.background()
+            lifecycleMutex.withLock {
+                if (uiForeground || isProcessForeground() || ActiveCallGuard.isActive) {
+                    return@withLock
+                }
+                if (activeBackgroundWakes > 0) {
+                    deferredBackgroundAfterWake = true
+                    return@withLock
+                }
+                deferredBackgroundAfterWake = false
+                session.background()
+            }
+        }
+    }
+
+    /**
+     * Runs a bounded background push wake serialized against UI lifecycle transitions. If UI enters foreground before
+     * or during [block], the wake's `finally` never suspends Core; if UI stopped during [block], suspend runs once
+     * the last active wake releases.
+     */
+    internal suspend fun <T> withBackgroundWake(
+        shouldSuspendOnFinish: (result: T?, wasSuspendedOrClosed: Boolean) -> Boolean,
+        block: suspend () -> T
+    ): T {
+        val wasSuspendedOrClosed = withContext(NonCancellable) {
+            lifecycleMutex.withLock {
+                activeBackgroundWakes++
+                session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
+            }
+        }
+        var outcome: T? = null
+        try {
+            outcome = block()
+            return outcome
+        } finally {
+            withContext(NonCancellable) {
+                lifecycleMutex.withLock {
+                    activeBackgroundWakes = (activeBackgroundWakes - 1).coerceAtLeast(0)
+                    val wantSuspend = shouldSuspendOnFinish(outcome, wasSuspendedOrClosed)
+                    val shouldBackground = (wantSuspend || deferredBackgroundAfterWake) &&
+                        activeBackgroundWakes == 0 &&
+                        !uiForeground &&
+                        !isProcessForeground() &&
+                        !ActiveCallGuard.isActive
+                    if (activeBackgroundWakes == 0) {
+                        deferredBackgroundAfterWake = false
+                    }
+                    if (shouldBackground) {
+                        runCatching { session.background() }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Brings Core to foreground for an active background wake and nudges reconnect if online. */
+    internal suspend fun ensureForegroundForWake() {
+        lifecycleMutex.withLock {
+            val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
+            session.foreground()
+            if (wasSuspendedOrClosed) {
+                notifyOnlineReconnectHint()
+            }
         }
     }
 
@@ -76,7 +202,47 @@ class SessionLifecycle @Inject constructor(private val session: ClientSessionRep
         scope.launch { session.deviceLocked() }
     }
 
+    private fun scheduleForeground(forceReconnect: Boolean) {
+        uiForeground = true
+        deferredDeviceLock = false
+        background?.cancel()
+        background = null
+        foreground = scope.launch {
+            lifecycleMutex.withLock {
+                if (!uiForeground) return@withLock
+                deferredBackgroundAfterWake = false
+                val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
+                session.foreground()
+                if (!uiForeground) return@withLock
+                val live = session.status.value.phase == ClientPhase.OPEN && !session.status.value.suspended
+                if (live) {
+                    val now = clock()
+                    val shouldNudge = wasSuspendedOrClosed || forceReconnect ||
+                        lastReconnectHintMs == Long.MIN_VALUE ||
+                        (now - lastReconnectHintMs) >= RECONNECT_COALESCE_MS
+                    if (shouldNudge && notifyOnlineReconnectHint()) {
+                        lastReconnectHintMs = now
+                    }
+                    onForegroundReady?.invoke()
+                }
+            }
+        }
+    }
+
+    private fun notifyOnlineReconnectHint(): Boolean {
+        val snapshot = session.status.value
+        if (snapshot.phase != ClientPhase.OPEN || snapshot.suspended) return false
+        if (!connectivity.isOnline()) return false
+        session.notifyNetworkChanged(NetworkChangeKind.CHANGED, connectivity.currentNetworkLabel())
+        return true
+    }
+
     private companion object {
         const val REFUSAL_WAIT_MS = 1_000L
+        const val RECONNECT_COALESCE_MS = 1_000L
+
+        fun isProcessLifecycleStarted(): Boolean = runCatching {
+            ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }.getOrDefault(false)
     }
 }

@@ -102,4 +102,31 @@ class NetworkChangedTest {
             base.networkChanges.map { it.kind to it.label },
         )
     }
+
+    @Test fun androidCoreHostStaysRunningWhenSuspendReturnsAccountBusy() = runTest(timeout = 5.seconds) {
+        var suspendCalls = 0
+        val base = FakeAbi()
+        val native = object : NativeCore by base {
+            override fun suspendClient(core: Long): Int {
+                suspendCalls++
+                return if (suspendCalls == 1) SdkStatus.ACCOUNT_BUSY.code else 0
+            }
+
+            override fun resumeClient(core: Long): Int = 0
+        }
+        val host = AndroidCoreHost(native, "/test/busy-suspend", "a".repeat(64))
+        assertTrue(host.foreground() is CoreResult.Success)
+
+        // First suspend refuses with AccountBusy: host stays Running so SDK calls and network hints keep working.
+        val first = host.background()
+        assertTrue(first is CoreResult.Failure && first.error.code == SdkStatus.ACCOUNT_BUSY.code)
+        assertTrue(host.state.value is HostState.Running)
+        assertEquals(0, host.notifyNetworkChanged(NetworkChangeKind.CHANGED, "wifi"))
+
+        // Second suspend actually invokes native suspendClient and transitions to Suspended.
+        val second = host.background()
+        assertTrue(second is CoreResult.Success)
+        assertEquals(2, suspendCalls)
+        assertTrue(host.state.value is HostState.Suspended)
+    }
 }

@@ -13,6 +13,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import org.ramflux.android.SessionLifecycle
 import org.ramflux.android.notify.AndroidMessageNotifier
 import org.ramflux.data.AccountAccessRepository
 import org.ramflux.data.ActiveCallGuard
@@ -64,7 +65,8 @@ private class AndroidWakePlatformHooks(context: Context) : WakePlatformHooks {
     }
 
     override fun isForeground(): Boolean = runCatching {
-        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        // Match SessionLifecycle's ON_START boundary so a launching activity is never treated as background.
+        ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     }.getOrDefault(false)
 
     override fun postGenericMessage(routeTag: String) = notifier.postWake(routeTag)
@@ -91,7 +93,8 @@ class AppWakeSink internal constructor(
     private val callManager: CallManager,
     private val coordinator: PushRouteCoordinator,
     private val deliveryStore: DeliveryLocalStore?,
-    private val platform: WakePlatformHooks
+    private val platform: WakePlatformHooks,
+    private val sessionLifecycle: SessionLifecycle? = null
 ) : WakeSink {
     @Inject constructor(
         @ApplicationContext context: Context,
@@ -101,7 +104,8 @@ class AppWakeSink internal constructor(
         calls: CallDirectoryRepository,
         callManager: CallManager,
         coordinator: PushRouteCoordinator,
-        deliveryStore: DeliveryLocalStore
+        deliveryStore: DeliveryLocalStore,
+        sessionLifecycle: SessionLifecycle
     ) : this(
         session = session,
         accounts = accounts,
@@ -110,7 +114,8 @@ class AppWakeSink internal constructor(
         callManager = callManager,
         coordinator = coordinator,
         deliveryStore = deliveryStore,
-        platform = AndroidWakePlatformHooks(context)
+        platform = AndroidWakePlatformHooks(context),
+        sessionLifecycle = sessionLifecycle
     )
 
     override fun onNewToken(token: PushToken) {
@@ -137,35 +142,57 @@ class AppWakeSink internal constructor(
         }
     }
 
+    private fun isUiForeground(): Boolean = platform.isForeground() || sessionLifecycle?.isUiForeground == true
+
     private fun handleMessageWake(signal: WakeSignal, deadlineMs: Long) {
         clientDebugEvent("push.wake.message")
-        if (platform.isForeground()) return
+        if (isUiForeground()) return
         // Post the generic privacy-safe wake notification immediately so lock-screen / OEM background
         // restrictions or slow network sync never suppress or delay the user alert.
         platform.postGenericMessage(signal.routeTag)
         val budgetMs = (deadlineMs - platform.nowMs()).coerceIn(MIN_WAKE_MS, MESSAGE_DRAIN_MS)
         runBlocking {
-            val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
-            try {
-                runCatching {
-                    withTimeoutOrNull(budgetMs) {
-                        session.foreground()
-                        val catalog = (accounts.list() as? ClientResult.Ready)?.value
-                        val active = catalog?.accounts?.firstOrNull { it.id == catalog.activeId && it.unlocked }
-                            ?: catalog?.accounts?.firstOrNull { it.unlocked }
-                        if (active != null) {
-                            // Trigger a short pull/drain pass so incoming envelopes are applied locally.
-                            conversations.page(active.id, null)
-                            delay(DRAIN_SETTLE_MS.coerceAtMost(budgetMs / 2L))
-                            conversations.page(active.id, null)
+            val lifecycle = sessionLifecycle
+            if (lifecycle != null) {
+                lifecycle.withBackgroundWake(
+                    shouldSuspendOnFinish = { _, wasSuspendedOrClosed ->
+                        wasSuspendedOrClosed && !platform.isForeground() && !ActiveCallGuard.isActive
+                    }
+                ) {
+                    runCatching {
+                        withTimeoutOrNull(budgetMs) {
+                            lifecycle.ensureForegroundForWake()
+                            drainActiveAccount(budgetMs)
                         }
                     }
                 }
-            } finally {
-                if (wasSuspendedOrClosed && !platform.isForeground() && !ActiveCallGuard.isActive) {
-                    runCatching { session.background() }
+            } else {
+                val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
+                try {
+                    runCatching {
+                        withTimeoutOrNull(budgetMs) {
+                            session.foreground()
+                            drainActiveAccount(budgetMs)
+                        }
+                    }
+                } finally {
+                    if (wasSuspendedOrClosed && !platform.isForeground() && !ActiveCallGuard.isActive) {
+                        runCatching { session.background() }
+                    }
                 }
             }
+        }
+    }
+
+    private suspend fun drainActiveAccount(budgetMs: Long) {
+        val catalog = (accounts.list() as? ClientResult.Ready)?.value
+        val active = catalog?.accounts?.firstOrNull { it.id == catalog.activeId && it.unlocked }
+            ?: catalog?.accounts?.firstOrNull { it.unlocked }
+        if (active != null) {
+            // Trigger a short pull/drain pass so incoming envelopes are applied locally.
+            conversations.page(active.id, null)
+            delay(DRAIN_SETTLE_MS.coerceAtMost(budgetMs / 2L))
+            conversations.page(active.id, null)
         }
     }
 
@@ -176,10 +203,30 @@ class AppWakeSink internal constructor(
         platform.startIncomingCallService(signal.routeTag)
         val budgetMs = (deadlineMs - platform.nowMs()).coerceIn(MIN_WAKE_MS, CALL_SYNC_MS)
         runBlocking {
-            val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
-            var matched: Pair<String, CallRecord>? = null
+            val lifecycle = sessionLifecycle
+            if (lifecycle != null) {
+                lifecycle.withBackgroundWake(
+                    shouldSuspendOnFinish = { found, wasSuspendedOrClosed ->
+                        found == null && wasSuspendedOrClosed && !platform.isForeground() && !ActiveCallGuard.isActive
+                    }
+                ) {
+                    syncIncomingCall(budgetMs) { lifecycle.ensureForegroundForWake() }
+                }
+            } else {
+                val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
+                val found = syncIncomingCall(budgetMs) { session.foreground() }
+                if (found == null && wasSuspendedOrClosed && !platform.isForeground() && !ActiveCallGuard.isActive) {
+                    runCatching { session.background() }
+                }
+            }
+        }
+    }
+
+    private suspend fun syncIncomingCall(budgetMs: Long, ensureForeground: suspend () -> Unit): Pair<String, CallRecord>? {
+        var matched: Pair<String, CallRecord>? = null
+        runCatching {
             withTimeoutOrNull(budgetMs) {
-                session.foreground()
+                ensureForeground()
                 val startMs = platform.nowMs()
                 while (platform.nowMs() - startMs < budgetMs) {
                     val catalog = (accounts.list() as? ClientResult.Ready)?.value
@@ -198,16 +245,14 @@ class AppWakeSink internal constructor(
                     delay(CALL_POLL_STEP_MS)
                 }
             }
-            val found = matched
-            if (found != null) {
-                callManager.onIncomingCallDetected(found.first, found.second)
-            } else {
-                callManager.teardown()
-                if (wasSuspendedOrClosed && !platform.isForeground()) {
-                    session.background()
-                }
-            }
         }
+        val found = matched
+        if (found != null) {
+            callManager.onIncomingCallDetected(found.first, found.second)
+        } else {
+            callManager.teardown()
+        }
+        return found
     }
 
     private companion object {

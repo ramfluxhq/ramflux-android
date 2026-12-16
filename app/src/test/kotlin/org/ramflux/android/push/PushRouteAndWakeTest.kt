@@ -4,16 +4,25 @@
 package org.ramflux.android.push
 
 import android.content.Context
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.test.core.app.ApplicationProvider
 import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +31,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.ramflux.android.SessionLifecycle
 import org.ramflux.data.AccountAccessRepository
 import org.ramflux.data.AccountCatalog
 import org.ramflux.data.AccountSetupAction
@@ -43,6 +53,8 @@ import org.ramflux.data.ConversationDirectoryRepository
 import org.ramflux.data.ConversationPage
 import org.ramflux.data.DeviceDirectoryRepository
 import org.ramflux.data.DeviceSummary
+import org.ramflux.data.NetworkChangeKind
+import org.ramflux.data.NetworkConnectivity
 import org.ramflux.feature.calls.CallManager
 import org.ramflux.feature.calls.CallStage
 import org.ramflux.feature.calls.NoOpCallSystemController
@@ -183,6 +195,156 @@ class PushRouteAndWakeTest {
         assertEquals(4, hooks.wakeLocksReleased)
     }
 
+    @Test fun notificationTapRacingWithMessageWakeFinallyNeverBackgroundsForegroundSession() = runTest(timeout = 5.seconds) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val prefs = context.getSharedPreferences("test-wake-race", Context.MODE_PRIVATE).apply { edit().clear().commit() }
+            val session = FakePushSession(
+                ClientSnapshot(phase = ClientPhase.OPEN, suspended = true, appLock = AppLockPhase.OPEN, shownAccount = "acct-1")
+            )
+            val accounts = FakePushAccounts(listOf(AccountSummary("acct-1", "Alice", unlocked = true, state = "unlocked")))
+            val drainEntered = CompletableDeferred<Unit>()
+            val drainRelease = CompletableDeferred<Unit>()
+            val conversations = FakePushConversations(onPage = {
+                drainEntered.complete(Unit)
+                drainRelease.await()
+            })
+            val calls = FakePushCalls()
+            val callManager = CallManager(calls, RefusingCallMediaEngine(), NoOpCallSystemController)
+            val coordinator = PushRouteCoordinator(
+                appId = "org.ramflux.android",
+                session = session,
+                accounts = accounts,
+                devices = RecordingPushDevices(),
+                provider = FakePushProvider("tok-1"),
+                routeTags = RouteTagStore(prefs),
+                scope = backgroundScope
+            )
+            val connectivity = object : NetworkConnectivity {
+                override fun isOnline(): Boolean = true
+                override fun currentNetworkLabel(): String = "wifi"
+            }
+            var flushes = 0
+            val sessionLifecycle = SessionLifecycle(
+                session = session,
+                connectivity = connectivity,
+                onForegroundReady = { flushes++ },
+                isProcessForeground = { false }
+            )
+            val hooks = FakeWakeHooks()
+            val sink = AppWakeSink(session, accounts, conversations, calls, callManager, coordinator, null, hooks, sessionLifecycle)
+
+            // Run wake on a worker thread just like FirebaseMessagingService does.
+            val wakeDone = CompletableDeferred<Unit>()
+            val worker = Thread {
+                try {
+                    sink.onWake(
+                        WakeSignal(WakeClass.MESSAGE, "tag-race", "w-race", highPriority = true, downgraded = false),
+                        hooks.now + 2_000L
+                    )
+                } finally {
+                    wakeDone.complete(Unit)
+                }
+            }
+            worker.start()
+
+            // Wait until the wake has foregrounded Core and entered its conversation drain.
+            drainEntered.await()
+            assertFalse(session.status.value.suspended)
+
+            // User taps the offline notification BEFORE ProcessLifecycleOwner reaches RESUMED (hooks.foreground is still false).
+            val owner = DummyOwner()
+            sessionLifecycle.onNotificationWakeOpened()
+            sessionLifecycle.onStart(owner)
+            runCurrent()
+
+            // Release the wake drain so AppWakeSink's finally executes.
+            drainRelease.complete(Unit)
+            wakeDone.await()
+            worker.join(2_000L)
+            runCurrent()
+
+            assertEquals("wake finally must NEVER background an active/starting foreground session", 0, session.backgrounds)
+            assertFalse("session must remain foregrounded and unsuspended", session.status.value.suspended)
+            assertTrue("reconnect hint must be forwarded when online", session.networkChanges.contains(NetworkChangeKind.CHANGED to "wifi"))
+            assertTrue("foreground handoff must trigger outbox flush", flushes >= 1)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun callWakeRacingWithNotificationTapNeverBackgroundsForegroundSession() = runTest(timeout = 5.seconds) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val prefs = context.getSharedPreferences("test-call-wake-race", Context.MODE_PRIVATE).apply { edit().clear().commit() }
+            val session = FakePushSession(
+                ClientSnapshot(phase = ClientPhase.OPEN, suspended = true, appLock = AppLockPhase.OPEN, shownAccount = "acct-1")
+            )
+            val accounts = FakePushAccounts(listOf(AccountSummary("acct-1", "Alice", unlocked = true, state = "unlocked")))
+            val pollEntered = CompletableDeferred<Unit>()
+            val pollRelease = CompletableDeferred<Unit>()
+            val calls = FakePushCalls(onList = {
+                pollEntered.complete(Unit)
+                pollRelease.await()
+            })
+            val callManager = CallManager(calls, RefusingCallMediaEngine(), NoOpCallSystemController)
+            val coordinator = PushRouteCoordinator(
+                appId = "org.ramflux.android",
+                session = session,
+                accounts = accounts,
+                devices = RecordingPushDevices(),
+                provider = FakePushProvider("tok-1"),
+                routeTags = RouteTagStore(prefs),
+                scope = backgroundScope
+            )
+            val sessionLifecycle = SessionLifecycle(
+                session = session,
+                connectivity = NetworkConnectivity { true },
+                isProcessForeground = { false }
+            )
+            val hooks = FakeWakeHooks()
+            val sink = AppWakeSink(
+                session,
+                accounts,
+                FakePushConversations(),
+                calls,
+                callManager,
+                coordinator,
+                null,
+                hooks,
+                sessionLifecycle
+            )
+
+            val wakeDone = CompletableDeferred<Unit>()
+            val worker = Thread {
+                try {
+                    sink.onWake(
+                        WakeSignal(WakeClass.CALL, "tag-call-race", "w-call", highPriority = true, downgraded = false),
+                        hooks.now + 1_000L
+                    )
+                } finally {
+                    wakeDone.complete(Unit)
+                }
+            }
+            worker.start()
+
+            pollEntered.await()
+            sessionLifecycle.onNotificationWakeOpened()
+            runCurrent()
+            pollRelease.complete(Unit)
+            wakeDone.await()
+            worker.join(2_000L)
+            runCurrent()
+
+            assertEquals("call wake cleanup must not suspend an opened foreground session", 0, session.backgrounds)
+            assertFalse(session.status.value.suspended)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     private data class RecordedPushRoute(
         val account: String,
         val provider: String,
@@ -227,6 +389,7 @@ class PushRouteAndWakeTest {
         override val status = MutableStateFlow(initial)
         var foregrounds = 0
         var backgrounds = 0
+        val networkChanges = mutableListOf<Pair<NetworkChangeKind, String?>>()
 
         override suspend fun foreground() {
             foregrounds++
@@ -239,6 +402,10 @@ class PushRouteAndWakeTest {
         }
 
         override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
+
+        override fun notifyNetworkChanged(kind: NetworkChangeKind, label: String?) {
+            networkChanges += kind to label
+        }
     }
 
     private class FakePushAccounts(private val rows: List<AccountSummary>) : AccountAccessRepository {
@@ -253,19 +420,29 @@ class PushRouteAndWakeTest {
         override suspend fun removeLocal(id: String): ClientResult<Unit> = ClientResult.Ready(Unit)
     }
 
-    private class FakePushConversations : ConversationDirectoryRepository {
-        override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> =
-            ClientResult.Ready(ConversationPage(emptyList(), null))
+    private class FakePushConversations(
+        private val onPage: (suspend () -> Unit)? = null
+    ) : ConversationDirectoryRepository {
+        override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> {
+            onPage?.invoke()
+            return ClientResult.Ready(ConversationPage(emptyList(), null))
+        }
 
         override suspend fun searchAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
 
         override suspend fun openAvailability(account: String, conversation: String): ClientResult<Unit> = ClientResult.Ready(Unit)
     }
 
-    private class FakePushCalls : CallDirectoryRepository {
+    private class FakePushCalls(
+        private val onList: (suspend () -> Unit)? = null
+    ) : CallDirectoryRepository {
         var records: List<CallRecord> = emptyList()
 
-        override suspend fun list(account: String): ClientResult<List<CallRecord>> = ClientResult.Ready(records)
+        override suspend fun list(account: String): ClientResult<List<CallRecord>> {
+            onList?.invoke()
+            return ClientResult.Ready(records)
+        }
+
         override fun pending(account: String): CallSignal? = null
         override suspend fun signal(account: String, attempt: CallSignal): ClientResult<CallRecord> =
             ClientResult.Ready(attempt.expected.copy(phase = CallPhase.ENDED))
@@ -273,6 +450,11 @@ class PushRouteAndWakeTest {
         override suspend fun audioAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
 
         override fun updates(account: String): Flow<ClientResult<Unit>> = emptyFlow()
+    }
+
+    private class DummyOwner : LifecycleOwner {
+        private val registry = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.STARTED }
+        override val lifecycle: Lifecycle get() = registry
     }
 
     private class FakeWakeHooks : WakePlatformHooks {

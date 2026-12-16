@@ -615,10 +615,10 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
             if (stored == null) return unknown()
             val pending = ((stored as? ClientResult.Ready)?.value as? SendReceipt)?.pending == true
             if (stored is ClientResult.Ready && !pending) return stored
-            if (pending || (stored is ClientResult.Failed && stored.problem.outcome == ClientOutcome.UNKNOWN)) {
+            if (pending || (stored is ClientResult.Failed && isTransientRetryable(stored.problem))) {
                 val again = call(existing.operationId)
                 val againPending = ((again as? ClientResult.Ready)?.value as? SendReceipt)?.pending == true
-                if (!againPending && (again !is ClientResult.Failed || again.problem.outcome != ClientOutcome.UNKNOWN)) {
+                if (!againPending && (again !is ClientResult.Failed || !isTransientRetryable(again.problem))) {
                     synchronized(store) { existing.result = again }
                 }
                 return again
@@ -647,11 +647,16 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                 val result = entry.value.result
                 val pending = ((result as? ClientResult.Ready)?.value as? SendReceipt)?.pending == true
                 (result is ClientResult.Ready && !pending) ||
-                    (result is ClientResult.Failed && result.problem.outcome != ClientOutcome.UNKNOWN)
+                    (result is ClientResult.Failed && !isTransientRetryable(result.problem))
             }?.key ?: return
             store.remove(drop)
         }
     }
+
+    private fun isTransientRetryable(problem: ClientProblem): Boolean =
+        problem.outcome == ClientOutcome.UNKNOWN ||
+            problem.retryable ||
+            problem.code in TRANSIENT_RETRY_CODES
 
     private fun sendScope(account: String, conversation: String) = account + "\u0000" + conversation
     private fun mutationScope(account: String, conversation: String) = account + "\u0000" + conversation + "\u0000mutation"
@@ -664,6 +669,13 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
         private const val PAGE = 100
         private const val HEADER_CACHE_LIMIT = 128
         private const val HEADER_CACHE_TTL_MS = 30_000L
+
+        /**
+         * Transport/lifecycle codes (`TransportUnavailable`, `Timeout`, `RateLimited`, `AccountBusy`, `Closed`, `Suspended`)
+         * that may carry `ClientOutcome.NONE` when the client was suspended or reconnecting, and must remain retryable under
+         * the same operation id once the session reconnects.
+         */
+        private val TRANSIENT_RETRY_CODES = setOf(9, 10, 15, 18, 26, 30)
         fun subscriptionTopics(): List<String> = TOPICS
 
         /** `group.event` (MLS group posts and changes) is delivered on every account subscription even when not listed. */

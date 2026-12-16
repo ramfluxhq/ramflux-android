@@ -76,6 +76,7 @@ class AndroidMessageNotifier(private val context: Context, private val secret: B
         val title = context.getString(R.string.notification_new_message)
         val open = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_WAKE, true)
         val id = wakeNotificationId(routeTag)
         val tap = PendingIntent.getActivity(
             context,
@@ -124,6 +125,7 @@ class AndroidMessageNotifier(private val context: Context, private val secret: B
         /** The message channel created with the permission flow's labels (`AndroidOsPermissionsRepository`). */
         const val CHANNEL = "messages"
         const val EXTRA_TOKEN = "org.ramflux.notification.token"
+        const val EXTRA_WAKE = "org.ramflux.notification.wake"
         private const val WAKE_ID_MASK = 0x3FFFFFFF
         private const val WAKE_ID_BASE = 0x20000000
 

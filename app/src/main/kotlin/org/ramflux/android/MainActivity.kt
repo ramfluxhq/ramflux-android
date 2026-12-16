@@ -134,6 +134,8 @@ class MainActivity : FragmentActivity() {
 
     @Inject lateinit var session: ClientSessionRepository
 
+    @Inject lateinit var sessionLifecycle: SessionLifecycle
+
     @Inject lateinit var mlsGroups: MlsGroupSession
 
     @Inject lateinit var calls: CallDirectoryRepository
@@ -456,10 +458,16 @@ class MainActivity : FragmentActivity() {
         intent?.data = null
     }
 
-    /** A tapped message notification: only its token is read; [NotificationRoutes] maps it back in memory. */
+    /** A tapped message or offline wake notification: claims foreground ownership and routes in memory. */
     private fun openNotification(intent: Intent?) {
-        notificationRoutes.open(intent?.getStringExtra(AndroidMessageNotifier.EXTRA_TOKEN))
+        val token = intent?.getStringExtra(AndroidMessageNotifier.EXTRA_TOKEN)
+        val fromWake = intent?.getBooleanExtra(AndroidMessageNotifier.EXTRA_WAKE, false) == true
+        if (token != null || fromWake) {
+            sessionLifecycle.onNotificationWakeOpened()
+        }
+        notificationRoutes.open(token)
         intent?.removeExtra(AndroidMessageNotifier.EXTRA_TOKEN)
+        intent?.removeExtra(AndroidMessageNotifier.EXTRA_WAKE)
     }
 }
 

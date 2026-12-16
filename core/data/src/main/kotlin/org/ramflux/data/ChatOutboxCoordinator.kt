@@ -9,6 +9,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -141,16 +142,7 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         val job = scope.launch {
             launch {
                 connectivity.networkChanges.collect {
-                    val snapshot = session.status.value
-                    val account = snapshot.shownAccount
-                    if (account != null &&
-                        snapshot.phase == ClientPhase.OPEN &&
-                        !snapshot.suspended &&
-                        snapshot.appLock == AppLockPhase.OPEN &&
-                        connectivity.isOnline()
-                    ) {
-                        flushAllQueued(account, history)
-                    }
+                    triggerFlush(session, connectivity, history)
                 }
             }
             launch {
@@ -159,13 +151,30 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
                     .distinctUntilChanged()
                     .collect { (ready, account, _) ->
                         if (ready && account != null && connectivity.isOnline()) {
-                            flushAllQueued(account, history)
+                            scope.launch { flushAllQueued(account, history) }
                         }
                     }
             }
         }
         flushJob = job
         return job
+    }
+
+    /**
+     * Triggers an immediate non-blocking flush of all queued text sends for the active open account if the session is
+     * foregrounded, unlocked, and online. Safe to call after foreground resume or notification-wake handoff even when
+     * `session.status` was already `OPEN && !suspended` during a background push wake.
+     */
+    fun triggerFlush(
+        session: ClientSessionRepository,
+        connectivity: NetworkConnectivity,
+        history: MessageHistoryRepository,
+    ) {
+        val snapshot = session.status.value
+        val account = snapshot.shownAccount ?: return
+        if (snapshot.phase != ClientPhase.OPEN || snapshot.suspended || snapshot.appLock != AppLockPhase.OPEN) return
+        if (!connectivity.isOnline()) return
+        scope.launch { flushAllQueued(account, history) }
     }
 
     /**
@@ -180,16 +189,20 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         val conversations = pendingConversations(account) + fromSdk
         if (conversations.isEmpty()) return 0
         var attempted = 0
-        for (conversation in conversations) {
-            if (!readable(account)) break
-            val reconciled = reconcileDetailed(account, conversation, history)
-            for (row in reconciled.sends) {
-                if (row.blocked || row.cancelled || row.deleting || row.paused || row.stopped || row.definite) continue
-                if (row.media.isNotEmpty() || row.prepares.isNotEmpty()) continue
-                if (reconciled.states[row.operation] != ReconciledSendState.QUEUED) continue
-                attempted++
-                send(account, conversation, row.id, row.operation) {
-                    history.send(account, conversation, row.text, row.operation)
+        coroutineScope {
+            for (conversation in conversations) {
+                if (!readable(account)) break
+                val reconciled = reconcileDetailed(account, conversation, history)
+                for (row in reconciled.sends) {
+                    if (row.blocked || row.cancelled || row.deleting || row.paused || row.stopped || row.definite) continue
+                    if (row.media.isNotEmpty() || row.prepares.isNotEmpty()) continue
+                    if (reconciled.states[row.operation] != ReconciledSendState.QUEUED) continue
+                    attempted++
+                    launch {
+                        send(account, conversation, row.id, row.operation) {
+                            history.send(account, conversation, row.text, row.operation)
+                        }
+                    }
                 }
             }
         }

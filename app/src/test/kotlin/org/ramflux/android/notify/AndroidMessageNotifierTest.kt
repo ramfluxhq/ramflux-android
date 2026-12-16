@@ -73,5 +73,8 @@ class AndroidMessageNotifierTest {
         assertEquals("New message", posted.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
         assertEquals(Notification.VISIBILITY_PRIVATE, posted.visibility)
         assertEquals("New message", posted.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        val intent = shadowOf(posted.contentIntent).savedIntent
+        assertEquals(setOf(AndroidMessageNotifier.EXTRA_WAKE), intent.extras?.keySet())
+        assertTrue(intent.getBooleanExtra(AndroidMessageNotifier.EXTRA_WAKE, false))
     }
 }

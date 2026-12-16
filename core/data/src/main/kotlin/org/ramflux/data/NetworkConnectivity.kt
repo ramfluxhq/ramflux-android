@@ -36,6 +36,9 @@ data class NetworkChange(
 fun interface NetworkConnectivity {
     fun isOnline(): Boolean
 
+    /** Current active transport label (`wifi`, `cellular`, `vpn`, `ethernet`, `other`), or null when offline/unknown. */
+    fun currentNetworkLabel(): String? = null
+
     /** Current online state; defaults to a snapshot of [isOnline] for simple lambdas/fakes. */
     val online: StateFlow<Boolean>
         get() = MutableStateFlow(isOnline())
@@ -232,6 +235,12 @@ class AndroidNetworkConnectivity(context: Context) : NetworkConnectivity {
         val current = queryActiveSnapshot(excluding = null).online
         _online.value = current
         return current
+    }
+
+    override fun currentNetworkLabel(): String? {
+        val snapshot = queryActiveSnapshot(excluding = null)
+        _online.value = snapshot.online
+        return if (snapshot.online) snapshot.label else null
     }
 
     private fun applyOutcome(outcome: NetworkTransitionOutcome) {

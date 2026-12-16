@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -271,5 +272,51 @@ class ChatOutboxCoordinatorTest {
         assertEquals(listOf("l-3"), reconciled.pruned.map { it.id })
         assertEquals(ReconciledSendState.FAILED, reconciled.states["op-failed"])
         assertEquals(ReconciledSendState.IN_FLIGHT, reconciled.states["op-delivering"])
+    }
+
+    @Test fun triggerFlushFlushesQueuedSendsWhenAlreadyOpenAndSlowSendDoesNotBlockSiblingConversation() = runTest(timeout = 5.seconds) {
+        val store = Store().apply {
+            stored["a/conv-slow"] = listOf(row(id = "l-slow", operation = "op-slow"))
+            stored["a/conv-fast"] = listOf(row(id = "l-fast", operation = "op-fast"))
+        }
+        val coordinator = coordinator(store)
+        // Seed knownConversations via load (mirroring persisted outbox discovery).
+        coordinator.load("a", "conv-slow")
+        coordinator.load("a", "conv-fast")
+
+        val slowGate = CompletableDeferred<Unit>()
+        val delivered = mutableListOf<String>()
+        val history = object : MessageHistoryRepository {
+            override suspend fun read(account: String, conversation: String) = ClientResult.Ready(emptyList<TimelineSummary>())
+            override suspend fun header(account: String, conversation: String) =
+                ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+            override suspend fun sendAvailability() = ClientResult.Ready(Unit)
+            override suspend fun send(account: String, conversation: String, text: String, operationId: String): ClientResult<SendReceipt> {
+                if (operationId == "op-slow") slowGate.await()
+                delivered += operationId
+                return accepted()
+            }
+        }
+        val session = object : ClientSessionRepository {
+            override val status = MutableStateFlow(
+                ClientSnapshot(phase = ClientPhase.OPEN, suspended = false, appLock = AppLockPhase.OPEN, shownAccount = "a")
+            )
+            override suspend fun foreground() = Unit
+            override suspend fun background() = Unit
+            override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
+        }
+
+        coordinator.triggerFlush(session, NetworkConnectivity { true }, history)
+        runCurrent()
+
+        // conv-fast completes immediately even while conv-slow is still waiting on slowGate.
+        assertEquals(listOf("op-fast"), delivered)
+        assertTrue(store.stored["a/conv-fast"].orEmpty().isEmpty())
+        assertEquals(1, store.stored["a/conv-slow"].orEmpty().size)
+
+        slowGate.complete(Unit)
+        runCurrent()
+        assertEquals(setOf("op-fast", "op-slow"), delivered.toSet())
+        assertTrue(store.stored["a/conv-slow"].orEmpty().isEmpty())
     }
 }

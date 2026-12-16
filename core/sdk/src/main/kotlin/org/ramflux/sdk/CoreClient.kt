@@ -447,7 +447,12 @@ class CoreClient internal constructor(
         shutdown.withLock {
             if (guard.withLock { closing }) return@withLock CoreResult.Failure(CoreError.Closed())
             events.pause()
-            ReplyCodec.decode(NativeReply(native.suspendClient(core), byteArrayOf()))
+            ReplyCodec.decode(NativeReply(native.suspendClient(core), byteArrayOf())).also { result ->
+                // Core refused suspend before entering background (e.g. AccountBusy): restore the event pump.
+                if (result is CoreResult.Failure && result.error.code == SdkStatus.ACCOUNT_BUSY.code) {
+                    events.resume()
+                }
+            }
         }
     }
 

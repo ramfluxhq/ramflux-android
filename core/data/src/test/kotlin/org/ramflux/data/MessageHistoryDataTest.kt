@@ -314,7 +314,46 @@ class MessageHistoryDataTest {
         }
     }
 
-    private suspend fun open(abi: FakeAbi, root: String) =
+    @Test fun transientSuspendedOrTransportFailureDoesNotPoisonOperationRetry() = runTest(timeout = 5.seconds) {
+        var attempts = 0
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                if (frame["method"]?.jsonPrimitive?.content == "conversation.send") {
+                    completionBody = delivery("submitted")
+                }
+            }
+        }
+        val flaky = object : NativeCore by abi {
+            override fun submit(core: Long, request: ByteArray, ownership: LongArray): NativeReply {
+                val frame = Json.parseToJsonElement(request.decodeToString()).jsonObject
+                if (frame["method"]?.jsonPrimitive?.content == "conversation.send") {
+                    attempts++
+                    if (attempts == 1) return NativeReply(SdkStatus.SUSPENDED.code, byteArrayOf())
+                    if (attempts == 2) return NativeReply(SdkStatus.TRANSPORT_UNAVAILABLE.code, byteArrayOf())
+                }
+                return abi.submit(core, request, ownership)
+            }
+        }
+        val client = open(flaky, "/test/transient-retry")
+        try {
+            val repo = DefaultMessageHistoryRepository(SdkRepositoryTransport { client })
+            val first = repo.send("a", "c", "hello", "op-wake") as ClientResult.Failed
+            assertEquals(SdkStatus.SUSPENDED.code, first.problem.code)
+            assertEquals(ClientOutcome.NONE, first.problem.outcome)
+
+            val second = repo.send("a", "c", "hello", "op-wake") as ClientResult.Failed
+            assertEquals(SdkStatus.TRANSPORT_UNAVAILABLE.code, second.problem.code)
+            assertEquals(ClientOutcome.NONE, second.problem.outcome)
+
+            // After reconnect, retrying the same operation_id must reach the SDK and deliver.
+            val third = repo.send("a", "c", "hello", "op-wake") as ClientResult.Ready
+            assertFalse(third.value.pending)
+            assertEquals("m", third.value.messageId)
+            assertEquals(3, attempts)
+        } finally { client.close() }
+    }
+
+    private suspend fun open(abi: NativeCore, root: String) =
         (CoreClient.open(abi, root, "a".repeat(64)) as CoreResult.Success).value
 
     private fun sends(abi: FakeAbi) = abi.submitted.count { it["method"]?.jsonPrimitive?.content == "conversation.send" }
