@@ -33,7 +33,6 @@ import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitConversationRow
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitHeaderAction
-import org.ramflux.designsystem.kit.KitHeaderMenuItem
 import org.ramflux.designsystem.kit.KitIconAvatar
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitSearchField
@@ -262,39 +261,21 @@ private const val SEARCH_BOTTOM = 0.75f
 
 @Composable
 private fun ConversationsHeader(state: ConversationsState, onAction: (ConversationsAction) -> Unit, rooted: Boolean) {
-    val theme = LocalRFTheme.current
     if (rooted) {
         val compose = stringResource(R.string.ui_new_message)
-        val contactsLabel = stringResource(R.string.conversations_menu_contacts)
-        val strangersLabel = stringResource(R.string.conversations_menu_strangers)
-        val menuLabel = stringResource(R.string.conversations_menu)
         KitPageHeader(
             stringResource(R.string.ui_messages),
             large = true,
             subtitle = state.accountLabel,
             actions = if (state.accountId != null) {
                 listOf(
-                    KitHeaderAction("square-pen", compose) {
+                    KitHeaderAction("ellipsis", compose, tag = "conversations-compose") {
                         onAction(ConversationsAction.Compose)
                     }
                 )
             } else {
                 emptyList()
             },
-            menuItems = if (state.accountId != null) {
-                listOf(
-                    KitHeaderMenuItem("user-round", strangersLabel, tag = "conversations-menu-strangers") {
-                        onAction(ConversationsAction.OpenStrangers)
-                    },
-                    KitHeaderMenuItem("users", contactsLabel, tag = "conversations-menu-contacts") {
-                        onAction(ConversationsAction.OpenContacts)
-                    }
-                )
-            } else {
-                emptyList()
-            },
-            menuLabel = menuLabel,
-            menuTag = "conversations-menu",
             tag = "conversations-header"
         )
     } else {

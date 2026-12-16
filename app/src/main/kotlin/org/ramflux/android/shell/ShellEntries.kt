@@ -87,9 +87,7 @@ fun EntryProviderScope<NavKey>.shellEntries(shell: ShellNavigation) {
             },
             rooted = true,
             onCompose = { shell.navigate(ContactsRoute) },
-            onRequests = { shell.navigate(StrangersRoute) },
-            onContacts = { shell.navigate(ContactsRoute) },
-            onStrangers = { shell.navigate(StrangersRoute) }
+            onRequests = { shell.navigate(StrangersRoute) }
         )
     }
     entry<MlsGroupsRoute>(metadata = pane(PaneRole.LIST)) {

@@ -22,9 +22,7 @@ fun ConversationsNavigation(
     rooted: Boolean = false,
     onAtRoot: (Boolean) -> Unit = {},
     onCompose: () -> Unit = {},
-    onRequests: () -> Unit = {},
-    onContacts: () -> Unit = onCompose,
-    onStrangers: () -> Unit = onRequests
+    onRequests: () -> Unit = {}
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val back by rememberUpdatedState(onBack)
@@ -32,8 +30,6 @@ fun ConversationsNavigation(
     val chat by rememberUpdatedState(onOpenChat)
     val compose by rememberUpdatedState(onCompose)
     val requests by rememberUpdatedState(onRequests)
-    val contacts by rememberUpdatedState(onContacts)
-    val strangers by rememberUpdatedState(onStrangers)
     SideEffect { onAtRoot(true) }
     BackHandler(enabled = !rooted) { vm.onAction(ConversationsAction.Back) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ConversationsAction.Resume) }
@@ -49,8 +45,6 @@ fun ConversationsNavigation(
                 is ConversationsEvent.OpenChat -> chat(event.accountId, event.conversationId, event.title, event.groupId)
                 ConversationsEvent.Compose -> compose()
                 ConversationsEvent.Requests -> requests()
-                ConversationsEvent.Contacts -> contacts()
-                ConversationsEvent.Strangers -> strangers()
             }
         }
     }

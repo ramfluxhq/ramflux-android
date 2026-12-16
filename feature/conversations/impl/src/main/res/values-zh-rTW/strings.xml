@@ -34,7 +34,4 @@
     <string name="conversations_search_empty_title">沒有符合的對話</string>
     <string name="conversations_search_empty_body">請嘗試其他搜尋詞或清除搜尋。</string>
     <string name="conversations_search_clear">清除搜尋</string>
-    <string name="conversations_menu">更多選項</string>
-    <string name="conversations_menu_contacts">聯絡人</string>
-    <string name="conversations_menu_strangers">陌生人</string>
 </resources>

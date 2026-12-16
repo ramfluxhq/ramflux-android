@@ -10,8 +10,6 @@ sealed interface ConversationsAction {
     data object SetupAccount : ConversationsAction
     data object Compose : ConversationsAction
     data object OpenRequests : ConversationsAction
-    data object OpenContacts : ConversationsAction
-    data object OpenStrangers : ConversationsAction
 
     /** The list is on screen (subscribe to changes) or not (cancel the subscription). */
     data class Visible(val visible: Boolean) : ConversationsAction

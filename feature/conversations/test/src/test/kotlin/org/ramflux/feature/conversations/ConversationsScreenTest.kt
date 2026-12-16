@@ -127,7 +127,7 @@ class ConversationsScreenTest {
         compose.onNodeWithText("2", useUnmergedTree = true).assertExists()
     }
 
-    @Test fun rootedHeaderMenuOpensStrangersAndContacts() {
+    @Test fun rootedHeaderHasSingleComposeButtonWithoutPopupMenu() {
         val actions = mutableListOf<ConversationsAction>()
         compose.setContent {
             RamfluxTheme {
@@ -138,14 +138,29 @@ class ConversationsScreenTest {
                 )
             }
         }
-        compose.onNodeWithTag("conversations-menu").performClick()
-        compose.onNodeWithTag("conversations-menu-strangers").assertExists().performClick()
-        compose.runOnIdle { assertEquals(listOf(ConversationsAction.OpenStrangers), actions) }
-        compose.onNodeWithTag("conversations-menu").performClick()
-        compose.onNodeWithTag("conversations-menu-contacts").assertExists().performClick()
-        compose.runOnIdle {
-            assertEquals(listOf(ConversationsAction.OpenStrangers, ConversationsAction.OpenContacts), actions)
+        val headerButtons = compose.onAllNodes(
+            hasAnyAncestor(hasTestTag("conversations-header")).and(hasClickAction())
+        ).fetchSemanticsNodes()
+        assertEquals(1, headerButtons.size)
+        compose.onNodeWithTag("conversations-menu").assertDoesNotExist()
+        compose.onNodeWithTag("conversations-compose").assertExists().performClick()
+        compose.onNodeWithTag("conversations-menu-strangers").assertDoesNotExist()
+        compose.onNodeWithTag("conversations-menu-contacts").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(ConversationsAction.Compose), actions) }
+    }
+
+    @Test fun rootedHeaderHidesActionWhenNoAccountIsActive() {
+        compose.setContent {
+            RamfluxTheme {
+                ConversationsScreen(
+                    ConversationsState(accountId = null, loaded = true),
+                    {},
+                    rooted = true
+                )
+            }
         }
+        compose.onNodeWithTag("conversations-compose").assertDoesNotExist()
+        compose.onNodeWithTag("conversations-menu").assertDoesNotExist()
     }
 
     @Test fun requestsRowHidesWhenSearchQueryIsNonBlank() {

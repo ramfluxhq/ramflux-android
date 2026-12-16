@@ -350,4 +350,18 @@ class ConversationsViewModelTest {
         runCurrent()
         assertFalse(vm.state.value.refreshing)
     }
+
+    @Test fun composeAndOpenRequestsEmitNavigationEvents() = runTest(timeout = 5.seconds) {
+        val vm = ConversationsViewModel(
+            FakeConversationDirectory(),
+            FakeConversationAccounts(),
+            FakeConversationSession()
+        ).also { it.work = UnconfinedTestDispatcher(testScheduler) }
+        val events = mutableListOf<ConversationsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        vm.onAction(ConversationsAction.Compose)
+        vm.onAction(ConversationsAction.OpenRequests)
+        runCurrent()
+        assertEquals(listOf(ConversationsEvent.Compose, ConversationsEvent.Requests), events)
+    }
 }

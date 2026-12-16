@@ -107,8 +107,6 @@ class ConversationsViewModel private constructor(
             ConversationsAction.LoadMore -> if (request?.isActive != true && cursor != null) read(more = true, userRefresh = false)
             ConversationsAction.Compose -> viewModelScope.launch { channel.send(ConversationsEvent.Compose) }
             ConversationsAction.OpenRequests -> viewModelScope.launch { channel.send(ConversationsEvent.Requests) }
-            ConversationsAction.OpenContacts -> viewModelScope.launch { channel.send(ConversationsEvent.Contacts) }
-            ConversationsAction.OpenStrangers -> viewModelScope.launch { channel.send(ConversationsEvent.Strangers) }
             is ConversationsAction.Visible -> {
                 visible = action.visible
                 if (visible) local.value.accountId?.takeIf { local.value.loaded }?.let(::startWatch) else stopWatch()
