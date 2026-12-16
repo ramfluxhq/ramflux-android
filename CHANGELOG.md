@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Repin Core SDK contract and card fixtures to `f1fe062e4ad9` (`f1fe062e4ad930cca9a34ab238c032c072131db1`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`; no ABI, JNI, or runtime method changes).
+
 - Implement Mobile Sponsor QR Scanner ("Scan Desktop QR") device-linking flow (`:core:data`, `:core:designsystem`, `:feature:contacts`, `:feature:settings`):
   - Added pure `PairingRendezvousQr` parser/validator (`ramflux-pair-qr-v2:<unpadded_base64url>` with closed `v=2`, `o`, `nk`, `rid`, `jpk`, `exp` checks and redacted `toString()`), extended `AccountSecurityRepository.beginPairing` / `DefaultAccountSecurityRepository` to serialize optional `"rendezvous_qr"` into `ramflux.pairing.Begin.v2` only when non-null, and added `PairingWireResult.NODE_MISMATCH` (`"NodeMismatch"`) and `PairingWireResult.REPLAY` (`"Replay"`).
   - Extracted reusable Camera2 QR scanner primitives (`KitQrCameraPreview`, `KitQrViewfinderOverlay`, `KitQrCircleButton`, `KitQrTorchGlyph`, `hasQrCameraPermission`) into `:core:designsystem` (`KitQrScanner.kt`) and reused them across both `ContactQrScannerDialog` and `PairingQrScannerCard`.
