@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Repin Core SDK contract and card fixtures to `d56126cc59e8` (`d56126cc59e8fa400406761d3bb17209510b1f81`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `sdk-contract/ramflux_sdk_methods.json`, `MethodPolicy.kt`, `DevicesRepository.kt`, `card-fixtures/MANIFEST.json`): adds Joiner-Initiated QR Rendezvous (`device.pair.join_qr*`) and updates the SDK policy to 318 classified methods.
+
 - Repin Core SDK contract and card fixtures to `f1fe062e4ad9` (`f1fe062e4ad930cca9a34ab238c032c072131db1`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`; no ABI, JNI, or runtime method changes).
 
 - Implement Mobile Sponsor QR Scanner ("Scan Desktop QR") device-linking flow (`:core:data`, `:core:designsystem`, `:feature:contacts`, `:feature:settings`):

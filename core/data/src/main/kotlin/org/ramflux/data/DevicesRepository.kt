@@ -19,6 +19,10 @@ interface DevicesRepository {
     suspend fun pairCompare(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun pairConfirm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun pairJoin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun pairJoin_qr(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun pairJoin_qrAccept(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun pairJoin_qrCancel(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun pairJoin_qrStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun pairStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun push_policySet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun push_routeSet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -64,6 +68,18 @@ class DefaultDevicesRepository(transport: RepositoryTransport) : SdkRepository(t
 
     override suspend fun pairJoin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("device.pair.join", "device", context, body)
+
+    override suspend fun pairJoin_qr(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("device.pair.join_qr", "device", context, body)
+
+    override suspend fun pairJoin_qrAccept(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("device.pair.join_qr.accept", "device", context, body)
+
+    override suspend fun pairJoin_qrCancel(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("device.pair.join_qr.cancel", "device", context, body)
+
+    override suspend fun pairJoin_qrStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("device.pair.join_qr.status", "device", context, SecretBody.publicJson("device.pair.join_qr.status", body))
 
     override suspend fun pairStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
         executeSecret("device.pair.status", "device", context, SecretBody.publicJson("device.pair.status", body))
