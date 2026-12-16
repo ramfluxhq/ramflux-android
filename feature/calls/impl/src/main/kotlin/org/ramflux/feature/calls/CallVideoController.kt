@@ -43,12 +43,22 @@ import org.ramflux.data.CallVideoResult
  * - Raw H.264 access units and camera frames are never logged.
  * - Camera and hardware codecs are released immediately on camera off, call end, or app lock.
  */
-internal class CallVideoController(
-    private val context: Context,
-    private val calls: CallDirectoryRepository
+internal class CallVideoController internal constructor(
+    private val calls: CallDirectoryRepository,
+    private val hasCameraPermission: () -> Boolean,
+    private val cameraManagerProvider: () -> CameraManager?
 ) {
+    constructor(context: Context, calls: CallDirectoryRepository) : this(
+        calls = calls,
+        hasCameraPermission = {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        },
+        cameraManagerProvider = { context.getSystemService(CameraManager::class.java) }
+    )
+
     private val cameraLock = Any()
     private val decoderLock = Any()
+    private val decodeThreadLock = Any()
     private val statusLock = Any()
     private val running = AtomicBoolean(false)
     private val localVideoEnabled = AtomicBoolean(false)
@@ -114,20 +124,36 @@ internal class CallVideoController(
         activeCallId = callId
         lastSubmittedPtsUs.set(-1L)
         lastAdmittedWallUs.set(0L)
-        if (running.getAndSet(true)) return
-        decodeThread = Thread(::runDecodeLoop, "rf-video-decode").apply { start() }
+        running.set(true)
+        ensureDecodeLoopRunning()
     }
 
-    /** Updates remote peer video signaling state; turning off flushes/releases the decoder and clears stale video. */
+    /**
+     * Updates remote peer video signaling state: enabling ensures the `ramflux_v2_video_take` loop is
+     * polling (including mid-call voice-to-video upgrades) without touching local camera state, while
+     * disabling flushes/releases the decoder and clears stale video.
+     */
     fun setPeerVideoEnabled(enabled: Boolean) {
         val wasEnabled = peerVideoEnabled.getAndSet(enabled)
-        if (!enabled && (wasEnabled || _remoteVideoActive.value)) {
+        if (enabled) {
+            if (running.get()) {
+                ensureDecodeLoopRunning()
+            }
+        } else if (wasEnabled || _remoteVideoActive.value) {
             _remoteVideoActive.value = false
             _remoteRotation.value = 0
             _remoteVideoSize.value = VIDEO_WIDTH to VIDEO_HEIGHT
             synchronized(decoderLock) {
                 releaseDecoderLocked()
             }
+        }
+    }
+
+    private fun ensureDecodeLoopRunning() {
+        synchronized(decodeThreadLock) {
+            if (!running.get()) return
+            if (decodeThread?.isAlive == true) return
+            decodeThread = Thread(::runDecodeLoop, "rf-video-decode").apply { start() }
         }
     }
 
@@ -138,11 +164,7 @@ internal class CallVideoController(
             return false
         }
         if (!running.get() || activeAccount == null || activeCallId == null) return false
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) return false
+        if (!hasCameraPermission()) return false
         coreTrackRevision.set(trackRevision)
         if (localVideoEnabled.get()) return true
         return startLocalCamera()
@@ -186,8 +208,12 @@ internal class CallVideoController(
         running.set(false)
         peerVideoEnabled.set(false)
         stopLocalCamera()
-        decodeThread?.let { runCatching { it.join(THREAD_JOIN_MS) } }
-        decodeThread = null
+        val thread = synchronized(decodeThreadLock) {
+            val current = decodeThread
+            decodeThread = null
+            current
+        }
+        thread?.let { runCatching { it.join(THREAD_JOIN_MS) } }
         synchronized(decoderLock) {
             releaseDecoderLocked()
         }
@@ -203,7 +229,7 @@ internal class CallVideoController(
     @SuppressLint("MissingPermission")
     private fun startLocalCamera(): Boolean {
         synchronized(cameraLock) {
-            val manager = context.getSystemService(CameraManager::class.java) ?: return false
+            val manager = cameraManagerProvider() ?: return false
             val selectedId = selectCameraId(manager, facingFrontFlag.get()) ?: return false
             val characteristics = runCatching { manager.getCameraCharacteristics(selectedId) }.getOrNull() ?: return false
             val sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
@@ -537,7 +563,7 @@ internal class CallVideoController(
     private fun runDecodeLoop() {
         val metaOut = LongArray(7)
         val auBuf = ByteArray(H264AvccCodec.MAX_AU_BYTES)
-        val info = MediaCodec.BufferInfo()
+        var info: MediaCodec.BufferInfo? = null
         try {
             while (running.get()) {
                 val account = activeAccount
@@ -564,7 +590,10 @@ internal class CallVideoController(
 
                 val annexB = H264AvccCodec.avccToAnnexB(auBuf, written) ?: continue
                 try {
-                    decodeAndRender(annexB, ptsUs, remoteConfigRev, flags, info)
+                    if (remoteVideoSurface != null) {
+                        val bufferInfo = info ?: MediaCodec.BufferInfo().also { info = it }
+                        decodeAndRender(annexB, ptsUs, remoteConfigRev, flags, bufferInfo)
+                    }
                 } finally {
                     annexB.fill(0)
                 }

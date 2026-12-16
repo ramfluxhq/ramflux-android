@@ -30,6 +30,7 @@ data class ActiveCallSnapshot(
     val peer: String = "",
     val stage: CallStage,
     val videoOffered: Boolean = false,
+    val videoNegotiated: Boolean = false,
     val muted: Boolean = false,
     val speaker: Boolean = false,
     val localVideoEnabled: Boolean = false,
@@ -163,7 +164,8 @@ class CallManager internal constructor(
             conversationId = record.conversation,
             peer = record.peer,
             stage = CallStage.INCOMING,
-            videoOffered = record.video.offered
+            videoOffered = record.video.offered,
+            videoNegotiated = record.video.negotiated
         )
         _activeCall.value = snapshot
         system.onCallState(
@@ -267,10 +269,13 @@ class CallManager internal constructor(
             } else {
                 null
             }
+            val remoteVideoActive = nextStage == CallStage.IN_CALL && row.video.negotiated && row.video.peerEnabled
+            engine.setPeerVideoEnabled(remoteVideoActive)
             _activeCall.value = previous?.copy(
                 stage = nextStage,
                 peer = row.peer.ifBlank { previous.peer },
                 videoOffered = row.video.offered,
+                videoNegotiated = row.video.negotiated,
                 answeredAtMonotonicMs = anchor
             )
             system.onCallState(

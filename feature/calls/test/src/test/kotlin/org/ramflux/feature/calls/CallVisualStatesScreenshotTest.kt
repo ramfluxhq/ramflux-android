@@ -42,7 +42,7 @@ class CallVisualStatesScreenshotTest {
             state = CallSessionState(
                 stage = CallStage.IN_CALL,
                 peer = "林悦",
-                videoOffered = true,
+                videoOffered = false,
                 elapsedSeconds = 42L,
                 signalQuality = CallSignalQuality.GOOD
             )

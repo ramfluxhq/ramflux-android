@@ -58,7 +58,7 @@ enum class CallStage { PERMISSION, STARTING, OUTGOING, INCOMING, CONNECTING, IN_
     val mediaUnavailable: Boolean = false,
     val muted: Boolean = false,
     val speaker: Boolean = false,
-    /** True when video was offered on this call (gates incoming video accept and in-call camera toggle). */
+    /** True when video was offered on this call (gates ringing UI and detects explicit video decline). */
     val videoOffered: Boolean = false,
     /** True strictly when Core negotiated video (`video.negotiated == true`). */
     val videoNegotiated: Boolean = false,
@@ -79,6 +79,14 @@ enum class CallStage { PERMISSION, STARTING, OUTGOING, INCOMING, CONNECTING, IN_
     val activeAudioRoute: CallAudioDeviceOption? = null,
     val endedDurationSeconds: Long? = null
 ) {
+    /** True when video was offered on the invite but explicitly declined (e.g., audio-only answer). */
+    val isVideoDeclined: Boolean
+        get() = videoOffered && !videoNegotiated
+
+    /** True when toggling local video is allowed in an active call (supports mid-call voice-to-video upgrade). */
+    val canToggleVideo: Boolean
+        get() = stage == CallStage.IN_CALL && !mediaUnavailable && !isVideoDeclined
+
     override fun toString() = "CallSessionState(<redacted>)"
 }
 
@@ -315,7 +323,7 @@ class CallSessionViewModel @Inject constructor(
         }
         val withEngine = if (withMedia.stage == CallStage.IN_CALL && !withMedia.mediaUnavailable) {
             withMedia.copy(
-                peerVideoEnabled = withMedia.peerVideoEnabled || eng.remoteVideoActive,
+                peerVideoEnabled = withMedia.peerVideoEnabled || (withMedia.videoNegotiated && eng.remoteVideoActive),
                 remoteRotation = eng.remoteRotation and 3,
                 remoteVideoSize = eng.remoteVideoSize,
                 localVideoSize = eng.localVideoSize,
@@ -399,6 +407,7 @@ class CallSessionViewModel @Inject constructor(
                             muted = existingLive.muted,
                             speaker = existingLive.speaker,
                             videoOffered = existingLive.videoOffered,
+                            videoNegotiated = existingLive.videoNegotiated,
                             localVideoEnabled = existingLive.localVideoEnabled
                         )
                     }
@@ -481,7 +490,7 @@ class CallSessionViewModel @Inject constructor(
     private fun toggleCamera() {
         val current = local.value
         if (current.stage != CallStage.IN_CALL || current.mediaUnavailable || engine.mediaFailed.value) return
-        if (!current.videoOffered) return
+        if (!current.localVideoEnabled && current.isVideoDeclined) return
         val id = account ?: return
         val activeCallId = callId ?: record?.id ?: return
         if (current.localVideoEnabled) {
@@ -489,7 +498,7 @@ class CallSessionViewModel @Inject constructor(
             localVideoWanted = false
             engine.setLocalVideo(false)
             local.update { it.copy(localVideoEnabled = false) }
-            system.onCallState(id, activeCallId, current.stage, localVideoActive = false)
+            system.onCallState(id, activeCallId, current.stage, localVideoActive = false, videoOffered = current.videoOffered)
             viewModelScope.launch {
                 stateMutex.withLock {
                     val updated = calls.setVideo(id, activeCallId, enabled = false)
@@ -532,7 +541,13 @@ class CallSessionViewModel @Inject constructor(
             val id = account
             val activeCallId = callId ?: record?.id
             if (id != null && activeCallId != null) {
-                system.onCallState(id, activeCallId, local.value.stage, localVideoActive = false)
+                system.onCallState(
+                    id,
+                    activeCallId,
+                    local.value.stage,
+                    localVideoActive = false,
+                    videoOffered = local.value.videoOffered
+                )
                 viewModelScope.launch {
                     stateMutex.withLock {
                         calls.setVideo(id, activeCallId, enabled = false)
@@ -641,8 +656,13 @@ class CallSessionViewModel @Inject constructor(
             mediaStarted = !unavailable
         }
 
-        // Sync remote peer video state so decoder resets and clears stale frames when peer disables video.
-        engine.setPeerVideoEnabled(stage == CallStage.IN_CALL && effective.video.peerEnabled && !unavailable)
+        // Sync remote peer video state whenever video is negotiated (including mid-call voice-to-video upgrades)
+        // so the video receive loop polls `ramflux_v2_video_take` and flushes stale frames on disable.
+        val remoteVideoActive = stage == CallStage.IN_CALL &&
+            effective.video.negotiated &&
+            effective.video.peerEnabled &&
+            !unavailable
+        engine.setPeerVideoEnabled(remoteVideoActive)
 
         var localVideoOn = local.value.localVideoEnabled
         var camDenied = local.value.cameraPermissionDenied
@@ -654,7 +674,7 @@ class CallSessionViewModel @Inject constructor(
                 // Stay on audio-only with an inline notice when camera permission is missing.
                 localVideoWanted = false
                 camDenied = true
-            } else if (effective.video.offered || effective.video.negotiated) {
+            } else if (effective.video.negotiated) {
                 if (!effective.video.localEnabled) {
                     val setReply = calls.setVideo(id, effective.id, enabled = true)
                     if (setReply is ClientResult.Ready) {
@@ -671,6 +691,9 @@ class CallSessionViewModel @Inject constructor(
                         calls.setVideo(id, effective.id, enabled = false)
                     }
                 }
+            } else if (effective.video.offered) {
+                // Video was offered on the invite but explicitly declined (audio-only answer).
+                localVideoWanted = false
             }
         } else if (localVideoOn) {
             if (unavailable || !canTransmitLocalVideo(effective) || !localVideoWanted) {
@@ -728,6 +751,7 @@ class CallSessionViewModel @Inject constructor(
                     peer = effective.peer,
                     stage = finalStage,
                     videoOffered = offeredForSystem,
+                    videoNegotiated = effective.video.negotiated,
                     muted = local.value.muted,
                     speaker = local.value.speaker,
                     localVideoEnabled = localVideoOn,
@@ -753,7 +777,7 @@ class CallSessionViewModel @Inject constructor(
             videoNegotiated = if (finalStage == CallStage.ENDED) false else effective.video.negotiated,
             localVideoEnabled = if (finalStage == CallStage.ENDED) false else localVideoOn,
             // Peer video state only affects remote rendering; never triggers local camera.
-            peerVideoEnabled = if (finalStage == CallStage.ENDED) false else effective.video.peerEnabled,
+            peerVideoEnabled = if (finalStage == CallStage.ENDED) false else (effective.video.negotiated && effective.video.peerEnabled),
             remoteRotation = local.value.remoteRotation,
             cameraPermissionDenied = if (finalStage == CallStage.ENDED) false else camDenied,
             avatarPath = local.value.avatarPath,
@@ -867,6 +891,7 @@ class CallSessionViewModel @Inject constructor(
                     peer = stateNow.peer,
                     stage = stateNow.stage,
                     videoOffered = stateNow.videoOffered,
+                    videoNegotiated = stateNow.videoNegotiated,
                     muted = stateNow.muted,
                     speaker = stateNow.speaker,
                     localVideoEnabled = false,

@@ -64,17 +64,108 @@ class CallSessionScreenTest {
         }
     }
 
-    @Test fun switchCameraAppearsOnlyWhenLocalCameraIsEnabledAndCameraIsDisabledOnVoiceOnlyCall() {
+    @Test fun activeVoiceInitiatedCallEnablesVideoToggleWithoutSwitchCamera() {
+        val actions = mutableListOf<CallSessionAction>()
         compose.setContent {
             RamfluxTheme {
                 CallSessionScreen(
-                    CallSessionState(CallStage.IN_CALL, "Dana", videoOffered = false, localVideoEnabled = false),
+                    CallSessionState(
+                        stage = CallStage.IN_CALL,
+                        peer = "Dana",
+                        videoOffered = false,
+                        videoNegotiated = false,
+                        localVideoEnabled = false
+                    ),
+                    { actions.add(it) }
+                )
+            }
+        }
+        compose.onNodeWithTag("call-camera").assertIsEnabled().performClick()
+        compose.onNodeWithTag("call-switch-camera").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(CallSessionAction.ToggleCamera), actions) }
+    }
+
+    @Test fun videoOfferedCallAnsweredAudioOnlyDisablesVideoToggle() {
+        compose.setContent {
+            RamfluxTheme {
+                CallSessionScreen(
+                    CallSessionState(
+                        stage = CallStage.IN_CALL,
+                        peer = "Dana",
+                        videoOffered = true,
+                        videoNegotiated = false,
+                        localVideoEnabled = false
+                    ),
                     {}
                 )
             }
         }
         compose.onNodeWithTag("call-camera").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         compose.onNodeWithTag("call-switch-camera").assertDoesNotExist()
+    }
+
+    @Test fun incomingVoiceCallShowsVoiceBadgeAndAudioOnlyAnswer() {
+        compose.setContent {
+            RamfluxTheme {
+                CallSessionScreen(
+                    CallSessionState(
+                        stage = CallStage.INCOMING,
+                        peer = "Dana",
+                        incoming = true,
+                        videoOffered = false,
+                        videoNegotiated = false
+                    ),
+                    {}
+                )
+            }
+        }
+        compose.onNodeWithText("Incoming voice call").assertExists()
+        compose.onNodeWithTag("call-answer").assertIsEnabled()
+        compose.onNodeWithTag("call-answer-video").assertDoesNotExist()
+    }
+
+    @Test fun outgoingVoiceCallKeepsVideoDisabledUntilInCall() {
+        compose.setContent {
+            RamfluxTheme {
+                CallSessionScreen(
+                    CallSessionState(
+                        stage = CallStage.OUTGOING,
+                        peer = "Dana",
+                        videoOffered = false,
+                        videoNegotiated = false
+                    ),
+                    {}
+                )
+            }
+        }
+        compose.onNodeWithTag("call-camera").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+    }
+
+    @Test fun voiceInitiatedCallWithRemoteVideoDisplaysRemoteViewportWithoutLocalPip() {
+        val actions = mutableListOf<CallSessionAction>()
+        compose.setContent {
+            RamfluxTheme {
+                CallSessionScreen(
+                    CallSessionState(
+                        stage = CallStage.IN_CALL,
+                        peer = "Alice",
+                        videoOffered = false,
+                        videoNegotiated = true,
+                        peerVideoEnabled = true,
+                        localVideoEnabled = false,
+                        elapsedSeconds = 9L
+                    ),
+                    { actions.add(it) }
+                )
+            }
+        }
+        compose.onNodeWithTag("call-remote-video").assertExists()
+        compose.onNodeWithTag("call-video-header").assertExists()
+        compose.onNodeWithTag("call-video-controls-scrim").assertExists()
+        compose.onNodeWithTag("call-local-pip").assertDoesNotExist()
+        compose.onNodeWithTag("call-switch-camera").assertDoesNotExist()
+        compose.onNodeWithTag("call-camera").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf(CallSessionAction.ToggleCamera), actions) }
     }
 
     @Test fun activeVoiceCallShowsMinimizeE2eeSignalTimerAndCircularControls() {
@@ -85,7 +176,7 @@ class CallSessionScreenTest {
                     CallSessionState(
                         stage = CallStage.IN_CALL,
                         peer = "Alice",
-                        videoOffered = true,
+                        videoOffered = false,
                         elapsedSeconds = 42L
                     ),
                     { actions.add(it) }

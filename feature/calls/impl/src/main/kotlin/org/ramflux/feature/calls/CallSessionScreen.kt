@@ -173,11 +173,14 @@ fun CallSessionScreen(
     onLocalPreviewSurface: (Surface?) -> Unit = {}
 ) {
     RamfluxTheme(dark = true) {
-        val isVideoStage = state.stage == CallStage.IN_CALL &&
-            !state.mediaUnavailable &&
-            (state.peerVideoEnabled || state.localVideoEnabled)
-        val showRemoteVideo = state.stage == CallStage.IN_CALL && state.peerVideoEnabled && !state.mediaUnavailable
-        val showLocalPip = state.stage == CallStage.IN_CALL && state.localVideoEnabled && !state.mediaUnavailable
+        val showRemoteVideo = state.stage == CallStage.IN_CALL &&
+            state.videoNegotiated &&
+            state.peerVideoEnabled &&
+            !state.mediaUnavailable
+        val showLocalPip = state.stage == CallStage.IN_CALL &&
+            state.localVideoEnabled &&
+            !state.mediaUnavailable
+        val isVideoStage = showRemoteVideo || showLocalPip
         val durationText = state.elapsedSeconds?.takeIf { state.stage == CallStage.IN_CALL }?.let { seconds ->
             formatCallDurationText(seconds)
         }
@@ -961,13 +964,14 @@ private fun CallVoiceDock(
             onClick = onSpeakerClick,
             modifier = Modifier.weight(1f)
         )
+        val videoDeclined = state.stage == CallStage.IN_CALL && state.isVideoDeclined
         CallVoiceDockButton(
             icon = if (state.localVideoEnabled) "video" else "video-off",
             caption = stringResource(R.string.call_caption_video),
             accessibilityLabel = videoA11y,
-            accessibilityHint = if (!state.videoOffered) voiceOnlyHint else null,
+            accessibilityHint = if (videoDeclined) voiceOnlyHint else null,
             active = state.localVideoEnabled,
-            enabled = mediaReady && state.videoOffered,
+            enabled = mediaReady && !state.isVideoDeclined,
             toggleable = true,
             tag = "call-camera",
             onClick = { onAction(CallSessionAction.ToggleCamera) },
@@ -1091,12 +1095,13 @@ private fun CallVideoCapsule(state: CallSessionState, onAction: (CallSessionActi
                 onClick = { onAction(CallSessionAction.SwitchCamera) }
             )
         }
+        val videoDeclined = state.stage == CallStage.IN_CALL && state.isVideoDeclined
         CallCapsuleButton(
             icon = if (state.localVideoEnabled) "video" else "video-off",
             accessibilityLabel = videoA11y,
-            accessibilityHint = if (!state.videoOffered) voiceOnlyHint else null,
+            accessibilityHint = if (videoDeclined) voiceOnlyHint else null,
             active = state.localVideoEnabled,
-            enabled = mediaReady && state.videoOffered,
+            enabled = mediaReady && !state.isVideoDeclined,
             toggleable = true,
             tag = "call-camera",
             onClick = { onAction(CallSessionAction.ToggleCamera) }

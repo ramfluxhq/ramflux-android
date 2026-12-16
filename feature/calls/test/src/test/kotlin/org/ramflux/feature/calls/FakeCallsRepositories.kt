@@ -54,7 +54,7 @@ class FakeCalls : CallDirectoryRepository {
         val updated = current.copy(
             sequence = current.sequence + 1u,
             video = current.video.copy(
-                offered = true,
+                offered = current.video.offered,
                 negotiated = true,
                 localEnabled = enabled,
                 peerReceiveEnabled = true,

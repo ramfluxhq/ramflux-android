@@ -359,7 +359,87 @@ class CallSessionViewModelTest {
         assertTrue(localVideoCalls.isEmpty())
     }
 
-    @Test fun cameraToggleRequiresVideoOfferedAndCoreConsentBeforeStartingCamera() = runTest(timeout = 5.seconds) {
+    @Test fun voiceInitiatedActiveCallAllowsMidCallVideoUpgradeAndWaitsForCoreConsent() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val trace = mutableListOf<String>()
+        val localVideoCalls = mutableListOf<Pair<Boolean, Int>>()
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
+                trace.add("camera:$enabled:$trackRevision")
+                localVideoCalls.add(enabled to trackRevision)
+                return enabled
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val voiceOnly = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
+            direction = CallDirection.OUTGOING,
+            video = CallVideoState(offered = false, negotiated = false)
+        )
+        calls.reading = { ClientResult.Ready(listOf(voiceOnly)) }
+        calls.setVideoHandler = { _, enabled ->
+            trace.add("setVideo:$enabled")
+            ClientResult.Ready(
+                voiceOnly.copy(
+                    sequence = if (enabled) 9u else 11u,
+                    video = CallVideoState(
+                        offered = false,
+                        negotiated = true,
+                        localEnabled = enabled,
+                        peerReceiveEnabled = false,
+                        localRevision = 2
+                    )
+                )
+            )
+        }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true, cameraGranted = true))
+        runCurrent()
+        assertFalse(vm.state.value.videoOffered)
+        assertFalse(vm.state.value.videoNegotiated)
+        assertFalse(vm.state.value.isVideoDeclined)
+        assertTrue(vm.state.value.canToggleVideo)
+
+        // Active voice-initiated call allows tapping Video -> calls setVideo(true) to trigger Wave C upgrade.
+        vm.onAction(CallSessionAction.ToggleCamera)
+        runCurrent()
+        assertEquals(listOf("call" to true), calls.videoToggles)
+        assertFalse(vm.state.value.videoOffered)
+        assertTrue(vm.state.value.videoNegotiated)
+        assertTrue("camera must stay off while peerReceiveEnabled is false", localVideoCalls.isEmpty())
+        assertFalse(vm.state.value.localVideoEnabled)
+
+        // Peer grants receive consent -> camera starts with Core's localRevision (2) even though videoOffered is false.
+        val peerReady = voiceOnly.copy(
+            sequence = 10u,
+            video = CallVideoState(
+                offered = false,
+                negotiated = true,
+                localEnabled = true,
+                peerReceiveEnabled = true,
+                localRevision = 2
+            )
+        )
+        calls.reading = { ClientResult.Ready(listOf(peerReady)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(listOf(true to 2), localVideoCalls)
+        assertTrue(vm.state.value.localVideoEnabled)
+        assertFalse(vm.state.value.videoOffered)
+        assertTrue(vm.state.value.videoNegotiated)
+
+        // Toggling camera off stops hardware capture before notifying Core.
+        vm.onAction(CallSessionAction.ToggleCamera)
+        runCurrent()
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertEquals(listOf("setVideo:true", "camera:true:2", "camera:false:0", "setVideo:false"), trace)
+    }
+
+    @Test fun videoOfferedCallAnsweredAudioOnlyBlocksMidCallVideoToggle() = runTest(timeout = 5.seconds) {
         val calls = FakeCalls()
         val localVideoCalls = mutableListOf<Pair<Boolean, Int>>()
         val engine = object : CallMediaEngine {
@@ -373,54 +453,152 @@ class CallSessionViewModelTest {
             override fun switchCamera() = Unit
             override fun stop() = Unit
         }
-        val voiceOnly = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
-            direction = CallDirection.OUTGOING,
-            video = CallVideoState(offered = false, negotiated = false)
+        val incomingVideo = callRecord(sequence = 7u, phase = CallPhase.INCOMING_RINGING).copy(
+            video = CallVideoState(offered = true, negotiated = false)
         )
-        calls.reading = { ClientResult.Ready(listOf(voiceOnly)) }
+        calls.reading = { ClientResult.Ready(listOf(incomingVideo)) }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true, cameraGranted = true))
+        runCurrent()
+        assertTrue(vm.state.value.videoOffered)
+
+        // Callee explicitly answers audio-only -> call becomes ACTIVE with offered = true, negotiated = false.
+        vm.onAction(CallSessionAction.Answer)
+        runCurrent()
+        assertEquals(listOf(false), calls.answerVideos)
+
+        val activeDeclined = incomingVideo.copy(
+            sequence = 9u,
+            phase = CallPhase.ACTIVE,
+            video = CallVideoState(offered = true, negotiated = false, localEnabled = false, peerEnabled = false)
+        )
+        calls.reading = { ClientResult.Ready(listOf(activeDeclined)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(CallStage.IN_CALL, vm.state.value.stage)
+        assertTrue(vm.state.value.videoOffered)
+        assertFalse(vm.state.value.videoNegotiated)
+        assertTrue(vm.state.value.isVideoDeclined)
+        assertFalse(vm.state.value.canToggleVideo)
+
+        // Video toggle MUST stay blocked when video was offered and explicitly declined.
+        vm.onAction(CallSessionAction.ToggleCamera)
+        runCurrent()
+        assertTrue("video-declined call must never call setVideo", calls.videoToggles.isEmpty())
+        assertTrue("video-declined call must never open camera", localVideoCalls.isEmpty())
+        assertFalse(vm.state.value.localVideoEnabled)
+    }
+
+    @Test fun voiceInitiatedCallRemoteUpgradeRendersPeerVideoWithoutEnablingLocalCamera() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val localVideoCalls = mutableListOf<Boolean>()
+        val peerVideoUpdates = mutableListOf<Boolean>()
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
+                localVideoCalls.add(enabled)
+                return enabled
+            }
+            override fun setPeerVideoEnabled(enabled: Boolean) {
+                peerVideoUpdates.add(enabled)
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val activeVoice = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
+            direction = CallDirection.OUTGOING,
+            video = CallVideoState(offered = false, negotiated = false, localEnabled = false, peerEnabled = false)
+        )
+        calls.reading = { ClientResult.Ready(listOf(activeVoice)) }
         val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
         observe(vm)
         vm.onAction(CallSessionAction.Load("a", null, "call", microphoneGranted = true, cameraGranted = true))
         runCurrent()
         assertFalse(vm.state.value.videoOffered)
-        vm.onAction(CallSessionAction.ToggleCamera)
-        runCurrent()
-        assertTrue("voice-only call must never call setVideo", calls.videoToggles.isEmpty())
-        assertTrue("voice-only call must never open camera", localVideoCalls.isEmpty())
-
-        // Now test video-offered call where peerReceiveEnabled is false -> camera stays OFF until Core enables peerReceiveEnabled.
-        val offeredNotReady = voiceOnly.copy(
-            sequence = 9u,
-            video = CallVideoState(offered = true, negotiated = true, localEnabled = false, peerReceiveEnabled = false, localRevision = 1)
-        )
-        calls.reading = { ClientResult.Ready(listOf(offeredNotReady)) }
-        calls.setVideoHandler = { _, enabled ->
-            ClientResult.Ready(
-                offeredNotReady.copy(
-                    sequence = 10u,
-                    video = offeredNotReady.video.copy(localEnabled = enabled, localRevision = 2)
-                )
-            )
-        }
-        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
-        runCurrent()
-        assertTrue(vm.state.value.videoOffered)
-        vm.onAction(CallSessionAction.ToggleCamera)
-        runCurrent()
-        assertEquals(listOf("call" to true), calls.videoToggles)
-        assertTrue("camera must stay off while peerReceiveEnabled is false", localVideoCalls.isEmpty())
+        assertFalse(vm.state.value.videoNegotiated)
+        assertFalse(vm.state.value.peerVideoEnabled)
         assertFalse(vm.state.value.localVideoEnabled)
+        assertEquals(false, peerVideoUpdates.last())
 
-        // Peer grants receive consent -> camera starts with Core's localRevision (2).
-        val peerReady = offeredNotReady.copy(
-            sequence = 11u,
-            video = offeredNotReady.video.copy(localEnabled = true, peerReceiveEnabled = true, localRevision = 2)
+        // Remote peer upgrades the voice-initiated call to video: remote video activates while local camera stays OFF.
+        val peerUpgraded = activeVoice.copy(
+            sequence = 9u,
+            video = CallVideoState(
+                offered = false,
+                negotiated = true,
+                localEnabled = false,
+                peerEnabled = true,
+                localReceiveEnabled = true,
+                peerReceiveEnabled = true
+            )
         )
-        calls.reading = { ClientResult.Ready(listOf(peerReady)) }
+        calls.reading = { ClientResult.Ready(listOf(peerUpgraded)) }
         calls.invalidations.tryEmit(ClientResult.Ready(Unit))
         runCurrent()
-        assertEquals(listOf(true to 2), localVideoCalls)
-        assertTrue(vm.state.value.localVideoEnabled)
+        assertFalse(vm.state.value.videoOffered)
+        assertTrue(vm.state.value.videoNegotiated)
+        assertTrue(vm.state.value.peerVideoEnabled)
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertTrue(vm.state.value.canToggleVideo)
+        assertEquals(true, peerVideoUpdates.last())
+        assertTrue("remote mid-call video upgrade must never open local camera", localVideoCalls.isEmpty())
+        assertTrue("remote mid-call video upgrade must never call setVideo", calls.videoToggles.isEmpty())
+
+        // Remote peer disables video -> engine clears remote decode state.
+        val peerOff = peerUpgraded.copy(sequence = 10u, video = peerUpgraded.video.copy(peerEnabled = false))
+        calls.reading = { ClientResult.Ready(listOf(peerOff)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertFalse(vm.state.value.peerVideoEnabled)
+        assertEquals(false, peerVideoUpdates.last())
+    }
+
+    @Test fun outgoingVideoCallAnsweredAudioOnlyDoesNotCallSetVideoOrOpenCamera() = runTest(timeout = 5.seconds) {
+        val calls = FakeCalls()
+        val localVideoCalls = mutableListOf<Boolean>()
+        val engine = object : CallMediaEngine {
+            override suspend fun start(account: String, call: org.ramflux.data.CallRecord, video: Boolean) = CallMediaResult.Started
+            override fun setMuted(muted: Boolean) = Unit
+            override fun setSpeaker(on: Boolean) = Unit
+            override fun setLocalVideo(enabled: Boolean, trackRevision: Int): Boolean {
+                localVideoCalls.add(enabled)
+                return enabled
+            }
+            override fun switchCamera() = Unit
+            override fun stop() = Unit
+        }
+        val vm = CallSessionViewModel(calls, FakeCallSession(), engine)
+        observe(vm)
+        vm.onAction(
+            CallSessionAction.Load(
+                accountId = "a",
+                conversationId = "conversation",
+                callId = null,
+                microphoneGranted = true,
+                cameraGranted = true,
+                videoRequested = true
+            )
+        )
+        runCurrent()
+        assertEquals(CallStage.OUTGOING, vm.state.value.stage)
+
+        // Callee answers audio-only: active with offered = true, negotiated = false.
+        val activeAudioOnly = callRecord(sequence = 8u, phase = CallPhase.ACTIVE).copy(
+            direction = CallDirection.OUTGOING,
+            video = CallVideoState(offered = true, negotiated = false, localEnabled = false, peerEnabled = false)
+        )
+        calls.reading = { ClientResult.Ready(listOf(activeAudioOnly)) }
+        calls.invalidations.tryEmit(ClientResult.Ready(Unit))
+        runCurrent()
+        assertEquals(CallStage.IN_CALL, vm.state.value.stage)
+        assertTrue(vm.state.value.isVideoDeclined)
+        assertFalse(vm.state.value.canToggleVideo)
+        assertFalse(vm.state.value.localVideoEnabled)
+        assertTrue(calls.videoToggles.isEmpty())
+        assertTrue(localVideoCalls.isEmpty())
     }
 
     @Test fun midCallMediaFailureSurfacesMediaUnavailableAndEndingDuringStartTearsDownEngine() = runTest(timeout = 5.seconds) {
