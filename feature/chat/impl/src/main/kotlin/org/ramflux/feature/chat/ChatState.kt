@@ -196,7 +196,6 @@ enum class GroupReason {
     val selectedId: String? = null,
     val peerTyping: Boolean = false,
     val deliveryNotice: UiText? = null,
-    val typingProblem: UiText? = null,
     /** The first unread message, when the read model reports one; the timeline draws the unread divider above it. */
     val firstUnreadId: String? = null,
     /** The SDK reported an older page; scrolling to the top loads it. */

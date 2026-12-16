@@ -109,9 +109,11 @@ class FakeChatHistory : MessageHistoryRepository {
         return targets(cursor)
     }
     var typingCalls = 0
+    val typingEvents = mutableListOf<Boolean>()
     var typingResult: ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
     override suspend fun setTyping(account: String, conversation: String, active: Boolean): ClientResult<Unit> {
         typingCalls++
+        typingEvents.add(active)
         return typingResult
     }
     var pendingSendsResult: ClientResult<PendingSendPage>? = null

@@ -1057,8 +1057,7 @@ private fun Notices(state: ChatState, onAction: (ChatAction) -> Unit) {
             state.problem.takeIf {
                 state.rows.isNotEmpty()
             },
-            state.unavailable.takeIf { state.loaded || state.rows.isNotEmpty() },
-            state.typingProblem
+            state.unavailable.takeIf { state.loaded || state.rows.isNotEmpty() }
         )
     val notes = listOfNotNull(state.deliveryNotice)
     val erase = state.erase

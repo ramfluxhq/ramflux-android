@@ -2532,8 +2532,73 @@ class ChatViewModelTest {
         assertFalse(vm.state.value.peerTyping)
     }
 
-    @Test fun authorizationDoesNotHideTypingOrStopTheNextAttempt() = runTest(timeout = 5.seconds) {
+    @Test fun supportedTypingThrottlesRefreshesAndStopsCleanly() = runTest(timeout = 5.seconds) {
         val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            typingResult = ClientResult.Ready(Unit)
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Draft("h"))
+        runCurrent()
+        vm.onAction(ChatAction.Draft("he"))
+        runCurrent()
+        assertEquals(listOf(true), history.typingEvents)
+        advanceTimeBy(4_000)
+        runCurrent()
+        vm.onAction(ChatAction.Draft("hello"))
+        runCurrent()
+        assertEquals(listOf(true, true), history.typingEvents)
+        vm.onAction(ChatAction.Draft(""))
+        runCurrent()
+        assertEquals(listOf(true, true, false), history.typingEvents)
+        assertNull(vm.state.value.problem)
+        assertNull(vm.state.value.unavailable)
+        assertNull(vm.state.value.deliveryNotice)
+    }
+
+    @Test fun transientTypingFailureStaysSilentDoesNotBlockSendingAndRecoversAfterCooldown() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            typingResult = ClientResult.Failed(
+                ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.REFUSED, statusName = "ephemeral_unavailable")
+            )
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        load(vm)
+        vm.onAction(ChatAction.Draft("h"))
+        runCurrent()
+        assertNull(vm.state.value.problem)
+        assertNull(vm.state.value.unavailable)
+        assertNull(vm.state.value.deliveryNotice)
+        assertEquals(listOf(true), history.typingEvents)
+        // Further keystrokes inside the cooldown window stay silent and do not spam the SDK.
+        vm.onAction(ChatAction.Draft("hello"))
+        runCurrent()
+        assertEquals(listOf(true), history.typingEvents)
+        // Sending works normally and does not emit a spurious typing stop after a failed start.
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        assertEquals(1, history.sends)
+        assertEquals(listOf(true), history.typingEvents)
+        assertNull(vm.state.value.problem)
+        // Once the peer/ephemeral host is ready again, typing automatically resumes.
+        history.typingResult = ClientResult.Ready(Unit)
+        vm.onAction(ChatAction.Draft("next"))
+        runCurrent()
+        assertEquals(listOf(true, true), history.typingEvents)
+        vm.onAction(ChatAction.Draft(""))
+        runCurrent()
+        assertEquals(listOf(true, true, false), history.typingEvents)
+    }
+
+    @Test fun authorizationDoesNotHideTypingOrStopTheNextAttemptAfterCooldown() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
             typingResult = ClientResult.Failed(
                 ClientProblem(ClientFailureKind.AUTHORIZATION, 12, ClientOutcome.REFUSED)
             )
@@ -2544,27 +2609,79 @@ class ChatViewModelTest {
         load(vm)
         vm.onAction(ChatAction.Draft("hello"))
         runCurrent()
-        assertNull(vm.state.value.typingProblem)
+        assertNull(vm.state.value.problem)
+        assertNull(vm.state.value.unavailable)
         assertEquals(1, history.typingCalls)
+        advanceTimeBy(4_000)
+        runCurrent()
         vm.onAction(ChatAction.Draft("hello again"))
         runCurrent()
-        assertNull(vm.state.value.typingProblem)
+        assertNull(vm.state.value.problem)
+        assertNull(vm.state.value.unavailable)
         assertEquals(2, history.typingCalls)
     }
 
-    @Test fun unavailableTypingUsesCatalogCopyAndDoesNotRepeat() = runTest(timeout = 5.seconds) {
-        val history = FakeChatHistory()
-        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+    @Test fun unavailableOrGroupRefusedTypingStaysSilentAndDoesNotRepeat() = runTest(timeout = 5.seconds) {
+        val unavailableHistory = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+        }
+        val vm = ChatViewModel(unavailableHistory, FakeChatAccounts(), FakeChatSession())
         observe(vm)
         runCurrent()
         load(vm)
         vm.onAction(ChatAction.Draft("hello"))
         runCurrent()
-        assertEquals(uiText(R.string.ui_typing_unavailable), vm.state.value.typingProblem)
-        assertEquals(1, history.typingCalls)
+        assertNull(vm.state.value.problem)
+        assertNull(vm.state.value.unavailable)
+        assertNull(vm.state.value.deliveryNotice)
+        assertEquals(1, unavailableHistory.typingCalls)
+        advanceTimeBy(10_000)
+        runCurrent()
         vm.onAction(ChatAction.Draft("hello again"))
         runCurrent()
-        assertEquals(1, history.typingCalls)
+        assertEquals(1, unavailableHistory.typingCalls)
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        assertEquals(1, unavailableHistory.sends)
+
+        val groupRefusedHistory = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            typingResult = ClientResult.Failed(
+                ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, check = "unsupported_for_group")
+            )
+        }
+        val groupVm = ChatViewModel(groupRefusedHistory, FakeChatAccounts(), FakeChatSession())
+        observe(groupVm)
+        runCurrent()
+        load(groupVm)
+        groupVm.onAction(ChatAction.Draft("hi"))
+        runCurrent()
+        assertNull(groupVm.state.value.problem)
+        assertNull(groupVm.state.value.unavailable)
+        assertEquals(1, groupRefusedHistory.typingCalls)
+        advanceTimeBy(10_000)
+        runCurrent()
+        groupVm.onAction(ChatAction.Draft("hi again"))
+        runCurrent()
+        assertEquals(1, groupRefusedHistory.typingCalls)
+    }
+
+    @Test fun mlsGroupChatNeverCallsTypingAndShowsNoTypingError() = runTest(timeout = 5.seconds) {
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            groupHeading = ClientResult.Ready(ConversationHeader("Group", "g"))
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession())
+        observe(vm)
+        runCurrent()
+        vm.onAction(ChatAction.Load("a", "g", "g"))
+        runCurrent()
+        vm.onAction(ChatAction.Draft("hello team"))
+        runCurrent()
+        assertEquals(0, history.typingCalls)
+        assertNull(vm.state.value.problem)
+        assertNull(vm.state.value.unavailable)
+        assertNull(vm.state.value.deliveryNotice)
     }
 
     @Test fun oneLockedAccountClosesPrivateDataInsteadOfSayingTheAccountChanged() = runTest(timeout = 5.seconds) {

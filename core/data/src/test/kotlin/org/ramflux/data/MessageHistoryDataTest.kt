@@ -147,6 +147,23 @@ class MessageHistoryDataTest {
         } finally { client.close() }
     }
 
+    @Test fun typingStopStillBlursFocusWhenSubmitFails() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                val method = frame["method"]?.jsonPrimitive?.content
+                completionCode = if (method == "message.submit") 16 else 0
+                completionBody = buildJsonObject { }
+            }
+        }
+        val client = open(abi, "/test/typing-blur")
+        try {
+            val repo = DefaultMessageHistoryRepository(SdkRepositoryTransport { client })
+            assertTrue(repo.setTyping("a", "c", false) is ClientResult.Failed)
+            assertEquals(listOf("message.submit", "message.focus"), abi.submitted.map { it["method"]?.jsonPrimitive?.content })
+            assertEquals(JsonNull, abi.submitted.last()["body"]?.jsonObject?.get("conversation_id"))
+        } finally { client.close() }
+    }
+
     @Test fun malformedReadDoesNotReturnInventedEmptyHistory() = runTest(timeout = 5.seconds) {
         val abi = FakeAbi()
         val client = open(abi, "/test/history-invalid")

@@ -360,9 +360,9 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
             if (focused !is ClientResult.Ready) return focused
         }
         val submitted = submitTyping(account, conversation, operation, active)
-        if (active || submitted !is ClientResult.Ready) return submitted
+        if (active) return submitted
         val blurred = focus(account, null)
-        return if (blurred is ClientResult.Ready) submitted else blurred
+        return if (submitted is ClientResult.Ready) blurred else submitted
     }
 
     override fun updates(account: String): Flow<ClientResult<ChatSignal>> = flow {

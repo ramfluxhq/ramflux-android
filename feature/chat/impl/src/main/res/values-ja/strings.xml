@@ -34,7 +34,6 @@
     <string name="ui_service_message">グループが更新されました</string>
     <string name="chat_member_fallback">メンバー</string>
     <string name="ui_peer_typing">相手が入力中です。</string>
-    <string name="ui_typing_unavailable">入力中の表示は利用できません。</string>
     <string name="ui_cancel">キャンセル</string>
     <string name="ui_receipt_sent">送信済み</string>
     <string name="ui_receipt_delivered">配信済み</string>

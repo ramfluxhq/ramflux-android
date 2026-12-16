@@ -34,7 +34,6 @@
     <string name="ui_service_message">Grupo actualizado</string>
     <string name="chat_member_fallback">Miembro</string>
     <string name="ui_peer_typing">La otra persona está escribiendo.</string>
-    <string name="ui_typing_unavailable">El indicador de escritura no está disponible.</string>
     <string name="ui_cancel">Cancelar</string>
     <string name="ui_receipt_sent">Enviado</string>
     <string name="ui_receipt_delivered">Entregado</string>

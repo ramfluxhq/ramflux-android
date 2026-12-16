@@ -205,6 +205,7 @@ class ChatViewModel @Inject constructor(
     private var watch: Job? = null
     private var watchTarget: Target? = null
     private var typingJob: Job? = null
+    private var typingCooldown: Job? = null
     private var typingExpiry: Job? = null
     private var typingActive = false
     private var typingRefused = false
@@ -2475,34 +2476,43 @@ class ChatViewModel @Inject constructor(
 
     private fun syncTyping(active: Boolean) {
         val current = target ?: return
-        // Group typing is outside the beta scope: the SDK refuses message.focus for a group (unsupported_for_group).
-        if (current.group != null || typingRefused || typingActive == active) return
-        typingActive = active
+        // Typing indicators are best-effort ephemeral signals. Group typing is outside beta scope (unsupported_for_group).
+        if (current.group != null || typingRefused) return
+        if (active) {
+            if (typingCooldown?.isActive == true) return
+            typingActive = true
+            typingCooldown = viewModelScope.launch { delay(TYPING_REFRESH_MS) }
+        } else {
+            typingCooldown?.cancel()
+            typingCooldown = null
+            if (!typingActive) return
+            typingActive = false
+        }
         typingJob?.cancel()
         typingJob = viewModelScope.launch {
             val result = history.setTyping(current.account, current.conversation, active)
             if (target != current || session.status.value.phase != ClientPhase.OPEN) return@launch
-            val denied = result is ClientResult.Failed &&
-                result.problem.kind == ClientFailureKind.AUTHORIZATION
-            // A refusal for a group scope is tolerated silently: no notice, and typing stays off for this chat.
-            if (result is ClientResult.Failed && result.problem.check == UNSUPPORTED_FOR_GROUP) {
+            val groupRefused = result is ClientResult.Failed &&
+                (result.problem.check == UNSUPPORTED_FOR_GROUP || result.problem.statusName == UNSUPPORTED_FOR_GROUP)
+            val permanentRefusal = result is ClientResult.Unavailable || groupRefused
+            if (permanentRefusal) {
                 typingRefused = true
                 typingActive = false
-                return@launch
-            }
-            if (result !is ClientResult.Ready && !denied) {
-                typingRefused = true
+                typingCooldown?.cancel()
+                typingCooldown = null
+            } else if (result !is ClientResult.Ready && active) {
+                // Transient refusal (e.g. peer offline, ephemeral host reconnecting, cadence, or authorization):
+                // stay silent, skip a follow-up stop for an undelivered start, and let the cooldown prevent spam.
                 typingActive = false
-            } else if (denied) {
-                typingActive = false
             }
-            local.update { it.copy(typingProblem = typingNotice(result)) }
         }
     }
     private fun stopTyping() {
         val current = target
         val wasActive = typingActive
         typingActive = false
+        typingCooldown?.cancel()
+        typingCooldown = null
         typingJob?.cancel()
         typingJob = null
         if (wasActive && current != null && current.group == null && !typingRefused) {
@@ -3805,18 +3815,9 @@ private fun failedNotice(problem: ClientProblem): UiText? = when {
 
 private const val AUTHORITY_UNAVAILABLE = "authority_unavailable"
 private const val UNSUPPORTED_FOR_GROUP = "unsupported_for_group"
+private const val TYPING_REFRESH_MS = 4_000L
 private const val WATCH_RETRY_INITIAL_MS = 250L
 private const val WATCH_RETRY_MAX_MS = 30_000L
-
-private fun typingNotice(result: ClientResult<Unit>): UiText? = when (result) {
-    is ClientResult.Ready -> null
-    is ClientResult.Unavailable -> uiText(R.string.ui_typing_unavailable)
-    is ClientResult.Failed -> if (result.problem.kind == ClientFailureKind.AUTHORIZATION) {
-        null
-    } else {
-        uiText(R.string.ui_typing_unavailable)
-    }
-}
 
 private fun UnavailableReason.description(): UiText = when (this) {
     UnavailableReason.FEATURE_NOT_INSTALLED -> uiText(R.string.ui_the_feature_is_not_installed)

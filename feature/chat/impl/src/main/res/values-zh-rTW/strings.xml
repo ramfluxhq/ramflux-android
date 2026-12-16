@@ -34,7 +34,6 @@
     <string name="ui_service_message">群組已更新</string>
     <string name="chat_member_fallback">成員</string>
     <string name="ui_peer_typing">對方正在輸入。</string>
-    <string name="ui_typing_unavailable">無法顯示輸入狀態。</string>
     <string name="ui_cancel">取消</string>
     <string name="ui_receipt_sent">已傳送</string>
     <string name="ui_receipt_delivered">已送達</string>
