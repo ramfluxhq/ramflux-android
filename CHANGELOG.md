@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fix Release lockscreen offline notifications on Android (`AndroidMessageNotifier.kt`, `AppWakeSink.kt`, `MessageNotificationService.kt`): use `VISIBILITY_PRIVATE` with generic `"New message"` `publicVersion` (zero sender/body metadata) instead of `VISIBILITY_SECRET`, synchronously create the `"messages"` `NotificationChannel` on cold-start FCM wakes before checking channel readiness, and post the generic wake notification immediately ahead of the bounded Core background drain pass.
+
 - Fix Android Lint errors across `:core:designsystem`, `:core:media`, `:app`, and `:feature:calls:impl`: use AndroidX KTX `Bitmap.scale` (`QrCodeDecoder.kt`) and `SharedPreferences.edit { ... }` (`StickerRecents.kt`), remove unused `startup_no_biometric*` string resources across all 6 locales, guard `MediaFormat.KEY_MAX_B_FRAMES` with `Build.VERSION_CODES.Q` (API 29), and drop redundant `SDK_INT` checks below `minSdk 28` (`CallVideoController.kt`, `CallSystem.kt`).
 
 - Prefer Google's Maven Central mirror ahead of `mavenCentral()` in Gradle settings (`settings.gradle.kts`, `build-logic/settings.gradle.kts`) with `mavenCentral()` kept as fallback to prevent transient HTTP 429 rate-limit failures on large Robolectric artifacts in CI.

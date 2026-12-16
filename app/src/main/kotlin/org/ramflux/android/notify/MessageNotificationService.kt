@@ -13,7 +13,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.ramflux.android.BuildConfig
 import org.ramflux.data.AccountAccessRepository
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ConversationDirectoryRepository
@@ -53,7 +52,7 @@ class MessageNotificationService @Inject constructor(
             session,
             accounts,
             conversations,
-            AndroidMessageNotifier(context, secret = !BuildConfig.DEBUG),
+            AndroidMessageNotifier(context, secret = false),
             routes,
             banners
         ) { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }.start(scope)

@@ -59,4 +59,19 @@ class AndroidMessageNotifierTest {
         assertEquals(Notification.VISIBILITY_PRIVATE, private.visibility)
         assertEquals("New message", private.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
     }
+
+    @Test fun postWakeEnsuresMessagesChannelOnColdStartAndShowsGenericLockscreenAlert() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        manager.deleteNotificationChannel(AndroidMessageNotifier.CHANNEL)
+        assertNull(manager.getNotificationChannel(AndroidMessageNotifier.CHANNEL))
+
+        AndroidMessageNotifier(app, secret = false).postWake("route-tag-cold-start")
+
+        val channel = manager.getNotificationChannel(AndroidMessageNotifier.CHANNEL)
+        assertTrue("messages channel created synchronously on cold wake", channel != null)
+        val posted = shadowOf(manager).allNotifications.single()
+        assertEquals("New message", posted.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+        assertEquals(Notification.VISIBILITY_PRIVATE, posted.visibility)
+        assertEquals("New message", posted.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+    }
 }

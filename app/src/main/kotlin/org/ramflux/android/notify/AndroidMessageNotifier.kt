@@ -5,6 +5,7 @@ package org.ramflux.android.notify
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -13,6 +14,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import org.ramflux.android.MainActivity
 import org.ramflux.android.R
+import org.ramflux.feature.permissions.impl.R as PermissionsR
 
 /**
  * The platform side of [MessageNotifier]. The notification says only "New message" (from resources): no sender,
@@ -68,7 +70,9 @@ class AndroidMessageNotifier(private val context: Context, private val secret: B
 
     /** Posts a generic privacy-safe "New message" notification keyed by opaque [routeTag] for background push wakes. */
     fun postWake(routeTag: String) {
-        if (routeTag.isBlank() || !allowed()) return
+        if (routeTag.isBlank()) return
+        ensureMessagesChannel()
+        if (!allowed()) return
         val title = context.getString(R.string.notification_new_message)
         val open = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -103,6 +107,17 @@ class AndroidMessageNotifier(private val context: Context, private val secret: B
     fun cancelWake(routeTag: String) {
         if (routeTag.isBlank()) return
         runCatching { manager?.cancel(wakeNotificationId(routeTag)) }
+    }
+
+    private fun ensureMessagesChannel() {
+        val notifications = manager ?: return
+        if (notifications.getNotificationChannel(CHANNEL) != null) return
+        val label = runCatching { context.getString(PermissionsR.string.permissions_messages_channel) }
+            .getOrDefault(CHANNEL)
+        val channel = NotificationChannel(CHANNEL, label, NotificationManager.IMPORTANCE_HIGH).apply {
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+        runCatching { notifications.createNotificationChannel(channel) }
     }
 
     companion object {

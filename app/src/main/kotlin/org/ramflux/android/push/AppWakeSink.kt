@@ -13,7 +13,6 @@ import javax.inject.Singleton
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
-import org.ramflux.android.BuildConfig
 import org.ramflux.android.notify.AndroidMessageNotifier
 import org.ramflux.data.AccountAccessRepository
 import org.ramflux.data.ActiveCallGuard
@@ -46,7 +45,10 @@ internal interface WakePlatformHooks {
 
 private class AndroidWakePlatformHooks(context: Context) : WakePlatformHooks {
     private val app = context.applicationContext
-    private val notifier = AndroidMessageNotifier(app, secret = !BuildConfig.DEBUG)
+
+    // Generic wake notifications contain zero sender/body metadata; VISIBILITY_PRIVATE + publicVersion
+    // reveals only "New message" on the lock screen instead of hiding the alert completely in Release.
+    private val notifier = AndroidMessageNotifier(app, secret = false)
 
     override fun acquireWakeLock(timeoutMs: Long): AutoCloseable {
         val power = app.getSystemService(PowerManager::class.java) ?: return AutoCloseable {}
@@ -138,28 +140,30 @@ class AppWakeSink internal constructor(
     private fun handleMessageWake(signal: WakeSignal, deadlineMs: Long) {
         clientDebugEvent("push.wake.message")
         if (platform.isForeground()) return
+        // Post the generic privacy-safe wake notification immediately so lock-screen / OEM background
+        // restrictions or slow network sync never suppress or delay the user alert.
+        platform.postGenericMessage(signal.routeTag)
         val budgetMs = (deadlineMs - platform.nowMs()).coerceIn(MIN_WAKE_MS, MESSAGE_DRAIN_MS)
         runBlocking {
             val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
             try {
-                withTimeoutOrNull(budgetMs) {
-                    session.foreground()
-                    val catalog = (accounts.list() as? ClientResult.Ready)?.value
-                    val active = catalog?.accounts?.firstOrNull { it.id == catalog.activeId && it.unlocked }
-                        ?: catalog?.accounts?.firstOrNull { it.unlocked }
-                    if (active != null) {
-                        // Trigger a short pull/drain pass so incoming envelopes are applied locally.
-                        conversations.page(active.id, null)
-                        delay(DRAIN_SETTLE_MS.coerceAtMost(budgetMs / 2L))
-                        conversations.page(active.id, null)
+                runCatching {
+                    withTimeoutOrNull(budgetMs) {
+                        session.foreground()
+                        val catalog = (accounts.list() as? ClientResult.Ready)?.value
+                        val active = catalog?.accounts?.firstOrNull { it.id == catalog.activeId && it.unlocked }
+                            ?: catalog?.accounts?.firstOrNull { it.unlocked }
+                        if (active != null) {
+                            // Trigger a short pull/drain pass so incoming envelopes are applied locally.
+                            conversations.page(active.id, null)
+                            delay(DRAIN_SETTLE_MS.coerceAtMost(budgetMs / 2L))
+                            conversations.page(active.id, null)
+                        }
                     }
-                }
-                if (!platform.isForeground()) {
-                    platform.postGenericMessage(signal.routeTag)
                 }
             } finally {
                 if (wasSuspendedOrClosed && !platform.isForeground() && !ActiveCallGuard.isActive) {
-                    session.background()
+                    runCatching { session.background() }
                 }
             }
         }
