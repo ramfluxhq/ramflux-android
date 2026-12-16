@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Repin Core SDK contract and card fixtures to `fd43e0b357a0` (`fd43e0b357a05fa686bc06b024d16379ace8ed33`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`; no ABI, JNI, or runtime method changes).
+
 - Support mid-call Voice → Video upgrade on active 1:1 calls (`:feature:calls`):
   - Unlocked the in-call `Video` toggle in `CallSessionViewModel` (`CallSessionState.isVideoDeclined`, `canToggleVideo`, `toggleCamera`) and `CallSessionScreen` (`CallVoiceDock`, `CallVideoCapsule`) for active voice-initiated calls (`videoOffered == false`), issuing `call.media.set_video { enabled: true }` while keeping ringing screens voice-only (`videoOffered`) and keeping Video blocked for video-offered calls explicitly answered audio-only (`videoOffered && !videoNegotiated`).
   - Enabled remote video rendering and `ramflux_v2_video_take` polling whenever `videoNegotiated && peerVideoEnabled` regardless of `videoOffered` across `CallSessionViewModel`, `CallSessionScreen`, `CallManager`, and `CallVideoController` (restarting the decode loop if needed on `setPeerVideoEnabled(true)`), strictly preserving `localVideoEnabled == false` without activating the local camera.
