@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Repin Core SDK contract and card fixtures to `8db42d97012d` (`8db42d97012d74c245cad5935fee56afd2f71fa9`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`; Born-PQ Ed25519 + ML-DSA-65 account custody, v4 QR contact cards, and pairing cleanup; no ABI, JNI, or runtime method changes).
+
 - Repin Core SDK contract and card fixtures to `fd43e0b357a0` (`fd43e0b357a05fa686bc06b024d16379ace8ed33`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`, `card-fixtures/MANIFEST.json`; no ABI, JNI, or runtime method changes).
 
 - Support mid-call Voice → Video upgrade on active 1:1 calls (`:feature:calls`):
