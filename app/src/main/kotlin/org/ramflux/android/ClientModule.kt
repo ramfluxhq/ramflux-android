@@ -5,6 +5,7 @@ package org.ramflux.android
 
 import android.content.Context
 import android.util.Log
+import androidx.core.app.NotificationManagerCompat
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -15,6 +16,7 @@ import dagger.multibindings.Multibinds
 import javax.inject.Singleton
 import org.ramflux.data.*
 import org.ramflux.data.cards.CardSessionRepository
+import org.ramflux.feature.calls.CallManager
 import org.ramflux.feature.onboarding.ConfirmTrace
 
 /** Declares the store set so the app builds even when no feature contributes a store. */
@@ -106,6 +108,18 @@ object ClientModule {
 
     @Provides @Singleton @IntoSet
     fun biometricUnlockAccountStore(store: BiometricUnlockStore): AccountScopedStore = AccountScopedStore { store.clear(it) }
+
+    @Provides @Singleton @IntoSet
+    fun callManagerAccountStore(callManager: CallManager): AccountScopedStore = AccountScopedStore { account ->
+        if (callManager.activeCall.value?.accountId == account) {
+            callManager.teardown()
+        }
+    }
+
+    @Provides @Singleton @IntoSet
+    fun notificationCleanupAccountStore(@ApplicationContext context: Context): AccountScopedStore = AccountScopedStore {
+        runCatching { NotificationManagerCompat.from(context).cancelAll() }
+    }
 
     @Provides @Singleton
     fun systemCredentialStore(): SystemCredentialStore = AndroidSystemCredentialStore()

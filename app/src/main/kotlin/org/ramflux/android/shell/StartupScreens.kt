@@ -156,7 +156,8 @@ internal fun WelcomeScreen(
     onLink: () -> Unit,
     onRecover: () -> Unit,
     modifier: Modifier = Modifier,
-    onRestoreBackup: (() -> Unit)? = null
+    onRestoreBackup: (() -> Unit)? = null,
+    onDeleteWithRecovery: (() -> Unit)? = null
 ) {
     StartupFrame(
         "startup-welcome",
@@ -191,6 +192,15 @@ internal fun WelcomeScreen(
                 kind = KitButtonKind.Text,
                 tag = "startup-recover"
             )
+            if (onDeleteWithRecovery != null) {
+                KitButton(
+                    stringResource(R.string.startup_delete_with_recovery),
+                    onDeleteWithRecovery,
+                    Modifier.fillMaxWidth(),
+                    kind = KitButtonKind.Text,
+                    tag = "startup-delete-recovery"
+                )
+            }
         }
     ) {
         BrandIntro(

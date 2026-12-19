@@ -3,7 +3,13 @@
 
 package org.ramflux.data
 
-data class DeviceSummary(val id: String, val local: Boolean, val epoch: ULong, val label: String? = null)
+data class DeviceSummary(
+    val id: String,
+    val local: Boolean,
+    val epoch: ULong,
+    val label: String? = null,
+    val isPrimary: Boolean = false,
+)
 interface DeviceDirectoryRepository {
     suspend fun list(account: String): ClientResult<List<DeviceSummary>>
     suspend fun revoke(account: String, device: String): ClientResult<Unit>

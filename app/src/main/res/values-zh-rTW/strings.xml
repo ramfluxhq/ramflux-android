@@ -79,4 +79,5 @@
     <string name="startup_forgot_code_detail">移除此裝置上的帳號並從備份還原</string>
     <string name="startup_restore_backup">從備份復原</string>
     <string name="shell_tab_badge_overflow">99+</string>
+    <string name="startup_delete_with_recovery">主手機遺失？使用恢復助記詞刪除帳號</string>
 </resources>

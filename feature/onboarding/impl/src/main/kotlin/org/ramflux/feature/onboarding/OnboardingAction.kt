@@ -105,4 +105,11 @@ sealed interface OnboardingAction {
     data object ContinueCreated : OnboardingAction
     data object Back : OnboardingAction
     data object RestoreBackup : OnboardingAction
+
+    /** Terms of Use & Community Safety checkbox during account creation. */
+    data class SetTermsAccepted(val accepted: Boolean) : OnboardingAction
+
+    /** Stateless recovery-phrase account deletion (`account.delete_with_recovery`). */
+    data class SelectRecoveryDeleteNode(val nodeId: String) : OnboardingAction
+    class SubmitRecoveryDelete(val phrase: ErasableBuffer) : OnboardingAction
 }

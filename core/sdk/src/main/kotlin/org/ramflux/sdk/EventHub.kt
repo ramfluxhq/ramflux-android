@@ -26,6 +26,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 
+/** Account session state transition published by Core on `account.session.changed`. */
+data class SessionChangedEvent(val accountId: String, val state: String, val reason: String?)
+
 /**
  * The shared event fan-out. The C ABI has one event queue per core, so every collector in the app
  * (two panes, the shell, background work) shares one native subscription whose topics are the union
@@ -82,9 +85,13 @@ class EventHub internal constructor(
     private data class Termination(val scope: String?, val account: String?)
     private var termination: Termination? = null
     private val terminated = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val sessions = MutableSharedFlow<SessionChangedEvent>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Account ids whose subscription the core closed for good (app lock, failed permission check), in order. */
     val terminations: SharedFlow<String> = terminated.asSharedFlow()
+
+    /** Account session state transitions emitted by `account.session.changed` (including `deleted`, `remote_deleted`, `unlinked`). */
+    val sessionChanges: SharedFlow<SessionChangedEvent> = sessions.asSharedFlow()
 
     /** Whether the core closed the current scope's subscription for good (for tests and diagnostics). */
     val isTerminated: Boolean get() = synchronized(lock) { termination != null }
@@ -362,6 +369,9 @@ class EventHub internal constructor(
     private fun dispatch(update: CoreUpdate.Events, self: Job): Dispatched = update.body.useOnce { raw ->
         val topic = topicOf(raw)
         if (topic == LAGGED) return@useOnce terminalOf(raw) ?: Dispatched.Lagged
+        if (topic == SESSION_CHANGED) {
+            sessionChangedOf(raw)?.let { sessions.tryEmit(it) }
+        }
         synchronized(lock) {
             if (pump !== self) return@useOnce Dispatched.Delivered
             for (subscriber in subscribers) {
@@ -425,6 +435,7 @@ class EventHub internal constructor(
         fun closeBackoffMs(attempt: Int): Long = (250L shl (attempt - 1).coerceIn(0, 7)).coerceAtMost(MAX_CLOSE_BACKOFF_MS)
         private const val RESYNC = "resync_required"
         private const val LAGGED = "stream.lagged"
+        private const val SESSION_CHANGED = "account.session.changed"
         private const val TERMINAL_REASON = "app_locked"
         private const val WILDCARD = "*"
 
@@ -455,6 +466,18 @@ class EventHub internal constructor(
             val chars = parser.chars(node)
             return try { String(chars) } finally { chars.fill('\u0000') }
         }
+
+        private fun sessionChangedOf(raw: ByteArray): SessionChangedEvent? = try {
+            val parser = ByteJson(raw)
+            val root = parser.parse()
+            val body = parser.field(root, "body")?.takeIf { it.kind == 123 } ?: return null
+            val accountId = (parser.field(body, "local_account_id") ?: parser.field(root, "account_id"))
+                ?.takeIf { it.kind == 34 }?.let { text(parser, it) }?.takeIf { it.isNotEmpty() } ?: return null
+            val state = parser.field(body, "state")?.takeIf { it.kind == 34 }?.let { text(parser, it) }?.takeIf { it.isNotEmpty() }
+                ?: return null
+            val reason = parser.field(body, "reason")?.takeIf { it.kind == 34 }?.let { text(parser, it) }?.takeIf { it.isNotEmpty() }
+            SessionChangedEvent(accountId, state, reason)
+        } catch (_: Exception) { null }
 
         /** The event's topic is the frame's `method`; it is metadata, never message content. */
         private fun topicOf(raw: ByteArray): String? = try {

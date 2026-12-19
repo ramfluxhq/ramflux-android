@@ -24,6 +24,7 @@ internal class DefaultAccountSecurityRepository(
     private val contacts = DefaultContactsRepository(transport)
     private val accounts = DefaultAccountsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
+    private val usernameClaimer = UsernameClaimer(transport, usernames)
     private val calls = DefaultCallsRepository(transport)
 
     override suspend fun usernameStatus(account: String): ClientResult<UsernameState> {
@@ -53,7 +54,7 @@ internal class DefaultAccountSecurityRepository(
             secret.close()
             return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
         }
-        return when (val result = usernames.claim(account, name, secret)) {
+        return when (val result = usernameClaimer.claim(account, name, secret)) {
             is CoreResult.Failure -> ClientResult.Failed(result.appProblem())
             is CoreResult.Success -> ClientResult.Ready(result.value)
         }

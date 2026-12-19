@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonObject
 import org.ramflux.sdk.*
 
 internal class DefaultAccountAccessRepository(
-    transport: RepositoryTransport,
+    private val transport: RepositoryTransport,
     private val stores: AccountScopedStores = AccountScopedStores(),
     /**
      * The account the window presents; an account the user opens (switch, unlock, a new account) becomes it. It tells [stores]
@@ -28,6 +28,7 @@ internal class DefaultAccountAccessRepository(
     private val presented: PresentedAccount = PresentedAccount(stores),
 ) : AccountAccessRepository {
     private val accounts = DefaultAccountsRepository(transport)
+    private val devices = DefaultDevicesRepository(transport)
     private val revisionCount = AtomicInteger()
     private val publishedRevisions = MutableSharedFlow<Int>(replay = 1, extraBufferCapacity = 1)
     override val revisions: Flow<Int> = publishedRevisions
@@ -56,7 +57,16 @@ internal class DefaultAccountAccessRepository(
             }
             remember(rows)
             ClientResult.Ready(AccountCatalog(rows.map {
-                AccountSummary(it.id, it.label, it.state == "unlocked", it.state)
+                AccountSummary(
+                    id = it.id,
+                    label = it.label,
+                    unlocked = it.state == "unlocked",
+                    state = it.state,
+                    localDeviceIsPrimary = it.localDeviceIsPrimary,
+                    canDeleteAccount = it.canDeleteAccount,
+                    accountDeleteMode = AccountDeleteMode.fromWire(it.accountDeleteMode),
+                    accountDeleteUnavailableReason = it.accountDeleteUnavailableReason,
+                )
             }, listed.value.activeAccountId))
         }
     }
@@ -79,6 +89,12 @@ internal class DefaultAccountAccessRepository(
 
     override fun announceRemoved(name: String?) {
         removals.trySend(name)
+    }
+
+    /** Called after `account.session.changed` reports `deleted`, `remote_deleted`, or `unlinked`. */
+    internal suspend fun onSessionTerminated(id: String) {
+        labels.remove(id)
+        publishedRevisions.emit(revisionCount.incrementAndGet())
     }
 
     /** A row with a name renews it; a row without one (an app-locked account) keeps it; an account no longer listed drops it. */
@@ -128,6 +144,137 @@ internal class DefaultAccountAccessRepository(
             val body = SecretBody.fields { publicText("confirmation", id) }
             accounts.accountRemove_local(RepositoryContext(id, UUID.randomUUID().toString()), body)
         }.also { if (it is ClientResult.Ready) labels.remove(id) }
+    }
+
+    override suspend fun deleteCapability(id: String): ClientResult<AccountDeleteCapability> {
+        if (!acceptable(id)) return invalid()
+        return when (val status = accounts.accountStatus(RepositoryContext(id), JsonObject(emptyMap()))) {
+            is CoreResult.Failure -> ClientResult.Failed(status.error.appProblem())
+            is CoreResult.Success -> when (val cap = AccountListMetadataReader.deleteCapability(status.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(cap.error.appProblem())
+                is CoreResult.Success -> ClientResult.Ready(
+                    AccountDeleteCapability(
+                        localDeviceIsPrimary = cap.value.localDeviceIsPrimary,
+                        canDeleteAccount = cap.value.canDeleteAccount,
+                        mode = AccountDeleteMode.fromWire(cap.value.accountDeleteMode),
+                        unavailableReason = cap.value.accountDeleteUnavailableReason,
+                    )
+                )
+            }
+        }
+    }
+
+    override suspend fun deleteAccount(
+        id: String,
+        authMode: AccountDeleteAuthMode,
+        answer: suspend () -> CharArray?,
+    ): ClientResult<Unit> {
+        if (!acceptable(id)) return invalid()
+        return serial(id) {
+            withContext(NonCancellable) {
+                // End any active call first; NEVER purge stores, push routes, or biometrics before SDK returns Ok!
+                ActiveCallGuard.endActiveCall()
+                val body = SecretBody.fields {
+                    publicText("confirmation", id)
+                    publicText("auth_mode", authMode.wire)
+                    publicFlag("release_username", true)
+                    publicFlag("retire_owned_agents", true)
+                }
+                val context = RepositoryContext(
+                    accountId = id,
+                    operationId = UUID.randomUUID().toString(),
+                    deadlineUnixMs = System.currentTimeMillis() + DELETE_DEADLINE_MS,
+                )
+                val reply = try {
+                    transport.withAttendedCredential(id, { _ -> answer() }) {
+                        accounts.accountDelete(context, body)
+                    }
+                } catch (_: AttendedCodeBusyException) {
+                    body.close()
+                    return@withContext ClientResult.Failed(
+                        ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = AccountCodeRefusal.APP_LOCK_CHANGE_BUSY.name.lowercase())
+                    )
+                }
+                when (reply) {
+                    is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+                    is CoreResult.Success -> {
+                        reply.value.close()
+                        labels.remove(id)
+                        stores.purgeBeforeClose(id)
+                        publishedRevisions.emit(revisionCount.incrementAndGet())
+                        ClientResult.Ready(Unit)
+                    }
+                }
+            }
+        }
+    }
+
+    override suspend fun deleteAccountWithRecovery(homeNodeId: String, phrase: CharArray): ClientResult<Unit> {
+        val trimmedNode = homeNodeId.trim()
+        val phraseCopy = phrase.copyOf()
+        try {
+            if (trimmedNode.isEmpty() || trimmedNode.length > 253 || phraseCopy.isEmpty()) return invalid()
+            val body = SecretBody.fields {
+                publicText("home_node_id", trimmedNode)
+                publicFlag("release_username", true)
+                publicFlag("retire_owned_agents", true)
+            }
+            val context = RepositoryContext(
+                accountId = null,
+                operationId = UUID.randomUUID().toString(),
+                deadlineUnixMs = System.currentTimeMillis() + DELETE_DEADLINE_MS,
+            )
+            val reply = try {
+                transport.withAttendedCredential(null, { _ -> phraseCopy.copyOf() }) {
+                    accounts.accountDelete_with_recovery(context, body)
+                }
+            } catch (_: AttendedCodeBusyException) {
+                body.close()
+                return ClientResult.Failed(
+                    ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = AccountCodeRefusal.APP_LOCK_CHANGE_BUSY.name.lowercase())
+                )
+            }
+            return when (reply) {
+                is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+                is CoreResult.Success -> {
+                    reply.value.close()
+                    publishedRevisions.emit(revisionCount.incrementAndGet())
+                    ClientResult.Ready(Unit)
+                }
+            }
+        } finally {
+            phrase.fill('\u0000')
+            phraseCopy.fill('\u0000')
+        }
+    }
+
+    override suspend fun unlinkSelf(id: String, allowOfflineForceLocal: Boolean): ClientResult<Unit> {
+        if (!acceptable(id)) return invalid()
+        return serial(id) {
+            withContext(NonCancellable) {
+                // End any active call first; NEVER purge stores, push routes, or biometrics before SDK returns Ok!
+                ActiveCallGuard.endActiveCall()
+                val body = SecretBody.fields {
+                    publicText("confirmation", id)
+                    publicFlag("allow_offline_force_local", allowOfflineForceLocal)
+                }
+                val context = RepositoryContext(
+                    accountId = id,
+                    operationId = UUID.randomUUID().toString(),
+                    deadlineUnixMs = System.currentTimeMillis() + UNLINK_DEADLINE_MS,
+                )
+                when (val reply = devices.unlink_self(context, body)) {
+                    is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+                    is CoreResult.Success -> {
+                        reply.value.close()
+                        labels.remove(id)
+                        stores.purgeBeforeClose(id)
+                        publishedRevisions.emit(revisionCount.incrementAndGet())
+                        ClientResult.Ready(Unit)
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -250,3 +397,5 @@ internal class DefaultAccountAccessRepository(
 }
 
 private const val REMOVAL_NOTICES = 4
+private const val DELETE_DEADLINE_MS = 120_000L
+private const val UNLINK_DEADLINE_MS = 60_000L

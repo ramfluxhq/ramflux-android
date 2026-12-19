@@ -305,4 +305,9 @@
     <string name="group_agent_reset_title">¿Restablecer la memoria de %1$s?</string>
     <string name="group_agent_reset_body">Esto borra el historial compartido de la conversación grupal de %1$s para todos los miembros.</string>
     <string name="group_agent_reset_confirm">Restablecer</string>
+    <string name="group_member_action_block">Bloquear miembro</string>
+    <string name="group_member_block_confirm_title">¿Bloquear a %1$s en %2$s?</string>
+    <string name="group_member_block_confirm_body">Se bloqueará localmente en tu cuenta para que no pueda contactarte directamente.</string>
+    <string name="group_member_block_confirm_confirm">Bloquear</string>
+    <string name="group_member_done_blocked">Se bloqueó a %1$s</string>
 </resources>

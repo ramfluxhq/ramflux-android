@@ -336,4 +336,19 @@
     <string name="ui_recover_restore_backup_detail">在新安裝裝置上從備份檔案還原帳戶。</string>
     <string name="backup_discard_confirm_title">捨棄此備份檔案？</string>
     <string name="backup_discard_confirm_body">應用程式儲存空間中的備份檔案將被永久移除。如有需要，請先確認已另存副本。</string>
+    <string name="ui_delete_recovery_entry">主手機遺失？使用恢復助記詞刪除帳號</string>
+    <string name="ui_delete_recovery_title">使用恢復助記詞刪除帳號</string>
+    <string name="ui_delete_recovery_facts">此操作將在所選主節點上永久刪除你的帳號、釋放使用者名稱並停用名下智能體。刪除後無法復原。</string>
+    <string name="ui_delete_recovery_node_label">主節點</string>
+    <string name="ui_delete_recovery_phrase_label">24 詞恢復助記詞</string>
+    <string name="ui_delete_recovery_confirm">刪除帳號</string>
+    <string name="ui_delete_recovery_done">帳號已永久刪除。</string>
+    <string name="ui_delete_recovery_need_node">請先選擇或新增你的主節點。</string>
+    <string name="ui_delete_recovery_phrase_empty">請輸入 24 詞恢復助記詞。</string>
+    <string name="ui_terms_accept_label">我同意使用條款、隱私權政策與社群安全規範（對濫用或違法內容零容忍）。</string>
+    <string name="ui_terms_of_use">使用條款</string>
+    <string name="ui_privacy_policy">隱私權政策</string>
+    <string name="ui_account_deleted_notice">帳號已永久刪除。</string>
+    <string name="ui_account_remote_deleted_notice">此帳號已在其他裝置上刪除，本機資料已清除。</string>
+    <string name="ui_device_unlinked_notice">此裝置已取消連結，本機資料已清除。</string>
 </resources>

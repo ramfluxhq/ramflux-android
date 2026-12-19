@@ -79,4 +79,5 @@
     <string name="startup_forgot_code_detail">Elimina esta cuenta local y restaura desde una copia de seguridad</string>
     <string name="startup_restore_backup">Restaurar desde una copia de seguridad</string>
     <string name="shell_tab_badge_overflow">99+</string>
+    <string name="startup_delete_with_recovery">¿Perdiste tu teléfono principal? Eliminar cuenta con frase de recuperación</string>
 </resources>

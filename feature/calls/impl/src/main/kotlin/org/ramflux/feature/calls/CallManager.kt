@@ -78,6 +78,7 @@ class CallManager internal constructor(
     private var detachedPollJob: Job? = null
 
     init {
+        ActiveCallGuard.registerEndCallHandler { hangUpAndTeardown() }
         scope.launch {
             CallNotificationBus.actions.collect { action ->
                 if (uiAttached) return@collect
@@ -214,6 +215,25 @@ class CallManager internal constructor(
             if (row != null && row.canHangup && row.phase != CallPhase.ENDED) {
                 calls.signal(resolvedAccount, CallSignal(UUID.randomUUID().toString(), row, decline = false))
             }
+            teardown()
+        }
+    }
+
+    /** Suspends until any active call is hung up / declined and torn down cleanly. */
+    suspend fun hangUpAndTeardown() {
+        val current = _activeCall.value
+        if (current != null) {
+            val list = (calls.list(current.accountId) as? ClientResult.Ready)?.value
+            val row = list?.firstOrNull { it.id == current.callId }
+            if (row != null && row.phase != CallPhase.ENDED) {
+                if (row.phase == CallPhase.INCOMING_RINGING && row.canDecline) {
+                    calls.signal(current.accountId, CallSignal(UUID.randomUUID().toString(), row, decline = true))
+                } else if (row.canHangup) {
+                    calls.signal(current.accountId, CallSignal(UUID.randomUUID().toString(), row, decline = false))
+                }
+            }
+        }
+        if (current != null || ActiveCallGuard.isActive) {
             teardown()
         }
     }

@@ -79,4 +79,5 @@
     <string name="startup_forgot_code_detail">이 기기의 계정을 제거하고 백업에서 복원하세요</string>
     <string name="startup_restore_backup">백업에서 복원</string>
     <string name="shell_tab_badge_overflow">99+</string>
+    <string name="startup_delete_with_recovery">기본 휴대전화를 분실하셨나요? 복구 문구로 계정 삭제</string>
 </resources>

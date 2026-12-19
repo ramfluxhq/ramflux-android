@@ -10,6 +10,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -282,7 +283,9 @@ internal class CallForegroundGate {
     }
 
     fun destroyed() = synchronized(lock) {
-        if (state == State.FOREGROUND) state = State.IDLE
+        if (state == State.STARTING || state == State.STARTING_THEN_STOP || state == State.FOREGROUND) {
+            state = State.IDLE
+        }
     }
 }
 
@@ -382,6 +385,7 @@ class CallForegroundService : Service() {
                 val cmd = if (action == ACTION_DECLINE) CallNotificationCommand.DECLINE else CallNotificationCommand.HANGUP
                 CallNotificationBus.emit(accountId, callId, cmd)
             }
+            CallForegroundState.gate.destroyed()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -550,7 +554,7 @@ class CallForegroundService : Service() {
             if (incoming) {
                 val fullScreenPending = incomingActivityPendingIntent(context, REQ_FULL_SCREEN, accountId, callId, videoOffered, routeTag)
                 val answerPending = activityPendingIntent(context, REQ_ANSWER, accountId, callId, callAction = ACTION_ANSWER)
-                val declinePending = servicePendingIntent(context, REQ_DECLINE, ACTION_DECLINE, accountId, callId)
+                val declinePending = broadcastPendingIntent(context, REQ_DECLINE, ACTION_DECLINE, accountId, callId)
                 builder.setContentTitle(context.getString(R.string.call_stage_incoming))
                 if (fullScreenPending != null) {
                     builder.setFullScreenIntent(fullScreenPending, true)
@@ -560,7 +564,7 @@ class CallForegroundService : Service() {
                 }
                 return builder.build()
             }
-            val hangupPending = servicePendingIntent(context, REQ_HANGUP, ACTION_HANGUP, accountId, callId)
+            val hangupPending = broadcastPendingIntent(context, REQ_HANGUP, ACTION_HANGUP, accountId, callId)
             builder
                 .setContentTitle(context.getString(R.string.call_ongoing))
                 .setStyle(NotificationCompat.CallStyle.forOngoingCall(caller, hangupPending))
@@ -612,25 +616,50 @@ class CallForegroundService : Service() {
             )
         }
 
-        private fun servicePendingIntent(
+        private fun broadcastPendingIntent(
             context: Context,
             requestCode: Int,
             action: String,
             accountId: String,
             callId: String
         ): PendingIntent {
-            val intent = Intent(context, CallForegroundService::class.java).apply {
+            val intent = Intent(context, CallNotificationActionReceiver::class.java).apply {
                 this.action = action
                 putExtra(EXTRA_ACCOUNT, accountId)
                 putExtra(EXTRA_CALL_ID, callId)
             }
-            return PendingIntent.getService(
+            return PendingIntent.getBroadcast(
                 context,
                 requestCode,
                 intent,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
         }
+    }
+}
+
+/**
+ * Safe Android 12+ BroadcastReceiver for Decline / Hang Up notification buttons.
+ * Dispatches to [CallNotificationBus] and stops [CallForegroundService] via `stopService` without ever
+ * invoking `startService` from a background PendingIntent (preventing `BackgroundServiceStartNotAllowedException`).
+ */
+class CallNotificationActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action != CallForegroundService.ACTION_DECLINE && action != CallForegroundService.ACTION_HANGUP) return
+        val accountId = intent.getStringExtra(CallForegroundService.EXTRA_ACCOUNT).orEmpty()
+        val callId = intent.getStringExtra(CallForegroundService.EXTRA_CALL_ID).orEmpty()
+        if (accountId.isNotBlank() && callId.isNotBlank()) {
+            val cmd = if (action == CallForegroundService.ACTION_DECLINE) {
+                CallNotificationCommand.DECLINE
+            } else {
+                CallNotificationCommand.HANGUP
+            }
+            CallNotificationBus.emit(accountId, callId, cmd)
+        }
+        val app = context.applicationContext
+        CallForegroundState.gate.destroyed()
+        runCatching { app.stopService(Intent(app, CallForegroundService::class.java)) }
     }
 }
 

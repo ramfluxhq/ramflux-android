@@ -41,6 +41,7 @@ private fun actionLabel(kind: MlsMemberActionKind): String = when (kind) {
     MlsMemberActionKind.MAKE_MEMBER -> stringResource(R.string.group_member_action_make_member)
     MlsMemberActionKind.REMOVE -> stringResource(R.string.group_member_action_remove)
     MlsMemberActionKind.BAN -> stringResource(R.string.group_member_action_ban)
+    MlsMemberActionKind.BLOCK_LOCAL -> stringResource(R.string.group_member_action_block)
 }
 
 /**
@@ -76,7 +77,7 @@ internal fun BoxScope.MlsMemberMenu(row: MlsMemberUi, state: MlsMembersUi, onAct
             KitMeta(failureText(MlsFailure("paced", state.pacedUntil)), gutter, tone = theme.danger, tag = "mls-member-menu-paced")
         }
         row.actions.forEach { kind ->
-            val loss = kind == MlsMemberActionKind.REMOVE || kind == MlsMemberActionKind.BAN
+            val loss = kind == MlsMemberActionKind.REMOVE || kind == MlsMemberActionKind.BAN || kind == MlsMemberActionKind.BLOCK_LOCAL
             KitRow(
                 actionLabel(kind),
                 { onAction(MlsMembersAction.Choose(kind)) },

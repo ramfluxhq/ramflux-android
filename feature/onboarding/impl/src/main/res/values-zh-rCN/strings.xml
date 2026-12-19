@@ -467,4 +467,19 @@
     <string name="ui_recover_restore_backup_detail">在新安装设备上从备份文件恢复账户。</string>
     <string name="backup_discard_confirm_title">舍弃此备份文件？</string>
     <string name="backup_discard_confirm_body">应用存储中的备份文件将被永久移除。如果需要，请确保已另存副本。</string>
+    <string name="ui_delete_recovery_entry">主手机丢失？使用恢复助记词删除账号</string>
+    <string name="ui_delete_recovery_title">使用恢复助记词删除账号</string>
+    <string name="ui_delete_recovery_facts">此操作将在所选主节点上永久删除你的账号、释放用户名并停用名下智能体。删除后无法撤销。</string>
+    <string name="ui_delete_recovery_node_label">主节点</string>
+    <string name="ui_delete_recovery_phrase_label">24 词恢复助记词</string>
+    <string name="ui_delete_recovery_confirm">删除账号</string>
+    <string name="ui_delete_recovery_done">账号已永久删除。</string>
+    <string name="ui_delete_recovery_need_node">请先选择或添加你的主节点。</string>
+    <string name="ui_delete_recovery_phrase_empty">请输入 24 词恢复助记词。</string>
+    <string name="ui_terms_accept_label">我同意使用条款、隐私政策及社区安全规范（对滥用或违法内容零容忍）。</string>
+    <string name="ui_terms_of_use">使用条款</string>
+    <string name="ui_privacy_policy">隐私政策</string>
+    <string name="ui_account_deleted_notice">账号已永久删除。</string>
+    <string name="ui_account_remote_deleted_notice">此账号已在其他设备上删除，本机数据已清除。</string>
+    <string name="ui_device_unlinked_notice">此设备已取消关联，本机数据已清除。</string>
 </resources>

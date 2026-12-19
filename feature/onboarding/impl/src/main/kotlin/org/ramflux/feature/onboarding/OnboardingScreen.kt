@@ -46,6 +46,8 @@ fun OnboardingScreen(
     val protect = remember { ProtectEntry() }
     val unlockCode = remember { ErasableBuffer() }
     val recovery = remember { RecoveryEntry() }
+    val recoveryDeletePhrase = remember { ErasableBuffer() }
+    var recoveryDeletePhraseReady by remember { mutableStateOf(false) }
     val defaultDeviceName = remember {
         org.ramflux.data.defaultPairingDeviceName(android.os.Build.MANUFACTURER, android.os.Build.MODEL)
     }
@@ -55,6 +57,10 @@ fun OnboardingScreen(
         onDispose {
             if (state.page == OnboardingPage.PAIR) pairJoin.clear()
             if (state.page == OnboardingPage.PROTECT) protect.clear()
+            if (state.page == OnboardingPage.DELETE_WITH_RECOVERY) {
+                recoveryDeletePhrase.clear()
+                recoveryDeletePhraseReady = false
+            }
         }
     }
     Scaffold(modifier = modifier.testTag("onboarding-window"), contentWindowInsets = WindowInsets(0, 0, 0, 0)) { insets ->
@@ -298,6 +304,12 @@ fun OnboardingScreen(
                                     }
                                 }
                                 OnboardingPage.PAIR -> PairJoinPage(state, pairJoin, onAction)
+                                OnboardingPage.DELETE_WITH_RECOVERY -> RecoveryDeletePage(
+                                    state,
+                                    recoveryDeletePhrase,
+                                    { recoveryDeletePhraseReady = !recoveryDeletePhrase.isBlank() },
+                                    onAction
+                                )
                             }
                         }
                     }
@@ -311,6 +323,9 @@ fun OnboardingScreen(
                             protectManualCode,
                             { protectManualCode = it },
                             recovery,
+                            recoveryDeletePhrase,
+                            recoveryDeletePhraseReady,
+                            { recoveryDeletePhraseReady = false },
                             pairJoin,
                             onAction
                         )
@@ -329,6 +344,9 @@ private fun OnboardingFooter(
     protectManualCode: Boolean,
     onProtectManualCode: (Boolean) -> Unit,
     recovery: RecoveryEntry,
+    recoveryDeletePhrase: ErasableBuffer,
+    recoveryDeletePhraseReady: Boolean,
+    onClearRecoveryDeletePhrase: () -> Unit,
     pairJoin: PairJoinEntry,
     onAction: (OnboardingAction) -> Unit
 ) {
@@ -455,6 +473,42 @@ private fun OnboardingFooter(
                     enabled = !state.busy && recovery.ready(),
                     tag = "confirm-recovery"
                 )
+            }
+            OnboardingPage.DELETE_WITH_RECOVERY -> if (state.recoveryDeleteDone) {
+                KitButton(
+                    stringResource(R.string.ui_done),
+                    { onAction(OnboardingAction.Back) },
+                    Modifier.fillMaxWidth(),
+                    enabled = !state.busy,
+                    tag = "recovery-delete-done"
+                )
+            } else {
+                val hasNode = (state.recoveryDeleteNodeId ?: state.nodes.firstOrNull { it.isDefault }?.id ?: state.nodes.firstOrNull()?.id) != null
+                Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                    KitButton(
+                        stringResource(R.string.ui_cancel),
+                        {
+                            recoveryDeletePhrase.clear()
+                            onClearRecoveryDeletePhrase()
+                            onAction(OnboardingAction.Back)
+                        },
+                        Modifier.weight(1f),
+                        kind = KitButtonKind.Secondary,
+                        enabled = !state.busy,
+                        tag = "recovery-delete-cancel"
+                    )
+                    KitButton(
+                        stringResource(R.string.ui_delete_recovery_confirm),
+                        {
+                            onClearRecoveryDeletePhrase()
+                            onAction(OnboardingAction.SubmitRecoveryDelete(recoveryDeletePhrase))
+                        },
+                        Modifier.weight(1f),
+                        kind = KitButtonKind.Destructive,
+                        enabled = !state.busy && hasNode && recoveryDeletePhraseReady,
+                        tag = "recovery-delete-submit"
+                    )
+                }
             }
             OnboardingPage.CREATED -> KitButton(
                 stringResource(R.string.ui_continue_into_the_account),
@@ -784,7 +838,77 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
             enabled = !state.busy,
             tag = "restore-backup"
         )
+        KitButton(
+            stringResource(R.string.ui_delete_recovery_entry),
+            { onAction(OnboardingAction.Page(OnboardingPage.DELETE_WITH_RECOVERY)) },
+            kind = KitButtonKind.Text,
+            enabled = !state.busy,
+            tag = "delete-with-recovery"
+        )
     }
+}
+
+@Composable
+private fun RecoveryDeletePage(
+    state: OnboardingState,
+    phrase: ErasableBuffer,
+    onPhraseEdited: () -> Unit,
+    onAction: (OnboardingAction) -> Unit
+) {
+    val theme = LocalRFTheme.current
+    if (state.recoveryDeleteDone) {
+        KitTipBar(
+            stringResource(R.string.ui_delete_recovery_done),
+            "circle-check",
+            Modifier.testTag("recovery-delete-complete")
+        )
+        return
+    }
+    KitSecurityWarning(
+        stringResource(R.string.ui_delete_recovery_title),
+        stringResource(R.string.ui_delete_recovery_facts),
+        KitWarningTone.Danger
+    )
+    val selectedId = state.recoveryDeleteNodeId
+        ?: state.nodes.firstOrNull { it.isDefault }?.id
+        ?: state.nodes.firstOrNull()?.id
+    if (state.nodes.isNotEmpty()) {
+        Text(stringResource(R.string.ui_delete_recovery_node_label), color = theme.secondary)
+        KitSectionCard(Modifier.fillMaxWidth().testTag("recovery-delete-nodes")) {
+            state.nodes.forEachIndexed { index, node ->
+                KitRow(
+                    node.url,
+                    { onAction(OnboardingAction.SelectRecoveryDeleteNode(node.id)) },
+                    icon = "server",
+                    trailing = if (node.id == selectedId) KitRowTrailing.Check else KitRowTrailing.None,
+                    enabled = !state.busy,
+                    divider = index < state.nodes.lastIndex,
+                    testTag = "recovery-delete-node:" + node.id
+                )
+            }
+        }
+    } else {
+        KitButton(
+            stringResource(R.string.ui_set_up_a_connection),
+            { onAction(OnboardingAction.Page(OnboardingPage.CONNECTION)) },
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Secondary,
+            enabled = !state.busy,
+            tag = "recovery-delete-setup-node"
+        )
+    }
+    ErasableSecretField(
+        buffer = phrase,
+        label = stringResource(R.string.ui_delete_recovery_phrase_label),
+        fieldTag = "recovery-delete-phrase",
+        enabled = !state.busy,
+        password = true,
+        limit = 400,
+        showToggle = true,
+        asciiKeyboard = true,
+        wrapShown = true,
+        onEdited = onPhraseEdited
+    )
 }
 
 /**

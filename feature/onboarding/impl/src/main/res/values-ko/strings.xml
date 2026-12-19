@@ -336,4 +336,19 @@
     <string name="ui_recover_restore_backup_detail">새로 설치한 기기에서 백업 파일로 계정을 복원합니다.</string>
     <string name="backup_discard_confirm_title">이 백업 파일을 삭제할까요?</string>
     <string name="backup_discard_confirm_body">앱 저장소의 백업 파일이 영구적으로 삭제됩니다. 필요하면 먼저 사본을 저장해 두세요.</string>
+    <string name="ui_delete_recovery_entry">기본 휴대전화를 분실하셨나요? 복구 문구로 계정 삭제</string>
+    <string name="ui_delete_recovery_title">복구 문구로 계정 삭제</string>
+    <string name="ui_delete_recovery_facts">선택한 홈 노드에서 계정이 영구적으로 삭제되고 사용자 이름이 해제되며 소유한 에이전트가 종료됩니다. 이 작업은 되돌릴 수 없습니다.</string>
+    <string name="ui_delete_recovery_node_label">홈 노드</string>
+    <string name="ui_delete_recovery_phrase_label">24단어 복구 문구</string>
+    <string name="ui_delete_recovery_confirm">계정 삭제</string>
+    <string name="ui_delete_recovery_done">계정이 영구적으로 삭제되었습니다.</string>
+    <string name="ui_delete_recovery_need_node">먼저 홈 노드를 선택하거나 추가하세요.</string>
+    <string name="ui_delete_recovery_phrase_empty">24단어 복구 문구를 입력하세요.</string>
+    <string name="ui_terms_accept_label">이용약관, 개인정보 처리방침 및 커뮤니티 안전 가이드라인(악용 및 불법 콘텐츠 무관용)에 동의합니다.</string>
+    <string name="ui_terms_of_use">이용약관</string>
+    <string name="ui_privacy_policy">개인정보 처리방침</string>
+    <string name="ui_account_deleted_notice">계정이 영구적으로 삭제되었습니다.</string>
+    <string name="ui_account_remote_deleted_notice">이 계정은 다른 기기에서 삭제되었으며 로컬 데이터가 지워졌습니다.</string>
+    <string name="ui_device_unlinked_notice">이 기기의 연결이 해제되었으며 로컬 데이터가 지워졌습니다.</string>
 </resources>

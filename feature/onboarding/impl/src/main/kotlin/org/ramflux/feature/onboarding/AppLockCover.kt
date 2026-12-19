@@ -72,6 +72,7 @@ import org.ramflux.data.AccountAccessRepository
 import org.ramflux.data.AccountCode
 import org.ramflux.data.AccountCodeRefusal
 import org.ramflux.data.AccountSecurityRepository
+import org.ramflux.data.AccountSessionTerminationKind
 import org.ramflux.data.AppLockPhase
 import org.ramflux.data.BiometricAvailability
 import org.ramflux.data.BiometricPromptCopy
@@ -173,6 +174,7 @@ class AppLockViewModel @Inject constructor(
      * Settings; the cover draws the notice above the destination.
      */
     val removed = accounts.removedNotices
+    val sessionNotices = session.sessionNotices
 
     init {
         // Any account change (unlock, switch, lock, sign-out) can change which account the lock applies to.
@@ -621,10 +623,12 @@ fun AppLockCover(
     // text is decided at draw time from the cover's current phase.
     var removedShown by remember { mutableStateOf(false) }
     var removedName by remember { mutableStateOf<String?>(null) }
+    var sessionTermination by remember { mutableStateOf<AccountSessionTerminationKind?>(null) }
     // Only the window's cover collects the notices: the root lock page goes away with the removal it confirms.
     if (!asPage) {
         LaunchedEffect(vm) {
             vm.removed.collectLatest { name ->
+                sessionTermination = null
                 removedName = name
                 removedShown = true
                 delay(REMOVED_NOTICE_MILLIS)
@@ -632,11 +636,27 @@ fun AppLockCover(
                 removedName = null
             }
         }
+        LaunchedEffect(vm) {
+            vm.sessionNotices.collectLatest { notice ->
+                removedShown = false
+                removedName = null
+                sessionTermination = notice.kind
+                delay(REMOVED_NOTICE_MILLIS)
+                sessionTermination = null
+            }
+        }
     }
-    val removedText = if (!removedShown) {
-        null
-    } else {
-        removalNoticeName(removedName, phase != AppLockPhase.OPEN)?.let { resources.getString(R.string.ui_account_removed, it) }
+    val removedText = when {
+        sessionTermination != null -> resources.getString(
+            when (sessionTermination) {
+                AccountSessionTerminationKind.DELETED -> R.string.ui_account_deleted_notice
+                AccountSessionTerminationKind.REMOTE_DELETED -> R.string.ui_account_remote_deleted_notice
+                AccountSessionTerminationKind.UNLINKED -> R.string.ui_device_unlinked_notice
+                null -> R.string.ui_account_removed_unnamed
+            }
+        )
+        !removedShown -> null
+        else -> removalNoticeName(removedName, phase != AppLockPhase.OPEN)?.let { resources.getString(R.string.ui_account_removed, it) }
             ?: resources.getString(R.string.ui_account_removed_unnamed)
     }
     if (ui.removeOpen && phase == AppLockPhase.LOCKED) {

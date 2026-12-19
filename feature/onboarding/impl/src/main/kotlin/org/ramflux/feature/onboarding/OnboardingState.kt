@@ -33,7 +33,8 @@ enum class OnboardingPage(val board: String, val title: UiText) {
     LOCAL_UNLOCK("S22", uiText(R.string.ui_protect_this_device)),
     CREATED("S23", uiText(R.string.ui_account_status)),
     PAIR("S24", uiText(R.string.ui_link_a_device)),
-    RECOVER("S25", uiText(R.string.ui_recover_an_account))
+    RECOVER("S25", uiText(R.string.ui_recover_an_account)),
+    DELETE_WITH_RECOVERY("S27", uiText(R.string.ui_delete_recovery_title))
 }
 
 @Immutable data class AccountItem(
@@ -154,5 +155,11 @@ enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDE
     /** Counts the waits of the code page that started: a wait is announced once, when it starts. */
     val unlockWaitStarts: Int = 0,
     /** Active `device.pair.join` onboarding ceremony state. */
-    val pairing: JoinPairingState = JoinPairingState()
+    val pairing: JoinPairingState = JoinPairingState(),
+    /** Explicit acceptance of Terms of Use & Community Safety before creating an account. */
+    val termsAccepted: Boolean = false,
+    /** Selected trusted home node id for stateless `account.delete_with_recovery`. */
+    val recoveryDeleteNodeId: String? = null,
+    /** True after `account.delete_with_recovery` returns Ok. */
+    val recoveryDeleteDone: Boolean = false
 )

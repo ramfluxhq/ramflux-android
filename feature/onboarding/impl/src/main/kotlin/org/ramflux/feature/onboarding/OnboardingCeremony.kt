@@ -6,9 +6,12 @@ package org.ramflux.feature.onboarding
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +54,7 @@ import org.ramflux.data.AccountCode
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitCheckbox
 import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
@@ -101,7 +105,7 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
                 tag = "display-name",
                 imeAction = ImeAction.Done,
                 onImeAction = {
-                    if (state.sessionReady && !state.busy && state.displayName.isNotBlank()) {
+                    if (state.sessionReady && !state.busy && state.displayName.isNotBlank() && state.termsAccepted) {
                         onAction(OnboardingAction.BeginCreate)
                     }
                 }
@@ -130,19 +134,86 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
                 )
             }
             KitTipBar(stringResource(R.string.ui_n01_phrase_note), "pencil-line", tag = "n01-note")
+            TermsAcceptanceBlock(state.termsAccepted, !state.busy) { accepted ->
+                onAction(OnboardingAction.SetTermsAccepted(accepted))
+            }
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap * .5f).dp)) {
             KitButton(
                 stringResource(R.string.ui_n01_button),
                 { onAction(OnboardingAction.BeginCreate) },
                 Modifier.fillMaxWidth(),
-                enabled = state.sessionReady && !state.busy && state.displayName.isNotBlank(),
+                enabled = state.sessionReady && !state.busy && state.displayName.isNotBlank() && state.termsAccepted,
                 loading = state.busy,
                 tag = "begin-create"
             )
         }
     }
 }
+
+@Composable
+private fun TermsAcceptanceBlock(
+    accepted: Boolean,
+    enabled: Boolean,
+    onAcceptedChange: (Boolean) -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = accepted,
+                    enabled = enabled,
+                    role = Role.Checkbox,
+                    onValueChange = onAcceptedChange
+                )
+                .testTag("terms-accept"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+        ) {
+            KitCheckbox(
+                checked = accepted,
+                onChecked = onAcceptedChange,
+                enabled = enabled,
+                label = stringResource(R.string.ui_terms_accept_label)
+            )
+            Text(
+                stringResource(R.string.ui_terms_accept_label),
+                style = MaterialTheme.typography.bodyMedium,
+                color = theme.text,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            KitButton(
+                stringResource(R.string.ui_terms_of_use),
+                { openExternalUrl(context, TERMS_URL) },
+                kind = KitButtonKind.Text,
+                tag = "terms-link"
+            )
+            KitButton(
+                stringResource(R.string.ui_privacy_policy),
+                { openExternalUrl(context, PRIVACY_URL) },
+                kind = KitButtonKind.Text,
+                tag = "privacy-link"
+            )
+        }
+    }
+}
+
+private fun openExternalUrl(context: Context, url: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+}
+
+private const val TERMS_URL = "https://ramflux.org/terms.html"
+private const val PRIVACY_URL = "https://ramflux.org/privacy.html"
 
 /**
  * The one-time recovery phrase in a crisp 2-column × 12-row numbered (`01`..`24`) card grid.

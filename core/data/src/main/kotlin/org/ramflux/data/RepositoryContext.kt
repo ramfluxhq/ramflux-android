@@ -10,6 +10,7 @@ import org.ramflux.sdk.CoreUpdate
 import org.ramflux.sdk.SecretRequest
 import org.ramflux.sdk.SecretReply
 import org.ramflux.sdk.SecretBytes
+import org.ramflux.sdk.SessionChangedEvent
 import org.ramflux.sdk.UsernamePrepared
 import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.AndroidCoreHost
@@ -41,6 +42,13 @@ interface RepositoryTransport {
     suspend fun <T> withAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T = body()
 
     /**
+     * Runs [body] with the attended credential callback registered for [account] (or the recovery-delete sentinel when
+     * [account] is null). [answer] receives the native action code (`unlock`, `setup`, `phrase`).
+     */
+    suspend fun <T> withAttendedCredential(account: String?, answer: suspend (Int) -> CharArray?, body: suspend () -> T): T =
+        if (account != null) withAttendedCode(account, { answer(1) }, body) else body()
+
+    /**
      * Runs [body] with the event subscription not attended for an account other than [account] (null: any account), see
      * `EventHub.unattended`. The default has no subscription and runs the body.
      */
@@ -51,6 +59,9 @@ interface RepositoryTransport {
      * see `EventHub.terminations`. The default has no subscription and never emits.
      */
     fun subscriptionTerminations(): Flow<String> = emptyFlow()
+
+    /** Account session state transitions emitted by `account.session.changed` (`EventHub.sessionChanges`). */
+    fun sessionChanges(): Flow<SessionChangedEvent> = emptyFlow()
 
     /** [account] was unlocked: a subscription the core closed for good on its lock opens afresh (`EventHub.resubscribeAfterUnlock`). */
     fun resubscribeAfterUnlock(account: String) = Unit
@@ -121,6 +132,11 @@ class SdkRepositoryTransport internal constructor(private val currentClient: () 
         emitAll(client.events.terminations)
     }
 
+    override fun sessionChanges(): Flow<SessionChangedEvent> = flow {
+        val client = currentClient() ?: return@flow
+        emitAll(client.events.sessionChanges)
+    }
+
     override fun resubscribeAfterUnlock(account: String) {
         currentClient()?.events?.resubscribeAfterUnlock(account)
     }
@@ -138,6 +154,10 @@ class SdkRepositoryTransport internal constructor(private val currentClient: () 
     override suspend fun <T> withAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T {
         val client = currentClient() ?: return body()
         return client.withAttendedCode(account, answer, body)
+    }
+    override suspend fun <T> withAttendedCredential(account: String?, answer: suspend (Int) -> CharArray?, body: suspend () -> T): T {
+        val client = currentClient() ?: return body()
+        return client.withAttendedCredential(account, answer, body)
     }
     override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = flow {
         val client = currentClient()

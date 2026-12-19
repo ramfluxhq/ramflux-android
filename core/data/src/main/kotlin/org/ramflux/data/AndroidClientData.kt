@@ -40,10 +40,16 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
         .also { it.attach(accountStores) }
     val mlsGroupNotices: MlsGroupNotices = AndroidMlsGroupNotices(context.applicationContext)
         .also { notices -> accountStores.register { account -> notices.clearAccount(account) } }
-    val session: ClientSessionRepository = DefaultClientSessionRepository(driver, cards = cardPool, stores = accountStores)
+    private val accountsRepo = DefaultAccountAccessRepository(driver.transport, accountStores, presented)
+    val session: ClientSessionRepository = DefaultClientSessionRepository(
+        driver,
+        cards = cardPool,
+        stores = accountStores,
+        onAccountSessionTerminated = { id -> accountsRepo.onSessionTerminated(id) },
+    )
 
     val nodes: NodeSetupRepository = DefaultNodeSetupRepository(driver.transport, builtinNodes = BuiltinNodes.load(context.applicationContext))
-    val accounts: AccountAccessRepository = DefaultAccountAccessRepository(driver.transport, accountStores, presented)
+    val accounts: AccountAccessRepository = accountsRepo
     val ceremony: AccountCeremonyRepository = DefaultAccountCeremonyRepository(driver.transport)
     val conversations: ConversationDirectoryRepository = DefaultConversationDirectoryRepository(driver.transport)
     val history: MessageHistoryRepository = DefaultMessageHistoryRepository(driver.transport)

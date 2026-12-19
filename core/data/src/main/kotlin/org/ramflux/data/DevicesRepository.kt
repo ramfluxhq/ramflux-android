@@ -39,6 +39,7 @@ interface DevicesRepository {
     suspend fun transferPrepare(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun transferStatus(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun transferTail_abandon(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun unlink_self(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
 }
 
 class DefaultDevicesRepository(transport: RepositoryTransport) : SdkRepository(transport), DevicesRepository {
@@ -128,4 +129,7 @@ class DefaultDevicesRepository(transport: RepositoryTransport) : SdkRepository(t
 
     override suspend fun transferTail_abandon(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("device.transfer.tail_abandon", "device", context, body)
+
+    override suspend fun unlink_self(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("device.unlink_self", "device", context, body)
 }

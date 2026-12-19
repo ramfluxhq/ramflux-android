@@ -79,4 +79,5 @@
     <string name="startup_forgot_code_detail">この端末のアカウントを削除し、バックアップから復元します</string>
     <string name="startup_restore_backup">バックアップから復元</string>
     <string name="shell_tab_badge_overflow">99+</string>
+    <string name="startup_delete_with_recovery">メイン端末を紛失しましたか？リカバリーフレーズでアカウントを削除</string>
 </resources>

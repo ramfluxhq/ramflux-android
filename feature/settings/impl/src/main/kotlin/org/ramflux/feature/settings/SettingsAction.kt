@@ -2,6 +2,10 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.settings
+
+import androidx.fragment.app.FragmentActivity
+import org.ramflux.data.BiometricPromptCopy
+
 sealed interface SettingsAction {
     data class Language(val language: org.ramflux.data.AppLanguage) : SettingsAction
     data object ApplyLanguage : SettingsAction
@@ -105,4 +109,14 @@ sealed interface SettingsAction {
     data object RequestRemoveAvatar : SettingsAction
     data object ConfirmRemoveAvatar : SettingsAction
     data object CancelRemoveAvatar : SettingsAction
+
+    /** Self-service permanent account deletion (`account.delete`). */
+    data object OpenDeleteAccount : SettingsAction
+    class DeleteAccountWithBiometrics(val activity: FragmentActivity, val copy: BiometricPromptCopy) : SettingsAction
+    data object DeleteAccountUseCode : SettingsAction
+    data object DeleteAccountUsePhrase : SettingsAction
+    data class DeleteCodeDigit(val digit: Char?) : SettingsAction
+    data object SubmitDeleteWithCode : SettingsAction
+    class SubmitDeleteWithPhrase(val phrase: CharArray) : SettingsAction
+    data object CancelDeleteAuth : SettingsAction
 }

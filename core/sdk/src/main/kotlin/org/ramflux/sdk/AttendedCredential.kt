@@ -8,6 +8,16 @@ import java.util.concurrent.ConcurrentHashMap
 /** How long the host may take to answer one attended request. The native callback waits as long as well. */
 internal const val ATTENDED_ANSWER_MS = 60_000L
 
+/** Synthetic local account correlation key used by Core for `account.delete_with_recovery` (`account_id = null`). */
+const val RECOVERY_ACCOUNT_DELETE_SENTINEL = "recovery-account-delete"
+
+/** Action codes forwarded from native `credential_jni.cpp` to [AttendedCredentialBridge.onRequest]. */
+object AttendedCredentialAction {
+    const val UNLOCK = 1
+    const val SETUP = 2
+    const val PHRASE = 3
+}
+
 /** Thrown when an attended request is started while another one of the same client is still running. */
 class AttendedCodeBusyException : IllegalStateException("an attended account-code request is already running")
 

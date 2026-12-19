@@ -92,6 +92,7 @@ class OnboardingViewModel @Inject constructor(
     private var requestedConnection = false
     private var requestedPair = false
     private var requestedRecover = false
+    private var requestedDeleteWithRecovery = false
     private var requestedUnlock = ""
     private var awaitingSystemPrompt = false
     private var savedNodes = emptyList<SavedNode>()
@@ -136,12 +137,20 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
-    /** Opens create, node connection, pairing, recovery, or the existing local unlock when pushed from startup. */
-    fun requestEntry(create: Boolean, unlockId: String, connection: Boolean = false, pair: Boolean = false, recover: Boolean = false) {
+    /** Opens create, node connection, pairing, recovery, recovery-delete, or local unlock when pushed from startup. */
+    fun requestEntry(
+        create: Boolean,
+        unlockId: String,
+        connection: Boolean = false,
+        pair: Boolean = false,
+        recover: Boolean = false,
+        deleteWithRecovery: Boolean = false
+    ) {
         requestedCreate = create
         requestedConnection = connection
         requestedPair = pair
         requestedRecover = recover
+        requestedDeleteWithRecovery = deleteWithRecovery
         requestedUnlock = unlockId
         if (unlockId.isNotEmpty()) pendingUnlock = unlockId
         if (session.status.value.phase == ClientPhase.OPEN) {
@@ -469,6 +478,9 @@ class OnboardingViewModel @Inject constructor(
             }
             OnboardingAction.Back -> Unit
             OnboardingAction.RestoreBackup -> if (!local.value.busy) viewModelScope.launch { channel.send(OnboardingEvent.RestoreBackup) }
+            is OnboardingAction.SetTermsAccepted -> local.update { it.copy(termsAccepted = action.accepted, notice = null) }
+            is OnboardingAction.SelectRecoveryDeleteNode -> local.update { it.copy(recoveryDeleteNodeId = action.nodeId, notice = null) }
+            is OnboardingAction.SubmitRecoveryDelete -> submitRecoveryDelete(action)
         }
     }
     private fun entryPage(): OnboardingPage = when {
@@ -480,6 +492,7 @@ class OnboardingViewModel @Inject constructor(
         requestedConnection -> OnboardingPage.CONNECTION
         requestedPair -> OnboardingPage.PAIR
         requestedRecover -> OnboardingPage.RECOVER
+        requestedDeleteWithRecovery -> OnboardingPage.DELETE_WITH_RECOVERY
         else -> OnboardingPage.START
     }
 
@@ -489,6 +502,7 @@ class OnboardingViewModel @Inject constructor(
             (requestedConnection && page == OnboardingPage.CONNECTION) ||
             (requestedPair && page == OnboardingPage.PAIR) ||
             (requestedRecover && page == OnboardingPage.RECOVER) ||
+            (requestedDeleteWithRecovery && page == OnboardingPage.DELETE_WITH_RECOVERY) ||
             (requestedUnlock.isNotEmpty() && page == OnboardingPage.LOCAL_UNLOCK)
     }
 
@@ -671,7 +685,8 @@ class OnboardingViewModel @Inject constructor(
             OnboardingPage.WELCOME,
             OnboardingPage.CREATE,
             OnboardingPage.PAIR,
-            OnboardingPage.RECOVER
+            OnboardingPage.RECOVER,
+            OnboardingPage.DELETE_WITH_RECOVERY
         )
         if (page !in selectable && page != OnboardingPage.LOCAL_UNLOCK) return
         joinPoll?.cancel()
@@ -898,6 +913,37 @@ class OnboardingViewModel @Inject constructor(
         ticket++
         local.update { it.copy(recovery = null, busy = false, notice = null) }
         viewModelScope.launch { ceremony.cancelRecover() }
+    }
+
+    private fun submitRecoveryDelete(action: OnboardingAction.SubmitRecoveryDelete) {
+        val phraseChars = action.phrase.snapshot()
+        action.phrase.clear()
+        val chosenNode = local.value.recoveryDeleteNodeId
+            ?: local.value.nodes.firstOrNull { it.isDefault }?.id
+            ?: local.value.nodes.firstOrNull()?.id
+        if (chosenNode.isNullOrBlank()) {
+            phraseChars.fill('\u0000')
+            local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_delete_recovery_need_node))) }
+            return
+        }
+        if (phraseChars.all { it.isWhitespace() }) {
+            phraseChars.fill('\u0000')
+            local.update { it.copy(notice = OnboardingNotice(uiText(R.string.ui_delete_recovery_phrase_empty))) }
+            return
+        }
+        launch {
+            try {
+                when (val result = accounts.deleteAccountWithRecovery(chosenNode, phraseChars)) {
+                    is ClientResult.Ready -> {
+                        checkCurrent()
+                        local.update { it.copy(recoveryDeleteDone = true, notice = null) }
+                    }
+                    else -> failure(result)
+                }
+            } finally {
+                phraseChars.fill('\u0000')
+            }
+        }
     }
 
     private fun beginRecover(accountId: String, listed: Boolean = true) {

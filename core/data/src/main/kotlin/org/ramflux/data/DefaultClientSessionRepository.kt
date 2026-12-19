@@ -4,10 +4,13 @@
 package org.ramflux.data
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.ramflux.data.cards.CardLifecycleHooks
+import org.ramflux.sdk.SessionChangedEvent
 
 internal class DefaultClientSessionRepository(
     private val driver: ClientLifecycleDriver,
@@ -22,9 +25,12 @@ internal class DefaultClientSessionRepository(
     /** Waits before the suspend is asked again while the SDK answers that a call is still unfinished (`AccountBusy`). */
     private val busyWaits: List<Long> = listOf(250L, 500L, 1_000L, 2_000L),
     private val wait: suspend (Long) -> Unit = { delay(it) },
+    private val onAccountSessionTerminated: suspend (String) -> Unit = {},
 ) : ClientSessionRepository {
     private val transitions = Mutex()
     private val mutable = MutableStateFlow(ClientSnapshot())
+    private val notices = Channel<AccountSessionNotice>(SESSION_NOTICES, BufferOverflow.DROP_OLDEST)
+    override val sessionNotices: Flow<AccountSessionNotice> = notices.receiveAsFlow()
     /** The lock covered the screens since the last release: their reads failed behind the cover and must be redone. */
     @Volatile private var lockEngaged = false
     /** A read of the app lock is running; a refusal it meets is its own answer, not a reason to read again. */
@@ -52,10 +58,51 @@ internal class DefaultClientSessionRepository(
             val current = mutable.value
             if (current.phase == ClientPhase.OPEN && (current.shownAccount == null || current.shownAccount == account)) locked(account)
         }
+        driver.onSessionChanged { event ->
+            handleSessionChanged(event)
+        }
         ActiveCallGuard.onCallEnded {
             if (deferredDeviceLock) {
                 deferredDeviceLock = false
                 refusals.launch { deviceLocked() }
+            }
+        }
+    }
+
+    private fun handleSessionChanged(event: SessionChangedEvent) {
+        val kind = when (event.state) {
+            "deleted" -> AccountSessionTerminationKind.DELETED
+            "remote_deleted" -> AccountSessionTerminationKind.REMOTE_DELETED
+            "unlinked" -> AccountSessionTerminationKind.UNLINKED
+            else -> return
+        }
+        refusals.launch {
+            transitions.withLock {
+                withContext(io + NonCancellable) {
+                    // Post-delete / post-unlink local cleanup runs strictly after Core commits the transition.
+                    ActiveCallGuard.endActiveCall()
+                    dropCards(event.accountId)
+                    stores.purgeBeforeClose(event.accountId)
+                    runCatching { onAccountSessionTerminated(event.accountId) }
+                    notices.trySend(AccountSessionNotice(event.accountId, kind))
+                    mutable.update { current ->
+                        if (current.phase != ClientPhase.OPEN) {
+                            current
+                        } else {
+                            val affected = current.shownAccount == event.accountId || current.appLockAccount == event.accountId
+                            current.copy(
+                                shownAccount = if (current.shownAccount == event.accountId) null else current.shownAccount,
+                                appLockAccount = if (current.appLockAccount == event.accountId) null else current.appLockAccount,
+                                generation = if (affected) current.generation + 1 else current.generation,
+                            )
+                        }
+                    }
+                    if (mutable.value.phase == ClientPhase.OPEN && !mutable.value.suspended) {
+                        readAppLock()
+                        resumeCards()
+                    }
+                    clientDebugEvent("session.account_terminated:${event.state}")
+                }
             }
         }
     }
@@ -320,6 +367,7 @@ internal class DefaultClientSessionRepository(
 
 /** The SDK status of a suspend refused while a call of the account is unfinished. */
 private const val ACCOUNT_BUSY = 18
+private const val SESSION_NOTICES = 8
 
 /** Hosts without card sessions: nothing to suspend or resume. */
 private object NoCardLifecycle : CardLifecycleHooks {

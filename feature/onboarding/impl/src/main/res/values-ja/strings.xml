@@ -336,4 +336,19 @@
     <string name="ui_recover_restore_backup_detail">新しくインストールした端末でバックアップファイルからアカウントを復元します。</string>
     <string name="backup_discard_confirm_title">このバックアップファイルを破棄しますか？</string>
     <string name="backup_discard_confirm_body">アプリストレージ内のバックアップファイルは完全に削除されます。必要な場合は事前にコピーを保存してください。</string>
+    <string name="ui_delete_recovery_entry">メイン端末を紛失しましたか？リカバリーフレーズでアカウントを削除</string>
+    <string name="ui_delete_recovery_title">リカバリーフレーズでアカウントを削除</string>
+    <string name="ui_delete_recovery_facts">選択したホームノード上のアカウントが完全に削除され、ユーザー名が解放され、所有エージェントが停止されます。この操作は取り消せません。</string>
+    <string name="ui_delete_recovery_node_label">ホームノード</string>
+    <string name="ui_delete_recovery_phrase_label">24語のリカバリーフレーズ</string>
+    <string name="ui_delete_recovery_confirm">アカウントを削除</string>
+    <string name="ui_delete_recovery_done">アカウントを完全に削除しました。</string>
+    <string name="ui_delete_recovery_need_node">先にホームノードを選択または追加してください。</string>
+    <string name="ui_delete_recovery_phrase_empty">24語のリカバリーフレーズを入力してください。</string>
+    <string name="ui_terms_accept_label">利用規約、プライバシーポリシー、およびコミュニティ安全ガイドライン（悪用や違法コンテンツへのゼロトレランス）に同意します。</string>
+    <string name="ui_terms_of_use">利用規約</string>
+    <string name="ui_privacy_policy">プライバシーポリシー</string>
+    <string name="ui_account_deleted_notice">アカウントを完全に削除しました。</string>
+    <string name="ui_account_remote_deleted_notice">このアカウントは別の端末から削除され、ローカルデータが消去されました。</string>
+    <string name="ui_device_unlinked_notice">この端末のリンクを解除し、ローカルデータを消去しました。</string>
 </resources>

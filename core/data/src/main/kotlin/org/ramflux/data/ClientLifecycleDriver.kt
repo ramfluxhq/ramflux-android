@@ -32,6 +32,9 @@ internal interface ClientLifecycleDriver {
      */
     fun onSubscriptionTerminated(listener: (String) -> Unit) = Unit
 
+    /** Registers the one listener called on `account.session.changed` events (`deleted`, `remote_deleted`, `unlinked`, ...). */
+    fun onSessionChanged(listener: (SessionChangedEvent) -> Unit) = Unit
+
     /** [account] reads open again: a subscription the core closed for good on its lock opens afresh. */
     fun resubscribeAfterUnlock(account: String) = Unit
 
@@ -47,8 +50,10 @@ internal class AndroidClientLifecycleDriver(
     @Volatile private var host: AndroidCoreHost? = null
     @Volatile private var refused: (() -> Unit)? = null
     @Volatile private var terminated: ((String) -> Unit)? = null
+    @Volatile private var sessionChanged: ((SessionChangedEvent) -> Unit)? = null
     private val watcher = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var watching: Job? = null
+    @Volatile private var watchingSessions: Job? = null
     private val sdk: RepositoryTransport = SdkRepositoryTransport { (host?.state?.value as? HostState.Running)?.client }
     val transport: RepositoryTransport = AppLockRefusalTransport(sdk) { refused?.invoke() }
     private val reader = AppLockReader(transport, presented)
@@ -78,6 +83,9 @@ internal class AndroidClientLifecycleDriver(
     override fun onSubscriptionTerminated(listener: (String) -> Unit) {
         terminated = listener
     }
+    override fun onSessionChanged(listener: (SessionChangedEvent) -> Unit) {
+        sessionChanged = listener
+    }
     override fun resubscribeAfterUnlock(account: String) = transport.resubscribeAfterUnlock(account)
 
     override fun notifyNetworkChanged(kind: NetworkChangeKind, label: String?) {
@@ -89,9 +97,11 @@ internal class AndroidClientLifecycleDriver(
         host?.notifyNetworkChanged(sdkKind, label)
     }
 
-    /** Follows the terminal closes of the client that is open now; a later open follows its own client. */
+    /** Follows the terminal closes and session changes of the client that is open now; a later open follows its own client. */
     private fun watchTerminations() {
         watching?.cancel()
         watching = watcher.launch { transport.subscriptionTerminations().collect { terminated?.invoke(it) } }
+        watchingSessions?.cancel()
+        watchingSessions = watcher.launch { transport.sessionChanges().collect { sessionChanged?.invoke(it) } }
     }
 }

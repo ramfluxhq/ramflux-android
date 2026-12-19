@@ -292,4 +292,9 @@
     <string name="group_agent_reset_title">%1$s의 기억을 초기화할까요?</string>
     <string name="group_agent_reset_body">모든 멤버에 대해 %1$s의 공유 그룹 대화 기록이 삭제됩니다.</string>
     <string name="group_agent_reset_confirm">초기화</string>
+    <string name="group_member_action_block">멤버 차단</string>
+    <string name="group_member_block_confirm_title">%2$s에서 %1$s님을 차단할까요?</string>
+    <string name="group_member_block_confirm_body">내 계정에서 로컬로 차단되어 직접 연락할 수 없게 됩니다.</string>
+    <string name="group_member_block_confirm_confirm">차단</string>
+    <string name="group_member_done_blocked">%1$s님을 차단했습니다</string>
 </resources>

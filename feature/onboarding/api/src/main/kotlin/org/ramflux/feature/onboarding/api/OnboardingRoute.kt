@@ -12,5 +12,6 @@ import kotlinx.serialization.Serializable
     val openAdd: Boolean = false,
     val openConnection: Boolean = false,
     val openPair: Boolean = false,
-    val openRecover: Boolean = false
+    val openRecover: Boolean = false,
+    val openDeleteWithRecovery: Boolean = false
 ) : NavKey

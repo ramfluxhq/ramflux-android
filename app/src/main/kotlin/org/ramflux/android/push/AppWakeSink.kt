@@ -25,6 +25,7 @@ import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ConversationDirectoryRepository
+import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.clientDebugEvent
 import org.ramflux.feature.calls.CallForegroundService
 import org.ramflux.feature.calls.CallManager
@@ -94,7 +95,9 @@ class AppWakeSink internal constructor(
     private val coordinator: PushRouteCoordinator,
     private val deliveryStore: DeliveryLocalStore?,
     private val platform: WakePlatformHooks,
-    private val sessionLifecycle: SessionLifecycle? = null
+    private val sessionLifecycle: SessionLifecycle? = null,
+    private val routeTags: RouteTagStore? = null,
+    private val mlsGroups: MlsGroupSession? = null
 ) : WakeSink {
     @Inject constructor(
         @ApplicationContext context: Context,
@@ -105,7 +108,9 @@ class AppWakeSink internal constructor(
         callManager: CallManager,
         coordinator: PushRouteCoordinator,
         deliveryStore: DeliveryLocalStore,
-        sessionLifecycle: SessionLifecycle
+        sessionLifecycle: SessionLifecycle,
+        routeTags: RouteTagStore,
+        mlsGroups: MlsGroupSession
     ) : this(
         session = session,
         accounts = accounts,
@@ -115,7 +120,9 @@ class AppWakeSink internal constructor(
         coordinator = coordinator,
         deliveryStore = deliveryStore,
         platform = AndroidWakePlatformHooks(context),
-        sessionLifecycle = sessionLifecycle
+        sessionLifecycle = sessionLifecycle,
+        routeTags = routeTags,
+        mlsGroups = mlsGroups
     )
 
     override fun onNewToken(token: PushToken) {
@@ -162,7 +169,7 @@ class AppWakeSink internal constructor(
                     runCatching {
                         withTimeoutOrNull(budgetMs) {
                             lifecycle.ensureForegroundForWake()
-                            drainActiveAccount(budgetMs)
+                            drainActiveAccount(signal.routeTag, budgetMs)
                         }
                     }
                 }
@@ -172,7 +179,7 @@ class AppWakeSink internal constructor(
                     runCatching {
                         withTimeoutOrNull(budgetMs) {
                             session.foreground()
-                            drainActiveAccount(budgetMs)
+                            drainActiveAccount(signal.routeTag, budgetMs)
                         }
                     }
                 } finally {
@@ -184,15 +191,21 @@ class AppWakeSink internal constructor(
         }
     }
 
-    private suspend fun drainActiveAccount(budgetMs: Long) {
+    private suspend fun drainActiveAccount(routeTag: String, budgetMs: Long) {
         val catalog = (accounts.list() as? ClientResult.Ready)?.value
-        val active = catalog?.accounts?.firstOrNull { it.id == catalog.activeId && it.unlocked }
-            ?: catalog?.accounts?.firstOrNull { it.unlocked }
-        if (active != null) {
-            // Trigger a short pull/drain pass so incoming envelopes are applied locally.
-            conversations.page(active.id, null)
+        val unlocked = catalog?.accounts?.filter { it.unlocked }.orEmpty()
+        val matched = routeTags?.findAccount(routeTag, unlocked.map { it.id })
+            ?.let { id -> unlocked.firstOrNull { it.id == id } }
+        val target = matched
+            ?: unlocked.firstOrNull { it.id == catalog?.activeId }
+            ?: unlocked.firstOrNull()
+        if (target != null) {
+            // Trigger a short pull/drain pass for both direct conversations and MLS groups.
+            conversations.page(target.id, null)
+            mlsGroups?.loadGroups(target.id)
             delay(DRAIN_SETTLE_MS.coerceAtMost(budgetMs / 2L))
-            conversations.page(active.id, null)
+            conversations.page(target.id, null)
+            mlsGroups?.loadGroups(target.id)
         }
     }
 

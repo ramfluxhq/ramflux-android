@@ -4,13 +4,20 @@
 package org.ramflux.sdk
 
 /** One `device.list` row; [label] is the private name the account gave the device (at most 64 UTF-8 bytes), if any. */
-data class DeviceMetadata(val id: String, val local: Boolean, val epoch: ULong, val label: String? = null)
+data class DeviceMetadata(
+    val id: String,
+    val local: Boolean,
+    val epoch: ULong,
+    val label: String? = null,
+    val isPrimary: Boolean = false,
+)
 data class SyncMetadata(val secureSessions: String, val sync: String?, val node: String?, val lastRun: Long?)
 object SettingsMetadataReader {
     fun devices(reply: SecretReply): CoreResult<List<DeviceMetadata>> = consume(reply) { fields ->
         fields.rows("devices", 256).map { row -> DeviceMetadata(requireNotNull(fields.text(row, "device_id", true)),
             fields.boolean(row, "is_local"), fields.unsigned(row, "device_epoch"),
-            fields.text(row, "label")?.takeIf { it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= DEVICE_LABEL_BYTES }) }.also { rows ->
+            fields.text(row, "label")?.takeIf { it.isNotBlank() && it.toByteArray(Charsets.UTF_8).size <= DEVICE_LABEL_BYTES },
+            fields.optionalBoolean(row, "is_primary") ?: false) }.also { rows ->
             require(rows.map { it.id }.distinct().size == rows.size && rows.count { it.local } <= 1)
         }
     }

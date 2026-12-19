@@ -6,6 +6,8 @@ package org.ramflux.feature.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,8 +42,10 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import java.util.Locale
 import kotlinx.coroutines.delay
 import org.ramflux.data.AccountCode
+import org.ramflux.data.AccountDeleteMode
 import org.ramflux.data.AppLanguage
 import org.ramflux.data.BiometricAvailability
+import org.ramflux.data.BiometricPromptCopy
 import org.ramflux.data.ContactRequestPolicy
 import org.ramflux.data.PairingWireResult
 import org.ramflux.data.shortAccountId
@@ -306,6 +310,8 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
     }
     if (state.codeChange.open || state.codeChange.working) item("code-form") { CodeChangeForm(state.codeChange, onAction) }
     item("account-exit") {
+        val theme = LocalRFTheme.current
+        val showUnlink = state.accountDelete.capabilityLoaded && !state.accountDelete.localDeviceIsPrimary
         SettingsGroup(stringResource(R.string.settings_account_exit)) {
             KitRow(
                 stringResource(R.string.settings_sign_out),
@@ -321,11 +327,293 @@ internal fun LazyListScope.accountPage(state: SettingsState, onAction: (Settings
                 icon = "trash-2",
                 value = stringResource(R.string.settings_remove_account_help),
                 enabled = state.accountLabel != null,
-                divider = false,
                 testTag = "remove-account"
+            )
+            if (showUnlink) {
+                KitRow(
+                    stringResource(R.string.settings_unlink_device),
+                    { onAction(SettingsAction.AccountExit(SettingsAccountExit.UNLINK_SELF)) },
+                    icon = "unlink",
+                    value = stringResource(R.string.settings_unlink_device_help),
+                    enabled = state.accountLabel != null,
+                    testTag = "unlink-device"
+                )
+            }
+            KitRow(
+                stringResource(R.string.settings_delete_account),
+                { onAction(SettingsAction.OpenDeleteAccount) },
+                icon = "trash-2",
+                value = stringResource(R.string.settings_delete_account_help),
+                enabled = state.accountLabel != null,
+                labelTone = theme.danger,
+                divider = false,
+                testTag = "delete-account"
             )
         }
     }
+}
+
+internal fun LazyListScope.deleteAccountPage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
+    val delete = state.accountDelete
+    item("delete-warning") {
+        KitSecurityWarning(
+            stringResource(R.string.settings_delete_account_title),
+            stringResource(R.string.settings_delete_account_facts),
+            KitWarningTone.Danger
+        )
+    }
+    delete.problem?.let { problem ->
+        item("delete-problem") {
+            KitTipBar(problem.render(), "circle-alert", Modifier.testTag("delete-account-problem"))
+        }
+    }
+    when (delete.mode) {
+        AccountDeleteMode.PRIMARY_REAUTH -> {
+            when (delete.step) {
+                SettingsDeleteAuthStep.OVERVIEW -> item("delete-primary-overview") {
+                    DeletePrimaryOverview(state, delete, onAction)
+                }
+                SettingsDeleteAuthStep.CODE_KEYPAD -> item("delete-primary-code") {
+                    DeleteCodeKeypad(delete, onAction)
+                }
+                SettingsDeleteAuthStep.RECOVERY_PHRASE -> item("delete-primary-phrase") {
+                    DeleteRecoveryPhraseForm(delete, onAction)
+                }
+            }
+        }
+        AccountDeleteMode.RECOVERY_PHRASE_ONLY -> {
+            item("delete-secondary-explain") {
+                KitTipBar(
+                    stringResource(R.string.settings_delete_secondary_explain),
+                    "info",
+                    Modifier.testTag("delete-secondary-explain")
+                )
+            }
+            item("delete-secondary-phrase") {
+                DeleteRecoveryPhraseForm(delete, onAction)
+            }
+            item("delete-secondary-unlink") {
+                SettingsGroup(stringResource(R.string.settings_unlink_device)) {
+                    KitRow(
+                        stringResource(R.string.settings_unlink_device),
+                        { onAction(SettingsAction.AccountExit(SettingsAccountExit.UNLINK_SELF)) },
+                        icon = "unlink",
+                        value = stringResource(R.string.settings_unlink_device_help),
+                        enabled = !delete.working && state.accountLabel != null,
+                        divider = false,
+                        testTag = "delete-page-unlink-device"
+                    )
+                }
+            }
+        }
+        AccountDeleteMode.UNAVAILABLE -> {
+            item("delete-unavailable") {
+                KitTipBar(
+                    stringResource(R.string.settings_delete_unavailable),
+                    "info",
+                    Modifier.testTag("delete-account-unavailable")
+                )
+            }
+            if (delete.capabilityLoaded && !delete.localDeviceIsPrimary) {
+                item("delete-unavailable-unlink") {
+                    SettingsGroup(stringResource(R.string.settings_unlink_device)) {
+                        KitRow(
+                            stringResource(R.string.settings_unlink_device),
+                            { onAction(SettingsAction.AccountExit(SettingsAccountExit.UNLINK_SELF)) },
+                            icon = "unlink",
+                            value = stringResource(R.string.settings_unlink_device_help),
+                            enabled = !delete.working && state.accountLabel != null,
+                            divider = false,
+                            testTag = "delete-page-unlink-device"
+                        )
+                    }
+                }
+            }
+            item("delete-unavailable-cancel") {
+                KitButton(
+                    stringResource(R.string.settings_cancel),
+                    { onAction(SettingsAction.Back) },
+                    Modifier.fillMaxWidth(),
+                    kind = KitButtonKind.Secondary,
+                    tag = "delete-account-cancel"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeletePrimaryOverview(
+    state: SettingsState,
+    delete: SettingsAccountDelete,
+    onAction: (SettingsAction) -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val context = LocalContext.current
+    val fragmentActivity = remember(context) { context.findSettingsFragmentActivity() }
+    val bioTitle = stringResource(R.string.settings_delete_biometric_title)
+    val bioSubtitle = stringResource(R.string.settings_delete_biometric_subtitle)
+    val bioNegative = stringResource(R.string.settings_delete_biometric_use_code)
+    Column(Modifier.testTag("delete-primary-overview"), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+        // Cancel is placed first/equal alongside a single-tap destructive Delete Account button (zero hold/countdown).
+        Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            KitButton(
+                stringResource(R.string.settings_cancel),
+                { onAction(SettingsAction.Back) },
+                Modifier.weight(1f),
+                kind = KitButtonKind.Secondary,
+                enabled = !delete.working,
+                tag = "delete-account-cancel"
+            )
+            KitButton(
+                stringResource(R.string.settings_delete_account_confirm),
+                {
+                    if (delete.biometricAvailable && fragmentActivity != null) {
+                        onAction(
+                            SettingsAction.DeleteAccountWithBiometrics(
+                                fragmentActivity,
+                                BiometricPromptCopy(bioTitle, bioSubtitle, bioNegative)
+                            )
+                        )
+                    } else {
+                        onAction(SettingsAction.DeleteAccountUseCode)
+                    }
+                },
+                Modifier.weight(1f),
+                kind = KitButtonKind.Destructive,
+                enabled = !delete.working && state.accountLabel != null,
+                loading = delete.working,
+                tag = "delete-account-confirm"
+            )
+        }
+        KitButton(
+            stringResource(R.string.settings_delete_use_phrase_instead),
+            { onAction(SettingsAction.DeleteAccountUsePhrase) },
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Text,
+            enabled = !delete.working,
+            tag = "delete-account-use-phrase"
+        )
+    }
+}
+
+@Composable
+private fun DeleteCodeKeypad(delete: SettingsAccountDelete, onAction: (SettingsAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    Column(Modifier.testTag("delete-code-keypad"), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+        KitCodeField(
+            stringResource(R.string.settings_delete_code_label),
+            delete.codeDigits,
+            focused = true,
+            helper = stringResource(R.string.settings_delete_code_help),
+            tag = "delete-code-field"
+        )
+        for (row in KEYPAD) {
+            Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                for (key in row) {
+                    Box(Modifier.weight(1f)) {
+                        when (key) {
+                            KEY_NONE -> Unit
+                            KEY_DELETE -> KitButton(
+                                stringResource(R.string.settings_code_delete),
+                                { onAction(SettingsAction.DeleteCodeDigit(null)) },
+                                kind = KitButtonKind.Secondary,
+                                enabled = !delete.working,
+                                tag = "delete-code-delete"
+                            )
+                            else -> KitButton(
+                                key.toString(),
+                                { onAction(SettingsAction.DeleteCodeDigit('0' + key)) },
+                                kind = KitButtonKind.Secondary,
+                                enabled = !delete.working,
+                                tag = "delete-code-key-$key"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            KitButton(
+                stringResource(R.string.settings_cancel),
+                { onAction(SettingsAction.CancelDeleteAuth) },
+                Modifier.weight(1f),
+                kind = KitButtonKind.Secondary,
+                enabled = !delete.working,
+                tag = "delete-code-cancel"
+            )
+            KitButton(
+                stringResource(R.string.settings_delete_account_confirm),
+                { onAction(SettingsAction.SubmitDeleteWithCode) },
+                Modifier.weight(1f),
+                kind = KitButtonKind.Destructive,
+                enabled = !delete.working && delete.codeDigits == AccountCode.DIGITS,
+                loading = delete.working,
+                tag = "delete-account-code-submit"
+            )
+        }
+        KitButton(
+            stringResource(R.string.settings_delete_use_phrase_instead),
+            { onAction(SettingsAction.DeleteAccountUsePhrase) },
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Text,
+            enabled = !delete.working,
+            tag = "delete-account-use-phrase"
+        )
+    }
+}
+
+@Composable
+private fun DeleteRecoveryPhraseForm(delete: SettingsAccountDelete, onAction: (SettingsAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    var phrase by remember { mutableStateOf("") }
+    Column(Modifier.testTag("delete-phrase-form"), verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+        KitTextField(
+            phrase,
+            { phrase = it },
+            label = stringResource(R.string.settings_delete_phrase_label),
+            helper = stringResource(R.string.settings_delete_phrase_help),
+            enabled = !delete.working,
+            tag = "delete-phrase-input",
+            secure = true
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            KitButton(
+                stringResource(R.string.settings_cancel),
+                {
+                    phrase = ""
+                    if (delete.mode == AccountDeleteMode.PRIMARY_REAUTH) {
+                        onAction(SettingsAction.CancelDeleteAuth)
+                    } else {
+                        onAction(SettingsAction.Back)
+                    }
+                },
+                Modifier.weight(1f),
+                kind = KitButtonKind.Secondary,
+                enabled = !delete.working,
+                tag = "delete-phrase-cancel"
+            )
+            KitButton(
+                stringResource(R.string.settings_delete_account_confirm),
+                {
+                    val chars = phrase.toCharArray()
+                    phrase = ""
+                    onAction(SettingsAction.SubmitDeleteWithPhrase(chars))
+                },
+                Modifier.weight(1f),
+                kind = KitButtonKind.Destructive,
+                enabled = !delete.working && phrase.isNotBlank(),
+                loading = delete.working,
+                tag = "delete-account-phrase-submit"
+            )
+        }
+    }
+}
+
+private tailrec fun Context.findSettingsFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findSettingsFragmentActivity()
+    else -> null
 }
 
 @Composable
@@ -1239,14 +1527,30 @@ internal fun AccountExitDialog(state: SettingsState, onAction: (SettingsAction) 
     val exit = state.confirmExit ?: return
     val theme = LocalRFTheme.current
     val signOut = exit == SettingsAccountExit.SIGN_OUT
+    val remove = exit == SettingsAccountExit.REMOVE
     val known = state.exitAccountName?.takeIf { it.isNotBlank() }
+    val titleRes = when (exit) {
+        SettingsAccountExit.SIGN_OUT -> R.string.settings_sign_out_title
+        SettingsAccountExit.REMOVE -> R.string.settings_remove_account_confirm_title
+        SettingsAccountExit.UNLINK_SELF -> R.string.settings_unlink_device_title
+    }
+    val confirmRes = when (exit) {
+        SettingsAccountExit.SIGN_OUT -> R.string.settings_sign_out
+        SettingsAccountExit.REMOVE -> R.string.settings_remove_confirm
+        SettingsAccountExit.UNLINK_SELF -> R.string.settings_unlink_device_confirm
+    }
+    val bodyRes = when (exit) {
+        SettingsAccountExit.SIGN_OUT -> R.string.settings_sign_out_confirm_body
+        SettingsAccountExit.REMOVE -> R.string.settings_remove_dialog_body
+        SettingsAccountExit.UNLINK_SELF -> R.string.settings_unlink_device_body
+    }
     KitAccountDialog(
-        title = stringResource(if (signOut) R.string.settings_sign_out_title else R.string.settings_remove_account_confirm_title),
-        confirmLabel = stringResource(if (signOut) R.string.settings_sign_out else R.string.settings_remove_confirm),
+        title = stringResource(titleRes),
+        confirmLabel = stringResource(confirmRes),
         cancelLabel = stringResource(R.string.settings_cancel),
         onConfirm = { onAction(SettingsAction.ConfirmAccountExit) },
         onDismiss = { onAction(SettingsAction.CancelAccountExit) },
-        confirmEnabled = signOut || state.exitUnderstood,
+        confirmEnabled = !remove || state.exitUnderstood,
         tag = "exit-dialog",
         confirmTag = "confirm-exit",
         cancelTag = "cancel-exit"
@@ -1256,14 +1560,18 @@ internal fun AccountExitDialog(state: SettingsState, onAction: (SettingsAction) 
             known,
             state.exitAccountId,
             state.exitAccountId?.let(::shortAccountId),
-            nameTag = if (signOut) "sign-out-dialog-name" else "remove-dialog-name",
+            nameTag = when (exit) {
+                SettingsAccountExit.SIGN_OUT -> "sign-out-dialog-name"
+                SettingsAccountExit.REMOVE -> "remove-dialog-name"
+                SettingsAccountExit.UNLINK_SELF -> "unlink-dialog-name"
+            },
             large = false
         )
         Text(
-            stringResource(if (signOut) R.string.settings_sign_out_confirm_body else R.string.settings_remove_dialog_body),
+            stringResource(bodyRes),
             style = MaterialTheme.typography.bodyMedium
         )
-        if (!signOut) {
+        if (remove) {
             Row(
                 Modifier
                     .fillMaxWidth()

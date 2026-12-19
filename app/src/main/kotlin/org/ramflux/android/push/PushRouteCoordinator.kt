@@ -3,8 +3,13 @@
 
 package org.ramflux.android.push
 
+import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.security.MessageDigest
@@ -64,6 +69,18 @@ class RouteTagStore internal constructor(
         }
     }
 
+    /** Resolves an opaque wake [routeTag] back to the matching account among [candidateAccountIds], or null if none matches. */
+    fun findAccount(routeTag: String, candidateAccountIds: Collection<String>): String? {
+        if (routeTag.isBlank() || candidateAccountIds.isEmpty()) return null
+        synchronized(lock) {
+            for (accountId in candidateAccountIds) {
+                val stored = preferences.getString(keyOf(accountId), null)
+                if (stored == routeTag) return accountId
+            }
+        }
+        return null
+    }
+
     override suspend fun purgeAccount(account: String) {
         val key = keyOf(account)
         synchronized(lock) {
@@ -94,7 +111,8 @@ class PushRouteCoordinator internal constructor(
     private val devices: DeviceDirectoryRepository,
     private val provider: PushProvider,
     private val routeTags: RouteTagStore,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val notificationsConsented: () -> Boolean = { true }
 ) {
     @Inject constructor(
         @ApplicationContext context: Context,
@@ -110,7 +128,8 @@ class PushRouteCoordinator internal constructor(
         devices = devices,
         provider = provider,
         routeTags = routeTags,
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        notificationsConsented = { isNotificationsConsented(context) }
     )
 
     private val syncMutex = Mutex()
@@ -154,10 +173,15 @@ class PushRouteCoordinator internal constructor(
         registeredDigests.remove(account)
     }
 
-    /** Registers the current FCM token for all unlocked accounts when session and provider are ready. */
+    /** Registers the current FCM token for all unlocked accounts when session, consent, and provider are ready. */
     suspend fun syncOnce(): Boolean = syncMutex.withLock {
         val status = session.status.value
         if (status.phase != ClientPhase.OPEN || status.suspended || status.appLock != AppLockPhase.OPEN) {
+            return@withLock false
+        }
+        // Never acquire or upload an FCM token before the user grants explicit notification consent.
+        if (!notificationsConsented()) {
+            clientDebugEvent("push.route.consent_required")
             return@withLock false
         }
         provider.refreshState()
@@ -211,6 +235,18 @@ class PushRouteCoordinator internal constructor(
 }
 
 private const val HEX_DIGITS = "0123456789abcdef"
+
+private fun isNotificationsConsented(context: Context): Boolean {
+    val app = context.applicationContext
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val granted = ContextCompat.checkSelfPermission(
+            app,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) return false
+    }
+    return NotificationManagerCompat.from(app).areNotificationsEnabled()
+}
 
 private fun toHex(bytes: ByteArray): String {
     val chars = CharArray(bytes.size * 2)

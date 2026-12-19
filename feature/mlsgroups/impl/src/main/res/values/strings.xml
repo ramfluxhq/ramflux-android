@@ -311,4 +311,9 @@
     <string name="group_agent_reset_title">Reset %1$s\'s memory?</string>
     <string name="group_agent_reset_body">This clears the shared group conversation history for %1$s for all members.</string>
     <string name="group_agent_reset_confirm">Reset</string>
+    <string name="group_member_action_block">Block member</string>
+    <string name="group_member_block_confirm_title">Block %1$s in %2$s?</string>
+    <string name="group_member_block_confirm_body">They will be blocked locally on your account so they cannot reach you directly.</string>
+    <string name="group_member_block_confirm_confirm">Block</string>
+    <string name="group_member_done_blocked">%1$s was blocked</string>
 </resources>

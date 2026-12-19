@@ -292,4 +292,9 @@
     <string name="group_agent_reset_title">重設 %1$s 的記憶？</string>
     <string name="group_agent_reset_body">這將為所有成員清空 %1$s 的共享群組對話歷史。</string>
     <string name="group_agent_reset_confirm">重設</string>
+    <string name="group_member_action_block">封鎖該成員</string>
+    <string name="group_member_block_confirm_title">在 %2$s 中封鎖 %1$s？</string>
+    <string name="group_member_block_confirm_body">將在你的帳號上本機封鎖該成員，阻止其直接聯繫你。</string>
+    <string name="group_member_block_confirm_confirm">封鎖</string>
+    <string name="group_member_done_blocked">已封鎖 %1$s</string>
 </resources>

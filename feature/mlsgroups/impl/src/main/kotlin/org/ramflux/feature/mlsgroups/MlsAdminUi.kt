@@ -94,7 +94,8 @@ enum class MlsMemberActionKind(val tag: String) {
     MAKE_ADMIN("make_admin"),
     MAKE_MEMBER("make_member"),
     REMOVE("remove"),
-    BAN("ban")
+    BAN("ban"),
+    BLOCK_LOCAL("block_local")
 }
 
 @Immutable

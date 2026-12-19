@@ -32,12 +32,13 @@ fun OnboardingNavigation(
     handleRootBack: Boolean = true,
     vm: OnboardingViewModel = hiltViewModel(),
     openPair: Boolean = false,
-    openRecover: Boolean = false
+    openRecover: Boolean = false,
+    openDeleteWithRecovery: Boolean = false
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    LaunchedEffect(openCreate, unlockId, openConnection, openPair, openRecover) {
-        if (openCreate || unlockId.isNotEmpty() || openConnection || openPair || openRecover) {
-            vm.requestEntry(openCreate, unlockId, openConnection, openPair, openRecover)
+    LaunchedEffect(openCreate, unlockId, openConnection, openPair, openRecover, openDeleteWithRecovery) {
+        if (openCreate || unlockId.isNotEmpty() || openConnection || openPair || openRecover || openDeleteWithRecovery) {
+            vm.requestEntry(openCreate, unlockId, openConnection, openPair, openRecover, openDeleteWithRecovery)
         }
     }
     LaunchedEffect(recoverId) {

@@ -130,6 +130,15 @@ internal fun memberSpec(kind: MlsMemberActionKind, display: String?, ai: Boolean
         group,
         ai
     )
+    MlsMemberActionKind.BLOCK_LOCAL -> MlsAdminConfirmSpec(
+        R.string.group_member_block_confirm_title,
+        R.string.group_member_block_confirm_body,
+        R.string.group_member_block_confirm_confirm,
+        true,
+        display,
+        group,
+        ai
+    )
 }
 
 private const val NAME_DISPLAY = 64

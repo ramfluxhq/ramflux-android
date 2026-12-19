@@ -19,11 +19,24 @@ object ActiveCallGuard {
     private val active = AtomicBoolean(false)
     private val mutableActive = MutableStateFlow(false)
     private val endListeners = CopyOnWriteArrayList<() -> Unit>()
+    @Volatile
+    private var endCallHandler: (suspend () -> Unit)? = null
 
     val isActive: Boolean
         get() = active.get()
 
     val activeFlow: StateFlow<Boolean> = mutableActive.asStateFlow()
+
+    /** Registers the process-wide call manager hook that hangs up and tears down any live call. */
+    fun registerEndCallHandler(handler: suspend () -> Unit) {
+        endCallHandler = handler
+    }
+
+    /** Hangs up and tears down any live call before destructive account actions (`account.delete`, `device.unlink_self`). */
+    suspend fun endActiveCall() {
+        val handler = endCallHandler ?: return
+        runCatching { handler() }
+    }
 
     fun setActive(live: Boolean) {
         val previous = active.getAndSet(live)

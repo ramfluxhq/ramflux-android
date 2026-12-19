@@ -100,6 +100,9 @@ class SettingsViewModel @Inject constructor(
     private var avatarRevision: AvatarRevision? = null
     private var avatarGeneration = 0L
     private var usernameStatusJob: Job? = null
+    private var deleteAccountJob: Job? = null
+    private val deleteCodeDigits = CharArray(AccountCode.DIGITS)
+    private var deleteCodeLength = 0
     private var ticket = 0L
     private var reads = 0L
     private var activeAccount: String? = null
@@ -120,7 +123,8 @@ class SettingsViewModel @Inject constructor(
                     devices = persistentListOf(), devicesLoaded = false, status = null,
                     deviceProblem = null, statusProblem = null, accountRequired = false, loading = false, problem = null,
                     unavailable = null, confirmRevoke = null, networkingRecovery = false, confirmNetworkingRecovery = false,
-                    appLock = SettingsAppLock(biometricAvailability = biometrics.availability())
+                    appLock = SettingsAppLock(biometricAvailability = biometrics.availability()),
+                    accountDelete = SettingsAccountDelete()
                 )
             }
             if (phase == ClientPhase.OPEN) onAction(SettingsAction.Refresh)
@@ -160,6 +164,7 @@ class SettingsViewModel @Inject constructor(
                 } else {
                     if (page == SettingsPage.PAIRING) endPairing()
                     if (page == SettingsPage.ACCOUNT) closeCodeChange()
+                    if (page == SettingsPage.DELETE_ACCOUNT) resetDeleteAuth()
                     if (page == SettingsPage.USERNAME && usernameJob?.isActive != true) {
                         local.update {
                             it.copy(
@@ -306,11 +311,13 @@ class SettingsViewModel @Inject constructor(
                     when (exit) {
                         SettingsAccountExit.SIGN_OUT -> accounts.signOut(target)
                         SettingsAccountExit.REMOVE -> accounts.removeLocal(target)
+                        SettingsAccountExit.UNLINK_SELF -> accounts.unlinkSelf(target)
                     }.also {
                         if (it is ClientResult.Ready) {
                             // The notice is drawn by the app window, so it survives this page leaving for the picker
                             // or onboarding (the last account) and names the account the confirmation showed.
                             if (exit == SettingsAccountExit.REMOVE) accounts.announceRemoved(name)
+                            if (exit == SettingsAccountExit.UNLINK_SELF) session.recheckAppLock()
                             leave(SettingsEvent.OpenAccount)
                         }
                     }
@@ -378,10 +385,41 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
             }
+            SettingsAction.OpenDeleteAccount -> openDeleteAccountPage()
+            is SettingsAction.DeleteAccountWithBiometrics -> deleteAccountWithBiometrics(action.activity, action.copy)
+            SettingsAction.DeleteAccountUseCode -> if (deleteAccountJob?.isActive != true) {
+                wipeDeleteCode()
+                local.update {
+                    it.copy(
+                        accountDelete = it.accountDelete.copy(
+                            step = SettingsDeleteAuthStep.CODE_KEYPAD,
+                            codeDigits = 0,
+                            problem = null
+                        )
+                    )
+                }
+            }
+            SettingsAction.DeleteAccountUsePhrase -> if (deleteAccountJob?.isActive != true) {
+                wipeDeleteCode()
+                local.update {
+                    it.copy(
+                        accountDelete = it.accountDelete.copy(
+                            step = SettingsDeleteAuthStep.RECOVERY_PHRASE,
+                            codeDigits = 0,
+                            problem = null
+                        )
+                    )
+                }
+            }
+            is SettingsAction.DeleteCodeDigit -> deleteCodeDigit(action.digit)
+            SettingsAction.SubmitDeleteWithCode -> submitDeleteWithCode()
+            is SettingsAction.SubmitDeleteWithPhrase -> submitDeleteWithPhrase(action.phrase)
+            SettingsAction.CancelDeleteAuth -> resetDeleteAuth()
         }
     }
 
     private fun parent(page: SettingsPage) = when (page) {
+        SettingsPage.DELETE_ACCOUNT -> SettingsPage.ACCOUNT
         SettingsPage.PRIVACY -> SettingsPage.ACCOUNT
         SettingsPage.APP_LOCK -> SettingsPage.PRIVACY
         SettingsPage.USERNAME -> SettingsPage.PRIVACY
@@ -1302,12 +1340,211 @@ class SettingsViewModel @Inject constructor(
 
     override fun onCleared() {
         pairingJob?.cancel()
+        deleteAccountJob?.cancel()
         invitation?.fill('\u0000')
         invitation = null
         invitationQr?.close()
         invitationQr = null
         wipeCodes()
+        wipeDeleteCode()
         super.onCleared()
+    }
+
+    private fun wipeDeleteCode() {
+        deleteCodeDigits.fill('\u0000')
+        deleteCodeLength = 0
+    }
+
+    private fun resetDeleteAuth() {
+        if (deleteAccountJob?.isActive == true) return
+        wipeDeleteCode()
+        local.update {
+            it.copy(
+                accountDelete = it.accountDelete.copy(
+                    step = SettingsDeleteAuthStep.OVERVIEW,
+                    codeDigits = 0,
+                    problem = null,
+                    biometricInvalidated = false
+                )
+            )
+        }
+    }
+
+    private fun openDeleteAccountPage() {
+        val account = activeAccount ?: return
+        wipeDeleteCode()
+        val hasBio = biometrics.availability() == BiometricAvailability.AVAILABLE &&
+            biometrics.isEnrolledForAccount(account)
+        local.update {
+            it.copy(
+                page = SettingsPage.DELETE_ACCOUNT,
+                problem = null,
+                unavailable = null,
+                accountDelete = it.accountDelete.copy(
+                    step = SettingsDeleteAuthStep.OVERVIEW,
+                    codeDigits = 0,
+                    biometricAvailable = hasBio,
+                    biometricInvalidated = false,
+                    problem = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            val cap = (accounts.deleteCapability(account) as? ClientResult.Ready)?.value ?: return@launch
+            if (activeAccount != account) return@launch
+            local.update {
+                it.copy(
+                    accountDelete = it.accountDelete.copy(
+                        capabilityLoaded = true,
+                        localDeviceIsPrimary = cap.localDeviceIsPrimary,
+                        canDeleteAccount = cap.canDeleteAccount,
+                        mode = cap.mode,
+                        unavailableReason = cap.unavailableReason,
+                        biometricAvailable = biometrics.availability() == BiometricAvailability.AVAILABLE &&
+                            biometrics.isEnrolledForAccount(account)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun deleteCodeDigit(digit: Char?) {
+        if (deleteAccountJob?.isActive == true) return
+        if (digit == null) {
+            if (deleteCodeLength > 0) {
+                deleteCodeLength--
+                deleteCodeDigits[deleteCodeLength] = '\u0000'
+            }
+        } else if (digit in '0'..'9' && deleteCodeLength < AccountCode.DIGITS) {
+            deleteCodeDigits[deleteCodeLength] = digit
+            deleteCodeLength++
+        }
+        local.update {
+            it.copy(accountDelete = it.accountDelete.copy(codeDigits = deleteCodeLength, problem = null))
+        }
+    }
+
+    private fun deleteAccountWithBiometrics(activity: androidx.fragment.app.FragmentActivity, copy: BiometricPromptCopy) {
+        val account = activeAccount ?: return
+        if (deleteAccountJob?.isActive == true) return
+        deleteAccountJob = viewModelScope.launch {
+            local.update { it.copy(accountDelete = it.accountDelete.copy(working = true, problem = null)) }
+            try {
+                when (val unsealed = biometrics.unsealAccountCode(activity, account, copy)) {
+                    is BiometricUnsealResult.Unsealed -> {
+                        val code = unsealed.code
+                        try {
+                            executeDeleteAccount(account, AccountDeleteAuthMode.REAUTH) { code.copyOf() }
+                        } finally {
+                            code.fill('\u0000')
+                        }
+                    }
+                    BiometricUnsealResult.Invalidated -> {
+                        local.update {
+                            it.copy(
+                                accountDelete = it.accountDelete.copy(
+                                    working = false,
+                                    biometricAvailable = false,
+                                    biometricInvalidated = true,
+                                    step = SettingsDeleteAuthStep.RECOVERY_PHRASE,
+                                    problem = uiText(R.string.settings_delete_biometric_invalidated)
+                                )
+                            )
+                        }
+                    }
+                    BiometricUnsealResult.Cancelled,
+                    BiometricUnsealResult.Unavailable,
+                    BiometricUnsealResult.Failed -> {
+                        wipeDeleteCode()
+                        local.update {
+                            it.copy(
+                                accountDelete = it.accountDelete.copy(
+                                    working = false,
+                                    step = SettingsDeleteAuthStep.CODE_KEYPAD,
+                                    codeDigits = 0,
+                                    problem = null
+                                )
+                            )
+                        }
+                    }
+                }
+            } finally {
+                local.update { it.copy(accountDelete = it.accountDelete.copy(working = false)) }
+            }
+        }
+    }
+
+    private fun submitDeleteWithCode() {
+        val account = activeAccount ?: return
+        if (deleteAccountJob?.isActive == true || deleteCodeLength != AccountCode.DIGITS) return
+        val code = deleteCodeDigits.copyOf()
+        wipeDeleteCode()
+        deleteAccountJob = viewModelScope.launch {
+            local.update { it.copy(accountDelete = it.accountDelete.copy(working = true, codeDigits = 0, problem = null)) }
+            try {
+                executeDeleteAccount(account, AccountDeleteAuthMode.REAUTH) { code.copyOf() }
+            } finally {
+                code.fill('\u0000')
+                local.update { it.copy(accountDelete = it.accountDelete.copy(working = false)) }
+            }
+        }
+    }
+
+    private fun submitDeleteWithPhrase(phrase: CharArray) {
+        val account = activeAccount
+        if (account == null || deleteAccountJob?.isActive == true) {
+            phrase.fill('\u0000')
+            return
+        }
+        val copy = phrase.copyOf()
+        phrase.fill('\u0000')
+        if (copy.isEmpty()) {
+            copy.fill('\u0000')
+            return
+        }
+        deleteAccountJob = viewModelScope.launch {
+            local.update { it.copy(accountDelete = it.accountDelete.copy(working = true, problem = null)) }
+            try {
+                executeDeleteAccount(account, AccountDeleteAuthMode.RECOVERY_PHRASE) { copy.copyOf() }
+            } finally {
+                copy.fill('\u0000')
+                local.update { it.copy(accountDelete = it.accountDelete.copy(working = false)) }
+            }
+        }
+    }
+
+    private suspend fun executeDeleteAccount(
+        account: String,
+        authMode: AccountDeleteAuthMode,
+        answer: suspend () -> CharArray?,
+    ) {
+        when (val result = accounts.deleteAccount(account, authMode, answer)) {
+            is ClientResult.Ready -> {
+                session.recheckAppLock()
+                leave(SettingsEvent.OpenAccount)
+            }
+            is ClientResult.Failed -> {
+                val exhausted = result.problem.accountCodeRefusal() == AccountCodeRefusal.ATTEMPTS_EXHAUSTED
+                local.update { current ->
+                    current.copy(
+                        accountDelete = current.accountDelete.copy(
+                            codeExhausted = current.accountDelete.codeExhausted || exhausted,
+                            step = if (exhausted) SettingsDeleteAuthStep.RECOVERY_PHRASE else current.accountDelete.step,
+                            problem = if (exhausted) {
+                                uiText(R.string.settings_delete_code_exhausted)
+                            } else {
+                                result.problem.deleteAccountMessage()
+                            }
+                        )
+                    )
+                }
+            }
+            is ClientResult.Unavailable -> {
+                local.update {
+                    it.copy(accountDelete = it.accountDelete.copy(problem = result.reason.message()))
+                }
+            }
+        }
     }
 
     /** Refreshes `username.status` when opening or refreshing the Username page. */
@@ -1470,6 +1707,8 @@ class SettingsViewModel @Inject constructor(
                 current(expected, generation)
                 val recovery = accounts.networkingRecoveryNeeded(selected.id)
                 current(expected, generation)
+                val deleteCap = accounts.deleteCapability(selected.id)
+                current(expected, generation)
                 val avatarGenBefore = avatarGeneration
                 val avatarBusyBefore = avatarJob?.isActive == true || local.value.avatar.working
                 val ownAvatar = if (avatarBusyBefore) null else avatars.getOwn(selected.id, includeBytes = true)
@@ -1505,9 +1744,22 @@ class SettingsViewModel @Inject constructor(
                         },
                         devices = when (rows) {
                             is ClientResult.Ready ->
-                                rows.value.map { row -> SettingsDevice(row.id, row.local, row.label) }.toPersistentList()
+                                rows.value.map { row -> SettingsDevice(row.id, row.local, row.label, row.isPrimary) }.toPersistentList()
                             else -> persistentListOf()
                         },
+                        accountDelete = current.accountDelete.copy(
+                            capabilityLoaded = true,
+                            localDeviceIsPrimary = (deleteCap as? ClientResult.Ready)?.value?.localDeviceIsPrimary
+                                ?: confirmed.localDeviceIsPrimary,
+                            canDeleteAccount = (deleteCap as? ClientResult.Ready)?.value?.canDeleteAccount
+                                ?: confirmed.canDeleteAccount,
+                            mode = (deleteCap as? ClientResult.Ready)?.value?.mode
+                                ?: confirmed.accountDeleteMode,
+                            unavailableReason = (deleteCap as? ClientResult.Ready)?.value?.unavailableReason
+                                ?: confirmed.accountDeleteUnavailableReason,
+                            biometricAvailable = biometrics.availability() == BiometricAvailability.AVAILABLE &&
+                                biometrics.isEnrolledForAccount(confirmed.id)
+                        ),
                         devicesLoaded = rows is ClientResult.Ready,
                         deviceProblem = when (rows) {
                             is ClientResult.Ready -> null
@@ -1746,3 +1998,10 @@ private fun AccountStatus.presentation() = SettingsStatus(
 )
 
 private fun ClientProblem.appLockDisabled() = statusName == "app_lock_disabled" || check == "app_lock_disabled"
+
+private fun ClientProblem.deleteAccountMessage(): UiText = when (statusName ?: check) {
+    "wrong_passphrase" -> uiText(R.string.settings_delete_wrong_code)
+    "primary_mobile_or_recovery_phrase_required" -> uiText(R.string.settings_delete_secondary_explain)
+    "primary_device_cannot_unlink_self" -> uiText(R.string.settings_unlink_primary_refused)
+    else -> message()
+}

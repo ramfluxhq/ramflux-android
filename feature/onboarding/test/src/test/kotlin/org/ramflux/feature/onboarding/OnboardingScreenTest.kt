@@ -657,6 +657,12 @@ class OnboardingScreenTest {
             assertTrue(actions.filterIsInstance<OnboardingAction.DisplayName>().any { it.value.trim() == "Ada" })
             state = state.copy(displayName = "Ada")
         }
+        compose.onNodeWithTag("begin-create").assertIsNotEnabled()
+        compose.onNodeWithTag("terms-accept").performClick()
+        compose.runOnIdle {
+            assertTrue(actions.contains(OnboardingAction.SetTermsAccepted(true)))
+            state = state.copy(termsAccepted = true)
+        }
         compose.onNodeWithTag("begin-create").assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue(actions.contains(OnboardingAction.BeginCreate)) }
     }

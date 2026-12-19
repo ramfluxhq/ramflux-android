@@ -112,7 +112,8 @@ private fun StartupPlaceScreen(ui: StartupUi, depth: Int, onDepth: (Int) -> Unit
             onCreate = { navigate(OnboardingRoute(openCreate = true)) },
             onLink = { navigate(OnboardingRoute(openPair = true)) },
             onRecover = { navigate(OnboardingRoute(openRecover = true)) },
-            onRestoreBackup = { navigate(BackupRoute(freshInstall = true)) }
+            onRestoreBackup = { navigate(BackupRoute(freshInstall = true)) },
+            onDeleteWithRecovery = { navigate(OnboardingRoute(openDeleteWithRecovery = true)) }
         )
         StartupPlace.UNLOCK -> when (depth) {
             0 -> UnlockEntry(

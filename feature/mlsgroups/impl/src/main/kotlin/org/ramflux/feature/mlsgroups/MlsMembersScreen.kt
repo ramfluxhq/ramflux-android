@@ -321,6 +321,7 @@ private fun doneText(done: MlsMemberDoneUi): String {
         MlsMemberActionKind.BAN -> stringResource(R.string.group_member_done_banned, name)
         MlsMemberActionKind.MAKE_ADMIN -> stringResource(R.string.group_member_done_admin, name)
         MlsMemberActionKind.MAKE_MEMBER -> stringResource(R.string.group_member_done_member, name)
+        MlsMemberActionKind.BLOCK_LOCAL -> stringResource(R.string.group_member_done_blocked, name)
     }
 }
 

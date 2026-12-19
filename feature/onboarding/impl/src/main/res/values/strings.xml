@@ -475,4 +475,19 @@
     <string name="ui_recover_restore_backup_detail">Restore an account from a backup file on a new installation.</string>
     <string name="backup_discard_confirm_title">Discard this backup file?</string>
     <string name="backup_discard_confirm_body">The backup file in app storage will be permanently removed. Make sure you have saved a copy if you need it.</string>
+    <string name="ui_delete_recovery_entry">Lost your primary phone? Delete account with recovery phrase</string>
+    <string name="ui_delete_recovery_title">Delete Account with Recovery Phrase</string>
+    <string name="ui_delete_recovery_facts">This permanently deletes your account on the selected home node, releases your username, and retires owned agents. This action cannot be undone.</string>
+    <string name="ui_delete_recovery_node_label">Home node</string>
+    <string name="ui_delete_recovery_phrase_label">24-word recovery phrase</string>
+    <string name="ui_delete_recovery_confirm">Delete Account</string>
+    <string name="ui_delete_recovery_done">Account permanently deleted.</string>
+    <string name="ui_delete_recovery_need_node">Select or add your home node first.</string>
+    <string name="ui_delete_recovery_phrase_empty">Enter your 24-word recovery phrase.</string>
+    <string name="ui_terms_accept_label">I agree to the Terms of Use, Privacy Policy, and Community Safety guidelines (zero tolerance for abuse or illegal content).</string>
+    <string name="ui_terms_of_use">Terms of Use</string>
+    <string name="ui_privacy_policy">Privacy Policy</string>
+    <string name="ui_account_deleted_notice">Account permanently deleted.</string>
+    <string name="ui_account_remote_deleted_notice">This account was deleted from another device and its local data has been cleared.</string>
+    <string name="ui_device_unlinked_notice">This device has been unlinked and its local data has been cleared.</string>
 </resources>

@@ -3,7 +3,9 @@
 
 package org.ramflux.data
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** App-owned values: no native reply, secret holder, or SDK error crosses this contract. */
 enum class ClientPhase { CLOSED, OPENING, OPEN, CLOSING, FAILED }
@@ -85,9 +87,15 @@ sealed interface ClientResult<out T> {
     data class Unavailable(val feature: ClientFeature, val reason: UnavailableReason = UnavailableReason.FEATURE_NOT_INSTALLED) : ClientResult<Nothing>
 }
 
+/** Terminal account session notice surfaced to the app shell for user feedback after `account.session.changed`. */
+enum class AccountSessionTerminationKind { DELETED, REMOTE_DELETED, UNLINKED }
+data class AccountSessionNotice(val accountId: String, val kind: AccountSessionTerminationKind)
+
 /** Foreground/background are serialized. OPEN means the supervisor opened, not account authentication. */
 interface ClientSessionRepository {
     val status: StateFlow<ClientSnapshot>
+    val sessionNotices: Flow<AccountSessionNotice>
+        get() = emptyFlow()
     suspend fun foreground()
     suspend fun background()
     suspend fun availability(feature: ClientFeature): ClientResult<Unit>

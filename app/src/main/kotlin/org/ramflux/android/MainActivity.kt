@@ -412,6 +412,7 @@ class MainActivity : FragmentActivity() {
                                                 openConnection = route.openConnection,
                                                 openPair = route.openPair,
                                                 openRecover = route.openRecover,
+                                                openDeleteWithRecovery = route.openDeleteWithRecovery,
                                                 modifier = it
                                             )
                                         }

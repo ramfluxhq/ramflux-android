@@ -16,9 +16,10 @@
 
 #include "ramflux_sdk.h"
 
-// Attended account-code callback for `account.app_lock.configure` (`unlock`) and `device.pair.join` (`setup`).
-// The core calls it on a native thread; it asks the host for the code through AttendedCredentialBridge and waits
-// (at most 60 s) for credentialReply. The code is copied into the core's output buffer and every native copy is erased.
+// Attended credential callback for `account.app_lock.configure` (`unlock`), `device.pair.join` (`setup`),
+// `account.delete` (`unlock` / `phrase`), and `account.delete_with_recovery` (`phrase`).
+// The core calls it on a native thread; it asks the host for the credential through AttendedCredentialBridge and waits
+// (at most 60 s) for credentialReply. The bytes are copied into the core's output buffer and every native copy is erased.
 // Nothing here creates a jstring or a std::string.
 namespace {
 constexpr size_t kPassphraseCapacity = 1024;
@@ -26,8 +27,9 @@ constexpr auto kAnswerWait = std::chrono::seconds(60);
 constexpr std::string_view kActionKey = "\"action\"";
 constexpr std::string_view kUnlockAction = "\"action\":\"unlock\"";
 constexpr std::string_view kSetupAction = "\"action\":\"setup\"";
+constexpr std::string_view kPhraseAction = "\"action\":\"phrase\"";
 
-enum class RequestAction { None, Unlock, Setup };
+enum class RequestAction { None, Unlock, Setup, Phrase };
 
 // Erase temporary native copies before their storage is released.
 void wipe(void* bytes, size_t len) {
@@ -59,7 +61,7 @@ std::shared_ptr<Slot> find_slot(uint64_t handle) {
     return found == slots.end() ? nullptr : found->second;
 }
 
-// Only the unlock and setup actions are answered. The metadata is core JSON with one action field; anything else is refused.
+// Only the unlock, setup, and phrase actions are answered. The metadata is core JSON with one action field; anything else is refused.
 RequestAction parse_request_action(const uint8_t* metadata, size_t length) {
     if (metadata == nullptr || length == 0 || length > 4096) return RequestAction::None;
     const std::string_view text(reinterpret_cast<const char*>(metadata), length);
@@ -67,7 +69,18 @@ RequestAction parse_request_action(const uint8_t* metadata, size_t length) {
     if (first == std::string_view::npos || first != text.rfind(kActionKey)) return RequestAction::None;
     if (text.find(kUnlockAction) != std::string_view::npos) return RequestAction::Unlock;
     if (text.find(kSetupAction) != std::string_view::npos) return RequestAction::Setup;
+    if (text.find(kPhraseAction) != std::string_view::npos) return RequestAction::Phrase;
     return RequestAction::None;
+}
+
+jint action_code(RequestAction action) {
+    switch (action) {
+        case RequestAction::Unlock: return 1;
+        case RequestAction::Setup: return 2;
+        case RequestAction::Phrase: return 3;
+        case RequestAction::None: return 0;
+    }
+    return 0;
 }
 
 // Only a prompt for the configured account is answered. The metadata names the account once, as its JSON field.
@@ -80,7 +93,7 @@ bool names_account(const uint8_t* metadata, size_t length, const std::string& ac
 }
 
 // Calls the host's bridge on this thread (attaching it when needed). Returns false when the host cannot be reached.
-bool notify_host(uint64_t handle) {
+bool notify_host(uint64_t handle, jint action) {
     JavaVM* machine = nullptr;
     jclass target = nullptr;
     jmethodID method = nullptr;
@@ -100,7 +113,7 @@ bool notify_host(uint64_t handle) {
     } else if (state != JNI_OK) {
         return false;
     }
-    env->CallStaticVoidMethod(target, method, static_cast<jlong>(handle), static_cast<jint>(1));
+    env->CallStaticVoidMethod(target, method, static_cast<jlong>(handle), action);
     const bool delivered = !env->ExceptionCheck();
     if (!delivered) env->ExceptionClear();
     if (attached) machine->DetachCurrentThread();
@@ -128,7 +141,7 @@ int32_t account_code_callback(const uint8_t* metadata, size_t metadata_len, uint
             slot->answered = false;
             slot->answer.clear();
         }
-        if (!notify_host(handle)) {
+        if (!notify_host(handle, action_code(action))) {
             std::lock_guard<std::mutex> lock(slot->guard);
             slot->waiting = false;
             return 1;

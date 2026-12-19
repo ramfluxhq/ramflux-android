@@ -31,6 +31,8 @@ interface AccountsRepository {
     suspend fun accountCustodyConfirm(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun accountCustodyHidden_challenge(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun accountCustodyShow_once(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
+    suspend fun accountDelete(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun accountDelete_with_recovery(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun accountExport_agent_credentials(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun accountList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun accountLock(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -112,6 +114,12 @@ class DefaultAccountsRepository(transport: RepositoryTransport) : SdkRepository(
 
     override suspend fun accountCustodyShow_once(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
         executeSecret("account.custody.show_once", "account", context, SecretBody.publicJson("account.custody.show_once", body))
+
+    override suspend fun accountDelete(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("account.delete", "account", context, body)
+
+    override suspend fun accountDelete_with_recovery(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("account.delete_with_recovery", "account", context, body)
 
     override suspend fun accountExport_agent_credentials(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("account.export_agent_credentials", "account", context, body)

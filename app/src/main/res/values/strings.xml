@@ -98,4 +98,5 @@
     <string name="startup_forgot_code_detail">Remove this local account and restore from a backup</string>
     <string name="startup_restore_backup">Restore from a backup</string>
     <string name="shell_tab_badge_overflow">99+</string>
+    <string name="startup_delete_with_recovery">Lost your primary phone? Delete account with recovery phrase</string>
 </resources>

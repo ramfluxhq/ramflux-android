@@ -4,13 +4,33 @@
 package org.ramflux.feature.settings
 import androidx.compose.runtime.Immutable
 import kotlinx.collections.immutable.*
+import org.ramflux.data.AccountDeleteMode
 import org.ramflux.data.AccountReachState
 import org.ramflux.data.AppLanguage
 import org.ramflux.data.BiometricAvailability
 import org.ramflux.data.ContactRequestPolicy
 import org.ramflux.designsystem.*
 
-enum class SettingsPage { GENERAL, ACCOUNT, PRIVACY, APP_LOCK, DEVICES, PAIRING, APPEARANCE, LANGUAGE, DIAGNOSTICS, USERNAME }
+enum class SettingsPage { GENERAL, ACCOUNT, DELETE_ACCOUNT, PRIVACY, APP_LOCK, DEVICES, PAIRING, APPEARANCE, LANGUAGE, DIAGNOSTICS, USERNAME }
+
+/** Authentication step inside [SettingsPage.DELETE_ACCOUNT]. */
+enum class SettingsDeleteAuthStep { OVERVIEW, CODE_KEYPAD, RECOVERY_PHRASE }
+
+/** State for permanent self-service account deletion (`account.delete`) and secondary device self-unlink (`device.unlink_self`). */
+@Immutable data class SettingsAccountDelete(
+    val capabilityLoaded: Boolean = false,
+    val localDeviceIsPrimary: Boolean = false,
+    val canDeleteAccount: Boolean = false,
+    val mode: AccountDeleteMode = AccountDeleteMode.UNAVAILABLE,
+    val unavailableReason: String? = null,
+    val step: SettingsDeleteAuthStep = SettingsDeleteAuthStep.OVERVIEW,
+    val codeDigits: Int = 0,
+    val working: Boolean = false,
+    val biometricAvailable: Boolean = false,
+    val codeExhausted: Boolean = false,
+    val biometricInvalidated: Boolean = false,
+    val problem: UiText? = null,
+)
 
 /** Where the username claim form stands: closed, the name step, or the recovery-phrase step. */
 enum class SettingsUsernameStep { CLOSED, NAME, PHRASE }
@@ -125,7 +145,12 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
 @Immutable data class SettingsThemeChoice(val id: String, val label: UiText)
 
 /** One linked device; [label] is the name the account gave it, shown in place of the id when present. */
-@Immutable data class SettingsDevice(val id: String, val local: Boolean, val label: String? = null)
+@Immutable data class SettingsDevice(
+    val id: String,
+    val local: Boolean,
+    val label: String? = null,
+    val isPrimary: Boolean = false,
+)
 
 @Immutable data class SettingsStatus(val sessions: UiText, val sync: UiText, val node: UiText, val lastRun: UiText)
 
@@ -190,10 +215,11 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
     val privacy: SettingsPrivacy = SettingsPrivacy(),
     val appLock: SettingsAppLock = SettingsAppLock(),
     val codeChange: SettingsCodeChange = SettingsCodeChange(),
+    val accountDelete: SettingsAccountDelete = SettingsAccountDelete(),
     val statusProblem: UiText? = null,
     val problem: UiText? = null,
     val unavailable: UiText? = null
 )
 
-/** How the active account leaves this phone: signed out (its data stays, the code opens it again) or removed with its data. */
-enum class SettingsAccountExit { SIGN_OUT, REMOVE }
+/** How the active account leaves this phone: signed out, removed locally, or unlinked (secondary device). */
+enum class SettingsAccountExit { SIGN_OUT, REMOVE, UNLINK_SELF }

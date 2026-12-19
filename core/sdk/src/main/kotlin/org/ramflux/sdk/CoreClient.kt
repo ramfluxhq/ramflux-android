@@ -71,32 +71,48 @@ class CoreClient internal constructor(
      * caller's context. Only one attended request runs per client: a second one throws [AttendedCodeBusyException]
      * before [body] starts.
      */
-    suspend fun <T> withAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T {
+    suspend fun <T> withAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T =
+        withAttendedCredential(account, { _ -> answer() }, body)
+
+    /**
+     * Runs [body] with the attended credential callback registered for [account] (or [RECOVERY_ACCOUNT_DELETE_SENTINEL]
+     * when [account] is null for `account.delete_with_recovery`). [answer] receives the native action code
+     * ([AttendedCredentialAction.UNLOCK], [AttendedCredentialAction.SETUP], or [AttendedCredentialAction.PHRASE]).
+     */
+    suspend fun <T> withAttendedCredential(
+        account: String?,
+        answer: suspend (Int) -> CharArray?,
+        body: suspend () -> T,
+    ): T {
         if (!attendedRunning.compareAndSet(false, true)) throw AttendedCodeBusyException()
         try {
-            return runAttendedCode(account, answer, body)
+            return runAttendedCredential(account ?: RECOVERY_ACCOUNT_DELETE_SENTINEL, answer, body)
         } finally {
             attendedRunning.set(false)
         }
     }
 
-    private suspend fun <T> runAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T = coroutineScope {
+    private suspend fun <T> runAttendedCredential(
+        account: String,
+        answer: suspend (Int) -> CharArray?,
+        body: suspend () -> T,
+    ): T = coroutineScope {
         val scope = this
         val registered = guard.withLock { !closing && native.setCredentialProvider(core, true, account) == 0 }
         if (!registered) return@coroutineScope body()
         val answering = AtomicReference<Job?>(null)
-        AttendedCredentialBridge.listen(core) {
+        AttendedCredentialBridge.listen(core) { action ->
             answering.set(
                 scope.launch {
-                    // A failing host answer is a refusal, never a failure of the configure call that waits for it.
-                    val code = try {
-                        withTimeoutOrNull(ATTENDED_ANSWER_MS) { answer() }
+                    // A failing host answer is a refusal, never a failure of the call that waits for it.
+                    val secret = try {
+                        withTimeoutOrNull(ATTENDED_ANSWER_MS) { answer(action) }
                     } catch (failure: CancellationException) {
                         throw failure
                     } catch (_: Exception) {
                         null
                     }
-                    val bytes = code?.let { runCatching { SecretBytes.utf8Of(it) }.getOrNull() }
+                    val bytes = secret?.let { runCatching { SecretBytes.utf8Of(it) }.getOrNull() }
                     if (bytes == null) {
                         native.credentialReply(core, null)
                     } else {

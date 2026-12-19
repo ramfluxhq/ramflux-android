@@ -4,8 +4,22 @@
 package org.ramflux.sdk
 
 /** Only account.list display metadata is allowed into immutable display values. Never a ceremony. */
-data class AccountListEntry(val id: String, val label: String?, val state: String)
+data class AccountListEntry(
+    val id: String,
+    val label: String?,
+    val state: String,
+    val localDeviceIsPrimary: Boolean = false,
+    val canDeleteAccount: Boolean = false,
+    val accountDeleteMode: String = ACCOUNT_DELETE_MODE_UNAVAILABLE,
+    val accountDeleteUnavailableReason: String? = null,
+)
 data class AccountListMetadata(val accounts: List<AccountListEntry>, val activeAccountId: String?)
+data class AccountDeleteCapabilityMetadata(
+    val localDeviceIsPrimary: Boolean,
+    val canDeleteAccount: Boolean,
+    val accountDeleteMode: String,
+    val accountDeleteUnavailableReason: String?,
+)
 
 object AccountListMetadataReader {
     fun read(reply: SecretReply): CoreResult<AccountListMetadata> = try {
@@ -24,15 +38,28 @@ object AccountListMetadataReader {
                     chars.concatToString()
                 } finally { chars.fill('\u0000') }
             }
+            fun optionalBool(row: ByteJson.Node, key: String): Boolean? {
+                val node = parser.field(row, key) ?: return null
+                return when (node.kind) {
+                    116 -> true
+                    102 -> false
+                    110 -> null
+                    else -> throw IllegalArgumentException("invalid boolean")
+                }
+            }
             val rows = parser.field(root, "account_details") ?: throw IllegalArgumentException("missing account metadata")
             require(rows.kind == 91 && rows.children.size <= 256)
             // Every account on this device, open or locked (`account.list`, `bus/account_local.rs`): `display_name` is the
             // profile name of a custody account or the label of an index account, empty when it has neither.
             val entries = rows.children.map { row ->
                 AccountListEntry(
-                    requireNotNull(text(row, "id", true)),
-                    text(row, "display_name")?.takeIf { it.isNotEmpty() },
-                    requireNotNull(text(row, "state", true))
+                    id = requireNotNull(text(row, "id", true)),
+                    label = text(row, "display_name")?.takeIf { it.isNotEmpty() },
+                    state = requireNotNull(text(row, "state", true)),
+                    localDeviceIsPrimary = optionalBool(row, "local_device_is_primary") ?: false,
+                    canDeleteAccount = optionalBool(row, "can_delete_account") ?: false,
+                    accountDeleteMode = text(row, "account_delete_mode") ?: ACCOUNT_DELETE_MODE_UNAVAILABLE,
+                    accountDeleteUnavailableReason = text(row, "account_delete_unavailable_reason"),
                 )
             }
             require(entries.map { it.id }.distinct().size == entries.size)
@@ -89,6 +116,19 @@ object AccountListMetadataReader {
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.close() }
+    /** Account deletion capability fields reported by `account.status`. */
+    fun deleteCapability(reply: SecretReply): CoreResult<AccountDeleteCapabilityMetadata> = try {
+        reply.useOnce { raw ->
+            val fields = DisplayFields(raw)
+            val isPrimary = fields.optionalBoolean(fields.root, "local_device_is_primary") ?: false
+            val canDelete = fields.optionalBoolean(fields.root, "can_delete_account") ?: false
+            val mode = fields.text(fields.root, "account_delete_mode") ?: ACCOUNT_DELETE_MODE_UNAVAILABLE
+            val reason = fields.text(fields.root, "account_delete_unavailable_reason")
+            CoreResult.Success(AccountDeleteCapabilityMetadata(isPrimary, canDelete, mode, reason))
+        }
+    } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
+    finally { reply.close() }
 }
 
 private const val NETWORKING_PENDING = "networking_pending"
+const val ACCOUNT_DELETE_MODE_UNAVAILABLE = "unavailable"

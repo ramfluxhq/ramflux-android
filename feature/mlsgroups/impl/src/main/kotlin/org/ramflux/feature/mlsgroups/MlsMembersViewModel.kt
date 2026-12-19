@@ -13,6 +13,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import org.ramflux.data.ClientResult
+import org.ramflux.data.ContactCommand
+import org.ramflux.data.ContactDirectoryRepository
+import org.ramflux.data.ContactOperation
 import org.ramflux.data.MlsAdminKind
 import org.ramflux.data.MlsAdminResult
 import org.ramflux.data.MlsAdminRules
@@ -39,9 +43,18 @@ import org.ramflux.data.setRole
 @HiltViewModel
 class MlsMembersViewModel(
     private val session: MlsGroupSession,
+    private val contacts: ContactDirectoryRepository? = null,
     private val newActionId: () -> String = { java.util.UUID.randomUUID().toString() }
 ) : ViewModel() {
-    @Inject constructor(session: MlsGroupSession) : this(session, { java.util.UUID.randomUUID().toString() })
+    @Inject constructor(
+        session: MlsGroupSession,
+        contacts: ContactDirectoryRepository
+    ) : this(session, contacts, { java.util.UUID.randomUUID().toString() })
+
+    constructor(
+        session: MlsGroupSession,
+        newActionId: () -> String = { java.util.UUID.randomUUID().toString() }
+    ) : this(session, null, newActionId)
     private var account: String? = null
     private var group: String? = null
     private var collector: Job? = null
@@ -50,6 +63,7 @@ class MlsMembersViewModel(
     private val menu = MutableStateFlow<String?>(null)
     private val ask = MutableStateFlow<Pair<MlsMemberActionKind, String>?>(null)
     private val resetAgent = MutableStateFlow<MlsResetAgentUi?>(null)
+    private val blockedAnchors = MutableStateFlow<Set<String>>(emptySet())
 
     /** A confirmed action waiting for its outcome: its kind, target, name and the id the session reports the outcome under. */
     private class Awaited(val kind: MlsMemberActionKind, val anchor: String, val display: String?, val actionId: String)
@@ -125,12 +139,30 @@ class MlsMembersViewModel(
                 if (still && a != null && g != null) {
                     val id = newActionId()
                     expired.value = null
-                    awaited = Awaited(pending.first, pending.second, row.display, id)
-                    when (pending.first) {
-                        MlsMemberActionKind.MAKE_ADMIN -> session.setRole(a, g, pending.second, MlsGroupRole.ADMIN, id)
-                        MlsMemberActionKind.MAKE_MEMBER -> session.setRole(a, g, pending.second, MlsGroupRole.MEMBER, id)
-                        MlsMemberActionKind.REMOVE -> session.removeMember(a, g, pending.second, id)
-                        MlsMemberActionKind.BAN -> session.banMember(a, g, pending.second, id)
+                    if (pending.first == MlsMemberActionKind.BLOCK_LOCAL) {
+                        blockedAnchors.value = blockedAnchors.value + pending.second
+                        done.value = MlsMemberDoneUi(MlsMemberActionKind.BLOCK_LOCAL, row.display)
+                        contacts?.let { repo ->
+                            viewModelScope.launch {
+                                val list = (repo.contacts(a) as? ClientResult.Ready)?.value.orEmpty()
+                                val match = list.firstOrNull { it.root == pending.second || it.principal == pending.second }
+                                if (match != null) {
+                                    repo.submit(
+                                        ContactCommand(a, id, ContactOperation.BLOCK_CONTACT, match.id, match.principal),
+                                        confirmed = true
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        awaited = Awaited(pending.first, pending.second, row.display, id)
+                        when (pending.first) {
+                            MlsMemberActionKind.MAKE_ADMIN -> session.setRole(a, g, pending.second, MlsGroupRole.ADMIN, id)
+                            MlsMemberActionKind.MAKE_MEMBER -> session.setRole(a, g, pending.second, MlsGroupRole.MEMBER, id)
+                            MlsMemberActionKind.REMOVE -> session.removeMember(a, g, pending.second, id)
+                            MlsMemberActionKind.BAN -> session.banMember(a, g, pending.second, id)
+                            MlsMemberActionKind.BLOCK_LOCAL -> Unit
+                        }
                     }
                 }
             }
@@ -180,6 +212,7 @@ class MlsMembersViewModel(
                     MlsMemberActionKind.REMOVE, MlsMemberActionKind.BAN -> members.loaded && row == null
                     MlsMemberActionKind.MAKE_ADMIN -> row?.role == MlsGroupRole.ADMIN
                     MlsMemberActionKind.MAKE_MEMBER -> row?.role == MlsGroupRole.MEMBER
+                    MlsMemberActionKind.BLOCK_LOCAL -> true
                 }
                 if (shows) MlsMemberDoneUi(wait.kind, wait.display).also { done.value = it } else null
             }
@@ -192,17 +225,30 @@ class MlsMembersViewModel(
         }
     }
 
-    private fun actionsFor(myRole: MlsGroupRole?, readOnly: Boolean, row: org.ramflux.data.MlsGroupMember): List<MlsMemberActionKind> =
-        when {
-            readOnly || row.isMe || row.role == MlsGroupRole.OWNER -> emptyList()
-            myRole == MlsGroupRole.OWNER -> listOf(
-                if (row.role == MlsGroupRole.ADMIN) MlsMemberActionKind.MAKE_MEMBER else MlsMemberActionKind.MAKE_ADMIN,
-                MlsMemberActionKind.REMOVE,
-                MlsMemberActionKind.BAN
-            )
-            myRole == MlsGroupRole.ADMIN && row.role != MlsGroupRole.ADMIN -> listOf(MlsMemberActionKind.REMOVE, MlsMemberActionKind.BAN)
-            else -> emptyList()
+    private fun actionsFor(
+        myRole: MlsGroupRole?,
+        readOnly: Boolean,
+        row: org.ramflux.data.MlsGroupMember,
+        blocked: Set<String>
+    ): List<MlsMemberActionKind> {
+        if (readOnly || row.isMe) return emptyList()
+        return buildList {
+            if (row.role != MlsGroupRole.OWNER) {
+                when {
+                    myRole == MlsGroupRole.OWNER -> {
+                        add(if (row.role == MlsGroupRole.ADMIN) MlsMemberActionKind.MAKE_MEMBER else MlsMemberActionKind.MAKE_ADMIN)
+                        add(MlsMemberActionKind.REMOVE)
+                        add(MlsMemberActionKind.BAN)
+                    }
+                    myRole == MlsGroupRole.ADMIN && row.role != MlsGroupRole.ADMIN -> {
+                        add(MlsMemberActionKind.REMOVE)
+                        add(MlsMemberActionKind.BAN)
+                    }
+                }
+            }
+            if (row.anchor !in blocked) add(MlsMemberActionKind.BLOCK_LOCAL)
         }
+    }
 
     private fun open(account: String, group: String) {
         if (this.account == account && this.group == group) return
@@ -224,6 +270,7 @@ class MlsMembersViewModel(
             awaited = null
             done.value = null
             expired.value = null
+            blockedAnchors.value = emptySet()
             query.value = ""
             shown.value = MlsMembersUi()
             this.account = null
@@ -242,8 +289,9 @@ class MlsMembersViewModel(
                     menu,
                     ask,
                     resetAgent
-                ) { a, t, m, k, r -> Inputs(a, t, m, k, r) }
-            ) { (members, info, text, lines), rest ->
+                ) { a, t, m, k, r -> Inputs(a, t, m, k, r) },
+                blockedAnchors
+            ) { (members, info, text, lines), rest, blocked ->
                 val (doneLine, expiredFor) = lines
                 val admin = rest.admin
                 val timeline = rest.timeline
@@ -279,7 +327,7 @@ class MlsMembersViewModel(
                             it.aiFlag,
                             it.devices,
                             it.isMe,
-                            actionsFor(myRole, readOnly, it),
+                            actionsFor(myRole, readOnly, it, blocked),
                             busyTarget == it.anchor,
                             canResetAgent = it.aiFlag && canAdminReset
                         )

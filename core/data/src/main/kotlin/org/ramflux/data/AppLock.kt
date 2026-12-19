@@ -345,11 +345,24 @@ internal class AppLockRefusalTransport(
     override suspend fun <T> withAttendedCode(account: String, answer: suspend () -> CharArray?, body: suspend () -> T): T =
         inner.withAttendedCode(account, answer, body)
 
+    override suspend fun <T> withAttendedCredential(account: String?, answer: suspend (Int) -> CharArray?, body: suspend () -> T): T =
+        inner.withAttendedCredential(account, answer, body)
+
     override suspend fun <T> unattended(account: String?, body: suspend () -> T): T = inner.unattended(account, body)
 
     override fun subscriptionTerminations() = inner.subscriptionTerminations()
 
+    override fun sessionChanges() = inner.sessionChanges()
+
     override fun resubscribeAfterUnlock(account: String) = inner.resubscribeAfterUnlock(account)
+
+    override suspend fun prepareUsernameChange(
+        request: org.ramflux.sdk.SecretRequest,
+        change: JsonObject,
+        phrase: org.ramflux.sdk.SecretBytes,
+    ): CoreResult<org.ramflux.sdk.UsernamePrepared> = inner.prepareUsernameChange(request, change, phrase).also { it.noteRefusal() }
+
+    override fun cardRuntimeAvailable(): Boolean = inner.cardRuntimeAvailable()
 
     override fun mediaCapture(mediaToken: Long, ioGeneration: Long, pcm: ShortArray, samples: Int): Int =
         inner.mediaCapture(mediaToken, ioGeneration, pcm, samples)

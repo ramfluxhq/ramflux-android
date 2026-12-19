@@ -292,4 +292,9 @@
     <string name="group_agent_reset_title">%1$s の記憶をリセットしますか？</string>
     <string name="group_agent_reset_body">これにより、すべてのメンバーに対する %1$s の共有グループ会話履歴が消去されます。</string>
     <string name="group_agent_reset_confirm">リセット</string>
+    <string name="group_member_action_block">メンバーをブロック</string>
+    <string name="group_member_block_confirm_title">%2$s で %1$s をブロックしますか？</string>
+    <string name="group_member_block_confirm_body">あなたのアカウントでローカルにブロックされ、直接連絡できなくなります。</string>
+    <string name="group_member_block_confirm_confirm">ブロック</string>
+    <string name="group_member_done_blocked">%1$s をブロックしました</string>
 </resources>

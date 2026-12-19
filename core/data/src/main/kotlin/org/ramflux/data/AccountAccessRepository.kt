@@ -6,13 +6,42 @@ package org.ramflux.data
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
+/** How this device can initiate self-service account deletion (`account.status` / `account.list`). */
+enum class AccountDeleteMode(val wire: String) {
+    PRIMARY_REAUTH("primary_reauth"),
+    RECOVERY_PHRASE_ONLY("recovery_phrase_only"),
+    UNAVAILABLE("unavailable");
+
+    companion object {
+        fun fromWire(value: String?): AccountDeleteMode = entries.firstOrNull { it.wire == value } ?: UNAVAILABLE
+    }
+}
+
+/** Authentication mode passed to `account.delete`. */
+enum class AccountDeleteAuthMode(val wire: String) {
+    REAUTH("reauth"),
+    RECOVERY_PHRASE("recovery_phrase"),
+}
+
+/** Self-service account deletion capability reported by Core. */
+data class AccountDeleteCapability(
+    val localDeviceIsPrimary: Boolean = false,
+    val canDeleteAccount: Boolean = false,
+    val mode: AccountDeleteMode = AccountDeleteMode.UNAVAILABLE,
+    val unavailableReason: String? = null,
+)
+
 /** Metadata is ordinary display information; credentials and ceremony replies never cross Data. */
 /** One account on this device as the SDK's `account.list` reports it, open or locked; [label] is its display name. */
 data class AccountSummary(
     val id: String,
     val label: String?,
     val unlocked: Boolean,
-    val state: String
+    val state: String,
+    val localDeviceIsPrimary: Boolean = false,
+    val canDeleteAccount: Boolean = false,
+    val accountDeleteMode: AccountDeleteMode = AccountDeleteMode.UNAVAILABLE,
+    val accountDeleteUnavailableReason: String? = null,
 )
 data class AccountCatalog(val accounts: List<AccountSummary>, val activeId: String?)
 enum class AccountSetupAction { CREATE, RECOVER, PAIR, SHOW_PHRASE, CHECK_PHRASE, LOCAL_UNLOCK }
@@ -79,6 +108,37 @@ interface AccountAccessRepository {
      */
     suspend fun removeLocal(id: String): ClientResult<Unit> =
         ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.CUSTODY_PROVIDER_REQUIRED)
+
+    /** Reads `account.status` deletion capability fields for [id]. */
+    suspend fun deleteCapability(id: String): ClientResult<AccountDeleteCapability> =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /**
+     * Permanently deletes the account via `account.delete` (`auth_mode = "reauth"` or `"recovery_phrase"`).
+     * Local stores, push routes, and biometrics are purged strictly AFTER the SDK returns Ok.
+     */
+    suspend fun deleteAccount(
+        id: String,
+        authMode: AccountDeleteAuthMode,
+        answer: suspend () -> CharArray?,
+    ): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /**
+     * Stateless recovery-phrase account deletion (`account.delete_with_recovery`, `account_id = null`).
+     * [phrase] is erased on every path.
+     */
+    suspend fun deleteAccountWithRecovery(homeNodeId: String, phrase: CharArray): ClientResult<Unit> {
+        phrase.fill('\u0000')
+        return ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.UNSUPPORTED_BY_CORE)
+    }
+
+    /**
+     * Unlinks this secondary device from [id] via `device.unlink_self`.
+     * Local stores, push routes, and biometrics are purged strictly AFTER the SDK returns Ok.
+     */
+    suspend fun unlinkSelf(id: String, allowOfflineForceLocal: Boolean = false): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.SETTINGS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /**
      * One item per account a screen removed from this device: the display name its confirmation showed, or null when it

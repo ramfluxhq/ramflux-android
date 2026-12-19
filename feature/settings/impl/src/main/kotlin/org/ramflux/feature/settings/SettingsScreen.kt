@@ -34,6 +34,7 @@ fun SettingsScreen(
         when (state.page) {
             SettingsPage.GENERAL -> R.string.settings_settings
             SettingsPage.ACCOUNT -> R.string.settings_account_security
+            SettingsPage.DELETE_ACCOUNT -> R.string.settings_delete_account_title
             SettingsPage.PRIVACY -> R.string.settings_privacy
             SettingsPage.APP_LOCK -> R.string.settings_app_lock_title
             SettingsPage.PAIRING -> R.string.settings_pairing_title
@@ -110,6 +111,7 @@ fun SettingsScreen(
                             when (state.page) {
                                 SettingsPage.GENERAL -> generalPage(state, onAction)
                                 SettingsPage.ACCOUNT -> accountPage(state, onAction)
+                                SettingsPage.DELETE_ACCOUNT -> deleteAccountPage(state, onAction)
                                 SettingsPage.PRIVACY -> privacyPage(state, onAction)
                                 SettingsPage.APP_LOCK -> appLockPage(state, onAction)
                                 SettingsPage.USERNAME -> usernamePage(state, onAction)
@@ -222,10 +224,11 @@ fun SettingsScreen(
                                                         device.label?.let { Bidi.isolate(it, UntrustedKind.Name) } ?: device.id,
                                                         {},
                                                         value = stringResource(
-                                                            if (device.local) {
-                                                                R.string.settings_current_device
-                                                            } else {
-                                                                R.string.settings_other_device
+                                                            when {
+                                                                device.local && device.isPrimary -> R.string.settings_current_primary_device
+                                                                device.local -> R.string.settings_current_device
+                                                                device.isPrimary -> R.string.settings_primary_device
+                                                                else -> R.string.settings_other_device
                                                             }
                                                         ),
                                                         leading = {

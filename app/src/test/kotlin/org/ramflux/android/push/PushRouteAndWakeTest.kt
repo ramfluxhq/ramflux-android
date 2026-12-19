@@ -121,6 +121,80 @@ class PushRouteAndWakeTest {
         assertEquals(first.routeTag, devices.registrations.last().routeTag)
     }
 
+    @Test fun pushRouteCoordinatorSkipsFcmRegistrationBeforeNotificationConsent() = runTest(timeout = 5.seconds) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test-route-consent", Context.MODE_PRIVATE).apply { edit().clear().commit() }
+        val routeTags = RouteTagStore(prefs)
+        val session = FakePushSession(
+            ClientSnapshot(phase = ClientPhase.OPEN, appLock = AppLockPhase.OPEN, shownAccount = "acct-1")
+        )
+        val accounts = FakePushAccounts(listOf(AccountSummary("acct-1", "Alice", unlocked = true, state = "unlocked")))
+        val devices = RecordingPushDevices()
+        var tokenFetched = false
+        val provider = object : PushProvider {
+            override val state: StateFlow<ProviderState> = MutableStateFlow(ProviderState.Ready)
+            override val channel: DeliveryChannel = DeliveryChannel.FCM
+            override fun refreshState() = Unit
+            override suspend fun token(): PushToken? {
+                tokenFetched = true
+                return PushToken("tok-should-not-fetch")
+            }
+            override suspend fun rotate(): PushToken? = null
+            override suspend fun delete() = Unit
+        }
+        val coordinator = PushRouteCoordinator(
+            appId = "org.ramflux.android",
+            session = session,
+            accounts = accounts,
+            devices = devices,
+            provider = provider,
+            routeTags = routeTags,
+            scope = backgroundScope,
+            notificationsConsented = { false }
+        )
+
+        assertFalse(coordinator.syncOnce())
+        assertFalse("provider.token() must not be acquired before notification consent", tokenFetched)
+        assertTrue(devices.registrations.isEmpty())
+    }
+
+    @Test fun appWakeSinkResolvesRouteTagToMatchingNonActiveUnlockedAccount() = runTest(timeout = 5.seconds) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test-wake-route-match", Context.MODE_PRIVATE).apply { edit().clear().commit() }
+        val routeTags = RouteTagStore(prefs)
+        val tagA = routeTags.getOrCreate("acct-a")
+        val tagB = routeTags.getOrCreate("acct-b")
+        assertTrue(tagA != tagB)
+        val session = FakePushSession(
+            ClientSnapshot(phase = ClientPhase.OPEN, suspended = true, appLock = AppLockPhase.OPEN, shownAccount = "acct-a")
+        )
+        val accounts = FakePushAccounts(
+            listOf(
+                AccountSummary("acct-a", "Alice", unlocked = true, state = "unlocked"),
+                AccountSummary("acct-b", "Bob", unlocked = true, state = "unlocked")
+            )
+        )
+        val pagedAccounts = mutableListOf<String>()
+        val conversations = FakePushConversations(onPageAccount = { pagedAccounts += it })
+        val calls = FakePushCalls()
+        val callManager = CallManager(calls, RefusingCallMediaEngine(), NoOpCallSystemController)
+        val coordinator = PushRouteCoordinator(
+            appId = "org.ramflux.android",
+            session = session,
+            accounts = accounts,
+            devices = RecordingPushDevices(),
+            provider = FakePushProvider("tok-1"),
+            routeTags = routeTags,
+            scope = backgroundScope
+        )
+        val hooks = FakeWakeHooks()
+        val sink = AppWakeSink(session, accounts, conversations, calls, callManager, coordinator, null, hooks, routeTags = routeTags)
+
+        sink.onWake(WakeSignal(WakeClass.MESSAGE, tagB, "w-b", highPriority = true, downgraded = false), hooks.now + 5_000L)
+        assertTrue(pagedAccounts.isNotEmpty())
+        assertTrue("Wake for tagB must drain acct-b instead of active acct-a", pagedAccounts.all { it == "acct-b" })
+    }
+
     @Test fun appWakeSinkHandlesMessageClearAndCallWakesWithBoundedWakeLock() = runTest(timeout = 5.seconds) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("test-wake-tags", Context.MODE_PRIVATE).apply { edit().clear().commit() }
@@ -421,9 +495,11 @@ class PushRouteAndWakeTest {
     }
 
     private class FakePushConversations(
-        private val onPage: (suspend () -> Unit)? = null
+        private val onPage: (suspend () -> Unit)? = null,
+        private val onPageAccount: ((String) -> Unit)? = null
     ) : ConversationDirectoryRepository {
         override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> {
+            onPageAccount?.invoke(account)
             onPage?.invoke()
             return ClientResult.Ready(ConversationPage(emptyList(), null))
         }

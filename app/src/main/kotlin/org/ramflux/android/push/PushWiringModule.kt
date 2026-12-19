@@ -25,5 +25,12 @@ abstract class PushWiringModule {
         @Singleton
         @IntoSet
         fun pushRouteAccountStore(routeTags: RouteTagStore): AccountScopedStore = routeTags
+
+        @Provides
+        @Singleton
+        @IntoSet
+        fun pushCoordinatorAccountStore(coordinator: dagger.Lazy<PushRouteCoordinator>): AccountScopedStore = AccountScopedStore { account ->
+            coordinator.get().forgetAccount(account)
+        }
     }
 }

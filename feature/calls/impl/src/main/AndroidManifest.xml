@@ -20,6 +20,9 @@
             android:name="org.ramflux.feature.calls.CallForegroundService"
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone|camera" />
+        <receiver
+            android:name="org.ramflux.feature.calls.CallNotificationActionReceiver"
+            android:exported="false" />
         <service
             android:name="org.ramflux.feature.calls.RamfluxConnectionService"
             android:exported="true"

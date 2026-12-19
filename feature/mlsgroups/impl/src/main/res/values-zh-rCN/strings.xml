@@ -298,4 +298,9 @@
     <string name="group_agent_reset_title">重置 %1$s 的记忆？</string>
     <string name="group_agent_reset_body">这将为所有成员清空 %1$s 的共享群组对话历史。</string>
     <string name="group_agent_reset_confirm">重置</string>
+    <string name="group_member_action_block">屏蔽该成员</string>
+    <string name="group_member_block_confirm_title">在 %2$s 中屏蔽 %1$s？</string>
+    <string name="group_member_block_confirm_body">将在你的账号上本地屏蔽该成员，阻止其直接联系你。</string>
+    <string name="group_member_block_confirm_confirm">屏蔽</string>
+    <string name="group_member_done_blocked">已屏蔽 %1$s</string>
 </resources>
