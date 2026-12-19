@@ -280,4 +280,7 @@
     <string name="settings_unlink_primary_refused">主裝置無法自行取消連結。請先轉移主裝置權限或刪除帳號。</string>
     <string name="settings_current_primary_device">此裝置（主裝置）</string>
     <string name="settings_primary_device">主裝置</string>
+    <string name="settings_privacy_policy">隱私權政策</string>
+    <string name="settings_terms_of_use">使用條款</string>
+    <string name="settings_support">支援</string>
 </resources>

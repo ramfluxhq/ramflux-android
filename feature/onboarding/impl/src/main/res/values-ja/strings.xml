@@ -345,7 +345,7 @@
     <string name="ui_delete_recovery_done">アカウントを完全に削除しました。</string>
     <string name="ui_delete_recovery_need_node">先にホームノードを選択または追加してください。</string>
     <string name="ui_delete_recovery_phrase_empty">24語のリカバリーフレーズを入力してください。</string>
-    <string name="ui_terms_accept_label">利用規約、プライバシーポリシー、およびコミュニティ安全ガイドライン（悪用や違法コンテンツへのゼロトレランス）に同意します。</string>
+    <string name="ui_terms_accept_label">利用規約およびコミュニティ安全ガイドライン（悪用や違法コンテンツへのゼロトレランス）に同意し、プライバシーポリシーを確認のうえ、最低年齢要件（EEA では 16 歳以上、その他の地域では 13 歳以上）を満たしていることを確認します。</string>
     <string name="ui_terms_of_use">利用規約</string>
     <string name="ui_privacy_policy">プライバシーポリシー</string>
     <string name="ui_account_deleted_notice">アカウントを完全に削除しました。</string>

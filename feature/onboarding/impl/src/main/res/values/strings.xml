@@ -484,7 +484,7 @@
     <string name="ui_delete_recovery_done">Account permanently deleted.</string>
     <string name="ui_delete_recovery_need_node">Select or add your home node first.</string>
     <string name="ui_delete_recovery_phrase_empty">Enter your 24-word recovery phrase.</string>
-    <string name="ui_terms_accept_label">I agree to the Terms of Use, Privacy Policy, and Community Safety guidelines (zero tolerance for abuse or illegal content).</string>
+    <string name="ui_terms_accept_label">I agree to the Terms of Use and Community Safety guidelines (zero tolerance for abusive or illegal content), acknowledge the Privacy Policy, and confirm I meet the minimum age requirement (16+ in the EEA, 13+ elsewhere).</string>
     <string name="ui_terms_of_use">Terms of Use</string>
     <string name="ui_privacy_policy">Privacy Policy</string>
     <string name="ui_account_deleted_notice">Account permanently deleted.</string>

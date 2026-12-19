@@ -94,4 +94,6 @@
     <string name="startup_restore_backup">从备份恢复</string>
     <string name="shell_tab_badge_overflow">99+</string>
     <string name="startup_delete_with_recovery">主手机丢失？使用恢复助记词删除账号</string>
+    <string name="startup_terms_of_use">使用条款</string>
+    <string name="startup_privacy_policy">隐私政策</string>
 </resources>

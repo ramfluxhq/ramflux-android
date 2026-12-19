@@ -373,4 +373,7 @@
     <string name="settings_unlink_primary_refused">主设备无法自行取消关联。请先转移主设备权限或删除账号。</string>
     <string name="settings_current_primary_device">此设备（主设备）</string>
     <string name="settings_primary_device">主设备</string>
+    <string name="settings_privacy_policy">隐私政策</string>
+    <string name="settings_terms_of_use">使用条款</string>
+    <string name="settings_support">支持</string>
 </resources>

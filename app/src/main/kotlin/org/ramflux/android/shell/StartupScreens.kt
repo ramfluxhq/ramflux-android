@@ -3,12 +3,17 @@
 
 package org.ramflux.android.shell
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.absolutePadding
@@ -24,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.dimensionResource
@@ -39,6 +45,7 @@ import org.ramflux.android.R
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitFluxMark
 import org.ramflux.designsystem.kit.KitLoaderMark
 import org.ramflux.designsystem.kit.KitRow
@@ -159,6 +166,8 @@ internal fun WelcomeScreen(
     onRestoreBackup: (() -> Unit)? = null,
     onDeleteWithRecovery: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val theme = LocalRFTheme.current
     StartupFrame(
         "startup-welcome",
         modifier = modifier,
@@ -167,7 +176,7 @@ internal fun WelcomeScreen(
         footer = {
             KitButton(stringResource(R.string.startup_create), onCreate, Modifier.fillMaxWidth(), tag = "startup-create")
             if (onRestoreBackup != null) {
-                Spacer(Modifier.height((LocalRFTheme.current.gap / 2).dp))
+                Spacer(Modifier.height((theme.gap / 2).dp))
                 KitButton(
                     stringResource(R.string.startup_restore_backup),
                     onRestoreBackup,
@@ -176,7 +185,7 @@ internal fun WelcomeScreen(
                     tag = "startup-restore-backup"
                 )
             }
-            Spacer(Modifier.height((LocalRFTheme.current.gap / 2).dp))
+            Spacer(Modifier.height((theme.gap / 2).dp))
             KitButton(
                 stringResource(R.string.startup_link),
                 onLink,
@@ -199,6 +208,28 @@ internal fun WelcomeScreen(
                     Modifier.fillMaxWidth(),
                     kind = KitButtonKind.Text,
                     tag = "startup-delete-recovery"
+                )
+            }
+            FlowRow(
+                Modifier.fillMaxWidth().testTag("startup-legal-links"),
+                horizontalArrangement = Arrangement.spacedBy(theme.gap.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy((theme.gap / 2).dp)
+            ) {
+                KitButton(
+                    stringResource(R.string.startup_terms_of_use),
+                    { openStartupUrl(context, STARTUP_TERMS_URL) },
+                    kind = KitButtonKind.Text,
+                    size = KitButtonSize.Compact,
+                    tag = "startup-terms-link",
+                    tagTarget = true
+                )
+                KitButton(
+                    stringResource(R.string.startup_privacy_policy),
+                    { openStartupUrl(context, STARTUP_PRIVACY_URL) },
+                    kind = KitButtonKind.Text,
+                    size = KitButtonSize.Compact,
+                    tag = "startup-privacy-link",
+                    tagTarget = true
                 )
             }
         }
@@ -469,3 +500,17 @@ private const val SPLASH_ABOVE = 0.452f
 
 /** Tagline line height on S02 and S18 (27 dp lines at 20 sp). */
 private const val LINE_TAGLINE = 1.35f
+
+private const val STARTUP_TERMS_URL = "https://ramflux.org/terms.html"
+private const val STARTUP_PRIVACY_URL = "https://ramflux.org/privacy.html"
+
+private fun openStartupUrl(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        // No browser or handler installed to open the link.
+    }
+}

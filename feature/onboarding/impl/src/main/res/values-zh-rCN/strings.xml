@@ -476,7 +476,7 @@
     <string name="ui_delete_recovery_done">账号已永久删除。</string>
     <string name="ui_delete_recovery_need_node">请先选择或添加你的主节点。</string>
     <string name="ui_delete_recovery_phrase_empty">请输入 24 词恢复助记词。</string>
-    <string name="ui_terms_accept_label">我同意使用条款、隐私政策及社区安全规范（对滥用或违法内容零容忍）。</string>
+    <string name="ui_terms_accept_label">我同意使用条款与社区安全规范（对滥用或违法内容零容忍），已阅读并知悉隐私政策，并确认符合最低年龄要求（欧洲经济区 16 周岁及以上，其他地区 13 周岁及以上）。</string>
     <string name="ui_terms_of_use">使用条款</string>
     <string name="ui_privacy_policy">隐私政策</string>
     <string name="ui_account_deleted_notice">账号已永久删除。</string>

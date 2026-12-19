@@ -280,4 +280,7 @@
     <string name="settings_unlink_primary_refused">メイン端末は自身のリンクを解除できません。メイン権限を移行するかアカウントを削除してください。</string>
     <string name="settings_current_primary_device">この端末（メイン）</string>
     <string name="settings_primary_device">メイン端末</string>
+    <string name="settings_privacy_policy">プライバシーポリシー</string>
+    <string name="settings_terms_of_use">利用規約</string>
+    <string name="settings_support">サポート</string>
 </resources>

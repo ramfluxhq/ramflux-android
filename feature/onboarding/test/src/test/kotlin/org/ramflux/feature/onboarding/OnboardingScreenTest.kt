@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.onboarding
+import android.content.Intent
 import android.text.InputType
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -682,6 +683,47 @@ class OnboardingScreenTest {
         }
         compose.onNodeWithText("https://node.example").assertExists()
         compose.onNodeWithText("Ramflux official node").assertDoesNotExist()
+    }
+
+    @Test fun createAccountTermsStartsUncheckedWithAgeAndPrivacyCopy() {
+        val state = OnboardingState(page = OnboardingPage.CREATE, sessionReady = true)
+        assertFalse(state.termsAccepted)
+        compose.setContent {
+            RamfluxTheme { OnboardingScreen(state, {}) }
+        }
+        compose.onNodeWithTag("terms-accept").assertIsOff()
+            .assertTextContains("16+ in the EEA, 13+ elsewhere", substring = true)
+            .assertTextContains("Privacy Policy", substring = true)
+        compose.onNodeWithTag("terms-link").assertExists()
+        compose.onNodeWithTag("privacy-link").assertExists()
+    }
+
+    @Test fun welcomeLinkAndRecoverShowNonBlockingLegalLinksWithoutCheckbox() {
+        var page by mutableStateOf(OnboardingPage.WELCOME)
+        compose.setContent {
+            RamfluxTheme {
+                OnboardingScreen(
+                    OnboardingState(
+                        page = page,
+                        sessionReady = true,
+                        accountsLoaded = true,
+                        nodesLoaded = true
+                    ),
+                    {}
+                )
+            }
+        }
+        for (target in listOf(OnboardingPage.WELCOME, OnboardingPage.PAIR, OnboardingPage.RECOVER)) {
+            compose.runOnIdle { page = target }
+            compose.onNodeWithTag("terms-accept").assertDoesNotExist()
+            compose.onNodeWithTag("terms-link").performScrollTo().assertExists()
+            compose.onNodeWithTag("privacy-link").performScrollTo().assertExists()
+        }
+        compose.onNodeWithTag("terms-link").performClick()
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val started = org.robolectric.Shadows.shadowOf(app).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, started.action)
+        assertEquals("https://ramflux.org/terms.html", started.dataString)
     }
 }
 

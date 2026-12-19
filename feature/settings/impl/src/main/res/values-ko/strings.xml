@@ -280,4 +280,7 @@
     <string name="settings_unlink_primary_refused">기본 기기는 스스로 연결을 해제할 수 없습니다. 기본 권한을 이전하거나 계정을 삭제하세요.</string>
     <string name="settings_current_primary_device">이 기기 (기본)</string>
     <string name="settings_primary_device">기본 기기</string>
+    <string name="settings_privacy_policy">개인정보 처리방침</string>
+    <string name="settings_terms_of_use">이용약관</string>
+    <string name="settings_support">지원</string>
 </resources>

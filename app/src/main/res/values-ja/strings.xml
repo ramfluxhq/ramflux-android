@@ -80,4 +80,6 @@
     <string name="startup_restore_backup">バックアップから復元</string>
     <string name="shell_tab_badge_overflow">99+</string>
     <string name="startup_delete_with_recovery">メイン端末を紛失しましたか？リカバリーフレーズでアカウントを削除</string>
+    <string name="startup_terms_of_use">利用規約</string>
+    <string name="startup_privacy_policy">プライバシーポリシー</string>
 </resources>

@@ -99,4 +99,6 @@
     <string name="startup_restore_backup">Restore from a backup</string>
     <string name="shell_tab_badge_overflow">99+</string>
     <string name="startup_delete_with_recovery">Lost your primary phone? Delete account with recovery phrase</string>
+    <string name="startup_terms_of_use">Terms of Use</string>
+    <string name="startup_privacy_policy">Privacy Policy</string>
 </resources>

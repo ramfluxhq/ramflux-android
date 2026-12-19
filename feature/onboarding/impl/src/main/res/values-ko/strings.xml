@@ -345,7 +345,7 @@
     <string name="ui_delete_recovery_done">계정이 영구적으로 삭제되었습니다.</string>
     <string name="ui_delete_recovery_need_node">먼저 홈 노드를 선택하거나 추가하세요.</string>
     <string name="ui_delete_recovery_phrase_empty">24단어 복구 문구를 입력하세요.</string>
-    <string name="ui_terms_accept_label">이용약관, 개인정보 처리방침 및 커뮤니티 안전 가이드라인(악용 및 불법 콘텐츠 무관용)에 동의합니다.</string>
+    <string name="ui_terms_accept_label">이용약관 및 커뮤니티 안전 가이드라인(악용 및 불법 콘텐츠 무관용)에 동의하며, 개인정보 처리방침을 확인했고 최소 연령 요건(EEA 16세 이상, 기타 지역 13세 이상)을 충족함을 확인합니다.</string>
     <string name="ui_terms_of_use">이용약관</string>
     <string name="ui_privacy_policy">개인정보 처리방침</string>
     <string name="ui_account_deleted_notice">계정이 영구적으로 삭제되었습니다.</string>

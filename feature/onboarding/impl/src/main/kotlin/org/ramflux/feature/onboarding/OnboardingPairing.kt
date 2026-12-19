@@ -151,6 +151,7 @@ internal fun PairJoinPage(state: OnboardingState, entry: PairJoinEntry, onAction
                 error = if (entry.isMismatch()) stringResource(R.string.backup_code_mismatch) else null,
                 onEdited = entry::edited
             )
+            OnboardingLegalLinks()
         }
         JoinPairingStep.WAITING, JoinPairingStep.COMPLETING -> {
             KitEmpty(

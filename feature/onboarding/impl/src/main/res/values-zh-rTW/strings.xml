@@ -345,7 +345,7 @@
     <string name="ui_delete_recovery_done">帳號已永久刪除。</string>
     <string name="ui_delete_recovery_need_node">請先選擇或新增你的主節點。</string>
     <string name="ui_delete_recovery_phrase_empty">請輸入 24 詞恢復助記詞。</string>
-    <string name="ui_terms_accept_label">我同意使用條款、隱私權政策與社群安全規範（對濫用或違法內容零容忍）。</string>
+    <string name="ui_terms_accept_label">我同意使用條款與社群安全規範（對濫用或違法內容零容忍），已閱讀並知悉隱私權政策，並確認符合最低年齡要求（歐洲經濟區 16 歲以上，其他地區 13 歲以上）。</string>
     <string name="ui_terms_of_use">使用條款</string>
     <string name="ui_privacy_policy">隱私權政策</string>
     <string name="ui_account_deleted_notice">帳號已永久刪除。</string>

@@ -347,7 +347,7 @@
     <string name="ui_delete_recovery_done">La cuenta se ha eliminado permanentemente.</string>
     <string name="ui_delete_recovery_need_node">Selecciona o añade tu nodo principal primero.</string>
     <string name="ui_delete_recovery_phrase_empty">Introduce tu frase de recuperación de 24 palabras.</string>
-    <string name="ui_terms_accept_label">Acepto los Términos de uso, la Política de privacidad y las normas de seguridad comunitaria (tolerancia cero ante abuso o contenido ilegal).</string>
+    <string name="ui_terms_accept_label">Acepto los Términos de uso y las normas de seguridad comunitaria (tolerancia cero ante abuso o contenido ilegal), reconozco la Política de privacidad y confirmo que cumplo con la edad mínima requerida (16+ años en el EEE, 13+ años en el resto del mundo).</string>
     <string name="ui_terms_of_use">Términos de uso</string>
     <string name="ui_privacy_policy">Política de privacidad</string>
     <string name="ui_account_deleted_notice">Cuenta eliminada permanentemente.</string>

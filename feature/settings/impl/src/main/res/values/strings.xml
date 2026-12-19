@@ -377,4 +377,7 @@
     <string name="settings_unlink_primary_refused">The primary device cannot unlink itself. Transfer primary custody or delete the account.</string>
     <string name="settings_current_primary_device">This device (Primary)</string>
     <string name="settings_primary_device">Primary device</string>
+    <string name="settings_privacy_policy">Privacy Policy</string>
+    <string name="settings_terms_of_use">Terms of Use</string>
+    <string name="settings_support">Support</string>
 </resources>

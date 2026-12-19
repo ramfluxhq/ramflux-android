@@ -156,7 +156,7 @@ enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDE
     val unlockWaitStarts: Int = 0,
     /** Active `device.pair.join` onboarding ceremony state. */
     val pairing: JoinPairingState = JoinPairingState(),
-    /** Explicit acceptance of Terms of Use & Community Safety before creating an account. */
+    /** Explicit acceptance of Terms of Use, Community Safety, Privacy Policy acknowledgement, and minimum age before creating an account. */
     val termsAccepted: Boolean = false,
     /** Selected trusted home node id for stateless `account.delete_with_recovery`. */
     val recoveryDeleteNodeId: String? = null,

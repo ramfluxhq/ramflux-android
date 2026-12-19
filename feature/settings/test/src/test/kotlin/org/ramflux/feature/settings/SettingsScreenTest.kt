@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.settings
+import android.content.Intent
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -232,5 +233,43 @@ class SettingsScreenTest {
         compose.runOnIdle {
             assertEquals(SettingsAction.RestartPairingScan, actions.last())
         }
+    }
+
+    @Test fun aboutSectionShowsLocalizedLegalAndSupportLinksAndOpensActionView() {
+        var locale by mutableStateOf("en")
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
+                RamfluxTheme {
+                    SettingsScreen(
+                        SettingsState(page = SettingsPage.DIAGNOSTICS, accountLabel = "Alice"),
+                        {}
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("about-privacy-policy").assertTextContains("Privacy Policy")
+        compose.onNodeWithTag("about-terms-of-use").assertTextContains("Terms of Use")
+        compose.onNodeWithTag("about-support").assertTextContains("Support")
+
+        val shadowApp = org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+        compose.onNodeWithTag("about-privacy-policy").performClick()
+        val privacyIntent = shadowApp.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, privacyIntent.action)
+        assertEquals("https://ramflux.org/privacy.html", privacyIntent.dataString)
+
+        compose.onNodeWithTag("about-terms-of-use").performClick()
+        val termsIntent = shadowApp.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, termsIntent.action)
+        assertEquals("https://ramflux.org/terms.html", termsIntent.dataString)
+
+        compose.onNodeWithTag("about-support").performClick()
+        val supportIntent = shadowApp.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, supportIntent.action)
+        assertEquals("https://ramflux.org/support.html", supportIntent.dataString)
+
+        compose.runOnIdle { locale = "zh-CN" }
+        compose.onNodeWithTag("about-privacy-policy").assertTextContains("隐私政策")
+        compose.onNodeWithTag("about-terms-of-use").assertTextContains("使用条款")
+        compose.onNodeWithTag("about-support").assertTextContains("支持")
     }
 }

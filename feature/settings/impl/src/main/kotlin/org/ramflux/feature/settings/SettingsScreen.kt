@@ -2,6 +2,10 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.settings
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
@@ -118,7 +122,7 @@ fun SettingsScreen(
                                 SettingsPage.PAIRING -> pairingPage(state, onAction, drawInvitation, drawInvitationQr)
                                 SettingsPage.DIAGNOSTICS -> diagnosticsPage(
                                     state,
-                                    { AboutVersion() }
+                                    { AboutSection() }
                                 ) { label, value, divider -> StatusRow(label, value, divider) }
                                 SettingsPage.LANGUAGE -> languagePage(state, onAction) { id, label, selected, enabled, divider, select ->
                                     ThemeChoiceRow(id, label, selected, enabled, divider = divider, onSelect = select)
@@ -263,22 +267,63 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun AboutVersion() {
+private fun AboutSection() {
     val context = LocalContext.current
     val info = remember(context) { runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() }
-    val name = info?.versionName ?: return
+    val versionName = info?.versionName
     KitSectionCard(
         modifier = Modifier.testTag("about-version"),
         title = stringResource(R.string.settings_about)
     ) {
+        if (versionName != null) {
+            KitRow(
+                label = stringResource(R.string.settings_version, versionName, info.longVersionCode),
+                onClick = {},
+                icon = "info",
+                locked = true,
+                trailing = KitRowTrailing.None,
+                divider = true
+            )
+        }
         KitRow(
-            label = stringResource(R.string.settings_version, name, info.longVersionCode),
-            onClick = {},
-            icon = "info",
-            locked = true,
-            trailing = KitRowTrailing.None,
-            divider = false
+            label = stringResource(R.string.settings_privacy_policy),
+            onClick = { openExternalUrl(context, PRIVACY_POLICY_URL) },
+            icon = "shield",
+            trailing = KitRowTrailing.Chevron,
+            divider = true,
+            testTag = "about-privacy-policy"
         )
+        KitRow(
+            label = stringResource(R.string.settings_terms_of_use),
+            onClick = { openExternalUrl(context, TERMS_OF_USE_URL) },
+            icon = "file-text",
+            trailing = KitRowTrailing.Chevron,
+            divider = true,
+            testTag = "about-terms-of-use"
+        )
+        KitRow(
+            label = stringResource(R.string.settings_support),
+            onClick = { openExternalUrl(context, SUPPORT_URL) },
+            icon = "life-buoy",
+            trailing = KitRowTrailing.Chevron,
+            divider = false,
+            testTag = "about-support"
+        )
+    }
+}
+
+private const val PRIVACY_POLICY_URL = "https://ramflux.org/privacy.html"
+private const val TERMS_OF_USE_URL = "https://ramflux.org/terms.html"
+private const val SUPPORT_URL = "https://ramflux.org/support.html"
+
+private fun openExternalUrl(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        // No browser or handler installed to open the link.
     }
 }
 

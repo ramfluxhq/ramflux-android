@@ -80,4 +80,6 @@
     <string name="startup_restore_backup">從備份復原</string>
     <string name="shell_tab_badge_overflow">99+</string>
     <string name="startup_delete_with_recovery">主手機遺失？使用恢復助記詞刪除帳號</string>
+    <string name="startup_terms_of_use">使用條款</string>
+    <string name="startup_privacy_policy">隱私權政策</string>
 </resources>

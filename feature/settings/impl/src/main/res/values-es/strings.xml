@@ -280,4 +280,7 @@
     <string name="settings_unlink_primary_refused">El dispositivo principal no puede desvincularse a sí mismo. Transfiere la custodia principal o elimina la cuenta.</string>
     <string name="settings_current_primary_device">Este dispositivo (Principal)</string>
     <string name="settings_primary_device">Dispositivo principal</string>
+    <string name="settings_privacy_policy">Política de privacidad</string>
+    <string name="settings_terms_of_use">Términos de uso</string>
+    <string name="settings_support">Soporte</string>
 </resources>

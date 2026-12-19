@@ -4,6 +4,7 @@
 package org.ramflux.feature.onboarding
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -15,6 +16,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +56,7 @@ import org.ramflux.data.AccountCode
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitCheckbox
 import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitPageHeader
@@ -158,7 +161,6 @@ private fun TermsAcceptanceBlock(
     onAcceptedChange: (Boolean) -> Unit
 ) {
     val theme = LocalRFTheme.current
-    val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
         Row(
             Modifier
@@ -186,29 +188,54 @@ private fun TermsAcceptanceBlock(
                 modifier = Modifier.weight(1f)
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-            KitButton(
-                stringResource(R.string.ui_terms_of_use),
-                { openExternalUrl(context, TERMS_URL) },
-                kind = KitButtonKind.Text,
-                tag = "terms-link"
-            )
-            KitButton(
-                stringResource(R.string.ui_privacy_policy),
-                { openExternalUrl(context, PRIVACY_URL) },
-                kind = KitButtonKind.Text,
-                tag = "privacy-link"
-            )
-        }
+        OnboardingLegalLinks()
+    }
+}
+
+/** Non-blocking Terms of Use and Privacy Policy links shown across onboarding entry points. */
+@Composable
+internal fun OnboardingLegalLinks(
+    modifier: Modifier = Modifier,
+    centered: Boolean = false
+) {
+    val theme = LocalRFTheme.current
+    val context = LocalContext.current
+    FlowRow(
+        modifier = modifier.fillMaxWidth().testTag("onboarding-legal-links"),
+        horizontalArrangement = if (centered) {
+            Arrangement.spacedBy(theme.gap.dp, Alignment.CenterHorizontally)
+        } else {
+            Arrangement.spacedBy(theme.gap.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+    ) {
+        KitButton(
+            stringResource(R.string.ui_terms_of_use),
+            { openExternalUrl(context, TERMS_URL) },
+            kind = KitButtonKind.Text,
+            size = KitButtonSize.Compact,
+            tag = "terms-link",
+            tagTarget = true
+        )
+        KitButton(
+            stringResource(R.string.ui_privacy_policy),
+            { openExternalUrl(context, PRIVACY_URL) },
+            kind = KitButtonKind.Text,
+            size = KitButtonSize.Compact,
+            tag = "privacy-link",
+            tagTarget = true
+        )
     }
 }
 
 private fun openExternalUrl(context: Context, url: String) {
-    runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
         context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        // No browser or handler installed to open the link.
     }
 }
 
@@ -613,24 +640,25 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
                     testTag = "recover-restore-backup"
                 )
             }
-            return
-        }
-        Text(stringResource(R.string.ui_recover_choose_account))
-        val refused = state.notice?.takeIf { it.drawnInChooser(state) }
-        for (account in state.accounts) {
-            val begin = { onAction(OnboardingAction.BeginRecover(account.id)) }
-            // The account list's row with a compact "Recover": the name and short id keep the width, the action its own.
-            val here = refused?.takeIf { it.accountId == account.id }
-            RefusalGroup(here) {
-                AccountListRow(
-                    account,
-                    { if (!state.busy) begin() },
-                    "recover-row-" + account.id,
-                    KitRowAction(stringResource(R.string.ui_recover), begin, enabled = !state.busy, tag = "recover-" + account.id)
-                )
-                here?.let { StatusLine(it.message.render(), tag = "recovery-notice", announce = it) }
+        } else {
+            Text(stringResource(R.string.ui_recover_choose_account))
+            val refused = state.notice?.takeIf { it.drawnInChooser(state) }
+            for (account in state.accounts) {
+                val begin = { onAction(OnboardingAction.BeginRecover(account.id)) }
+                // The account list's row with a compact "Recover": the name and short id keep the width, the action its own.
+                val here = refused?.takeIf { it.accountId == account.id }
+                RefusalGroup(here) {
+                    AccountListRow(
+                        account,
+                        { if (!state.busy) begin() },
+                        "recover-row-" + account.id,
+                        KitRowAction(stringResource(R.string.ui_recover), begin, enabled = !state.busy, tag = "recover-" + account.id)
+                    )
+                    here?.let { StatusLine(it.message.render(), tag = "recovery-notice", announce = it) }
+                }
             }
         }
+        OnboardingLegalLinks()
         return
     }
     if (showAccount) {
@@ -689,6 +717,7 @@ internal fun RecoverPage(state: OnboardingState, entry: RecoveryEntry, onAction:
             LtrCode(recovery.anchor, groupSize = 4, tag = "recovery-anchor")
         }
     }
+    OnboardingLegalLinks()
 }
 
 @Composable

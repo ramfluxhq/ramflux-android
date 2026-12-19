@@ -80,4 +80,6 @@
     <string name="startup_restore_backup">Restaurar desde una copia de seguridad</string>
     <string name="shell_tab_badge_overflow">99+</string>
     <string name="startup_delete_with_recovery">¿Perdiste tu teléfono principal? Eliminar cuenta con frase de recuperación</string>
+    <string name="startup_terms_of_use">Términos de uso</string>
+    <string name="startup_privacy_policy">Política de privacidad</string>
 </resources>

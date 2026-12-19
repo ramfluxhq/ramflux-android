@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Align EU and global legal compliance across onboarding and Settings (`:app`, `:feature:onboarding`, `:feature:settings`): updated the unchecked account-creation attestation across all 6 shipped locales (`en`, `es`, `ja`, `ko`, `zh-rCN`, `zh-rTW`) to include Privacy Policy acknowledgement and minimum age confirmation (16+ in the EEA, 13+ elsewhere), added non-blocking Terms of Use and Privacy Policy links on Welcome, Link, and Recover screens, and added persistent Privacy Policy, Terms of Use, and Support links in `Settings -> About`.
+
 - Repin Core SDK contract to `198aa612325f` (`198aa612325fee9e8c1032c3246aa2e99f946b0c`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`; no ABI, JNI, or runtime method changes).
 
 - Integrate Core SDK `06703b968731` self-service account deletion, secondary device self-unlink, and P0/P1 audit fixes (`:core:sdk`, `:core:data`, `:feature:settings`, `:feature:onboarding`, `:feature:mlsgroups`, `:feature:calls`, `:app`):

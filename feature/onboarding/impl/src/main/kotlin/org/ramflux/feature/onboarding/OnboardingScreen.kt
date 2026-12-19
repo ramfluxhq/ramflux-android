@@ -846,6 +846,7 @@ private fun WelcomePage(state: OnboardingState, onAction: (OnboardingAction) -> 
             tag = "delete-with-recovery"
         )
     }
+    OnboardingLegalLinks()
 }
 
 @Composable
