@@ -11,7 +11,19 @@ import org.ramflux.data.BiometricAvailability
 import org.ramflux.data.ContactRequestPolicy
 import org.ramflux.designsystem.*
 
-enum class SettingsPage { GENERAL, ACCOUNT, DELETE_ACCOUNT, PRIVACY, APP_LOCK, DEVICES, PAIRING, APPEARANCE, LANGUAGE, DIAGNOSTICS, USERNAME }
+enum class SettingsPage {
+    GENERAL,
+    ACCOUNT,
+    DELETE_ACCOUNT,
+    PRIVACY,
+    APP_LOCK,
+    DEVICES,
+    PAIRING,
+    APPEARANCE,
+    LANGUAGE,
+    DIAGNOSTICS,
+    USERNAME
+}
 
 /** Authentication step inside [SettingsPage.DELETE_ACCOUNT]. */
 enum class SettingsDeleteAuthStep { OVERVIEW, CODE_KEYPAD, RECOVERY_PHRASE }
@@ -29,7 +41,7 @@ enum class SettingsDeleteAuthStep { OVERVIEW, CODE_KEYPAD, RECOVERY_PHRASE }
     val biometricAvailable: Boolean = false,
     val codeExhausted: Boolean = false,
     val biometricInvalidated: Boolean = false,
-    val problem: UiText? = null,
+    val problem: UiText? = null
 )
 
 /** Where the username claim form stands: closed, the name step, or the recovery-phrase step. */
@@ -149,7 +161,7 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
     val id: String,
     val local: Boolean,
     val label: String? = null,
-    val isPrimary: Boolean = false,
+    val isPrimary: Boolean = false
 )
 
 @Immutable data class SettingsStatus(val sessions: UiText, val sync: UiText, val node: UiText, val lastRun: UiText)

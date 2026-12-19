@@ -7,7 +7,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
-import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +38,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.fragment.app.FragmentActivity
 import java.util.Locale
 import kotlinx.coroutines.delay
 import org.ramflux.data.AccountCode
@@ -443,11 +443,7 @@ internal fun LazyListScope.deleteAccountPage(state: SettingsState, onAction: (Se
 }
 
 @Composable
-private fun DeletePrimaryOverview(
-    state: SettingsState,
-    delete: SettingsAccountDelete,
-    onAction: (SettingsAction) -> Unit
-) {
+private fun DeletePrimaryOverview(state: SettingsState, delete: SettingsAccountDelete, onAction: (SettingsAction) -> Unit) {
     val theme = LocalRFTheme.current
     val context = LocalContext.current
     val fragmentActivity = remember(context) { context.findSettingsFragmentActivity() }

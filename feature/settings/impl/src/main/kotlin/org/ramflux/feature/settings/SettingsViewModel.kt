@@ -1513,11 +1513,7 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    private suspend fun executeDeleteAccount(
-        account: String,
-        authMode: AccountDeleteAuthMode,
-        answer: suspend () -> CharArray?,
-    ) {
+    private suspend fun executeDeleteAccount(account: String, authMode: AccountDeleteAuthMode, answer: suspend () -> CharArray?) {
         when (val result = accounts.deleteAccount(account, authMode, answer)) {
             is ClientResult.Ready -> {
                 session.recheckAppLock()

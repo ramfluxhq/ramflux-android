@@ -5,7 +5,6 @@ package org.ramflux.feature.settings
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
@@ -18,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import org.ramflux.data.AppLanguage
 import org.ramflux.designsystem.*
 import org.ramflux.designsystem.kit.*
@@ -317,7 +317,7 @@ private const val TERMS_OF_USE_URL = "https://ramflux.org/terms.html"
 private const val SUPPORT_URL = "https://ramflux.org/support.html"
 
 private fun openExternalUrl(context: Context, url: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+    val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {

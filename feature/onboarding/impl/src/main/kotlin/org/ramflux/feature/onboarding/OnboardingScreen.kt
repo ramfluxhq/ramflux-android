@@ -483,7 +483,11 @@ private fun OnboardingFooter(
                     tag = "recovery-delete-done"
                 )
             } else {
-                val hasNode = (state.recoveryDeleteNodeId ?: state.nodes.firstOrNull { it.isDefault }?.id ?: state.nodes.firstOrNull()?.id) != null
+                val hasNode = (
+                    state.recoveryDeleteNodeId
+                        ?: state.nodes.firstOrNull { it.isDefault }?.id
+                        ?: state.nodes.firstOrNull()?.id
+                    ) != null
                 Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
                     KitButton(
                         stringResource(R.string.ui_cancel),

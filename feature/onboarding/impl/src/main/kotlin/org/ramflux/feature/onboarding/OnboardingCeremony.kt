@@ -8,11 +8,9 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
 import org.ramflux.data.AccountCode
 import org.ramflux.designsystem.LocalRFTheme
@@ -155,11 +155,7 @@ private fun CreateAccountColumn(state: OnboardingState, onAction: (OnboardingAct
 }
 
 @Composable
-private fun TermsAcceptanceBlock(
-    accepted: Boolean,
-    enabled: Boolean,
-    onAcceptedChange: (Boolean) -> Unit
-) {
+private fun TermsAcceptanceBlock(accepted: Boolean, enabled: Boolean, onAcceptedChange: (Boolean) -> Unit) {
     val theme = LocalRFTheme.current
     Column(verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)) {
         Row(
@@ -194,10 +190,7 @@ private fun TermsAcceptanceBlock(
 
 /** Non-blocking Terms of Use and Privacy Policy links shown across onboarding entry points. */
 @Composable
-internal fun OnboardingLegalLinks(
-    modifier: Modifier = Modifier,
-    centered: Boolean = false
-) {
+internal fun OnboardingLegalLinks(modifier: Modifier = Modifier, centered: Boolean = false) {
     val theme = LocalRFTheme.current
     val context = LocalContext.current
     FlowRow(
@@ -229,7 +222,7 @@ internal fun OnboardingLegalLinks(
 }
 
 private fun openExternalUrl(context: Context, url: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+    val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {
