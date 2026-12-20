@@ -121,6 +121,7 @@ internal object KitIcons {
         "trash-2" to R.drawable.ic_kit_trash_2,
         "triangle-alert" to R.drawable.ic_kit_triangle_alert,
         "type" to R.drawable.ic_kit_type,
+        "unlink" to R.drawable.ic_kit_unlink,
         "user-cog" to R.drawable.ic_kit_user_cog,
         "user-lock" to R.drawable.ic_kit_user_lock,
         "user-minus" to R.drawable.ic_kit_user_minus,

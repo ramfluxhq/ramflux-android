@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Register the `unlink` Lucide vector drawable (`core/designsystem/kit-icons.json`, `ic_kit_unlink.xml`, `KitIcons.kt`) used by the secondary-device Unlink rows in `SettingsPages`, and update reviewed shell board deviations (`app/src/test/resources/shell-previews/expected-deviations.json`) for the onboarding Terms/Privacy/age attestation (`MOB-N01`, `MOB-S18`).
+
 - Repin Core SDK contract to `d8cdd3926de4` (`d8cdd3926de4422d2043133c15a8f5457c8ee9b7`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`; no ABI, JNI, or runtime method changes; includes delete close-frame delivery, deleted-anchor convergence, idempotent recovery delete, and C-ABI v2 terminal session-event ordering).
 
 - Align EU and global legal compliance across onboarding and Settings (`:app`, `:feature:onboarding`, `:feature:settings`): updated the unchecked account-creation attestation across all 6 shipped locales (`en`, `es`, `ja`, `ko`, `zh-rCN`, `zh-rTW`) to include Privacy Policy acknowledgement and minimum age confirmation (16+ in the EEA, 13+ elsewhere), added non-blocking Terms of Use and Privacy Policy links on Welcome, Link, and Recover screens, and added persistent Privacy Policy, Terms of Use, and Support links in `Settings -> About`.

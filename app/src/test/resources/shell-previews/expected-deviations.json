@@ -5410,8 +5410,8 @@
       ]
     },
     "MOB-N01.light--zh-CN": {
-      "percent": 8.21,
-      "reason": "create account display name (pass 6, re-reviewed): grouped page tone, header without rule, 3:1 WCAG field outline and node card with trailing chevron; residuals are 1-2 dp text rendering differences.",
+      "percent": 10.66,
+      "reason": "create account display name (2026-12-19, re-reviewed): grouped page tone, header without rule, 3:1 WCAG field outline, node card with trailing chevron, unchecked Terms/Privacy/age attestation checkbox, Terms of Use and Privacy Policy links, and disabled create button until attested.",
       "regions": [
         {
           "kind": "different",
@@ -5419,6 +5419,15 @@
           "y": 758,
           "w": 361,
           "h": 52,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 80,
+          "y": 436,
+          "w": 210,
+          "h": 15,
           "dx": 0,
           "dy": 0
         },
@@ -5432,6 +5441,15 @@
           "dy": 0
         },
         {
+          "kind": "extra",
+          "x": 110,
+          "y": 481,
+          "w": 165,
+          "h": 15,
+          "dx": 0,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 75,
           "y": 296,
@@ -5439,6 +5457,24 @@
           "h": 17,
           "dx": -2,
           "dy": -1
+        },
+        {
+          "kind": "extra",
+          "x": 216,
+          "y": 458,
+          "w": 134,
+          "h": 16,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 80,
+          "y": 458,
+          "w": 110,
+          "h": 16,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "different",
@@ -5486,6 +5522,42 @@
           "dy": -1
         },
         {
+          "kind": "extra",
+          "x": 163,
+          "y": 618,
+          "w": 67,
+          "h": 17,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 162,
+          "y": 566,
+          "w": 68,
+          "h": 17,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 285,
+          "y": 481,
+          "w": 80,
+          "h": 15,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 300,
+          "y": 436,
+          "w": 65,
+          "h": 15,
+          "dx": 0,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 54,
           "y": 390,
@@ -5500,6 +5572,24 @@
           "y": 217,
           "w": 83,
           "h": 14,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 191,
+          "y": 503,
+          "w": 59,
+          "h": 16,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 117,
+          "y": 503,
+          "w": 64,
+          "h": 16,
           "dx": 0,
           "dy": 0
         },
@@ -5522,11 +5612,29 @@
           "dy": 0
         },
         {
+          "kind": "extra",
+          "x": 291,
+          "y": 503,
+          "w": 43,
+          "h": 16,
+          "dx": 0,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 16,
           "y": 252,
           "w": 26,
           "h": 14,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 28,
+          "y": 476,
+          "w": 24,
+          "h": 24,
           "dx": 0,
           "dy": 0
         },
@@ -5549,6 +5657,15 @@
           "dy": 1
         },
         {
+          "kind": "extra",
+          "x": 80,
+          "y": 481,
+          "w": 20,
+          "h": 15,
+          "dx": 0,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 30,
           "y": 81,
@@ -5558,11 +5675,74 @@
           "dy": 1
         },
         {
+          "kind": "extra",
+          "x": 101,
+          "y": 504,
+          "w": 13,
+          "h": 15,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 275,
+          "y": 504,
+          "w": 13,
+          "h": 15,
+          "dx": 0,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 327,
           "y": 371,
           "w": 26,
           "h": 14,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 80,
+          "y": 526,
+          "w": 20,
+          "h": 15,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 89,
+          "y": 505,
+          "w": 8,
+          "h": 12,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 263,
+          "y": 505,
+          "w": 7,
+          "h": 12,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 81,
+          "y": 505,
+          "w": 5,
+          "h": 12,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 255,
+          "y": 505,
+          "w": 5,
+          "h": 12,
           "dx": 0,
           "dy": 0
         },
@@ -5576,11 +5756,29 @@
           "dy": 0
         },
         {
+          "kind": "extra",
+          "x": 110,
+          "y": 535,
+          "w": 6,
+          "h": 6,
+          "dx": 0,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 38,
           "y": 304,
           "w": 6,
           "h": 18,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 202,
+          "y": 468,
+          "w": 3,
+          "h": 6,
           "dx": 0,
           "dy": 0
         },
@@ -6118,13 +6316,22 @@
       ]
     },
     "MOB-S18.light--zh-CN": {
-      "percent": 8.46,
-      "reason": "welcome (pass 6): intro and button stack at the board positions; the back affordance is kept (the board draws none, the gateway stays reachable), the recover text button is the 44 dp Kit text button (centre 3-4 dp lower) The wordmark reads \"Ramflux Dev\" in the debug build (own application id, 7dd1deb), the board shows \"Ramflux\".",
+      "percent": 15.31,
+      "reason": "welcome (2026-12-19, re-reviewed): intro and button stack with Terms of Use and Privacy Policy links below recovery action; back affordance kept, recover text button uses 44 dp Kit text button, and debug wordmark reads \"Ramflux Dev\".",
       "regions": [
         {
           "kind": "different",
+          "x": 15,
+          "y": 602,
+          "w": 363,
+          "h": 149,
+          "dx": 0,
+          "dy": 8
+        },
+        {
+          "kind": "extra",
           "x": 16,
-          "y": 638,
+          "y": 542,
           "w": 361,
           "h": 52,
           "dx": 0,
@@ -6149,12 +6356,12 @@
           "dy": 0
         },
         {
-          "kind": "shifted",
+          "kind": "different",
           "x": 137,
           "y": 773,
           "w": 119,
           "h": 20,
-          "dx": 0,
+          "dx": 8,
           "dy": 4
         },
         {
@@ -6165,6 +6372,15 @@
           "h": 21,
           "dx": 0,
           "dy": -1
+        },
+        {
+          "kind": "different",
+          "x": 146,
+          "y": 717,
+          "w": 100,
+          "h": 24,
+          "dx": 0,
+          "dy": 8
         },
         {
           "kind": "shifted",
@@ -6186,15 +6402,6 @@
         },
         {
           "kind": "different",
-          "x": 146,
-          "y": 715,
-          "w": 100,
-          "h": 18,
-          "dx": 0,
-          "dy": -1
-        },
-        {
-          "kind": "different",
           "x": 16,
           "y": 230,
           "w": 154,
@@ -6208,42 +6415,6 @@
           "y": 81,
           "w": 16,
           "h": 16,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 373,
-          "y": 697,
-          "w": 5,
-          "h": 5,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 15,
-          "y": 697,
-          "w": 5,
-          "h": 5,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 373,
-          "y": 746,
-          "w": 5,
-          "h": 5,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 15,
-          "y": 746,
-          "w": 5,
-          "h": 5,
           "dx": 0,
           "dy": 0
         }
