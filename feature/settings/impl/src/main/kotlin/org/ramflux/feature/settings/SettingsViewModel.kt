@@ -2082,8 +2082,17 @@ private fun ClientProblem.deleteAccountMessage(): UiText = when (statusName ?: c
 }
 
 internal fun diagnosticsExportFileName(nowMs: Long): String {
-    val stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
-        .withZone(java.time.ZoneOffset.UTC)
-        .format(java.time.Instant.ofEpochMilli(nowMs))
+    val utc = java.time.Instant.ofEpochMilli(nowMs).atOffset(java.time.ZoneOffset.UTC)
+    val stamp = java.time.format.DateTimeFormatterBuilder()
+        .appendValue(java.time.temporal.ChronoField.YEAR, 4)
+        .appendValue(java.time.temporal.ChronoField.MONTH_OF_YEAR, 2)
+        .appendValue(java.time.temporal.ChronoField.DAY_OF_MONTH, 2)
+        .appendLiteral('T')
+        .appendValue(java.time.temporal.ChronoField.HOUR_OF_DAY, 2)
+        .appendValue(java.time.temporal.ChronoField.MINUTE_OF_HOUR, 2)
+        .appendValue(java.time.temporal.ChronoField.SECOND_OF_MINUTE, 2)
+        .appendLiteral('Z')
+        .toFormatter(java.util.Locale.ROOT)
+        .format(utc)
     return "ramflux-diagnostics-$stamp.json"
 }
