@@ -129,4 +129,46 @@ class NetworkChangedTest {
         assertEquals(2, suspendCalls)
         assertTrue(host.state.value is HostState.Suspended)
     }
+
+    @Test fun androidCoreHostForwardsPreResumeNetworkStrictlyBeforeResumeAndNotWhenAlreadyRunning() = runTest(timeout = 5.seconds) {
+        val timeline = mutableListOf<String>()
+        val base = FakeAbi()
+        val native = object : NativeCore by base {
+            override fun networkChanged(core: Long, kind: Int, label: ByteArray?): Int {
+                timeline += "networkChanged:$kind:${label?.decodeToString()}"
+                return base.networkChanged(core, kind, label)
+            }
+
+            override fun suspendClient(core: Long): Int {
+                timeline += "suspend"
+                return 0
+            }
+
+            override fun resumeClient(core: Long): Int {
+                timeline += "resume"
+                return 0
+            }
+        }
+        val host = AndroidCoreHost(native, "/test/pre-resume-order", "a".repeat(64))
+
+        // Cold start: pre-resume network hint is ignored because no suspended handle exists yet.
+        assertTrue(host.foreground(NetworkChangeKind.AVAILABLE to "wifi") is CoreResult.Success)
+        assertTrue(timeline.isEmpty())
+
+        // Negative control: calling foreground while already Running never fires networkChanged or resume.
+        assertTrue(host.foreground(NetworkChangeKind.AVAILABLE to "wifi") is CoreResult.Success)
+        assertTrue(timeline.isEmpty())
+
+        // Suspend, verify live notifyNetworkChanged while suspended stays a no-op, then resume with AVAILABLE.
+        assertTrue(host.background() is CoreResult.Success)
+        assertNull(host.notifyNetworkChanged(NetworkChangeKind.LOST, null))
+        assertEquals(listOf("suspend"), timeline)
+
+        assertTrue(host.foreground(NetworkChangeKind.AVAILABLE to "cellular") is CoreResult.Success)
+        assertEquals(
+            listOf("suspend", "networkChanged:0:cellular", "resume"),
+            timeline,
+        )
+        assertTrue(host.state.value is HostState.Running)
+    }
 }

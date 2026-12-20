@@ -17,4 +17,7 @@ sealed interface SettingsEvent {
 
     /** Opens the app-lock-gated photo picker for the account's own avatar. */
     data object PickAvatar : SettingsEvent
+
+    /** Opens the Storage Access Framework save dialog for a prepared sanitized diagnostics JSON payload. */
+    data class SaveDiagnosticsExport(val suggestedName: String) : SettingsEvent
 }

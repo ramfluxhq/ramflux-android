@@ -131,7 +131,9 @@ internal class DefaultClientSessionRepository(
     }
 
     // Acquire in caller order before dispatching IO, so a late foreground cannot overtake background.
-    override suspend fun foreground() {
+    override suspend fun foreground() = foreground(networkBeforeResume = null)
+
+    override suspend fun foreground(networkBeforeResume: NetworkChange?) {
         deferredDeviceLock = false
         transitions.withLock {
             withContext(io + NonCancellable) {
@@ -148,7 +150,7 @@ internal class DefaultClientSessionRepository(
                         mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
                     }
                     val held = holdsLock(current)
-                    mutable.value = when (val result = driver.open()) {
+                    mutable.value = when (val result = driver.open(networkBeforeResume)) {
                         is ClientResult.Ready -> current.copy(appLock = AppLockPhase.UNKNOWN, suspended = false, problem = null)
                         is ClientResult.Failed -> current.copy(phase = ClientPhase.FAILED, problem = result.problem, suspended = false, lockHeld = held)
                         is ClientResult.Unavailable -> current.copy(phase = ClientPhase.FAILED, suspended = false, lockHeld = held,
@@ -160,7 +162,7 @@ internal class DefaultClientSessionRepository(
                     return@withContext
                 }
                 mutable.value = current.copy(phase = ClientPhase.OPENING, problem = null, suspended = false)
-                when (val result = driver.open()) {
+                when (val result = driver.open(networkBeforeResume = null)) {
                     is ClientResult.Ready -> {
                         mutable.value = ClientSnapshot(ClientPhase.OPEN, mutable.value.generation + 1)
                         clientDebugEvent("session.open")

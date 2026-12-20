@@ -60,33 +60,44 @@ class AndroidCoreHost internal constructor(private val native: NativeCore, priva
             } }
     }
 
-    suspend fun foreground(): CoreResult<CoreClient> = withContext(NonCancellable) {
-        transitions.withLock {
-            val current = mutableState.value
-            if (current is HostState.Running) return@withLock CoreResult.Success(current.client)
-            if (current is HostState.Suspended) {
-                return@withLock when (val resumed = current.client.resume()) {
-                    is CoreResult.Success -> {
-                        mutableState.value = HostState.Running(current.client)
-                        CoreResult.Success(current.client)
+    /**
+     * Opens or resumes the native client. When resuming from [HostState.Suspended], [networkBeforeResume] is
+     * forwarded to Core *before* `resume()` so its connection worker starts with current reachability instead of
+     * aborting the first handshake on a post-resume network change.
+     */
+    suspend fun foreground(networkBeforeResume: Pair<NetworkChangeKind, String?>? = null): CoreResult<CoreClient> =
+        withContext(NonCancellable) {
+            transitions.withLock {
+                val current = mutableState.value
+                if (current is HostState.Running) return@withLock CoreResult.Success(current.client)
+                if (current is HostState.Suspended) {
+                    networkBeforeResume?.let { (kind, label) ->
+                        current.client.notifyNetworkChanged(kind, label)
                     }
-                    // A data-root conflict leaves the client suspended; the next foreground tries again.
-                    is CoreResult.Failure -> resumed
+                    return@withLock when (val resumed = current.client.resume()) {
+                        is CoreResult.Success -> {
+                            mutableState.value = HostState.Running(current.client)
+                            CoreResult.Success(current.client)
+                        }
+                        // A data-root conflict leaves the client suspended; the next foreground tries again.
+                        is CoreResult.Failure -> resumed
+                    }
                 }
-            }
-            when (val result = CoreClient.open(native, dataRoot, expectedDescriptorFingerprint, openConfig = openConfig)) {
-                is CoreResult.Success -> {
-                    mutableState.value = HostState.Running(result.value)
-                    result
-                }
-                is CoreResult.Failure -> {
-                    mutableState.value = HostState.Failed(result.error,
-                        shutdownPending = current is HostState.Failed && current.shutdownPending)
-                    result
+                when (val result = CoreClient.open(native, dataRoot, expectedDescriptorFingerprint, openConfig = openConfig)) {
+                    is CoreResult.Success -> {
+                        mutableState.value = HostState.Running(result.value)
+                        result
+                    }
+                    is CoreResult.Failure -> {
+                        mutableState.value = HostState.Failed(
+                            result.error,
+                            shutdownPending = current is HostState.Failed && current.shutdownPending
+                        )
+                        result
+                    }
                 }
             }
         }
-    }
 
     /** Background: suspending is a completed transition (files closed when it returns), never a fire-and-forget callback. */
     suspend fun background(): CoreResult<kotlinx.serialization.json.JsonObject> = withContext(NonCancellable) {

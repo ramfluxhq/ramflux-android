@@ -97,6 +97,15 @@ interface ClientSessionRepository {
     val sessionNotices: Flow<AccountSessionNotice>
         get() = emptyFlow()
     suspend fun foreground()
+
+    /**
+     * Brings the client to foreground, optionally forwarding [networkBeforeResume] onto a suspended native client
+     * *before* `resume()` so Core starts its first session dial with current reachability instead of aborting on a
+     * post-resume `CHANGED` notification.
+     */
+    suspend fun foreground(networkBeforeResume: NetworkChange?) {
+        foreground()
+    }
     suspend fun background()
     suspend fun availability(feature: ClientFeature): ClientResult<Unit>
 

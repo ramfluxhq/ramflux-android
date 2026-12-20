@@ -541,4 +541,88 @@ class SettingsViewModelTest {
         assertEquals("committed", vm.state.value.usernameState)
         assertEquals("alice", vm.state.value.usernameName)
     }
+
+    @Test fun diagnosticsExportEmitsSaveEventAndHandlesSavedCancelledAndFailureCleanly() = runTest(timeout = 5.seconds) {
+        val status = FakeAccountStatus()
+        val vm = SettingsViewModel(
+            FakeSettingsAccounts(),
+            FakeDeviceDirectory(),
+            status,
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity()
+        )
+        observe(vm)
+        val events = mutableListOf<SettingsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        runCurrent()
+
+        vm.onAction(SettingsAction.Page(SettingsPage.DIAGNOSTICS))
+        vm.onAction(SettingsAction.ExportDiagnostics)
+        runCurrent()
+
+        assertEquals(listOf<String?>("a"), status.exportAccounts)
+        val saveEvent = events.single() as SettingsEvent.SaveDiagnosticsExport
+        assertTrue(saveEvent.suggestedName.startsWith("ramflux-diagnostics-"))
+        assertTrue(saveEvent.suggestedName.endsWith("Z.json"))
+        assertTrue(vm.state.value.diagnosticsExport.working)
+        val bytes = vm.takePendingDiagnosticsExport()
+        assertNotNull(bytes)
+        assertNull("payload must be consumed once and cleared", vm.takePendingDiagnosticsExport())
+
+        vm.onAction(SettingsAction.DiagnosticsExportSaved)
+        runCurrent()
+        assertFalse(vm.state.value.diagnosticsExport.working)
+        assertTrue(vm.state.value.diagnosticsExport.saved)
+        assertNull(vm.state.value.diagnosticsExport.problem)
+
+        // Cancelled SAF picker clears pending payload without raising an error banner.
+        vm.onAction(SettingsAction.ExportDiagnostics)
+        runCurrent()
+        vm.onAction(SettingsAction.DiagnosticsExportCancelled)
+        runCurrent()
+        assertNull(vm.takePendingDiagnosticsExport())
+        assertFalse(vm.state.value.diagnosticsExport.working)
+        assertNull(vm.state.value.diagnosticsExport.problem)
+
+        // Repository failure surfaces error banner and never emits a SaveDiagnosticsExport event.
+        val countBeforeFail = events.size
+        status.exportResult = failure()
+        vm.onAction(SettingsAction.ExportDiagnostics)
+        runCurrent()
+        assertEquals(countBeforeFail, events.size)
+        assertFalse(vm.state.value.diagnosticsExport.working)
+        assertFalse(vm.state.value.diagnosticsExport.saved)
+        assertNotNull(vm.state.value.diagnosticsExport.problem)
+    }
+
+    @Test fun diagnosticsExportStillWorksWithoutAnOpenAccount() = runTest(timeout = 5.seconds) {
+        val accounts = FakeSettingsAccounts().apply { result = ClientResult.Ready(AccountCatalog(emptyList(), null)) }
+        val status = FakeAccountStatus()
+        val vm = SettingsViewModel(
+            accounts,
+            FakeDeviceDirectory(),
+            status,
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity()
+        )
+        observe(vm)
+        val events = mutableListOf<SettingsEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        runCurrent()
+
+        vm.onAction(SettingsAction.Page(SettingsPage.DIAGNOSTICS))
+        vm.onAction(SettingsAction.ExportDiagnostics)
+        runCurrent()
+
+        assertEquals(listOf<String?>(null), status.exportAccounts)
+        assertTrue(events.single() is SettingsEvent.SaveDiagnosticsExport)
+        vm.onAction(SettingsAction.DiagnosticsExportFailed)
+        runCurrent()
+        assertFalse(vm.state.value.diagnosticsExport.working)
+        assertNotNull(vm.state.value.diagnosticsExport.problem)
+    }
 }

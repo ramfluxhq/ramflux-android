@@ -96,6 +96,14 @@
     <string name="settings_diagnostics_about">诊断与关于</string>
     <!-- Value under the diagnostics row. -->
     <string name="settings_diagnostics_about_help">运行状态与版本</string>
+    <!-- Button on diagnostics page: exports sanitized logs and networking telemetry as JSON. -->
+    <string name="settings_diagnostics_export">导出脱敏诊断信息</string>
+    <!-- Explanation under the diagnostics export button. -->
+    <string name="settings_diagnostics_export_help">保存已脱敏的连接日志与遥测数据，不包含账户 ID、联系人、消息或密钥。</string>
+    <!-- Confirmation banner after the sanitized diagnostics JSON file is saved. -->
+    <string name="settings_diagnostics_export_saved">已保存脱敏诊断信息。</string>
+    <!-- Error banner when saving the diagnostics JSON file fails. -->
+    <string name="settings_diagnostics_export_failed">无法保存诊断文件。</string>
     <!-- Section title on the account page. -->
     <string name="settings_security">安全</string>
     <!-- Row that changes the six-digit account code. -->

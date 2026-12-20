@@ -272,4 +272,40 @@ class SettingsScreenTest {
         compose.onNodeWithTag("about-terms-of-use").assertTextContains("使用条款")
         compose.onNodeWithTag("about-support").assertTextContains("支持")
     }
+
+    @Test fun diagnosticsExportButtonEmitsActionAndShowsLocalizedSavedOrErrorFeedback() {
+        var locale by mutableStateOf("en")
+        var state by mutableStateOf(SettingsState(page = SettingsPage.DIAGNOSTICS, accountLabel = "Alice"))
+        val actions = mutableListOf<SettingsAction>()
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
+                RamfluxTheme { SettingsScreen(state, actions::add) }
+            }
+        }
+
+        compose.onNodeWithTag("diagnostics-export").assertTextContains("Export sanitized diagnostics").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf<SettingsAction>(SettingsAction.ExportDiagnostics), actions)
+            state = state.copy(diagnosticsExport = SettingsDiagnosticsExport(saved = true))
+        }
+        compose.onNodeWithTag("diagnostics-export-saved").assertExists()
+        compose.onNodeWithText("Sanitized diagnostics saved.").assertExists()
+
+        compose.runOnIdle { locale = "zh-CN" }
+        compose.onNodeWithTag("diagnostics-export").assertTextContains("导出脱敏诊断信息")
+        compose.onNodeWithTag("diagnostics-export-saved").assertExists()
+        compose.onNodeWithText("已保存脱敏诊断信息。").assertExists()
+
+        compose.runOnIdle {
+            locale = "en"
+            state = state.copy(
+                diagnosticsExport = SettingsDiagnosticsExport(
+                    problem = uiText(org.ramflux.feature.settings.impl.R.string.settings_diagnostics_export_failed)
+                )
+            )
+        }
+        compose.onNodeWithTag("diagnostics-export-saved").assertDoesNotExist()
+        compose.onNodeWithTag("diagnostics-export-error").assertExists()
+        compose.onNodeWithText("Could not save the diagnostics file.").assertExists()
+    }
 }

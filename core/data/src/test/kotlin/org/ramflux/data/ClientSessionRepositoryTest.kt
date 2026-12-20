@@ -575,6 +575,38 @@ class ClientSessionRepositoryTest {
         assertFalse(repository.status.value.appLockCovers())
         assertFalse(repository.status.value.suspended)
     }
+
+    @Test fun foregroundForwardsPreResumeNetworkOnlyWhenResumingFromSuspend() = runTest(timeout = 5.seconds) {
+        val opens = mutableListOf<NetworkChange?>()
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = open(null)
+            override suspend fun open(networkBeforeResume: NetworkChange?): ClientResult<Unit> {
+                opens += networkBeforeResume
+                return ClientResult.Ready(Unit)
+            }
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading = AppLockReading(AppLockPhase.OPEN, enabled = false, account = "acct")
+        }
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler))
+
+        // Cold start ignores pre-resume network hint so open() is not perturbed before Core starts.
+        repository.foreground(NetworkChange(NetworkChangeKind.AVAILABLE, "wifi"))
+        assertEquals(listOf<NetworkChange?>(null), opens)
+
+        // Already running: foreground() does not re-open or pass a pre-resume network hint.
+        repository.foreground(NetworkChange(NetworkChangeKind.AVAILABLE, "wifi"))
+        assertEquals(listOf<NetworkChange?>(null), opens)
+
+        // Suspended -> resume: forwards AVAILABLE before resume().
+        repository.background()
+        assertTrue(repository.status.value.suspended)
+        repository.foreground(NetworkChange(NetworkChangeKind.AVAILABLE, "cellular"))
+        assertEquals(
+            listOf<NetworkChange?>(null, NetworkChange(NetworkChangeKind.AVAILABLE, "cellular")),
+            opens
+        )
+        assertFalse(repository.status.value.suspended)
+    }
 }
 
 /** Records the card lifecycle calls and the app lock phase the screens showed when the cards were suspended. */

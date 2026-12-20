@@ -56,9 +56,17 @@ class FakeAccountStatus : AccountStatusRepository {
     var result: ClientResult<AccountStatus> = ClientResult.Ready(
         AccountStatus(SecureSessions.READY, SyncPhase.NOT_RECORDED, NodeHealth.NOT_RECORDED, null)
     )
+    val exportAccounts = mutableListOf<String?>()
+    var exportResult: ClientResult<ByteArray> = ClientResult.Ready(
+        "{\"schema\":\"ramflux.client.diag_export.v1\"}".toByteArray(Charsets.UTF_8)
+    )
     override suspend fun read(account: String): ClientResult<AccountStatus> {
         reads++
         return result
+    }
+    override suspend fun exportSanitizedDiagnostics(account: String?): ClientResult<ByteArray> {
+        exportAccounts += account
+        return exportResult
     }
 }
 class FakeSettingsAppearance : AppearanceRepository {

@@ -14,6 +14,9 @@ import org.ramflux.sdk.*
 /** Data-internal native boundary, so lifecycle ordering can be verified without a native process. */
 internal interface ClientLifecycleDriver {
     suspend fun open(): ClientResult<Unit>
+
+    /** Opens or resumes the client, optionally resyncing [networkBeforeResume] on a suspended client before `resume()`. */
+    suspend fun open(networkBeforeResume: NetworkChange?): ClientResult<Unit> = open()
     /** Suspends the open client for the background (files and network released, accounts kept unlocked). */
     suspend fun suspend(): ClientResult<Unit>
 
@@ -57,12 +60,15 @@ internal class AndroidClientLifecycleDriver(
     private val sdk: RepositoryTransport = SdkRepositoryTransport { (host?.state?.value as? HostState.Running)?.client }
     val transport: RepositoryTransport = AppLockRefusalTransport(sdk) { refused?.invoke() }
     private val reader = AppLockReader(transport, presented)
-    override suspend fun open(): ClientResult<Unit> {
+    override suspend fun open(): ClientResult<Unit> = open(networkBeforeResume = null)
+
+    override suspend fun open(networkBeforeResume: NetworkChange?): ClientResult<Unit> {
         if (host == null) when (val created = AndroidCoreHost.create(context, descriptor, openConfig)) {
             is CoreResult.Failure -> return ClientResult.Failed(created.error.appProblem())
             is CoreResult.Success -> host = created.value
         }
-        return when (val opened = host?.foreground()) {
+        val sdkNetwork = networkBeforeResume?.let { it.kind.toSdk() to it.label }
+        return when (val opened = host?.foreground(sdkNetwork)) {
             is CoreResult.Success -> ClientResult.Ready(Unit).also { watchTerminations() }
             is CoreResult.Failure -> ClientResult.Failed(opened.error.appProblem())
             null -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, -1, ClientOutcome.NONE))
@@ -89,12 +95,13 @@ internal class AndroidClientLifecycleDriver(
     override fun resubscribeAfterUnlock(account: String) = transport.resubscribeAfterUnlock(account)
 
     override fun notifyNetworkChanged(kind: NetworkChangeKind, label: String?) {
-        val sdkKind = when (kind) {
-            NetworkChangeKind.AVAILABLE -> org.ramflux.sdk.NetworkChangeKind.AVAILABLE
-            NetworkChangeKind.CHANGED -> org.ramflux.sdk.NetworkChangeKind.CHANGED
-            NetworkChangeKind.LOST -> org.ramflux.sdk.NetworkChangeKind.LOST
-        }
-        host?.notifyNetworkChanged(sdkKind, label)
+        host?.notifyNetworkChanged(kind.toSdk(), label)
+    }
+
+    private fun NetworkChangeKind.toSdk(): org.ramflux.sdk.NetworkChangeKind = when (this) {
+        NetworkChangeKind.AVAILABLE -> org.ramflux.sdk.NetworkChangeKind.AVAILABLE
+        NetworkChangeKind.CHANGED -> org.ramflux.sdk.NetworkChangeKind.CHANGED
+        NetworkChangeKind.LOST -> org.ramflux.sdk.NetworkChangeKind.LOST
     }
 
     /** Follows the terminal closes and session changes of the client that is open now; a later open follows its own client. */

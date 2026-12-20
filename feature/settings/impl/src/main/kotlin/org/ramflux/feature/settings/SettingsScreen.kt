@@ -122,6 +122,7 @@ fun SettingsScreen(
                                 SettingsPage.PAIRING -> pairingPage(state, onAction, drawInvitation, drawInvitationQr)
                                 SettingsPage.DIAGNOSTICS -> diagnosticsPage(
                                     state,
+                                    onAction,
                                     { AboutSection() }
                                 ) { label, value, divider -> StatusRow(label, value, divider) }
                                 SettingsPage.LANGUAGE -> languagePage(state, onAction) { id, label, selected, enabled, divider, select ->

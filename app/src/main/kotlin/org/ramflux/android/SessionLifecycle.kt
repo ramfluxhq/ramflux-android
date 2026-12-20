@@ -26,6 +26,7 @@ import org.ramflux.data.ChatOutboxRepository
 import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.MessageHistoryRepository
+import org.ramflux.data.NetworkChange
 import org.ramflux.data.NetworkChangeKind
 import org.ramflux.data.NetworkConnectivity
 import org.ramflux.data.SystemPromptGuard
@@ -178,14 +179,14 @@ class SessionLifecycle internal constructor(
         }
     }
 
-    /** Brings Core to foreground for an active background wake and nudges reconnect if online. */
+    /**
+     * Brings Core to foreground for an active background wake. Resyncs `AVAILABLE` before `resume()` when returning
+     * from suspend while online so Core dials once with fresh reachability without a post-resume `CHANGED` abort.
+     */
     internal suspend fun ensureForegroundForWake() {
         lifecycleMutex.withLock {
-            val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
-            session.foreground()
-            if (wasSuspendedOrClosed) {
-                notifyOnlineReconnectHint()
-            }
+            val preResumeNetwork = preResumeNetworkHint()
+            session.foreground(preResumeNetwork)
         }
     }
 
@@ -212,21 +213,35 @@ class SessionLifecycle internal constructor(
                 if (!uiForeground) return@withLock
                 deferredBackgroundAfterWake = false
                 val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
-                session.foreground()
+                val preResumeNetwork = preResumeNetworkHint()
+                session.foreground(preResumeNetwork)
                 if (!uiForeground) return@withLock
                 val live = session.status.value.phase == ClientPhase.OPEN && !session.status.value.suspended
                 if (live) {
                     val now = clock()
-                    val shouldNudge = wasSuspendedOrClosed || forceReconnect ||
-                        lastReconnectHintMs == Long.MIN_VALUE ||
-                        (now - lastReconnectHintMs) >= RECONNECT_COALESCE_MS
-                    if (shouldNudge && notifyOnlineReconnectHint()) {
+                    if (wasSuspendedOrClosed) {
+                        // Core just opened or resumed with pre-resume reachability: do not fire CHANGED right after
+                        // foreground() (which would abort connect_attempt #1 mid-handshake) and coalesce any
+                        // immediate back-to-back onStart within RECONNECT_COALESCE_MS.
                         lastReconnectHintMs = now
+                    } else if (!ActiveCallGuard.isActive) {
+                        val shouldNudge = forceReconnect ||
+                            lastReconnectHintMs == Long.MIN_VALUE ||
+                            (now - lastReconnectHintMs) >= RECONNECT_COALESCE_MS
+                        if (shouldNudge && notifyOnlineReconnectHint()) {
+                            lastReconnectHintMs = now
+                        }
                     }
                     onForegroundReady?.invoke()
                 }
             }
         }
+    }
+
+    private fun preResumeNetworkHint(): NetworkChange? = if (session.status.value.suspended && connectivity.isOnline()) {
+        NetworkChange(NetworkChangeKind.AVAILABLE, connectivity.currentNetworkLabel())
+    } else {
+        null
     }
 
     private fun notifyOnlineReconnectHint(): Boolean {

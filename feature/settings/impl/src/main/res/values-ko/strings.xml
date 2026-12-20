@@ -68,6 +68,10 @@
     <string name="settings_appearance_language_help">테마와 앱 언어</string>
     <string name="settings_diagnostics_about">진단 및 정보</string>
     <string name="settings_diagnostics_about_help">실행 상태와 버전</string>
+    <string name="settings_diagnostics_export">민감 정보 제외 진단 데이터 내보내기</string>
+    <string name="settings_diagnostics_export_help">계정 ID, 연락처, 메시지 또는 키를 제외하고 정제된 연결 로그와 원격 측정 데이터를 저장해요.</string>
+    <string name="settings_diagnostics_export_saved">정제된 진단 데이터를 저장했어요.</string>
+    <string name="settings_diagnostics_export_failed">진단 파일을 저장하지 못했어요.</string>
     <string name="settings_security">보안</string>
     <string name="settings_change_code">계정 코드 변경</string>
     <string name="settings_change_code_help">이 휴대폰에서 계정을 여는 6자리 코드</string>

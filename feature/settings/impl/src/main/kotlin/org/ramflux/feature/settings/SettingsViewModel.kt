@@ -101,6 +101,8 @@ class SettingsViewModel @Inject constructor(
     private var avatarGeneration = 0L
     private var usernameStatusJob: Job? = null
     private var deleteAccountJob: Job? = null
+    private var diagnosticsExportJob: Job? = null
+    private var pendingDiagnosticsExport: ByteArray? = null
     private val deleteCodeDigits = CharArray(AccountCode.DIGITS)
     private var deleteCodeLength = 0
     private var ticket = 0L
@@ -112,6 +114,8 @@ class SettingsViewModel @Inject constructor(
             capability?.cancel()
             avatarJob?.cancel()
             usernameStatusJob?.cancel()
+            diagnosticsExportJob?.cancel()
+            pendingDiagnosticsExport = null
             avatarRevision = null
             avatarGeneration++
             endPairing()
@@ -121,6 +125,7 @@ class SettingsViewModel @Inject constructor(
                     accountId = null, accountLabel = null, accountShortId = null, avatar = SettingsAvatar(),
                     username = null, usernameState = null, usernameName = null, usernameReason = null,
                     devices = persistentListOf(), devicesLoaded = false, status = null,
+                    diagnosticsExport = SettingsDiagnosticsExport(),
                     deviceProblem = null, statusProblem = null, accountRequired = false, loading = false, problem = null,
                     unavailable = null, confirmRevoke = null, networkingRecovery = false, confirmNetworkingRecovery = false,
                     appLock = SettingsAppLock(biometricAvailability = biometrics.availability()),
@@ -165,6 +170,7 @@ class SettingsViewModel @Inject constructor(
                     if (page == SettingsPage.PAIRING) endPairing()
                     if (page == SettingsPage.ACCOUNT) closeCodeChange()
                     if (page == SettingsPage.DELETE_ACCOUNT) resetDeleteAuth()
+                    if (page == SettingsPage.DIAGNOSTICS) cancelDiagnosticsExport()
                     if (page == SettingsPage.USERNAME && usernameJob?.isActive != true) {
                         local.update {
                             it.copy(
@@ -246,6 +252,9 @@ class SettingsViewModel @Inject constructor(
                 if (action.page == SettingsPage.APP_LOCK) readAppLock()
                 if (action.page == SettingsPage.USERNAME) readUsername()
                 if (action.page == SettingsPage.PAIRING) resumePersistedPairingIfAny()
+                if (action.page == SettingsPage.DIAGNOSTICS && !local.value.diagnosticsExport.working) {
+                    local.update { it.copy(diagnosticsExport = SettingsDiagnosticsExport()) }
+                }
             }
             is SettingsAction.Theme -> if (preferenceJob?.isActive != true && (action.id == null || ThemeCatalog.find(action.id) != null)) {
                 capability?.cancel()
@@ -415,7 +424,73 @@ class SettingsViewModel @Inject constructor(
             SettingsAction.SubmitDeleteWithCode -> submitDeleteWithCode()
             is SettingsAction.SubmitDeleteWithPhrase -> submitDeleteWithPhrase(action.phrase)
             SettingsAction.CancelDeleteAuth -> resetDeleteAuth()
+            SettingsAction.ExportDiagnostics -> exportDiagnostics()
+            SettingsAction.DiagnosticsExportSaved -> {
+                pendingDiagnosticsExport = null
+                local.update { it.copy(diagnosticsExport = SettingsDiagnosticsExport(saved = true)) }
+            }
+            SettingsAction.DiagnosticsExportCancelled -> {
+                pendingDiagnosticsExport = null
+                local.update { it.copy(diagnosticsExport = it.diagnosticsExport.copy(working = false)) }
+            }
+            SettingsAction.DiagnosticsExportFailed -> {
+                pendingDiagnosticsExport = null
+                local.update {
+                    it.copy(
+                        diagnosticsExport = SettingsDiagnosticsExport(
+                            problem = uiText(R.string.settings_diagnostics_export_failed)
+                        )
+                    )
+                }
+            }
         }
+    }
+
+    /** Hands over and clears the prepared sanitized diagnostics payload once the SAF destination is chosen. */
+    fun takePendingDiagnosticsExport(): ByteArray? = pendingDiagnosticsExport.also { pendingDiagnosticsExport = null }
+
+    private fun exportDiagnostics() {
+        if (diagnosticsExportJob?.isActive == true || local.value.diagnosticsExport.working) return
+        if (session.status.value.phase != ClientPhase.OPEN) {
+            local.update {
+                it.copy(diagnosticsExport = SettingsDiagnosticsExport(problem = uiText(R.string.settings_closed)))
+            }
+            return
+        }
+        val expected = ticket
+        val generation = session.status.value.generation
+        val account = activeAccount
+        pendingDiagnosticsExport = null
+        local.update { it.copy(diagnosticsExport = SettingsDiagnosticsExport(working = true)) }
+        diagnosticsExportJob = viewModelScope.launch {
+            val result = accountStatus.exportSanitizedDiagnostics(account)
+            if (ticket != expected ||
+                generation != session.status.value.generation ||
+                session.status.value.phase != ClientPhase.OPEN
+            ) {
+                pendingDiagnosticsExport = null
+                local.update { it.copy(diagnosticsExport = SettingsDiagnosticsExport()) }
+                return@launch
+            }
+            when (result) {
+                is ClientResult.Ready -> {
+                    pendingDiagnosticsExport = result.value
+                    push(SettingsEvent.SaveDiagnosticsExport(diagnosticsExportFileName(System.currentTimeMillis())))
+                }
+                is ClientResult.Failed -> local.update {
+                    it.copy(diagnosticsExport = SettingsDiagnosticsExport(problem = result.problem.message()))
+                }
+                is ClientResult.Unavailable -> local.update {
+                    it.copy(diagnosticsExport = SettingsDiagnosticsExport(problem = result.reason.message()))
+                }
+            }
+        }
+    }
+
+    private fun cancelDiagnosticsExport() {
+        diagnosticsExportJob?.cancel()
+        pendingDiagnosticsExport = null
+        local.update { it.copy(diagnosticsExport = SettingsDiagnosticsExport()) }
     }
 
     private fun parent(page: SettingsPage) = when (page) {
@@ -1341,6 +1416,8 @@ class SettingsViewModel @Inject constructor(
     override fun onCleared() {
         pairingJob?.cancel()
         deleteAccountJob?.cancel()
+        diagnosticsExportJob?.cancel()
+        pendingDiagnosticsExport = null
         invitation?.fill('\u0000')
         invitation = null
         invitationQr?.close()
@@ -1594,9 +1671,11 @@ class SettingsViewModel @Inject constructor(
     private fun leave(event: SettingsEvent) {
         request?.cancel()
         capability?.cancel()
+        diagnosticsExportJob?.cancel()
+        pendingDiagnosticsExport = null
         ticket++
         clear()
-        local.update { it.copy(loading = false) }
+        local.update { it.copy(loading = false, diagnosticsExport = SettingsDiagnosticsExport()) }
         viewModelScope.launch { channel.send(event) }
     }
 
@@ -2000,4 +2079,11 @@ private fun ClientProblem.deleteAccountMessage(): UiText = when (statusName ?: c
     "primary_mobile_or_recovery_phrase_required" -> uiText(R.string.settings_delete_secondary_explain)
     "primary_device_cannot_unlink_self" -> uiText(R.string.settings_unlink_primary_refused)
     else -> message()
+}
+
+internal fun diagnosticsExportFileName(nowMs: Long): String {
+    val stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+        .withZone(java.time.ZoneOffset.UTC)
+        .format(java.time.Instant.ofEpochMilli(nowMs))
+    return "ramflux-diagnostics-$stamp.json"
 }

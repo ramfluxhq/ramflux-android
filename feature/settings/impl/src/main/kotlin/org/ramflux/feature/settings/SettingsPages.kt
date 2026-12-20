@@ -1471,6 +1471,7 @@ internal fun LazyListScope.languagePage(
 
 internal fun LazyListScope.diagnosticsPage(
     state: SettingsState,
+    onAction: (SettingsAction) -> Unit,
     about: @Composable () -> Unit,
     statusRow: @Composable (String, UiText, Boolean) -> Unit
 ) {
@@ -1484,6 +1485,35 @@ internal fun LazyListScope.diagnosticsPage(
                 statusRow(stringResource(R.string.settings_sync), status.sync, true)
                 statusRow(stringResource(R.string.settings_node), status.node, true)
                 statusRow(stringResource(R.string.settings_last_run), status.lastRun, false)
+            }
+        }
+    }
+    item("diagnostics-export") {
+        val export = state.diagnosticsExport
+        val theme = LocalRFTheme.current
+        Column(verticalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+            KitButton(
+                label = stringResource(R.string.settings_diagnostics_export),
+                onClick = { onAction(SettingsAction.ExportDiagnostics) },
+                kind = KitButtonKind.Secondary,
+                enabled = !export.working,
+                loading = export.working,
+                tag = "diagnostics-export"
+            )
+            KitMeta(stringResource(R.string.settings_diagnostics_export_help))
+            if (export.saved) {
+                KitTipBar(
+                    stringResource(R.string.settings_diagnostics_export_saved),
+                    "circle-check",
+                    tag = "diagnostics-export-saved"
+                )
+            }
+            export.problem?.let { problem ->
+                KitTipBar(
+                    problem.render(),
+                    "circle-alert",
+                    tag = "diagnostics-export-error"
+                )
             }
         }
     }

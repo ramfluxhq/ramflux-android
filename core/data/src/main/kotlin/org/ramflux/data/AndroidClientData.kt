@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.ramflux.data.cards.CardSessionPool
 import org.ramflux.data.cards.CardSessionRepository
+import org.ramflux.sdk.AndroidStorage
+import org.ramflux.sdk.CoreResult
 
 /**
  * One composition-root instance owns the one native writer and the app preference store. [languages] are
@@ -65,7 +67,20 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val devices: DeviceDirectoryRepository = DefaultDeviceDirectoryRepository(driver.transport)
     val security: AccountSecurityRepository = DefaultAccountSecurityRepository(driver.transport, stores = accountStores)
     val backups: BackupRepository = DefaultBackupRepository(driver.transport, AndroidBackupFileStore(context.applicationContext))
-    val accountStatus: AccountStatusRepository = DefaultAccountStatusRepository(driver.transport)
+    val accountStatus: AccountStatusRepository = run {
+        val (versionName, versionCode) = readAppVersion(context.applicationContext)
+        DefaultAccountStatusRepository(
+            transport = driver.transport,
+            dataRootProvider = { (AndroidStorage.noBackupRoot(context.applicationContext) as? CoreResult.Success)?.value },
+            appVersion = versionName,
+            appBuild = versionCode
+        )
+    }
     val language: LanguageRepository = AndroidLanguageRepository(context.applicationContext, languages)
     val appearance: AppearanceRepository = AndroidAppearanceRepository(context.applicationContext)
+
+    private fun readAppVersion(appContext: Context): Pair<String, Long> = runCatching {
+        val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        (info.versionName ?: "unknown") to info.longVersionCode
+    }.getOrDefault("unknown" to 0L)
 }

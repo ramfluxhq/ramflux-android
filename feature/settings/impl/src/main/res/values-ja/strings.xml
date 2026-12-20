@@ -68,6 +68,10 @@
     <string name="settings_appearance_language_help">テーマとアプリの言語</string>
     <string name="settings_diagnostics_about">診断と情報</string>
     <string name="settings_diagnostics_about_help">実行状態とバージョン</string>
+    <string name="settings_diagnostics_export">匿名化済み診断データをエクスポート</string>
+    <string name="settings_diagnostics_export_help">アカウントID、連絡先、メッセージ、鍵を含まない匿名化済みの接続ログとテレメトリを保存します。</string>
+    <string name="settings_diagnostics_export_saved">匿名化済み診断データを保存しました。</string>
+    <string name="settings_diagnostics_export_failed">診断ファイルを保存できませんでした。</string>
     <string name="settings_security">セキュリティ</string>
     <string name="settings_change_code">アカウントコードを変更</string>
     <string name="settings_change_code_help">この端末でアカウントを開く6桁のコード</string>

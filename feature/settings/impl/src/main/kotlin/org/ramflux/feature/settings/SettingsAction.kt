@@ -119,4 +119,10 @@ sealed interface SettingsAction {
     data object SubmitDeleteWithCode : SettingsAction
     class SubmitDeleteWithPhrase(val phrase: CharArray) : SettingsAction
     data object CancelDeleteAuth : SettingsAction
+
+    /** Sanitized diagnostics export (`diag.snapshot`, `diag.export`, and allowlisted networking telemetry). */
+    data object ExportDiagnostics : SettingsAction
+    data object DiagnosticsExportSaved : SettingsAction
+    data object DiagnosticsExportCancelled : SettingsAction
+    data object DiagnosticsExportFailed : SettingsAction
 }

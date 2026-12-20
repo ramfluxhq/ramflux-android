@@ -68,6 +68,10 @@
     <string name="settings_appearance_language_help">佈景主題與 App 語言</string>
     <string name="settings_diagnostics_about">診斷與關於</string>
     <string name="settings_diagnostics_about_help">執行狀態與版本</string>
+    <string name="settings_diagnostics_export">匯出脫敏診斷資訊</string>
+    <string name="settings_diagnostics_export_help">儲存已脫敏的連線紀錄與遙測資料，不包含帳號 ID、聯絡人、訊息或金鑰。</string>
+    <string name="settings_diagnostics_export_saved">已儲存脫敏診斷資訊。</string>
+    <string name="settings_diagnostics_export_failed">無法儲存診斷檔案。</string>
     <string name="settings_security">安全性</string>
     <string name="settings_change_code">變更帳號碼</string>
     <string name="settings_change_code_help">在此手機上開啟帳號所用的六位數代碼</string>

@@ -65,6 +65,40 @@ fun SettingsNavigation(
             }
         }
     )
+    val diagnosticsSaver = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+        rememberAppLockCheckedResult(
+            onRefused = { vm.onAction(SettingsAction.DiagnosticsExportCancelled) }
+        ) { uri: android.net.Uri? ->
+            if (uri == null) {
+                vm.onAction(SettingsAction.DiagnosticsExportCancelled)
+            } else {
+                val payload = vm.takePendingDiagnosticsExport()
+                if (payload == null) {
+                    vm.onAction(SettingsAction.DiagnosticsExportFailed)
+                } else {
+                    scope.launch {
+                        val wrote = withContext(Dispatchers.IO) {
+                            runCatching {
+                                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                                    out.write(payload)
+                                    out.flush()
+                                    true
+                                } ?: false
+                            }.getOrDefault(false)
+                        }
+                        vm.onAction(
+                            if (wrote) {
+                                SettingsAction.DiagnosticsExportSaved
+                            } else {
+                                SettingsAction.DiagnosticsExportFailed
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    )
     BackHandler { vm.onAction(SettingsAction.Back) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(SettingsAction.Refresh) }
     LaunchedEffect(vm) {
@@ -88,6 +122,15 @@ fun SettingsNavigation(
                 SettingsEvent.PickAvatar -> avatarPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
+                is SettingsEvent.SaveDiagnosticsExport -> try {
+                    diagnosticsSaver.launch(event.suggestedName)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    vm.takePendingDiagnosticsExport()
+                    vm.onAction(SettingsAction.DiagnosticsExportFailed)
+                } catch (_: SecurityException) {
+                    vm.takePendingDiagnosticsExport()
+                    vm.onAction(SettingsAction.DiagnosticsExportFailed)
+                }
             }
         }
     }

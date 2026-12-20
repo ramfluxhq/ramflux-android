@@ -96,6 +96,14 @@
     <string name="settings_diagnostics_about">Diagnostics and about</string>
     <!-- Value under the diagnostics row. -->
     <string name="settings_diagnostics_about_help">Run status and version</string>
+    <!-- Button on diagnostics page: exports sanitized logs and networking telemetry as JSON. -->
+    <string name="settings_diagnostics_export">Export sanitized diagnostics</string>
+    <!-- Explanation under the diagnostics export button. -->
+    <string name="settings_diagnostics_export_help">Saves sanitized connection logs and telemetry without account IDs, contacts, messages, or keys.</string>
+    <!-- Confirmation banner after the sanitized diagnostics JSON file is saved. -->
+    <string name="settings_diagnostics_export_saved">Sanitized diagnostics saved.</string>
+    <!-- Error banner when saving the diagnostics JSON file fails. -->
+    <string name="settings_diagnostics_export_failed">Could not save the diagnostics file.</string>
     <!-- Section title on the account page. -->
     <string name="settings_security">Security</string>
     <!-- Row that changes the six-digit account code. -->

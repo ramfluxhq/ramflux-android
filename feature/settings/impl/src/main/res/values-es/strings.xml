@@ -68,6 +68,10 @@
     <string name="settings_appearance_language_help">Tema e idioma de la app</string>
     <string name="settings_diagnostics_about">Diagnóstico y acerca de</string>
     <string name="settings_diagnostics_about_help">Estado de ejecución y versión</string>
+    <string name="settings_diagnostics_export">Exportar diagnóstico anonimizado</string>
+    <string name="settings_diagnostics_export_help">Guarda registros de conexión y telemetría anonimizados, sin ID de cuenta, contactos, mensajes ni claves.</string>
+    <string name="settings_diagnostics_export_saved">Se ha guardado el diagnóstico anonimizado.</string>
+    <string name="settings_diagnostics_export_failed">No se pudo guardar el archivo de diagnóstico.</string>
     <string name="settings_security">Seguridad</string>
     <string name="settings_change_code">Cambiar código de cuenta</string>
     <string name="settings_change_code_help">El código de seis dígitos que abre tu cuenta en este teléfono</string>
