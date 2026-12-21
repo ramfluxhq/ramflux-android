@@ -108,3 +108,25 @@ object UnavailableAgentDirectory : AgentDirectoryRepository {
     override suspend fun delete(account: String, anchor: String, confirmed: Boolean) = unavailable()
     override suspend fun conversation(account: String, anchor: String) = unavailable()
 }
+
+/**
+ * Loads the anchors of active agents owned by [account] from `agent.list`, bounded by [maxPages].
+ * Returns an empty set when the directory is unavailable or fails.
+ */
+suspend fun AgentDirectoryRepository.ownedActiveAnchors(account: String, maxPages: Int = 20): Set<String> {
+    val anchors = LinkedHashSet<String>()
+    var cursor: String? = null
+    val seenCursors = HashSet<String>()
+    for (step in 0 until maxPages) {
+        val page = (agentPage(account, cursor) as? ClientResult.Ready)?.value?.page ?: break
+        for (agent in page.rows) {
+            if (agent.lifecycle == AgentLifecycle.ACTIVE && agent.anchor.isNotBlank()) {
+                anchors.add(agent.anchor)
+            }
+        }
+        val next = page.next?.takeIf { it.isNotBlank() } ?: break
+        if (!seenCursors.add(next)) break
+        cursor = next
+    }
+    return anchors
+}

@@ -53,4 +53,72 @@
     <string name="kit_my_card_show_text">Ver texto completo de la tarjeta</string>
     <string name="kit_my_card_hide_text">Contraer</string>
     <string name="kit_my_card_explanation">Quien te añada con la tarjeta completa también conocerá tu nodo para que los mensajes y archivos lleguen bien. Caduca en siete días; vuelve a abrirla para generar una nueva.</string>
+    <string name="kit_sas_symbol_description">%1$s, %2$d</string>
+    <string name="kit_sas_symbol_fallback">%1$d</string>
+    <string-array name="kit_sas_emoji_names">
+        <item>Perro</item>
+        <item>Gato</item>
+        <item>León</item>
+        <item>Caballo</item>
+        <item>Unicornio</item>
+        <item>Cerdo</item>
+        <item>Elefante</item>
+        <item>Conejo</item>
+        <item>Panda</item>
+        <item>Gallo</item>
+        <item>Pingüino</item>
+        <item>Tortuga</item>
+        <item>Pez</item>
+        <item>Pulpo</item>
+        <item>Mariposa</item>
+        <item>Flor</item>
+        <item>Árbol</item>
+        <item>Cactus</item>
+        <item>Hongo</item>
+        <item>Globo</item>
+        <item>Luna</item>
+        <item>Nube</item>
+        <item>Fuego</item>
+        <item>Plátano</item>
+        <item>Manzana</item>
+        <item>Fresa</item>
+        <item>Maíz</item>
+        <item>Pizza</item>
+        <item>Pastel</item>
+        <item>Corazón</item>
+        <item>Cara sonriente</item>
+        <item>Robot</item>
+        <item>Sombrero</item>
+        <item>Gafas</item>
+        <item>Llave inglesa</item>
+        <item>Papá Noel</item>
+        <item>Pulgar arriba</item>
+        <item>Paraguas</item>
+        <item>Reloj de arena</item>
+        <item>Reloj</item>
+        <item>Regalo</item>
+        <item>Bombilla</item>
+        <item>Libro</item>
+        <item>Lápiz</item>
+        <item>Clip</item>
+        <item>Tijeras</item>
+        <item>Candado</item>
+        <item>Llave</item>
+        <item>Martillo</item>
+        <item>Teléfono</item>
+        <item>Bandera</item>
+        <item>Tren</item>
+        <item>Bicicleta</item>
+        <item>Avión</item>
+        <item>Cohete</item>
+        <item>Trofeo</item>
+        <item>Balón</item>
+        <item>Guitarra</item>
+        <item>Trompeta</item>
+        <item>Campana</item>
+        <item>Ancla</item>
+        <item>Auriculares</item>
+        <item>Carpeta</item>
+        <item>Chincheta</item>
+    </string-array>
 </resources>

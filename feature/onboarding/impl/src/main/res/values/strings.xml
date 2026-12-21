@@ -490,4 +490,8 @@
     <string name="ui_account_deleted_notice">Account permanently deleted.</string>
     <string name="ui_account_remote_deleted_notice">This account was deleted from another device and its local data has been cleared.</string>
     <string name="ui_device_unlinked_notice">This device has been unlinked and its local data has been cleared.</string>
+    <string name="ui_challenge_cancel_title">Leave recovery phrase check?</string>
+    <string name="ui_challenge_cancel_body">Going back cancels this new account setup and discards the recovery phrase. You will need to start again.</string>
+    <string name="ui_challenge_cancel_confirm">Cancel setup</string>
+    <string name="ui_challenge_cancel_stay">Stay</string>
 </resources>

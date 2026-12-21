@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.*
 import java.net.URI
 import java.util.jar.JarFile
@@ -724,6 +725,61 @@ class OnboardingScreenTest {
         val started = org.robolectric.Shadows.shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, started.action)
         assertEquals("https://ramflux.org/terms.html", started.dataString)
+    }
+
+    @Test fun pairJoinCompareRendersUnifiedSasTilesWithCombinedAccessibilityDescription() {
+        var locale by mutableStateOf("en")
+        val state = OnboardingState(
+            page = OnboardingPage.PAIR,
+            sessionReady = true,
+            pairing = JoinPairingState(
+                step = JoinPairingStep.COMPARE,
+                emoji = persistentListOf(43, 0, 63, 1, 2, 3, 4)
+            )
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
+                RamfluxTheme { OnboardingScreen(state, {}) }
+            }
+        }
+        compose.onNodeWithTag("join-pairing-sas-0").assertContentDescriptionEquals("Pencil, 44")
+        compose.onNodeWithTag("join-pairing-sas-1").assertContentDescriptionEquals("Dog, 1")
+        compose.onNodeWithTag("join-pairing-sas-2").assertContentDescriptionEquals("Pin, 64")
+        // Negative controls: detached bottom number strip and split-digit TalkBack label must not exist.
+        compose.onNodeWithTag("join-pairing-emoji-index").assertDoesNotExist()
+        compose.onNodeWithContentDescription("4 4").assertDoesNotExist()
+
+        compose.runOnIdle { locale = "zh-CN" }
+        compose.onNodeWithTag("join-pairing-sas-0").assertContentDescriptionEquals("铅笔，44")
+    }
+
+    @Test fun challengeCancelConfirmationDialogEmitsStayAndConfirmActions() {
+        val actions = mutableListOf<OnboardingAction>()
+        compose.setContent {
+            RamfluxTheme {
+                OnboardingScreen(
+                    OnboardingState(
+                        page = OnboardingPage.CHALLENGE,
+                        sessionReady = true,
+                        challengePositions = persistentListOf(2, 15, 24),
+                        confirmCancelChallenge = true
+                    ),
+                    { actions += it }
+                )
+            }
+        }
+        compose.onNodeWithTag("challenge-cancel-dialog").assertExists()
+        compose.onNodeWithTag("challenge-cancel-dialog-dismiss", useUnmergedTree = true).performClick()
+        compose.onNodeWithTag("challenge-cancel-dialog-confirm", useUnmergedTree = true).performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf<OnboardingAction>(
+                    OnboardingAction.DismissCancelChallenge,
+                    OnboardingAction.ConfirmCancelChallenge
+                ),
+                actions
+            )
+        }
     }
 }
 

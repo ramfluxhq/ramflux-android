@@ -67,6 +67,9 @@ class OnboardingViewModel @Inject constructor(
     /** How often an active `device.pair.join` ceremony polls `device.pair.status` (shorter in tests). */
     var pairingPollIntervalMs: Long = PAIRING_POLL_MS
 
+    /** Delay between post-pairing `accounts.select` retries while Core finishes adopting the account (shorter in tests). */
+    var accountSelectRetryMs: Long = ACCOUNT_ADOPT_RETRY_MS
+
     override fun onCleared() {
         network?.cancel()
         joinPoll?.cancel()
@@ -198,9 +201,22 @@ class OnboardingViewModel @Inject constructor(
                         challengeChipCount = 0,
                         challengeSelectedChips = persistentListOf(),
                         challengeMismatchedSlots = persistentSetOf(),
+                        confirmCancelChallenge = false,
                         notice = OnboardingNotice(uiText(R.string.ui_phrase_session_ended))
                     )
                 }
+            }
+            return
+        }
+        if (action == OnboardingAction.DismissCancelChallenge) {
+            if (local.value.confirmCancelChallenge) {
+                local.update { it.copy(confirmCancelChallenge = false) }
+            }
+            return
+        }
+        if (action == OnboardingAction.ConfirmCancelChallenge) {
+            if (local.value.page == OnboardingPage.CHALLENGE && local.value.confirmCancelChallenge) {
+                cancelChallengeAndLeave()
             }
             return
         }
@@ -213,6 +229,11 @@ class OnboardingViewModel @Inject constructor(
             local.value.pairing.step == JoinPairingStep.COMPLETED && local.value.pairing.accountId != null
         ) {
             onAction(OnboardingAction.ContinueJoined)
+            return
+        }
+        // Back during phrase verification would discard the entire one-time ceremony: confirm before cancelling.
+        if (action == OnboardingAction.Back && local.value.page == OnboardingPage.CHALLENGE) {
+            local.update { it.copy(confirmCancelChallenge = !it.confirmCancelChallenge) }
             return
         }
         if (action == OnboardingAction.Back) {
@@ -281,6 +302,7 @@ class OnboardingViewModel @Inject constructor(
                         challengeChipCount = 0,
                         challengeSelectedChips = persistentListOf(),
                         challengeMismatchedSlots = persistentSetOf(),
+                        confirmCancelChallenge = false,
                         pairing = JoinPairingState()
                     )
                 }
@@ -402,6 +424,7 @@ class OnboardingViewModel @Inject constructor(
                         challengeChipCount = 0,
                         challengeSelectedChips = persistentListOf(),
                         challengeMismatchedSlots = persistentSetOf(),
+                        confirmCancelChallenge = false,
                         notice = null
                     )
                 }
@@ -420,28 +443,12 @@ class OnboardingViewModel @Inject constructor(
             // Continuing selects the new account: the switch publishes an account revision, so the startup gate reads
             // the accounts again and opens the shell instead of the start screens it showed before the ceremony.
             OnboardingAction.ContinueCreated -> local.value.createdAccountId?.let { id ->
-                viewModelScope.launch {
-                    accounts.select(id)
-                    channel.send(OnboardingEvent.AccountCreated(id))
-                }
+                continueIntoAccount(id, waitForAdoption = false)
             }
             is OnboardingAction.SelectAccount -> {
                 val known = local.value.accounts.find { it.id == action.id }
                 if (known != null && !known.unlocked) {
-                    pendingUnlock = action.id
-                    unlockWait?.cancel()
-                    local.update {
-                        it.copy(
-                            page = OnboardingPage.LOCAL_UNLOCK,
-                            notice = null,
-                            unlockWaitSecs = 0L,
-                            unlockAccountId = action.id,
-                            unlockFromList = true,
-                            forgetAccountId = null,
-                            recoverAccountId = null,
-                            unlockBiometricAvailable = canUnlockWithBiometrics(action.id)
-                        )
-                    }
+                    openLocalUnlock(action.id, fromList = true)
                 } else {
                     pendingUnlock = null
                     launch {
@@ -449,10 +456,20 @@ class OnboardingViewModel @Inject constructor(
                         checkCurrent()
                         when (result) {
                             is ClientResult.Ready -> {
+                                session.recheckAppLock()
                                 checkCurrent()
                                 channel.send(OnboardingEvent.AccountSelected(action.id))
                             }
-                            else -> failure(result)
+                            else -> {
+                                val listed = (accounts.list() as? ClientResult.Ready)?.value
+                                checkCurrent()
+                                val locked = listed?.accounts?.firstOrNull { it.id == action.id && !it.unlocked }
+                                if (locked != null) {
+                                    openLocalUnlock(action.id, fromList = true, catalog = listed)
+                                } else {
+                                    failure(result)
+                                }
+                            }
                         }
                     }
                 }
@@ -471,12 +488,9 @@ class OnboardingViewModel @Inject constructor(
             is OnboardingAction.ConfirmJoinSas -> confirmJoinSas(action.match)
             OnboardingAction.CancelJoinPairing -> cancelJoinPairing()
             OnboardingAction.ContinueJoined -> local.value.pairing.accountId?.let { id ->
-                viewModelScope.launch {
-                    accounts.select(id)
-                    channel.send(OnboardingEvent.AccountCreated(id))
-                }
+                continueIntoAccount(id, waitForAdoption = true)
             }
-            OnboardingAction.Back -> Unit
+            OnboardingAction.Back, OnboardingAction.DismissCancelChallenge, OnboardingAction.ConfirmCancelChallenge -> Unit
             OnboardingAction.RestoreBackup -> if (!local.value.busy) viewModelScope.launch { channel.send(OnboardingEvent.RestoreBackup) }
             is OnboardingAction.SetTermsAccepted -> local.update { it.copy(termsAccepted = action.accepted, notice = null) }
             is OnboardingAction.SelectRecoveryDeleteNode -> local.update { it.copy(recoveryDeleteNodeId = action.nodeId, notice = null) }
@@ -794,6 +808,7 @@ class OnboardingViewModel @Inject constructor(
         when (result) {
             is ClientResult.Ready -> {
                 pendingUnlock = null
+                session.recheckAppLock()
                 checkCurrent()
                 channel.send(OnboardingEvent.AccountSelected(id))
             }
@@ -1810,6 +1825,99 @@ class OnboardingViewModel @Inject constructor(
         local.update { if (it.createdAccountId == account && it.page == OnboardingPage.CREATED) it.copy(createdNetworking = value) else it }
     }
 
+    private fun cancelChallengeAndLeave() {
+        work?.cancel()
+        ticket++
+        candidate = null
+        eraseChallengeBuffers()
+        viewModelScope.launch { ceremony.cancel() }
+        local.update {
+            it.copy(
+                page = if (requestedCreate) OnboardingPage.CREATE else OnboardingPage.START,
+                busy = false,
+                busyMessage = null,
+                identity = null,
+                normalizedOrigin = null,
+                notice = null,
+                phraseSlots = 0,
+                phraseRevealed = false,
+                phraseSavedToPasswordManager = false,
+                protectCeremonyExpired = false,
+                challengePositions = persistentListOf(),
+                challengeChipCount = 0,
+                challengeSelectedChips = persistentListOf(),
+                challengeMismatchedSlots = persistentSetOf(),
+                confirmCancelChallenge = false
+            )
+        }
+    }
+
+    private fun openLocalUnlock(id: String, fromList: Boolean, catalog: AccountCatalog? = null) {
+        pendingUnlock = id
+        unlockWait?.cancel()
+        local.update { current ->
+            val updatedAccounts = catalog?.accounts?.map { row ->
+                AccountItem(
+                    row.id,
+                    row.label ?: accounts.knownLabel(row.id).orEmpty(),
+                    when (row.state) {
+                        "unlocked" -> uiText(R.string.ui_unlocked)
+                        "locked" -> uiText(R.string.ui_locked)
+                        else -> uiText(R.string.ui_account_unavailable)
+                    },
+                    row.unlocked,
+                    active = row.unlocked && row.id == catalog.activeId
+                )
+            }?.toPersistentList() ?: current.accounts
+            current.copy(
+                page = OnboardingPage.LOCAL_UNLOCK,
+                accounts = updatedAccounts,
+                accountsLoaded = catalog != null || current.accountsLoaded,
+                notice = null,
+                unlockWaitSecs = 0L,
+                unlockAccountId = id,
+                unlockFromList = fromList,
+                forgetAccountId = null,
+                recoverAccountId = null,
+                unlockBiometricAvailable = canUnlockWithBiometrics(id)
+            )
+        }
+    }
+
+    private fun continueIntoAccount(id: String, waitForAdoption: Boolean) {
+        launch {
+            var result = accounts.select(id)
+            checkCurrent()
+            if (result is ClientResult.Unavailable && waitForAdoption) {
+                var attempts = 0
+                while (result is ClientResult.Unavailable && attempts < ACCOUNT_ADOPT_ATTEMPTS) {
+                    delay(accountSelectRetryMs)
+                    checkCurrent()
+                    result = accounts.select(id)
+                    checkCurrent()
+                    attempts++
+                }
+            }
+            when (result) {
+                is ClientResult.Ready -> {
+                    session.recheckAppLock()
+                    checkCurrent()
+                    channel.send(OnboardingEvent.AccountCreated(id))
+                }
+                else -> {
+                    val listed = (accounts.list() as? ClientResult.Ready)?.value
+                    checkCurrent()
+                    val locked = listed?.accounts?.firstOrNull { it.id == id && !it.unlocked }
+                    if (locked != null) {
+                        openLocalUnlock(id, fromList = false, catalog = listed)
+                    } else {
+                        failure(result)
+                    }
+                }
+            }
+        }
+    }
+
     private fun launch(block: suspend () -> Unit) {
         work?.cancel()
         val expected = ++ticket
@@ -1853,6 +1961,8 @@ class OnboardingViewModel @Inject constructor(
 private const val NETWORK_ATTEMPTS = 45
 private const val NETWORK_INTERVAL_MS = 2_000L
 private const val PAIRING_POLL_MS = 1_500L
+private const val ACCOUNT_ADOPT_ATTEMPTS = 20
+private const val ACCOUNT_ADOPT_RETRY_MS = 150L
 private val JOIN_FINALIZING_PHASES = setOf(
     PairingPhase.PREPARED,
     PairingPhase.SUBMITTED,

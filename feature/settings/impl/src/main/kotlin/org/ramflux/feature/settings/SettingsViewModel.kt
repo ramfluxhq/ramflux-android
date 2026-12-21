@@ -135,6 +135,22 @@ class SettingsViewModel @Inject constructor(
             if (phase == ClientPhase.OPEN) onAction(SettingsAction.Refresh)
         }
     }
+    private val accountWatch = viewModelScope.launch {
+        val initialRevision = (accounts.revisions as? SharedFlow<Int>)?.replayCache?.lastOrNull()
+        var skippedInitial = false
+        accounts.revisions.collect { revision ->
+            if (!skippedInitial && initialRevision != null && revision == initialRevision) {
+                skippedInitial = true
+                return@collect
+            }
+            skippedInitial = true
+            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            request?.cancel()
+            read()
+            if (local.value.page == SettingsPage.APP_LOCK || local.value.page == SettingsPage.PRIVACY) readAppLock()
+            if (local.value.page == SettingsPage.USERNAME) readUsername()
+        }
+    }
     fun onAction(action: SettingsAction) {
         when (action) {
             is SettingsAction.Language -> if (languageJob?.isActive != true) local.update { it.copy(languageDraft = action.language) }
@@ -1774,19 +1790,26 @@ class SettingsViewModel @Inject constructor(
         request = viewModelScope.launch {
             try {
                 val selected = account(expected, generation) ?: return@launch
-                val status = accountStatus.read(selected.id)
-                current(expected, generation)
-                val rows = devices.list(selected.id)
-                current(expected, generation)
-                val name = security.usernameStatus(selected.id)
-                current(expected, generation)
-                val recovery = accounts.networkingRecoveryNeeded(selected.id)
-                current(expected, generation)
-                val deleteCap = accounts.deleteCapability(selected.id)
-                current(expected, generation)
                 val avatarGenBefore = avatarGeneration
                 val avatarBusyBefore = avatarJob?.isActive == true || local.value.avatar.working
-                val ownAvatar = if (avatarBusyBefore) null else avatars.getOwn(selected.id, includeBytes = true)
+                val (status, rows, name, recovery, deleteCap, ownAvatar) = coroutineScope {
+                    val statusDeferred = async { accountStatus.read(selected.id) }
+                    val rowsDeferred = async { devices.list(selected.id) }
+                    val nameDeferred = async { security.usernameStatus(selected.id) }
+                    val recoveryDeferred = async { accounts.networkingRecoveryNeeded(selected.id) }
+                    val deleteCapDeferred = async { accounts.deleteCapability(selected.id) }
+                    val ownAvatarDeferred = async {
+                        if (avatarBusyBefore) null else avatars.getOwn(selected.id, includeBytes = true)
+                    }
+                    ReadBundle(
+                        status = statusDeferred.await(),
+                        rows = rowsDeferred.await(),
+                        name = nameDeferred.await(),
+                        recovery = recoveryDeferred.await(),
+                        deleteCap = deleteCapDeferred.await(),
+                        ownAvatar = ownAvatarDeferred.await()
+                    )
+                }
                 current(expected, generation)
                 val confirmed = account(expected, generation, selected.id) ?: return@launch
                 if (serial != reads) return@launch
@@ -1809,6 +1832,7 @@ class SettingsViewModel @Inject constructor(
                         accountId = confirmed.id,
                         accountLabel = confirmed.label.orEmpty(),
                         accountShortId = shortAccountId(confirmed.id),
+                        accountRequired = false,
                         avatar = if (avatarCanUpdate) {
                             SettingsAvatar(
                                 localPath = ownAvatar.value.localPath,
@@ -2070,6 +2094,15 @@ private fun AccountStatus.presentation() = SettingsStatus(
         }
     ),
     lastRun?.let { UiText.DateTime(it) } ?: uiText(R.string.settings_not_recorded)
+)
+
+private data class ReadBundle(
+    val status: ClientResult<AccountStatus>,
+    val rows: ClientResult<List<DeviceSummary>>,
+    val name: ClientResult<UsernameState>,
+    val recovery: ClientResult<Boolean>,
+    val deleteCap: ClientResult<AccountDeleteCapability>,
+    val ownAvatar: ClientResult<OwnAvatarState>?
 )
 
 private fun ClientProblem.appLockDisabled() = statusName == "app_lock_disabled" || check == "app_lock_disabled"

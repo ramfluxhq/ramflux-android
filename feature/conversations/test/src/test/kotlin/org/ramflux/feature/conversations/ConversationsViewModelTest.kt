@@ -364,4 +364,32 @@ class ConversationsViewModelTest {
         runCurrent()
         assertEquals(listOf(ConversationsEvent.Compose, ConversationsEvent.Requests), events)
     }
+
+    @Test fun accountRevisionRefreshesConversationsAfterUnlockOrSwitch() = runTest(timeout = 5.seconds) {
+        val accounts = FakeConversationAccounts().apply {
+            catalog = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), null))
+        }
+        val directory = FakeConversationDirectory().apply {
+            response = {
+                ClientResult.Ready(
+                    ConversationPage(listOf(ConversationSummary("c1", "Peer", 0u, false, false)), null)
+                )
+            }
+        }
+        val vm = ConversationsViewModel(
+            directory,
+            accounts,
+            FakeConversationSession()
+        ).also { it.work = UnconfinedTestDispatcher(testScheduler) }
+        observe(vm)
+        runCurrent()
+        assertTrue(vm.state.value.accountRequired)
+        assertTrue(vm.state.value.rows.isEmpty())
+
+        accounts.catalog = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a"))
+        assertTrue(accounts.revisionsFlow.tryEmit(1))
+        runCurrent()
+        assertFalse(vm.state.value.accountRequired)
+        assertEquals(listOf("c1"), vm.state.value.rows.map { it.id })
+    }
 }

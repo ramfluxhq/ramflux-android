@@ -104,6 +104,8 @@ sealed interface OnboardingAction {
 
     data object ContinueCreated : OnboardingAction
     data object Back : OnboardingAction
+    data object DismissCancelChallenge : OnboardingAction
+    data object ConfirmCancelChallenge : OnboardingAction
     data object RestoreBackup : OnboardingAction
 
     /** Terms of Use & Community Safety checkbox during account creation. */

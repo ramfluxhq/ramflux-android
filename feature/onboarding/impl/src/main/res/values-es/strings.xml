@@ -353,4 +353,8 @@
     <string name="ui_account_deleted_notice">Cuenta eliminada permanentemente.</string>
     <string name="ui_account_remote_deleted_notice">Esta cuenta se eliminó desde otro dispositivo y se borraron los datos locales.</string>
     <string name="ui_device_unlinked_notice">Este dispositivo se ha desvinculado y se borraron los datos locales.</string>
+    <string name="ui_challenge_cancel_title">¿Salir de la verificación de la frase?</string>
+    <string name="ui_challenge_cancel_body">Si vuelves atrás, se cancelará la creación de esta cuenta y se descartará la frase de recuperación. Tendrás que empezar de nuevo.</string>
+    <string name="ui_challenge_cancel_confirm">Cancelar configuración</string>
+    <string name="ui_challenge_cancel_stay">Quedarse</string>
 </resources>

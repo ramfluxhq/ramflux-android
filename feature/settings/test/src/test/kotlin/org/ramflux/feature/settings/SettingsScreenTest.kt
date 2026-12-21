@@ -308,4 +308,47 @@ class SettingsScreenTest {
         compose.onNodeWithTag("diagnostics-export-error").assertExists()
         compose.onNodeWithText("Could not save the diagnostics file.").assertExists()
     }
+
+    @Test fun accountSecurityRowOpensAccountWhenRequiredAndStaysDisabledWhenClosed() {
+        val actions = mutableListOf<SettingsAction>()
+        var state by mutableStateOf(SettingsState(accountLabel = null, accountRequired = true))
+        compose.setContent { RamfluxTheme { SettingsScreen(state, actions::add) } }
+        compose.onNodeWithTag("account-security").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf<SettingsAction>(SettingsAction.OpenAccount), actions) }
+
+        // Negative control: when neither open nor accountRequired (e.g. closed/loading), row stays disabled.
+        compose.runOnIdle { state = SettingsState(accountLabel = null, accountRequired = false) }
+        compose.onNodeWithTag("account-security").assertIsNotEnabled()
+    }
+
+    @Test fun diagnosticsNeverShowsBlockingLoadingBannerAndShowsAccountCardWhenRequired() {
+        var state by mutableStateOf(SettingsState(page = SettingsPage.DIAGNOSTICS, loading = true, accountLabel = null))
+        compose.setContent { RamfluxTheme { SettingsScreen(state, {}) } }
+        compose.onNodeWithText("Reading account state…").assertDoesNotExist()
+        compose.onNodeWithTag("diagnostics-export").assertExists()
+        compose.onNodeWithTag("about-version").assertExists()
+
+        compose.runOnIdle {
+            state = SettingsState(page = SettingsPage.DIAGNOSTICS, loading = false, accountLabel = null, accountRequired = true)
+        }
+        compose.onNodeWithText("Open account").assertExists()
+    }
+
+    @Test fun pairingCompareRendersUnifiedSasTilesWithCombinedAccessibilityDescription() {
+        val state = SettingsState(
+            page = SettingsPage.PAIRING,
+            accountLabel = "Alice",
+            pairing = SettingsPairing(
+                step = PairingStep.COMPARE,
+                emoji = kotlinx.collections.immutable.persistentListOf(43, 0, 63, 1, 2, 3, 4)
+            )
+        )
+        compose.setContent { RamfluxTheme { SettingsScreen(state, {}) } }
+        compose.onNodeWithTag("pairing-sas-0").assertContentDescriptionEquals("Pencil, 44")
+        compose.onNodeWithTag("pairing-sas-1").assertContentDescriptionEquals("Dog, 1")
+        compose.onNodeWithTag("pairing-sas-2").assertContentDescriptionEquals("Pin, 64")
+        // Negative control: detached index strip and split-digit TalkBack readout must not exist.
+        compose.onNodeWithTag("pairing-emoji-index").assertDoesNotExist()
+        compose.onNodeWithContentDescription("4 4").assertDoesNotExist()
+    }
 }

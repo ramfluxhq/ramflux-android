@@ -157,14 +157,20 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
         SettingsGroup(stringResource(R.string.settings_group_account)) {
             KitRow(
                 stringResource(R.string.settings_account_security),
-                { onAction(SettingsAction.Page(SettingsPage.ACCOUNT)) },
+                {
+                    if (state.accountLabel != null) {
+                        onAction(SettingsAction.Page(SettingsPage.ACCOUNT))
+                    } else if (state.accountRequired) {
+                        onAction(SettingsAction.OpenAccount)
+                    }
+                },
                 icon = "user-round",
                 // The open account's name, or the neutral "Account" when it has none, with its short id line.
                 value = state.accountLabel?.let { it.ifEmpty { stringResource(R.string.settings_account_name_fallback) } }
                     ?: stringResource(R.string.settings_account_needed_short),
                 detail = state.accountShortId.takeIf { state.accountLabel != null },
                 detailMono = true,
-                enabled = state.accountLabel != null,
+                enabled = state.accountLabel != null || state.accountRequired,
                 testTag = "account-security"
             )
             // Glossary rule 3: a restored account whose networking is pending and whose device is not authorized.
@@ -1288,8 +1294,12 @@ internal fun LazyListScope.pairingPage(
         PairingStep.COMPARE -> item("pairing-compare") {
             Column(verticalArrangement = Arrangement.spacedBy(LocalRFTheme.current.gap.dp)) {
                 Text(stringResource(R.string.settings_pairing_compare))
-                LtrCode(pairing.emoji.joinToString(SPACE) { sasGlyph(it) }, size = 28f, centered = true, tag = "pairing-emoji")
-                LtrCode(pairing.emoji.joinToString(SPACE) { (it + 1).toString() }, centered = true, tag = "pairing-emoji-index")
+                KitSasSymbols(
+                    pairing.emoji,
+                    modifier = Modifier.fillMaxWidth(),
+                    tag = "pairing-emoji",
+                    prefix = "pairing-sas"
+                )
                 KitButton(
                     stringResource(R.string.settings_pairing_match),
                     { onAction(SettingsAction.ComparePairing(true)) },
@@ -1529,9 +1539,6 @@ internal fun languageName(tag: String): String {
 /** The fifteen launch languages (master plan, mobile item 4), in the plan's order. */
 internal val LAUNCH_LANGUAGES = listOf("en", "zh-cn", "zh-tw", "ja", "ko", "es", "fr", "de", "pt-br", "ru", "ar", "hi", "id", "tr", "it")
     .map { Locale.forLanguageTag(it).toLanguageTag() }
-
-/** Groups an [LtrCode] value: codes are split into groups at spaces. */
-private val SPACE = Char(0x20).toString()
 
 /** Digit keypad rows; [KEY_NONE] leaves a gap, [KEY_DELETE] removes the last digit. */
 private const val KEY_NONE = -1

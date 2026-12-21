@@ -94,18 +94,24 @@ class MlsGroupsViewModel(
             }
         }
         if (accounts != null && clientSession != null) {
+            suspend fun syncActiveAccount() {
+                if (clientSession.status.value.phase != ClientPhase.OPEN) return
+                val active = (accounts.list() as? ClientResult.Ready)?.value?.let { catalog ->
+                    catalog.accounts.firstOrNull { it.id == catalog.activeId && it.unlocked }?.id
+                } ?: return
+                if (account.value != active || (state.value.failure != null && !state.value.loaded)) {
+                    onAction(MlsGroupsAction.Open(active))
+                }
+            }
             viewModelScope.launch {
                 clientSession.status.collect { status ->
                     if (status.phase != ClientPhase.OPEN) return@collect
-                    val active = (accounts.list() as? ClientResult.Ready)?.value?.activeId ?: return@collect
-                    if (account.value != active) onAction(MlsGroupsAction.Open(active))
+                    syncActiveAccount()
                 }
             }
             viewModelScope.launch {
                 accounts.revisions.collect {
-                    if (clientSession.status.value.phase != ClientPhase.OPEN) return@collect
-                    val active = (accounts.list() as? ClientResult.Ready)?.value?.activeId ?: return@collect
-                    if (account.value != active) onAction(MlsGroupsAction.Open(active))
+                    syncActiveAccount()
                 }
             }
         }

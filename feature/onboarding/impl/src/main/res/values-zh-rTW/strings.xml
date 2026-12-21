@@ -351,4 +351,8 @@
     <string name="ui_account_deleted_notice">帳號已永久刪除。</string>
     <string name="ui_account_remote_deleted_notice">此帳號已在其他裝置上刪除，本機資料已清除。</string>
     <string name="ui_device_unlinked_notice">此裝置已取消連結，本機資料已清除。</string>
+    <string name="ui_challenge_cancel_title">離開恢復助記詞驗證？</string>
+    <string name="ui_challenge_cancel_body">返回將取消此次新帳號建立並捨棄目前的恢復助記詞，之後需要重新開始。</string>
+    <string name="ui_challenge_cancel_confirm">取消建立</string>
+    <string name="ui_challenge_cancel_stay">留在此頁</string>
 </resources>

@@ -25,10 +25,9 @@ import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitEmpty
+import org.ramflux.designsystem.kit.KitSasSymbols
 import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
-import org.ramflux.designsystem.kit.LtrCode
-import org.ramflux.designsystem.kit.sasGlyph
 import org.ramflux.designsystem.render
 import org.ramflux.feature.onboarding.impl.R
 
@@ -170,16 +169,11 @@ internal fun PairJoinPage(state: OnboardingState, entry: PairJoinEntry, onAction
                     color = theme.secondary,
                     modifier = Modifier.testTag("join-pair-compare")
                 )
-                LtrCode(
-                    pairing.emoji.joinToString(SPACE) { sasGlyph(it) },
-                    size = 28f,
-                    centered = true,
-                    tag = "join-pairing-emoji"
-                )
-                LtrCode(
-                    pairing.emoji.joinToString(SPACE) { (it + 1).toString() },
-                    centered = true,
-                    tag = "join-pairing-emoji-index"
+                KitSasSymbols(
+                    pairing.emoji,
+                    modifier = Modifier.fillMaxWidth(),
+                    tag = "join-pairing-emoji",
+                    prefix = "join-pairing-sas"
                 )
             }
         }
@@ -204,4 +198,3 @@ internal fun PairJoinPage(state: OnboardingState, entry: PairJoinEntry, onAction
 
 private const val PAIR_TOKEN_LIMIT = 16_384
 private const val PAIR_DEVICE_NAME_LIMIT = 64
-private val SPACE = Char(0x20).toString()

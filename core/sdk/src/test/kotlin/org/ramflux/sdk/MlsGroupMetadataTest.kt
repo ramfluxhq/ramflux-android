@@ -449,4 +449,41 @@ class MlsGroupMetadataTest {
         assertEquals("op-7", refused.operationId)
         assertEquals("reaction_capacity", refused.reason)
     }
+
+    @Test fun integerFirstDayQuotaEmptyLastPostAnchorAndVisibleHistoryParseAndInvalidFirstDayFailsClosed() {
+        val coreRow = """{"groups":[{"group_id":"g-core","name":"QA-Group-01","tier":1000,"members":3,"leaves":3,"agents":1,
+            "approval":true,"my_role":"member","host_node":"https://node.example","push":"mentions_replies",
+            "catch_up":{"state":"idle","done":0,"total":0},
+            "quota":{"post":{"limit":500,"remaining":499,"first_day":20},"commit":{"limit":16,"remaining":16,"first_day":16}},
+            "last_log_seq":4,"last_activity_at":1700,"unread":1,"unread_mentions":0,"read_log_seq":3,
+            "last_post":{"log_seq":4,"kind":"text","author":{"anchor":"","display":null,"ai_flag":false,"is_me":false},"snippet":"hello","appended_at":1700},
+            "warnings":[]}],"cursor":null}"""
+        val page = ok(MlsGroupMetadataReader.list(reply(coreRow)))
+        val row = page.groups.single()
+        assertEquals("g-core", row.groupId)
+        assertEquals(500L, row.quotaPost?.limit)
+        assertEquals(false, row.quotaPost?.firstDay)
+        assertEquals(16L, row.quotaCommit?.limit)
+        assertEquals(true, row.quotaCommit?.firstDay)
+        assertEquals("", row.lastPost?.author?.anchor)
+        assertEquals("hello", row.lastPost?.snippet)
+
+        val history = ok(
+            MlsGroupMetadataReader.history(
+                reply(
+                    """{"posts":[{"log_seq":4,"post_id":"p4","author":{"anchor":"","display":null,"ai_flag":false,"is_me":false},
+                    "appended_at":1700,"kind":"text","body":"hello","state":"visible"}],
+                    "floor_log_seq":1,"last_log_seq":4,"more":false}"""
+                )
+            )
+        )
+        assertEquals(MlsPostState.Sent(4), history.posts.single().state)
+        assertEquals("", history.posts.single().author?.anchor)
+
+        // Negative control: invalid non-boolean, non-unsigned `first_day` still fails closed.
+        val invalidString = """{"groups":[{"group_id":"g-bad","name":"Bad","quota":{"post":{"limit":20,"remaining":20,"first_day":"bogus"}}}]}"""
+        assertTrue(MlsGroupMetadataReader.list(reply(invalidString)) is CoreResult.Failure)
+        val negativeInt = """{"groups":[{"group_id":"g-bad","name":"Bad","quota":{"post":{"limit":20,"remaining":20,"first_day":-1}}}]}"""
+        assertTrue(MlsGroupMetadataReader.list(reply(negativeInt)) is CoreResult.Failure)
+    }
 }

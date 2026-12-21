@@ -59,4 +59,72 @@
     <string name="kit_my_card_show_text">View full card text</string>
     <string name="kit_my_card_hide_text">Collapse</string>
     <string name="kit_my_card_explanation">A contact who adds you with the full card also learns your node, so messages and media reach you. It expires in seven days; open it again for a fresh one.</string>
+    <string name="kit_sas_symbol_description">%1$s, %2$d</string>
+    <string name="kit_sas_symbol_fallback">%1$d</string>
+    <string-array name="kit_sas_emoji_names">
+        <item>Dog</item>
+        <item>Cat</item>
+        <item>Lion</item>
+        <item>Horse</item>
+        <item>Unicorn</item>
+        <item>Pig</item>
+        <item>Elephant</item>
+        <item>Rabbit</item>
+        <item>Panda</item>
+        <item>Rooster</item>
+        <item>Penguin</item>
+        <item>Turtle</item>
+        <item>Fish</item>
+        <item>Octopus</item>
+        <item>Butterfly</item>
+        <item>Flower</item>
+        <item>Tree</item>
+        <item>Cactus</item>
+        <item>Mushroom</item>
+        <item>Globe</item>
+        <item>Moon</item>
+        <item>Cloud</item>
+        <item>Fire</item>
+        <item>Banana</item>
+        <item>Apple</item>
+        <item>Strawberry</item>
+        <item>Corn</item>
+        <item>Pizza</item>
+        <item>Cake</item>
+        <item>Heart</item>
+        <item>Smiley</item>
+        <item>Robot</item>
+        <item>Hat</item>
+        <item>Glasses</item>
+        <item>Spanner</item>
+        <item>Santa</item>
+        <item>Thumbs Up</item>
+        <item>Umbrella</item>
+        <item>Hourglass</item>
+        <item>Clock</item>
+        <item>Gift</item>
+        <item>Light Bulb</item>
+        <item>Book</item>
+        <item>Pencil</item>
+        <item>Paperclip</item>
+        <item>Scissors</item>
+        <item>Lock</item>
+        <item>Key</item>
+        <item>Hammer</item>
+        <item>Telephone</item>
+        <item>Flag</item>
+        <item>Train</item>
+        <item>Bicycle</item>
+        <item>Aeroplane</item>
+        <item>Rocket</item>
+        <item>Trophy</item>
+        <item>Ball</item>
+        <item>Guitar</item>
+        <item>Trumpet</item>
+        <item>Bell</item>
+        <item>Anchor</item>
+        <item>Headphones</item>
+        <item>Folder</item>
+        <item>Pin</item>
+    </string-array>
 </resources>

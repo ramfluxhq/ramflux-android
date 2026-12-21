@@ -351,4 +351,8 @@
     <string name="ui_account_deleted_notice">계정이 영구적으로 삭제되었습니다.</string>
     <string name="ui_account_remote_deleted_notice">이 계정은 다른 기기에서 삭제되었으며 로컬 데이터가 지워졌습니다.</string>
     <string name="ui_device_unlinked_notice">이 기기의 연결이 해제되었으며 로컬 데이터가 지워졌습니다.</string>
+    <string name="ui_challenge_cancel_title">복구 문구 확인을 나가시겠어요?</string>
+    <string name="ui_challenge_cancel_body">뒤로 가면 새 계정 설정이 취소되고 현재 복구 문구가 폐기됩니다. 처음부터 다시 시작해야 합니다.</string>
+    <string name="ui_challenge_cancel_confirm">설정 취소</string>
+    <string name="ui_challenge_cancel_stay">계속 진행</string>
 </resources>

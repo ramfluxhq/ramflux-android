@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -60,6 +61,40 @@ class StartupModelTest {
         assertEquals(StartupPlace.SHELL, model.ui.value.place)
         assertEquals(ClientPhase.OPEN, session.status.value.phase)
     }
+
+    @Test fun coldStartUnlockedAccountWithoutActiveIdAutoSelectsAndClearsWelcomeOverride() = runTest(timeout = 5.seconds) {
+        val session = FixedSession(ClientPhase.OPEN)
+        val accounts = RevisingAccounts(AccountCatalog(emptyList(), null))
+        val model = StartupModel(session, accounts, ReadyNodes())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.ui.collect {} }
+        runCurrent()
+        model.showWelcome()
+        runCurrent()
+        assertEquals(StartupPlace.WELCOME, model.ui.value.place)
+
+        // Core hydrated an unlocked account without an active pointer (e.g. cold relaunch or post-pairing).
+        accounts.catalog = AccountCatalog(listOf(AccountSummary("a", "Ada", true, "unlocked")), null)
+        accounts.onSelect = { id ->
+            accounts.catalog = accounts.catalog.copy(activeId = id)
+            ClientResult.Ready(Unit)
+        }
+        model.refreshNow()
+        runCurrent()
+        assertEquals(listOf("a"), accounts.selected)
+        assertEquals(StartupPlace.SHELL, model.ui.value.place)
+        assertEquals("a", model.ui.value.activeAccount)
+    }
+
+    @Test fun lockedAccountsWithNullActiveIdAreNeverAutoSelected() = runTest(timeout = 5.seconds) {
+        val session = FixedSession(ClientPhase.OPEN)
+        val accounts = RevisingAccounts(AccountCatalog(listOf(AccountSummary("a", "Ada", false, "locked")), null))
+        val model = StartupModel(session, accounts, ReadyNodes())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.ui.collect {} }
+        runCurrent()
+        assertTrue(accounts.selected.isEmpty())
+        assertEquals(StartupPlace.UNLOCK, model.ui.value.place)
+        assertEquals(null, model.ui.value.activeAccount)
+    }
 }
 
 private fun locked() = AccountCatalog(listOf(AccountSummary("a", "Ada", false, "locked")), "a")
@@ -77,8 +112,13 @@ private class RevisingAccounts(initial: AccountCatalog) : AccountAccessRepositor
     val revisionsFlow = MutableSharedFlow<Int>(extraBufferCapacity = 1)
     override val revisions: Flow<Int> = revisionsFlow
     var catalog = initial
+    val selected = mutableListOf<String>()
+    var onSelect: (String) -> ClientResult<Unit> = { ClientResult.Ready(Unit) }
     override suspend fun list(): ClientResult<AccountCatalog> = ClientResult.Ready(catalog)
-    override suspend fun select(id: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+    override suspend fun select(id: String): ClientResult<Unit> {
+        selected += id
+        return onSelect(id)
+    }
     override suspend fun setup(action: AccountSetupAction): ClientResult<Unit> =
         ClientResult.Unavailable(ClientFeature.ONBOARDING, UnavailableReason.CUSTODY_PROVIDER_REQUIRED)
 }

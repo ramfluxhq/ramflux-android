@@ -86,6 +86,24 @@ class ConversationsViewModel private constructor(
             if (paused) needsResumeRefresh = true
         }
     }
+    private val accountWatch = viewModelScope.launch {
+        val initialRevision = (accounts.revisions as? SharedFlow<Int>)?.replayCache?.lastOrNull()
+        var skippedInitial = false
+        accounts.revisions.collect { revision ->
+            if (!skippedInitial && initialRevision != null && revision == initialRevision) {
+                skippedInitial = true
+                return@collect
+            }
+            skippedInitial = true
+            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            request?.cancel()
+            avatarJob?.cancel()
+            stopWatch()
+            cursor = null
+            windowLock.withLock { window.clear() }
+            read(more = false, userRefresh = false)
+        }
+    }
     fun onAction(action: ConversationsAction) {
         when (action) {
             ConversationsAction.Back, ConversationsAction.SetupAccount -> {

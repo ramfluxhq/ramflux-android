@@ -1014,7 +1014,7 @@ object MlsGroupMetadataReader {
             lastPost = obj(f, row, "last_post")?.let { last ->
                 MlsLastPost(
                     f.optionalUnsigned(last, "log_seq"), postKind(token(text(f, last, "kind", 64))),
-                    obj(f, last, "author")?.let { author(f, it, "anchor") },
+                    obj(f, last, "author")?.let { authorOptionalAnchor(f, it, "anchor") },
                     text(f, last, "snippet", 400)?.take(100), f.optionalUnsigned(last, "appended_at"),
                 )
             },
@@ -1053,12 +1053,21 @@ object MlsGroupMetadataReader {
         revoked = f.optionalBoolean(row, "revoked") ?: false,
     )
 
-    private fun quota(f: DisplayFields, row: ByteJson.Node) = MlsQuota(
-        f.optionalUnsigned(row, "limit") ?: 0L,
-        f.optionalUnsigned(row, "remaining") ?: 0L,
-        f.optionalBoolean(row, "first_day") ?: false,
-        f.optionalUnsigned(row, "resets_at"),
-    )
+    private fun quota(f: DisplayFields, row: ByteJson.Node): MlsQuota {
+        val limit = f.optionalUnsigned(row, "limit") ?: 0L
+        val remaining = f.optionalUnsigned(row, "remaining") ?: 0L
+        val firstDayNode = f.field(row, "first_day")
+        val firstDay = when {
+            firstDayNode == null || firstDayNode.kind == 110 -> false
+            firstDayNode.kind == 116 || firstDayNode.kind == 102 -> firstDayNode.kind == 116
+            else -> {
+                // Core emits `first_day` as the u32 first-day cap (e.g. 20/16); day 1 has limit <= first_day.
+                val cap = f.optionalUnsigned(row, "first_day") ?: 0L
+                cap > 0L && limit > 0L && limit <= cap
+            }
+        }
+        return MlsQuota(limit, remaining, firstDay, f.optionalUnsigned(row, "resets_at"))
+    }
 
     private fun join(f: DisplayFields, row: ByteJson.Node): MlsJoinMetadata {
         val params = obj(f, row, "params") ?: row
@@ -1125,7 +1134,7 @@ object MlsGroupMetadataReader {
                 MlsPostMetadata(
                     logSeq = logSeq,
                     postId = text(f, row, "post_id", BOUND).orEmpty(),
-                    author = obj(f, row, "author")?.let { author(f, it, "anchor") },
+                    author = obj(f, row, "author")?.let { authorOptionalAnchor(f, it, "anchor") },
                     appendedAt = f.optionalUnsigned(row, "appended_at"),
                     kind = kind,
                     rawKind = rawKind.takeIf { kind == MlsPostKind.UNKNOWN },
@@ -1261,7 +1270,7 @@ object MlsGroupMetadataReader {
         if (f.field(row, "state") == null) return MlsPostState.Sent(f.optionalUnsigned(params, "log_seq") ?: f.optionalUnsigned(row, "log_seq"))
         val raw = token(text(f, row, "state", 64)) ?: return MlsPostState.Unknown("")
         return when (raw) {
-            "sent" -> MlsPostState.Sent(f.optionalUnsigned(params, "log_seq") ?: f.optionalUnsigned(row, "log_seq"))
+            "sent", "visible" -> MlsPostState.Sent(f.optionalUnsigned(params, "log_seq") ?: f.optionalUnsigned(row, "log_seq"))
             "queued" -> MlsPostState.Queued(
                 when (token(text(f, params, "reason", 64))) {
                     "catching_up" -> MlsQueuedReason.CATCHING_UP
@@ -1284,6 +1293,14 @@ object MlsGroupMetadataReader {
     /** An author object; [anchorKey] names the anchor field (`anchor` in every r3 shape). */
     private fun author(f: DisplayFields, row: ByteJson.Node, anchorKey: String) = MlsAuthor(
         requireNotNull(text(f, row, anchorKey, BOUND)?.takeIf { it.isNotEmpty() }),
+        text(f, row, "display", NAME)?.takeIf { it.isNotEmpty() },
+        f.optionalBoolean(row, "ai_flag") ?: false,
+        f.optionalBoolean(row, "is_me") ?: false,
+    )
+
+    /** Author object where Core may emit an empty anchor while the sender is not yet in the local roster. */
+    private fun authorOptionalAnchor(f: DisplayFields, row: ByteJson.Node, anchorKey: String) = MlsAuthor(
+        text(f, row, anchorKey, BOUND).orEmpty(),
         text(f, row, "display", NAME)?.takeIf { it.isNotEmpty() },
         f.optionalBoolean(row, "ai_flag") ?: false,
         f.optionalBoolean(row, "is_me") ?: false,

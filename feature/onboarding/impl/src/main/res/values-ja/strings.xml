@@ -351,4 +351,8 @@
     <string name="ui_account_deleted_notice">アカウントを完全に削除しました。</string>
     <string name="ui_account_remote_deleted_notice">このアカウントは別の端末から削除され、ローカルデータが消去されました。</string>
     <string name="ui_device_unlinked_notice">この端末のリンクを解除し、ローカルデータを消去しました。</string>
+    <string name="ui_challenge_cancel_title">リカバリーフレーズの確認を終了しますか？</string>
+    <string name="ui_challenge_cancel_body">戻ると新しいアカウントの設定がキャンセルされ、リカバリーフレーズは破棄されます。最初からやり直す必要があります。</string>
+    <string name="ui_challenge_cancel_confirm">設定をキャンセル</string>
+    <string name="ui_challenge_cancel_stay">このまま続ける</string>
 </resources>

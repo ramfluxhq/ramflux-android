@@ -353,9 +353,179 @@ class OnboardingViewModelTest {
         advanceTimeBy(60L)
         runCurrent()
         assertEquals(JoinPairingStep.COMPLETED, vm.state.value.pairing.step)
+        access.listing = {
+            ClientResult.Ready(AccountCatalog(listOf(AccountSummary("account-joined", "Pixel 9", true, "unlocked")), null))
+        }
         vm.onAction(OnboardingAction.ContinueJoined)
         runCurrent()
         assertEquals(listOf(OnboardingEvent.AccountCreated("account-joined")), events)
+    }
+
+    @Test fun continueJoinedRetriesWhileAdoptingAndRoutesLockedAccountToLocalUnlock() = runTest(timeout = 5.seconds) {
+        val access = FakeAccountAccess()
+        val nodes = FakeNodeSetup().apply {
+            listing = ClientResult.Ready(listOf(SavedNode("node-1", "https://node.example", "key", true, false, true)))
+        }
+        val sasState = PairingState(
+            "op-1", 1u, PairingPhase.SAS_PENDING, 2_000_000_000L, "th-1",
+            listOf(0, 1, 2, 3, 4, 5, 63), "primary", "Owner iPhone", listOf("message"), 2_000_000_000L, null, null
+        )
+        val security = FakeOnboardingSecurity().apply {
+            joinResult = ClientResult.Ready(JoinedPairing("account-joined", sasState))
+            confirmResult = ClientResult.Ready(sasState.copy(phase = PairingPhase.MUTUALLY_CONFIRMED, emojiIndices = null))
+            statuses.addLast(ClientResult.Ready(sasState.copy(phase = PairingPhase.COMPLETED, emojiIndices = null, result = "Completed")))
+        }
+        val session = FakeOnboardingSession()
+        val vm = OnboardingViewModel(access, nodes, session, security = security)
+        vm.pairingPollIntervalMs = 50L
+        vm.accountSelectRetryMs = 50L
+        observe(vm)
+        val events = mutableListOf<OnboardingEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        runCurrent()
+
+        vm.onAction(OnboardingAction.Page(OnboardingPage.PAIR))
+        runCurrent()
+        val token = ErasableBuffer().apply { replace("""{"schema":"ramflux.pairing.InviteToken.v2","version":2}""".toCharArray()) }
+        val code = ErasableBuffer().apply { replace("258036".toCharArray()) }
+        vm.onAction(OnboardingAction.SubmitJoinPairing(token, code, "Pixel 9"))
+        runCurrent()
+        vm.onAction(OnboardingAction.ConfirmJoinSas(true))
+        runCurrent()
+        advanceTimeBy(60L)
+        runCurrent()
+        assertEquals(JoinPairingStep.COMPLETED, vm.state.value.pairing.step)
+
+        // Core has not finished adopt_installed for the first two select attempts, then unlocks the account.
+        var polls = 0
+        access.listing = {
+            polls++
+            if (polls < 3) {
+                ClientResult.Ready(AccountCatalog(emptyList(), null))
+            } else {
+                ClientResult.Ready(AccountCatalog(listOf(AccountSummary("account-joined", "Pixel 9", true, "unlocked")), null))
+            }
+        }
+        vm.onAction(OnboardingAction.ContinueJoined)
+        runCurrent()
+        assertTrue("must not emit AccountCreated before select succeeds", events.isEmpty())
+        advanceTimeBy(150L)
+        runCurrent()
+        assertEquals(listOf(OnboardingEvent.AccountCreated("account-joined")), events)
+        assertEquals(1, session.rechecks)
+
+        // Negative control: when the newly paired account stays locked, route to LOCAL_UNLOCK instead of emitting AccountCreated.
+        val lockedAccess = FakeAccountAccess().apply {
+            listing = {
+                ClientResult.Ready(AccountCatalog(listOf(AccountSummary("account-locked", "Pixel 9", false, "locked")), null))
+            }
+        }
+        val lockedSecurity = FakeOnboardingSecurity().apply {
+            joinResult = ClientResult.Ready(JoinedPairing("account-locked", sasState))
+            confirmResult = ClientResult.Ready(sasState.copy(phase = PairingPhase.MUTUALLY_CONFIRMED, emojiIndices = null))
+            statuses.addLast(ClientResult.Ready(sasState.copy(phase = PairingPhase.COMPLETED, emojiIndices = null, result = "Completed")))
+        }
+        val lockedVm = OnboardingViewModel(lockedAccess, nodes, FakeOnboardingSession(), security = lockedSecurity)
+        lockedVm.pairingPollIntervalMs = 50L
+        lockedVm.accountSelectRetryMs = 10L
+        observe(lockedVm)
+        val lockedEvents = mutableListOf<OnboardingEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { lockedVm.events.collect { lockedEvents.add(it) } }
+        runCurrent()
+        lockedVm.onAction(OnboardingAction.Page(OnboardingPage.PAIR))
+        runCurrent()
+        lockedVm.onAction(
+            OnboardingAction.SubmitJoinPairing(
+                ErasableBuffer().apply { replace("""{"schema":"ramflux.pairing.InviteToken.v2","version":2}""".toCharArray()) },
+                ErasableBuffer().apply { replace("258036".toCharArray()) },
+                "Pixel 9"
+            )
+        )
+        runCurrent()
+        lockedVm.onAction(OnboardingAction.ConfirmJoinSas(true))
+        runCurrent()
+        advanceTimeBy(60L)
+        runCurrent()
+        lockedVm.onAction(OnboardingAction.ContinueJoined)
+        advanceTimeBy(500L)
+        runCurrent()
+        assertTrue(lockedEvents.isEmpty())
+        assertEquals(OnboardingPage.LOCAL_UNLOCK, lockedVm.state.value.page)
+        assertEquals("account-locked", lockedVm.state.value.unlockAccountId)
+    }
+
+    @Test fun selectAccountOnStaleUnlockedStateRoutesToLocalUnlockWhenCoreReportsLocked() = runTest(timeout = 5.seconds) {
+        var coreUnlocked = true
+        val accounts = FakeAccountAccess().apply {
+            listing = {
+                val state = if (coreUnlocked) "unlocked" else "locked"
+                ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", coreUnlocked, state)), null))
+            }
+        }
+        val vm = OnboardingViewModel(accounts, FakeNodeSetup(), FakeOnboardingSession())
+        observe(vm)
+        val events = mutableListOf<OnboardingEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.events.collect { events.add(it) } }
+        runCurrent()
+        assertTrue(vm.state.value.accounts.single().unlocked)
+
+        // Core locked the account after the list rendered.
+        coreUnlocked = false
+        vm.onAction(OnboardingAction.SelectAccount("a"))
+        runCurrent()
+        assertTrue("must not silently return AccountSelected when locked", events.isEmpty())
+        assertEquals(OnboardingPage.LOCAL_UNLOCK, vm.state.value.page)
+        assertEquals("a", vm.state.value.unlockAccountId)
+        assertTrue(vm.state.value.unlockFromList)
+    }
+
+    @Test fun backFromChallengePromptsConfirmationAndPreservesCeremonyUntilConfirmed() = runTest(timeout = 5.seconds) {
+        val ceremony = FakeAccountCeremony()
+        val vm = OnboardingViewModel(FakeAccountAccess(), FakeNodeSetup(), FakeOnboardingSession(), ceremony)
+        vm.requestEntry(create = true, unlockId = "")
+        observe(vm)
+        runCurrent()
+        vm.onAction(OnboardingAction.DisplayName("Ada"))
+        vm.onAction(OnboardingAction.BeginCreate)
+        runCurrent()
+        vm.onAction(OnboardingAction.PhraseSaved)
+        runCurrent()
+        assertEquals(OnboardingPage.CHALLENGE, vm.state.value.page)
+        assertEquals(12, vm.state.value.challengeChipCount)
+        vm.onAction(OnboardingAction.SelectChallengeChip(0))
+        runCurrent()
+
+        // Pressing Back opens the confirmation dialog without cancelling or erasing the ceremony.
+        vm.onAction(OnboardingAction.Back)
+        runCurrent()
+        assertEquals(OnboardingPage.CHALLENGE, vm.state.value.page)
+        assertTrue(vm.state.value.confirmCancelChallenge)
+        assertEquals(0, ceremony.cancels)
+        assertEquals(12, vm.state.value.challengeChipCount)
+        assertEquals(0, vm.state.value.challengeSelectedChips.first())
+
+        // Dismissing keeps the ceremony and chip words intact.
+        vm.onAction(OnboardingAction.DismissCancelChallenge)
+        runCurrent()
+        assertFalse(vm.state.value.confirmCancelChallenge)
+        assertEquals(OnboardingPage.CHALLENGE, vm.state.value.page)
+        assertEquals(0, ceremony.cancels)
+        var drawn = false
+        vm.drawChallengeChip(0) { drawn = true }
+        assertTrue("chip words must still be available after dismissing cancel", drawn)
+
+        // Negative control: confirming cancels the ceremony, zeroes buffers, and returns to CREATE.
+        vm.onAction(OnboardingAction.Back)
+        runCurrent()
+        vm.onAction(OnboardingAction.ConfirmCancelChallenge)
+        runCurrent()
+        assertEquals(OnboardingPage.CREATE, vm.state.value.page)
+        assertFalse(vm.state.value.confirmCancelChallenge)
+        assertEquals(1, ceremony.cancels)
+        assertEquals(0, vm.state.value.challengeChipCount)
+        var drawnAfterCancel = false
+        vm.drawChallengeChip(0) { drawnAfterCancel = true }
+        assertFalse(drawnAfterCancel)
     }
 
     @Test fun createDrawsThePhraseOnceAndLeavesItOutOfState() = runTest(timeout = 5.seconds) {
@@ -414,6 +584,9 @@ class OnboardingViewModelTest {
         assertEquals("Ada", ceremony.lastName)
         assertEquals("node-1", ceremony.lastNode)
         // Back from the created step continues into the account; it never returns to the ceremony or the start.
+        access.listing = {
+            ClientResult.Ready(AccountCatalog(listOf(AccountSummary("account-created", "Ada", true, "unlocked")), "account-created"))
+        }
         vm.onAction(OnboardingAction.Back)
         runCurrent()
         assertEquals("account-created", (events.single { it is OnboardingEvent.AccountCreated } as OnboardingEvent.AccountCreated).id)

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import org.ramflux.data.AgentDirectoryRepository
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ContactCommand
 import org.ramflux.data.ContactDirectoryRepository
@@ -23,9 +24,11 @@ import org.ramflux.data.MlsAdminRules
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsScreenEvents
+import org.ramflux.data.UnavailableAgentDirectory
 import org.ramflux.data.admin
 import org.ramflux.data.banMember
 import org.ramflux.data.clearAdminFailure
+import org.ramflux.data.ownedActiveAnchors
 import org.ramflux.data.removeMember
 import org.ramflux.data.resetGroupAgent
 import org.ramflux.data.setRole
@@ -44,26 +47,30 @@ import org.ramflux.data.setRole
 class MlsMembersViewModel(
     private val session: MlsGroupSession,
     private val contacts: ContactDirectoryRepository? = null,
+    private val agents: AgentDirectoryRepository = UnavailableAgentDirectory,
     private val newActionId: () -> String = { java.util.UUID.randomUUID().toString() }
 ) : ViewModel() {
     @Inject constructor(
         session: MlsGroupSession,
-        contacts: ContactDirectoryRepository
-    ) : this(session, contacts, { java.util.UUID.randomUUID().toString() })
+        contacts: ContactDirectoryRepository,
+        agents: AgentDirectoryRepository
+    ) : this(session, contacts, agents, { java.util.UUID.randomUUID().toString() })
 
     constructor(
         session: MlsGroupSession,
         newActionId: () -> String = { java.util.UUID.randomUUID().toString() }
-    ) : this(session, null, newActionId)
+    ) : this(session, null, UnavailableAgentDirectory, newActionId)
     private var account: String? = null
     private var group: String? = null
     private var collector: Job? = null
+    private var agentsJob: Job? = null
     private var lockWatch: Job? = null
     private val query = MutableStateFlow("")
     private val menu = MutableStateFlow<String?>(null)
     private val ask = MutableStateFlow<Pair<MlsMemberActionKind, String>?>(null)
     private val resetAgent = MutableStateFlow<MlsResetAgentUi?>(null)
     private val blockedAnchors = MutableStateFlow<Set<String>>(emptySet())
+    private val ownedAgentAnchors = MutableStateFlow<Set<String>>(emptySet())
 
     /** A confirmed action waiting for its outcome: its kind, target, name and the id the session reports the outcome under. */
     private class Awaited(val kind: MlsMemberActionKind, val anchor: String, val display: String?, val actionId: String)
@@ -261,9 +268,18 @@ class MlsMembersViewModel(
         session.loadInfo(account, group)
         session.loadMembers(account, group)
         lockWatch?.cancel()
+        agentsJob?.cancel()
+        ownedAgentAnchors.value = emptySet()
+        agentsJob = viewModelScope.launch {
+            val loaded = agents.ownedActiveAnchors(account)
+            if (this@MlsMembersViewModel.account == account && this@MlsMembersViewModel.group == group) {
+                ownedAgentAnchors.value = loaded
+            }
+        }
         lockWatch = dropOnLock(session, account) {
             // The action menu, the confirmation and the search close and are dropped; the page closes.
             collector?.cancel()
+            agentsJob?.cancel()
             menu.value = null
             ask.value = null
             resetAgent.value = null
@@ -271,6 +287,7 @@ class MlsMembersViewModel(
             done.value = null
             expired.value = null
             blockedAnchors.value = emptySet()
+            ownedAgentAnchors.value = emptySet()
             query.value = ""
             shown.value = MlsMembersUi()
             this.account = null
@@ -290,8 +307,8 @@ class MlsMembersViewModel(
                     ask,
                     resetAgent
                 ) { a, t, m, k, r -> Inputs(a, t, m, k, r) },
-                blockedAnchors
-            ) { (members, info, text, lines), rest, blocked ->
+                combine(blockedAnchors, ownedAgentAnchors) { blocked, owned -> blocked to owned }
+            ) { (members, info, text, lines), rest, (blocked, ownedAgents) ->
                 val (doneLine, expiredFor) = lines
                 val admin = rest.admin
                 val timeline = rest.timeline
@@ -329,7 +346,7 @@ class MlsMembersViewModel(
                             it.isMe,
                             actionsFor(myRole, readOnly, it, blocked),
                             busyTarget == it.anchor,
-                            canResetAgent = it.aiFlag && canAdminReset
+                            canResetAgent = !readOnly && it.aiFlag && (canAdminReset || it.anchor in ownedAgents)
                         )
                     }
                 val target = asked?.let { k -> members.rows.firstOrNull { it.anchor == k.second } }
@@ -360,7 +377,7 @@ class MlsMembersViewModel(
                     // A member who is no longer in the group is told that, never that an action of theirs completed.
                     done = if (readOnly) null else finished ?: doneLine,
                     pendingExpired = sentNotice?.takeIf { removal == null }?.let { (anchor, _) -> MlsMemberSentUi(anchor, expiredDisplay) },
-                    resetAgent = resetAsk?.takeIf { !readOnly && canAdminReset }
+                    resetAgent = resetAsk?.takeIf { ask -> !readOnly && (canAdminReset || ask.anchor in ownedAgents) }
                 )
             }.collect { shown.value = it }
         }

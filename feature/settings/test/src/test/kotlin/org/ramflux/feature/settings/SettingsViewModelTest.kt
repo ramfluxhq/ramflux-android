@@ -625,4 +625,54 @@ class SettingsViewModelTest {
         assertFalse(vm.state.value.diagnosticsExport.working)
         assertNotNull(vm.state.value.diagnosticsExport.problem)
     }
+
+    @Test fun accountRevisionRefreshesSettingsAndClearsAccountRequired() = runTest(timeout = 5.seconds) {
+        val accounts = FakeSettingsAccounts().apply {
+            result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), null))
+        }
+        val vm = SettingsViewModel(
+            accounts,
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity()
+        )
+        observe(vm)
+        runCurrent()
+        assertTrue(vm.state.value.accountRequired)
+        assertNull(vm.state.value.accountLabel)
+        assertFalse(vm.state.value.loading)
+
+        // Selecting/unlocking an account emits an account revision and must clear accountRequired immediately.
+        accounts.result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a"))
+        assertTrue(accounts.revisionsFlow.tryEmit(1))
+        runCurrent()
+        assertFalse(vm.state.value.accountRequired)
+        assertEquals("Work", vm.state.value.accountLabel)
+        assertFalse(vm.state.value.loading)
+    }
+
+    @Test fun diagnosticsResolvesWithoutHangingWhenNoAccountIsOpen() = runTest(timeout = 5.seconds) {
+        val accounts = FakeSettingsAccounts().apply {
+            result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", false, "locked")), null))
+        }
+        val vm = SettingsViewModel(
+            accounts,
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity()
+        )
+        observe(vm)
+        runCurrent()
+        vm.onAction(SettingsAction.Page(SettingsPage.DIAGNOSTICS))
+        runCurrent()
+        assertFalse(vm.state.value.loading)
+        assertTrue(vm.state.value.accountRequired)
+        assertNull(vm.state.value.status)
+    }
 }

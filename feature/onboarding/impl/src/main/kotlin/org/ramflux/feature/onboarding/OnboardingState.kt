@@ -132,6 +132,8 @@ enum class JoinPairingStep { FORM, WAITING, COMPARE, COMPLETING, COMPLETED, ENDE
     val challengeSelectedChips: ImmutableList<Int?> = persistentListOf(),
     /** Target slot indices (0..2) that failed pre-submit validation so the user can fix them without burning Core's try. */
     val challengeMismatchedSlots: ImmutableSet<Int> = persistentSetOf(),
+    /** True while asking the user to confirm before Back cancels the recovery-phrase challenge ceremony. */
+    val confirmCancelChallenge: Boolean = false,
     /** Whether OS Password Manager save/load is available on this device. */
     val credentialStoreAvailable: Boolean = false,
     /** Whether hardware biometric protection is available for a new account on this device. */

@@ -46,6 +46,7 @@ import org.ramflux.data.downloadAttachment
 import org.ramflux.data.epoch
 import org.ramflux.data.hideWarning
 import org.ramflux.data.loadAvatar
+import org.ramflux.data.ownedActiveAnchors
 import org.ramflux.data.resetGroupAgent
 import org.ramflux.data.sendAttachment
 import org.ramflux.data.skipCatchUp
@@ -108,7 +109,9 @@ class MlsGroupChatViewModel(
     private val ids = MutableStateFlow<Ids?>(null)
     private var lockWatch: Job? = null
     private var avatarWatch: Job? = null
+    private var ownedAgentsJob: Job? = null
     private val groupAvatarPath = MutableStateFlow<String?>(null)
+    private val ownedAgentAnchors = MutableStateFlow<Set<String>>(emptySet())
     private val local = MutableStateFlow(Local())
     private val channel = MlsScreenEvents<ChatEvent>()
     val events = channel.flow
@@ -136,11 +139,17 @@ class MlsGroupChatViewModel(
         }
     }
 
-    val state: StateFlow<ChatState> = combine(ids, remote, local, groupAvatarPath) { ids, remote, local, avatarPath ->
-        build(ids, remote, local, avatarPath)
+    val state: StateFlow<ChatState> = combine(ids, remote, local, groupAvatarPath, ownedAgentAnchors) {
+            ids,
+            remote,
+            local,
+            avatarPath,
+            ownedAgents
+        ->
+        build(ids, remote, local, avatarPath, ownedAgents)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), ChatState())
 
-    private fun build(ids: Ids?, remote: Remote, local: Local, avatarPath: String?): ChatState {
+    private fun build(ids: Ids?, remote: Remote, local: Local, avatarPath: String?, ownedAgents: Set<String>): ChatState {
         if (ids == null) return ChatState()
         val t = remote.timeline
         val surfaces = surfaces(remote, local)
@@ -237,7 +246,12 @@ class MlsGroupChatViewModel(
                 voiding = (remote.admin.slot ?: remote.admin.pending?.action)?.kind == MlsAdminKind.VOID,
                 confirmSkip = local.skipOpen && surfaces.catchUp is MlsCatchUpUi.Running,
                 confirmVoid = local.voidTarget != null,
-                confirmResetAgent = local.resetAgentTarget?.second,
+                confirmResetAgent = local.resetAgentTarget?.takeIf {
+                    readOnly == null && (
+                        remote.info.group?.let { group -> MlsAdminRules.isAdmin(group.myRole) } == true ||
+                            it.first in ownedAgents
+                        )
+                }?.second,
                 scrollTo = local.scrollTo,
                 syncing = syncing,
                 hasMentionCandidates = remote.members.rows.any { !it.isMe } || (remote.info.group?.members ?: 0L) > 1L
@@ -405,14 +419,14 @@ class MlsGroupChatViewModel(
             }
             ChatAction.MlsOpenInvite -> channel.send(ChatEvent.MlsInvite)
             ChatAction.MlsOpenAlerts -> channel.send(ChatEvent.MlsAlerts)
-            is ChatAction.MlsResetAgent -> if (latestInfoAdmin && state.value.mls?.readOnly == null) {
+            is ChatAction.MlsResetAgent -> if (canResetAgent(action.anchor)) {
                 local.value = local.value.copy(resetAgentTarget = action.anchor to action.name)
             }
             ChatAction.MlsCancelResetAgent -> local.value = local.value.copy(resetAgentTarget = null)
             ChatAction.MlsConfirmResetAgent -> {
                 val chosen = local.value.resetAgentTarget
                 local.value = local.value.copy(resetAgentTarget = null)
-                if (target != null && chosen != null && latestInfoAdmin && state.value.mls?.readOnly == null) {
+                if (target != null && chosen != null && canResetAgent(chosen.first)) {
                     viewModelScope.launch { session.resetGroupAgent(target.account, target.group, chosen.first) }
                 }
             }
@@ -607,17 +621,27 @@ class MlsGroupChatViewModel(
         autoDownloadAttempted.clear()
         lockWatch?.cancel()
         avatarWatch?.cancel()
+        ownedAgentsJob?.cancel()
         groupAvatarPath.value = null
+        ownedAgentAnchors.value = emptySet()
         // The app lock engaged or the account went away: every dialog, sheet and draft of this chat is dropped and the chat closes
         // (a chat not on screen keeps no Back, so it does not close at once when opened again after the unlock).
         lockWatch = viewModelScope.launch {
             session.epoch(action.accountId).drop(1).collect {
                 avatarWatch?.cancel()
+                ownedAgentsJob?.cancel()
                 groupAvatarPath.value = null
+                ownedAgentAnchors.value = emptySet()
                 autoDownloadAttempted.clear()
                 local.value = Local()
                 ids.value = null
                 channel.lockBack(ChatEvent.Back)
+            }
+        }
+        ownedAgentsJob = viewModelScope.launch {
+            val loaded = agents.ownedActiveAnchors(action.accountId)
+            if (ids.value?.account == action.accountId && ids.value?.group == group) {
+                ownedAgentAnchors.value = loaded
             }
         }
         avatarWatch = viewModelScope.launch {
@@ -706,6 +730,8 @@ class MlsGroupChatViewModel(
     private var latestInfo: MlsInfoState = MlsInfoState()
     private var latestAdmin: MlsAdminState = MlsAdminState()
     private val latestInfoAdmin get() = latestInfo.group?.let { MlsAdminRules.isAdmin(it.myRole) } == true
+    private fun canResetAgent(anchor: String): Boolean =
+        state.value.mls?.readOnly == null && (latestInfoAdmin || anchor in ownedAgentAnchors.value)
 
     private fun remoteWindowPostId(slot: Long): String? = latest.window.posts.firstOrNull {
         it.logSeq == slot

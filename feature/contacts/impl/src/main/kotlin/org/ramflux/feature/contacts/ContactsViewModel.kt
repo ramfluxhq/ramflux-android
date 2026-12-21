@@ -72,6 +72,24 @@ class ContactsViewModel @Inject constructor(
             if (phase == ClientPhase.OPEN) read()
         }
     }
+    private val accountWatch = viewModelScope.launch {
+        val initialRevision = (accounts.revisions as? SharedFlow<Int>)?.replayCache?.lastOrNull()
+        var skippedInitial = false
+        accounts.revisions.collect { revision ->
+            if (!skippedInitial && initialRevision != null && revision == initialRevision) {
+                skippedInitial = true
+                return@collect
+            }
+            skippedInitial = true
+            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            request?.cancel()
+            avatarJob?.cancel()
+            clearMyCard()
+            stopWatch()
+            activeAccount = null
+            read()
+        }
+    }
 
     fun onAction(action: ContactsAction) {
         val overlayAction = action == ContactsAction.Confirm || action == ContactsAction.Deny || action is ContactsAction.Visible

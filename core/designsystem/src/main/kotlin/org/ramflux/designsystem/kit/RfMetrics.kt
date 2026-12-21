@@ -210,6 +210,12 @@ internal object RfMetrics {
     val pairing = 72f
     val pairingSize = 24f
     val pairingTrack = 2f
+    val sasGap = 8f
+    val sasTileMin = 68f
+    val sasTilePadH = 10f
+    val sasTilePadV = 10f
+    val sasTileGap = 4f
+    val sasEmojiSize = 28f
     val qr = 200f
     val qrGlyph = 150f
     val fieldGap = 6f

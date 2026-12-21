@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import org.ramflux.data.*
 class FakeConversationAccounts : AccountAccessRepository {
+    val revisionsFlow = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    override val revisions: Flow<Int> = revisionsFlow
     var catalog: ClientResult<AccountCatalog> = ClientResult.Ready(
         AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a")
     )

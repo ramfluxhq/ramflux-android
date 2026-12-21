@@ -482,4 +482,8 @@
     <string name="ui_account_deleted_notice">账号已永久删除。</string>
     <string name="ui_account_remote_deleted_notice">此账号已在其他设备上删除，本机数据已清除。</string>
     <string name="ui_device_unlinked_notice">此设备已取消关联，本机数据已清除。</string>
+    <string name="ui_challenge_cancel_title">退出恢复助记词验证？</string>
+    <string name="ui_challenge_cancel_body">返回将取消此次新账户创建并丢弃当前恢复助记词，之后需要重新开始。</string>
+    <string name="ui_challenge_cancel_confirm">取消创建</string>
+    <string name="ui_challenge_cancel_stay">留在此页</string>
 </resources>

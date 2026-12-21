@@ -81,6 +81,7 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                         ) {
                             val initialLoading = state.loading &&
+                                state.page != SettingsPage.DIAGNOSTICS &&
                                 state.accountLabel == null &&
                                 state.problem == null &&
                                 state.unavailable == null &&
@@ -100,7 +101,12 @@ fun SettingsScreen(
                                     KitEmpty("settings", stringResource(R.string.settings_unavailable), message.render())
                                 }
                             }
-                            val accountPages = setOf(SettingsPage.GENERAL, SettingsPage.ACCOUNT, SettingsPage.DEVICES)
+                            val accountPages = setOf(
+                                SettingsPage.GENERAL,
+                                SettingsPage.ACCOUNT,
+                                SettingsPage.DEVICES,
+                                SettingsPage.DIAGNOSTICS
+                            )
                             if (state.accountRequired && state.page in accountPages) {
                                 item("account-required") {
                                     KitEmpty(

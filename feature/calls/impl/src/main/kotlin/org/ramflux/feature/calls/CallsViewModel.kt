@@ -43,6 +43,21 @@ class CallsViewModel @Inject constructor(
             if (active && it.first == ClientPhase.OPEN) read()
         }
     }
+    private val accountWatch = viewModelScope.launch {
+        val initialRevision = (accounts.revisions as? SharedFlow<Int>)?.replayCache?.lastOrNull()
+        var skippedInitial = false
+        accounts.revisions.collect { revision ->
+            if (!skippedInitial && initialRevision != null && revision == initialRevision) {
+                skippedInitial = true
+                return@collect
+            }
+            skippedInitial = true
+            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            stop()
+            local.value = CallsState()
+            if (active) read()
+        }
+    }
     fun onAction(action: CallsAction) {
         when (action) {
             is CallsAction.Visible -> {

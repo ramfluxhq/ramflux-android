@@ -75,6 +75,18 @@ fun OnboardingScreen(
             return@Scaffold
         }
         Box(frame, contentAlignment = Alignment.TopCenter) {
+            if (state.page == OnboardingPage.CHALLENGE && state.confirmCancelChallenge) {
+                KitConfirmDialog(
+                    title = stringResource(R.string.ui_challenge_cancel_title),
+                    body = stringResource(R.string.ui_challenge_cancel_body),
+                    confirm = stringResource(R.string.ui_challenge_cancel_confirm),
+                    dismiss = stringResource(R.string.ui_challenge_cancel_stay),
+                    onConfirm = { onAction(OnboardingAction.ConfirmCancelChallenge) },
+                    onDismiss = { onAction(OnboardingAction.DismissCancelChallenge) },
+                    tag = "challenge-cancel-dialog",
+                    destructive = true
+                )
+            }
             Column(Modifier.fillMaxSize()) {
                 val subtitle = stringResource(R.string.ui_your_identity_your_connections)
                 // A returning user (accounts on this device) sees "Your accounts" and no onboarding welcome or tagline; a

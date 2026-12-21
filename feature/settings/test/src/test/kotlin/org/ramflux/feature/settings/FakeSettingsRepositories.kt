@@ -2,9 +2,13 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.settings
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.ramflux.data.*
 class FakeSettingsAccounts : AccountAccessRepository {
+    val revisionsFlow = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    override val revisions: Flow<Int> = revisionsFlow
     var reads = 0
     var result: ClientResult<AccountCatalog> = ClientResult.Ready(
         AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a")

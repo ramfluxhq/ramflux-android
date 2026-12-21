@@ -58,6 +58,21 @@ class AgentsViewModel @Inject constructor(
             if (visible && it.first == ClientPhase.OPEN) read()
         }
     }
+    private val accountWatch = viewModelScope.launch {
+        val initialRevision = (accounts.revisions as? SharedFlow<Int>)?.replayCache?.lastOrNull()
+        var skippedInitial = false
+        accounts.revisions.collect { revision ->
+            if (!skippedInitial && initialRevision != null && revision == initialRevision) {
+                skippedInitial = true
+                return@collect
+            }
+            skippedInitial = true
+            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            reset()
+            local.value = AgentsState()
+            if (visible) read()
+        }
+    }
 
     fun onAction(action: AgentsAction) {
         val overlay = action == AgentsAction.Confirm || action == AgentsAction.Deny || action is AgentsAction.Visible

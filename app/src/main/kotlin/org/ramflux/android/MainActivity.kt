@@ -344,6 +344,7 @@ class MainActivity : FragmentActivity() {
                                         val finished = rememberPermissionFlowFinished()
                                         ShellPage {
                                             PermissionsNavigation(route, {
+                                                startup.refreshNow()
                                                 finished()
                                                 onBack()
                                             }, modifier = it)
@@ -398,9 +399,13 @@ class MainActivity : FragmentActivity() {
                                         ShellPage {
                                             OnboardingNavigation(
                                                 onBack = onBack,
-                                                onAccountSelected = { onBack() },
+                                                onAccountSelected = {
+                                                    startup.refreshNow()
+                                                    onBack()
+                                                },
                                                 // The finished ceremony leaves the stack, so back from the permission step goes into the account.
                                                 onAccountCreated = {
+                                                    startup.refreshNow()
                                                     onBack()
                                                     navigate(PermissionsRoute(PermissionEntry.AFTER_ACCOUNT_CREATION, it))
                                                 },

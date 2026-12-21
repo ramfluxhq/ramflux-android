@@ -52,4 +52,72 @@
     <string name="kit_my_card_show_text">전체 카드 텍스트 보기</string>
     <string name="kit_my_card_hide_text">접기</string>
     <string name="kit_my_card_explanation">전체 카드로 나를 추가한 상대는 내 노드 정보도 함께 알게 되어 메시지와 미디어가 정상 전달돼요. 카드는 7일간 유효하며 다시 열면 새로 발급돼요.</string>
+    <string name="kit_sas_symbol_description">%1$s, %2$d</string>
+    <string name="kit_sas_symbol_fallback">%1$d</string>
+    <string-array name="kit_sas_emoji_names">
+        <item>개</item>
+        <item>고양이</item>
+        <item>사자</item>
+        <item>말</item>
+        <item>유니콘</item>
+        <item>돼지</item>
+        <item>코끼리</item>
+        <item>토끼</item>
+        <item>판다</item>
+        <item>수탉</item>
+        <item>펭귄</item>
+        <item>거북이</item>
+        <item>물고기</item>
+        <item>문어</item>
+        <item>나비</item>
+        <item>꽃</item>
+        <item>나무</item>
+        <item>선인장</item>
+        <item>버섯</item>
+        <item>지구</item>
+        <item>달</item>
+        <item>구름</item>
+        <item>불</item>
+        <item>바나나</item>
+        <item>사과</item>
+        <item>딸기</item>
+        <item>옥수수</item>
+        <item>피자</item>
+        <item>케이크</item>
+        <item>하트</item>
+        <item>웃는 얼굴</item>
+        <item>로봇</item>
+        <item>모자</item>
+        <item>안경</item>
+        <item>스패너</item>
+        <item>산타</item>
+        <item>좋아요</item>
+        <item>우산</item>
+        <item>모래시계</item>
+        <item>시계</item>
+        <item>선물</item>
+        <item>전구</item>
+        <item>책</item>
+        <item>연필</item>
+        <item>클립</item>
+        <item>가위</item>
+        <item>자물쇠</item>
+        <item>열쇠</item>
+        <item>망치</item>
+        <item>전화기</item>
+        <item>깃발</item>
+        <item>기차</item>
+        <item>자전거</item>
+        <item>비행기</item>
+        <item>로켓</item>
+        <item>트로피</item>
+        <item>공</item>
+        <item>기타</item>
+        <item>트럼펫</item>
+        <item>종</item>
+        <item>닻</item>
+        <item>헤드폰</item>
+        <item>폴더</item>
+        <item>압정</item>
+    </string-array>
 </resources>

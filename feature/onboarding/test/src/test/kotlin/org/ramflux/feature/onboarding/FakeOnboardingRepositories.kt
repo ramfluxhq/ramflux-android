@@ -158,6 +158,7 @@ class FakeNodeSetup : NodeSetupRepository {
 }
 class FakeAccountCeremony : AccountCeremonyRepository {
     var begins = 0
+    var cancels = 0
     var lastName: String? = null
     var lastNode: String? = null
     var heldWords: Array<CharArray> = emptyArray()
@@ -183,7 +184,10 @@ class FakeAccountCeremony : AccountCeremonyRepository {
         confirmations++
         return confirmResult(words, passphrase)
     }
-    override suspend fun cancel(): ClientResult<Unit> = ClientResult.Ready(Unit)
+    override suspend fun cancel(): ClientResult<Unit> {
+        cancels++
+        return ClientResult.Ready(Unit)
+    }
     var recoverBegins = 0
     var recoverCancels = 0
     var heldRecovery: Pair<CharArray, CharArray>? = null
@@ -207,7 +211,11 @@ class FakeAccountCeremony : AccountCeremonyRepository {
 }
 open class FakeOnboardingSession : ClientSessionRepository {
     override val status = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, 1))
+    var rechecks = 0
     override suspend fun foreground() {}
+    override suspend fun recheckAppLock() {
+        rechecks++
+    }
     fun advanceGeneration() {
         status.value = status.value.copy(generation = status.value.generation + 1)
     }

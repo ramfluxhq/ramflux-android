@@ -92,10 +92,31 @@ class StartupModel @Inject constructor(
         val accountResult = settledAccounts(accounts, session)
         val nodeResult = nodes.list()
         if (session.status.value.phase != ClientPhase.OPEN) return
-        val listed = (accountResult as? ClientResult.Ready)?.value
+        var listed = (accountResult as? ClientResult.Ready)?.value
+        // Clear any pre-account welcome/gateway override once an account exists on this device.
+        if (listed != null && listed.accounts.isNotEmpty()) {
+            override.value = null
+            // On cold relaunch or post-pairing adoption, Core may auto-unlock an account without an active pointer.
+            // Promote the first unlocked account so shell tabs do not open with no active account.
+            if (activeId(StartupFacts(listed)) == null) {
+                val candidate = listed.accounts.firstOrNull { it.unlocked }
+                if (candidate != null && accounts.select(candidate.id) is ClientResult.Ready) {
+                    val refreshed = (accounts.list() as? ClientResult.Ready)?.value
+                    if (session.status.value.phase != ClientPhase.OPEN) return
+                    if (refreshed != null) listed = refreshed
+                }
+            }
+        }
         val saved = (nodeResult as? ClientResult.Ready)?.value
         // The node list matters only without an account (gateway or welcome); with accounts listed its refusal is no failure.
         facts.value = StartupFacts(listed, saved, failed = listed == null || (saved == null && listed.accounts.isEmpty()))
+    }
+
+    /** Re-reads startup account and node state immediately when onboarding or permission flows finish. */
+    fun refreshNow() {
+        viewModelScope.launch {
+            if (session.status.value.phase == ClientPhase.OPEN) refresh()
+        }
     }
 
     fun showWelcome() {
