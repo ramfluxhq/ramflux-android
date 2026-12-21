@@ -1028,6 +1028,10 @@ class MlsGroupSession(
         }
         afterMembership(account, epoch, moves)
         if (data.value.accounts[account]?.groups?.get(group)?.timeline?.window?.gapAfter != null) fillGap(account, group)
+        val sendState = (result as? ClientResult.Ready)?.value?.state
+        if ((sendState is MlsGroupPostState.Sent && sendState.logSeq != null) || sendState is MlsGroupPostState.RateLimited) {
+            scheduleInfo(account, epoch, group)
+        }
         armLimitTimer(account, epoch, group)
     }
 
@@ -1204,6 +1208,9 @@ class MlsGroupSession(
                 }
                 is MlsGroupSignal.PostState -> {
                     val id = group ?: return@update a
+                    val committedSend = (signal.state is MlsGroupPostState.Sent && (signal.state.logSeq ?: signal.logSeq) != null) ||
+                        signal.state is MlsGroupPostState.RateLimited
+                    if (committedSend) infoFor = id
                     a.withGroup(id) { applyPostState(it, signal, live) }
                 }
                 is MlsGroupSignal.PostDeleted -> {

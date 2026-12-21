@@ -351,4 +351,86 @@ class SettingsScreenTest {
         compose.onNodeWithTag("pairing-emoji-index").assertDoesNotExist()
         compose.onNodeWithContentDescription("4 4").assertDoesNotExist()
     }
+
+    @Test fun devicesScreenHidesRawDeviceIdsAndBlocksRevokeOnPrimaryAndLocalDevices() {
+        var locale by mutableStateOf("en")
+        val localId = "dev-local-opaque-991"
+        val primaryId = "dev-primary-opaque-111"
+        val unlabeledSiblingId = "dev-sibling-unlabeled-222"
+        val labeledSiblingId = "dev-sibling-named-333"
+        val blankLabelPrimaryId = "dev-primary-blank-444"
+        val actions = mutableListOf<SettingsAction>()
+        var state by mutableStateOf(
+            SettingsState(
+                page = SettingsPage.DEVICES,
+                accountLabel = "Alice",
+                devicesLoaded = true,
+                devices = kotlinx.collections.immutable.persistentListOf(
+                    SettingsDevice(localId, local = true, label = null, isPrimary = false),
+                    SettingsDevice(primaryId, local = false, label = null, isPrimary = true),
+                    SettingsDevice(unlabeledSiblingId, local = false, label = null, isPrimary = false),
+                    SettingsDevice(labeledSiblingId, local = false, label = "Mac Workstation", isPrimary = false),
+                    SettingsDevice(blankLabelPrimaryId, local = false, label = "   ", isPrimary = true)
+                )
+            )
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
+                RamfluxTheme { SettingsScreen(state, actions::add) }
+            }
+        }
+
+        // Negative controls: opaque device IDs must never appear as displayed text on Settings -> Devices.
+        listOf(localId, primaryId, unlabeledSiblingId, labeledSiblingId, blankLabelPrimaryId).forEach { rawId ->
+            compose.onNodeWithText(rawId, substring = true).assertDoesNotExist()
+        }
+
+        // Positive controls: avatar initials come from display titles (never raw device IDs), role fallbacks do not duplicate title + value, and real labels stay visible.
+        compose.onNodeWithTag(localId).assertTextEquals("T", "This device")
+        compose.onNodeWithTag(primaryId).assertTextEquals("P", "Primary device")
+        compose.onNodeWithTag(blankLabelPrimaryId).assertTextEquals("P", "Primary device")
+        compose.onNodeWithTag(unlabeledSiblingId).assertTextEquals("O", "Other device")
+        compose.onNodeWithTag(labeledSiblingId).assertTextEquals(
+            "M",
+            Bidi.isolate("Mac Workstation", UntrustedKind.Name),
+            "Other device"
+        )
+
+        // Negative controls: Revoke button must NOT render for local or remote Primary devices.
+        compose.onNodeWithTag("revoke-$localId").assertDoesNotExist()
+        compose.onNodeWithTag("revoke-$primaryId").assertDoesNotExist()
+        compose.onNodeWithTag("revoke-$blankLabelPrimaryId").assertDoesNotExist()
+
+        // Positive controls: Revoke button renders for non-local, non-primary siblings and emits Revoke(id).
+        compose.onNodeWithTag("revoke-$unlabeledSiblingId").assertExists().performClick()
+        compose.onNodeWithTag("revoke-$labeledSiblingId").assertExists().performClick()
+        compose.runOnIdle {
+            assertEquals(
+                listOf<SettingsAction>(
+                    SettingsAction.Revoke(unlabeledSiblingId),
+                    SettingsAction.Revoke(labeledSiblingId)
+                ),
+                actions
+            )
+            // Inline revoke confirmation must also show human labels, never raw device IDs.
+            state = state.copy(confirmRevoke = unlabeledSiblingId)
+        }
+        compose.onNodeWithTag("revoke-device-label").assertTextEquals("Other device")
+        compose.onNodeWithText(unlabeledSiblingId, substring = true).assertDoesNotExist()
+
+        compose.runOnIdle { state = state.copy(confirmRevoke = labeledSiblingId) }
+        compose.onNodeWithTag("revoke-device-label").assertTextEquals(Bidi.isolate("Mac Workstation", UntrustedKind.Name))
+        compose.onNodeWithText(labeledSiblingId, substring = true).assertDoesNotExist()
+
+        // Verify localized Chinese labels and avatar initials with zero raw ID leakage.
+        compose.runOnIdle {
+            locale = "zh-CN"
+            state = state.copy(confirmRevoke = null)
+        }
+        compose.onNodeWithTag(localId).assertTextEquals("本", "本设备")
+        compose.onNodeWithTag(primaryId).assertTextEquals("主", "主设备")
+        compose.onNodeWithTag(unlabeledSiblingId).assertTextEquals("其", "其他设备")
+        compose.onNodeWithTag("revoke-$primaryId").assertDoesNotExist()
+        compose.onNodeWithTag("revoke-$unlabeledSiblingId").assertTextEquals("撤销")
+    }
 }

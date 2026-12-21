@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Harden Settings Devices list rendering and primary-device revocation protection, send Android device labels on pairing join, and refresh MLS group post quota after committed sends (`:core:data`, `:feature:settings`):
+  - **Primary Device Revocation Guard (`SettingsScreen`, `SettingsViewModel`)**: Hide the `Revoke` action on the account's Primary device as well as the current device, and enforce `!device.local && !device.isPrimary` in both `SettingsAction.Revoke` and `SettingsAction.ConfirmRevoke`.
+  - **Human-Readable Device Labels (`SettingsScreen`, `SettingsState`)**: Never render opaque raw `device_id` strings on `Settings -> Devices` or in the revoke confirmation card when Core omits `label`; fall back to the localized device role (`This device (Primary)`, `This device`, `Primary device`, `Other device`) without duplicating title and subtitle, and derive the avatar initial from the displayed label.
+  - **Pairing Join Device Metadata (`AccountSecurityRepository`, `DefaultAccountSecurityRepository`)**: Send normalized UTF-8-bounded `device_label` (max 64 UTF-8 bytes, NFC, control/bidi stripped) and `platform = "android"` in `device.pair.join` alongside `device.pair.begin`, and enforce the 64-byte UTF-8 cap in `defaultPairingDeviceName`.
+  - **MLS Group Quota Refresh (`MlsGroupSession`, `MlsGroupSessionG3`)**: Schedule a coalesced `group.info` refresh when an MLS group text, attachment, agent-reset, or queued post commits (`Sent` / `RateLimited`) so the bottom post-quota banner reflects remaining quota immediately.
+
 - Repin Core SDK contract to `e0abb0c35b75` (`e0abb0c35b7585bbd8410624840d0b7c8f5d0936`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`; no ABI, JNI, or runtime method changes; includes same-node and foreign contact home-pin self-healing, Born-PQ username cap alignment, DM and reconnect latency reductions, and multidevice agent inbox, reserved-name, and pairing fixes).
 
 - Fix post-pairing navigation, cold-relaunch account activation, MLS group list decoding, agent reset owner permissions, phrase-challenge back guard, and pairing SAS tile layout/TalkBack (`:core:sdk`, `:core:data`, `:core:designsystem`, `:feature:onboarding`, `:feature:settings`, `:feature:conversations`, `:feature:contacts`, `:feature:calls`, `:feature:agents`, `:feature:mlsgroups`, `:feature:chat`, `:app`):

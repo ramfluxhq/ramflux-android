@@ -4,6 +4,7 @@
 package org.ramflux.data
 
 import java.io.Closeable
+import java.text.Normalizer
 import org.ramflux.sdk.SecretBytes
 
 /** Who may start a conversation by contact request (`contact.requests.policy.*`). */
@@ -60,17 +61,69 @@ object PairingWireResult {
     const val WRONG_CONTEXT = "WrongContext"
 }
 
-/** Formats the model label this phone puts in pairing invitations (`display_name` and `device_label`); bounded to 64 chars. */
+/** Core's UTF-8 byte bound on a device label (`device_label.rs` `MAX_LABEL_BYTES`). */
+const val PAIRING_DEVICE_LABEL_BYTES = 64
+
+/**
+ * Strips Unicode control, surrogate, and bidi-control characters, NFC-normalizes, and truncates on code-point
+ * boundaries so the UTF-8 encoding fits within [PAIRING_DEVICE_LABEL_BYTES] bytes (`device_label.rs`).
+ * Returns `null` when nothing remains after stripping and trimming.
+ */
+fun normalizePairingDeviceLabel(raw: String): String? {
+    val stripped = buildString(raw.length) {
+        var i = 0
+        while (i < raw.length) {
+            val cp = raw.codePointAt(i)
+            val count = Character.charCount(cp)
+            val type = Character.getType(cp)
+            if (type != Character.CONTROL.toInt() && type != Character.SURROGATE.toInt() && !isBidiControlCodePoint(cp)) {
+                appendCodePoint(cp)
+            }
+            i += count
+        }
+    }.trim()
+    if (stripped.isEmpty()) return null
+    val normalized = Normalizer.normalize(stripped, Normalizer.Form.NFC)
+    if (normalized.toByteArray(Charsets.UTF_8).size <= PAIRING_DEVICE_LABEL_BYTES) {
+        return normalized.trim().takeIf { it.isNotEmpty() }
+    }
+    val bounded = buildString(normalized.length) {
+        var usedBytes = 0
+        var i = 0
+        while (i < normalized.length) {
+            val cp = normalized.codePointAt(i)
+            val count = Character.charCount(cp)
+            val cpBytes = utf8ByteLength(cp)
+            if (usedBytes + cpBytes > PAIRING_DEVICE_LABEL_BYTES) break
+            appendCodePoint(cp)
+            usedBytes += cpBytes
+            i += count
+        }
+    }.trim()
+    return bounded.takeIf { it.isNotEmpty() }
+}
+
+private fun isBidiControlCodePoint(cp: Int): Boolean =
+    cp == 0x061C || cp in 0x200E..0x200F || cp in 0x202A..0x202E || cp in 0x2066..0x2069
+
+private fun utf8ByteLength(cp: Int): Int = when {
+    cp <= 0x7F -> 1
+    cp <= 0x7FF -> 2
+    cp <= 0xFFFF -> 3
+    else -> 4
+}
+
+/** Formats the model label this phone puts in pairing invitations (`display_name` and `device_label`); bounded to 64 UTF-8 bytes. */
 fun defaultPairingDeviceName(manufacturer: String?, model: String?): String {
-    val cleanManufacturer = manufacturer?.trim().orEmpty()
-    val cleanModel = model?.trim().orEmpty()
+    val cleanManufacturer = manufacturer?.let(::normalizePairingDeviceLabel).orEmpty()
+    val cleanModel = model?.let(::normalizePairingDeviceLabel).orEmpty()
     val combined = when {
         cleanManufacturer.isEmpty() -> cleanModel
         cleanModel.isEmpty() -> cleanManufacturer
         cleanModel.startsWith(cleanManufacturer, ignoreCase = true) -> cleanModel
         else -> "$cleanManufacturer $cleanModel"
     }
-    return combined.ifBlank { "Android" }.take(64)
+    return normalizePairingDeviceLabel(combined) ?: "Android"
 }
 
 /** Result of `device.pair.join`: the local account id allocated for the staged pairing and its initial state. */

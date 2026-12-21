@@ -675,4 +675,65 @@ class SettingsViewModelTest {
         assertTrue(vm.state.value.accountRequired)
         assertNull(vm.state.value.status)
     }
+
+    @Test fun primaryDeviceCannotBeRevokedOrConfirmedWhileNonPrimarySiblingCan() = runTest(timeout = 5.seconds) {
+        var currentDevices = listOf(
+            DeviceSummary("local-secondary", local = true, epoch = 2u, label = "OPPO CPH2701", isPrimary = false),
+            DeviceSummary("remote-primary", local = false, epoch = 1u, label = "iPhone", isPrimary = true),
+            DeviceSummary("remote-sibling", local = false, epoch = 3u, label = "Mac Workstation", isPrimary = false)
+        )
+        val devices = FakeDeviceDirectory().apply { listing = { ClientResult.Ready(currentDevices) } }
+        val vm = SettingsViewModel(
+            FakeSettingsAccounts(),
+            devices,
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity()
+        )
+        observe(vm)
+        runCurrent()
+
+        // Negative controls: local device and remote Primary device cannot enter or execute revoke.
+        vm.onAction(SettingsAction.Revoke("local-secondary"))
+        vm.onAction(SettingsAction.ConfirmRevoke)
+        runCurrent()
+        assertNull(vm.state.value.confirmRevoke)
+        assertEquals(0, devices.revokes)
+
+        vm.onAction(SettingsAction.Revoke("remote-primary"))
+        vm.onAction(SettingsAction.ConfirmRevoke)
+        runCurrent()
+        assertNull(vm.state.value.confirmRevoke)
+        assertEquals(0, devices.revokes)
+
+        // Negative control on ConfirmRevoke: if a queued sibling becomes Primary before confirmation, ConfirmRevoke still refuses.
+        vm.onAction(SettingsAction.Revoke("remote-sibling"))
+        runCurrent()
+        assertEquals("remote-sibling", vm.state.value.confirmRevoke)
+        currentDevices = currentDevices.map {
+            if (it.id == "remote-sibling") it.copy(isPrimary = true) else it
+        }
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        vm.onAction(SettingsAction.ConfirmRevoke)
+        runCurrent()
+        assertNull(vm.state.value.confirmRevoke)
+        assertEquals(0, devices.revokes)
+
+        // Positive control: a non-local, non-primary sibling device can request and confirm revocation.
+        currentDevices = currentDevices.map {
+            if (it.id == "remote-sibling") it.copy(isPrimary = false) else it
+        }
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        vm.onAction(SettingsAction.Revoke("remote-sibling"))
+        runCurrent()
+        assertEquals("remote-sibling", vm.state.value.confirmRevoke)
+        vm.onAction(SettingsAction.ConfirmRevoke)
+        runCurrent()
+        assertNull(vm.state.value.confirmRevoke)
+        assertEquals(1, devices.revokes)
+    }
 }

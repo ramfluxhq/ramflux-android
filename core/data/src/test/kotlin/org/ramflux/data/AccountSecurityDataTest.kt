@@ -36,6 +36,9 @@ class AccountSecurityDataTest {
             assertEquals(listOf("call", "group", "message", "register", "sync"), body["capabilities"]!!.jsonArray.map { it.jsonPrimitive.content })
             assertEquals(1_000L, body["lease_not_before"]?.jsonPrimitive?.long)
             assertEquals(1_000L + AccountSecurityRepository.DEFAULT_LEASE_SECONDS, body["lease_expires_at"]?.jsonPrimitive?.long)
+            assertEquals("Pixel", body["display_name"]?.jsonPrimitive?.content)
+            assertEquals("Pixel", body["device_label"]?.jsonPrimitive?.content)
+            assertEquals("android", body["platform"]?.jsonPrimitive?.content)
             assertFalse("rendezvous_qr must be omitted when null", "rendezvous_qr" in body)
             assertTrue(repo.beginPairing("account", "") is ClientResult.Failed)
             assertEquals(1, abi.submitted.size)
@@ -159,21 +162,67 @@ class AccountSecurityDataTest {
             assertEquals("device.pair.join", sent["method"]?.jsonPrimitive?.content)
             assertEquals(joined.accountId, sent["account_id"]?.jsonPrimitive?.content)
             val body = sent["body"]!!.jsonObject
+            assertEquals(
+                setOf("schema", "version", "token", "display_name", "device_label", "platform"),
+                body.keys,
+            )
             assertEquals("ramflux.pairing.Join.v2", body["schema"]?.jsonPrimitive?.content)
             assertEquals(2, body["version"]?.jsonPrimitive?.int)
             assertEquals("Pixel 9", body["display_name"]?.jsonPrimitive?.content)
+            assertEquals("Pixel 9", body["device_label"]?.jsonPrimitive?.content)
+            assertEquals("android", body["platform"]?.jsonPrimitive?.content)
             assertEquals("ramflux.pairing.InviteToken.v2", body["token"]?.jsonObject?.get("schema")?.jsonPrimitive?.content)
 
             val linkJson = """{"schema":"ramflux.pairing.InviteToken.v2","version":2}"""
             val linkEncoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(linkJson.toByteArray())
             val linkToken = "  ramflux-pair-v2:$linkEncoded  ".toCharArray()
             val linkCode = "258036".toCharArray()
-            val linkJoined = (repo.joinPairing(linkToken, linkCode, "Pixel 9") as ClientResult.Ready).value
+            val linkJoined = (repo.joinPairing(linkToken, linkCode, "  OPPO CPH2701  ") as ClientResult.Ready).value
             assertTrue(linkToken.all { it == '\u0000' } && linkCode.all { it == '\u0000' })
             assertEquals(PairingPhase.SAS_PENDING, linkJoined.state.phase)
             val linkBody = abi.submitted.last()["body"]!!.jsonObject
+            assertEquals(
+                setOf("schema", "version", "token", "display_name", "device_label", "platform"),
+                linkBody.keys,
+            )
+            assertEquals("OPPO CPH2701", linkBody["display_name"]?.jsonPrimitive?.content)
+            assertEquals("OPPO CPH2701", linkBody["device_label"]?.jsonPrimitive?.content)
+            assertEquals("android", linkBody["platform"]?.jsonPrimitive?.content)
             assertEquals("ramflux.pairing.InviteToken.v2", linkBody["token"]?.jsonObject?.get("schema")?.jsonPrimitive?.content)
+
+            // Multi-byte UTF-8 name within display_name's 128-byte cap still bounds device_label to Core's 64-byte UTF-8 cap.
+            val longCjkName = "设".repeat(25) // 75 UTF-8 bytes
+            val cjkToken = """{"schema":"ramflux.pairing.InviteToken.v2","version":2}""".toCharArray()
+            val cjkCode = "258036".toCharArray()
+            assertTrue(repo.joinPairing(cjkToken, cjkCode, longCjkName) is ClientResult.Ready)
+            val cjkBody = abi.submitted.last()["body"]!!.jsonObject
+            assertEquals(longCjkName, cjkBody["display_name"]?.jsonPrimitive?.content)
+            val boundedLabel = cjkBody["device_label"]?.jsonPrimitive?.content!!
+            assertTrue(boundedLabel.toByteArray(Charsets.UTF_8).size <= PAIRING_DEVICE_LABEL_BYTES)
+            assertEquals("设".repeat(21), boundedLabel)
+            assertEquals("android", cjkBody["platform"]?.jsonPrimitive?.content)
+
+            // Negative controls: oversized UTF-8 display name fails locally; control-only name omits both device_label and platform.
+            val countBeforeInvalid = abi.submitted.size
+            assertTrue(repo.joinPairing("""{"schema":"ramflux.pairing.InviteToken.v2","version":2}""".toCharArray(), "258036".toCharArray(), "设".repeat(43)) is ClientResult.Failed)
+            assertEquals(countBeforeInvalid, abi.submitted.size)
+
+            assertTrue(repo.joinPairing("""{"schema":"ramflux.pairing.InviteToken.v2","version":2}""".toCharArray(), "258036".toCharArray(), "\u0007\u202E") is ClientResult.Ready)
+            val strippedBody = abi.submitted.last()["body"]!!.jsonObject
+            assertFalse("device_label must be omitted when empty after normalization", "device_label" in strippedBody)
+            assertFalse("platform must be omitted together with device_label", "platform" in strippedBody)
         } finally { client.close() }
+    }
+
+    @Test fun defaultPairingDeviceNameProducesReadableUtf8BoundedLabels() {
+        assertEquals("OPPO CPH2701", defaultPairingDeviceName("OPPO", "CPH2701"))
+        assertEquals("Google Pixel 9", defaultPairingDeviceName("Google", "Pixel 9"))
+        assertEquals("Samsung Galaxy S25", defaultPairingDeviceName("Samsung", "Samsung Galaxy S25"))
+        assertEquals("Android", defaultPairingDeviceName(null, "   "))
+        assertEquals("Android", defaultPairingDeviceName("\u0001\u202E", ""))
+        val truncated = defaultPairingDeviceName("厂商", "手机".repeat(20))
+        assertTrue(truncated.toByteArray(Charsets.UTF_8).size <= PAIRING_DEVICE_LABEL_BYTES)
+        assertTrue(truncated.startsWith("厂商 "))
     }
 
     @Test fun joinPairingRecoversOutcomeUnknownByPollingPairStatus() = runTest(timeout = 5.seconds) {

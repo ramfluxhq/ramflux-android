@@ -174,7 +174,12 @@ suspend fun MlsGroupSession.sendAttachment(
         is ClientResult.Failed -> return res
         is ClientResult.Unavailable -> return res
     }
-    return repository.sendWithPrepares(account, groupId, listOf(prepared), text = caption)
+    val sent = repository.sendWithPrepares(account, groupId, listOf(prepared), text = caption)
+    val sendState = (sent as? ClientResult.Ready)?.value?.state
+    if ((sendState is MlsGroupPostState.Sent && sendState.logSeq != null) || sendState is MlsGroupPostState.RateLimited) {
+        scheduleInfo(account, epochOf(account), groupId)
+    }
+    return sent
 }
 
 /** Downloads a group attachment via `attachment.import.begin {group_id, post_id, index}`. */
@@ -194,5 +199,11 @@ suspend fun MlsGroupSession.createInviteNow(
  * sends clean `text: "/new"` with structured `mentions: [agentAnchor]`.
  * Callers MUST gate this to group owner, group admin, or agent custodian and show an explicit confirmation dialog first.
  */
-suspend fun MlsGroupSession.resetGroupAgent(account: String, groupId: String, agentAnchor: String): ClientResult<MlsGroupSend> =
-    repository.send(account, groupId, "/new", replyTo = null, mentions = listOf(agentAnchor))
+suspend fun MlsGroupSession.resetGroupAgent(account: String, groupId: String, agentAnchor: String): ClientResult<MlsGroupSend> {
+    val sent = repository.send(account, groupId, "/new", replyTo = null, mentions = listOf(agentAnchor))
+    val sendState = (sent as? ClientResult.Ready)?.value?.state
+    if ((sendState is MlsGroupPostState.Sent && sendState.logSeq != null) || sendState is MlsGroupPostState.RateLimited) {
+        scheduleInfo(account, epochOf(account), groupId)
+    }
+    return sent
+}

@@ -195,8 +195,13 @@ fun SettingsScreen(
                                     if (state.devicesLoaded && state.devices.isEmpty()) {
                                         item("no-devices") { KitMeta(stringResource(R.string.settings_empty_devices)) }
                                     }
-                                    state.confirmRevoke?.let { device ->
+                                    state.confirmRevoke?.let { deviceId ->
                                         item("confirm-revoke") {
+                                            val target = state.devices.firstOrNull { it.id == deviceId }
+                                            val targetLabel = target?.label?.trim()?.takeIf { it.isNotEmpty() }
+                                                ?.let { Bidi.isolate(it, UntrustedKind.Name) }
+                                                ?: target?.let { deviceRoleLabel(it) }
+                                                ?: stringResource(R.string.settings_other_device)
                                             KitSectionCard {
                                                 Column(
                                                     Modifier.padding(theme.gap.dp),
@@ -207,7 +212,7 @@ fun SettingsScreen(
                                                         stringResource(R.string.settings_revoke_confirm_body),
                                                         KitWarningTone.Danger
                                                     )
-                                                    LtrCode(device, tag = "revoke-device-id")
+                                                    KitMeta(targetLabel, tag = "revoke-device-label", tone = theme.text)
                                                     KitButton(
                                                         stringResource(R.string.settings_revoke_confirm),
                                                         { onAction(SettingsAction.ConfirmRevoke) },
@@ -230,29 +235,29 @@ fun SettingsScreen(
                                         item("devices-list") {
                                             KitSectionCard {
                                                 state.devices.forEachIndexed { index, device ->
+                                                    val roleLabel = deviceRoleLabel(device)
+                                                    val customLabel = device.label?.trim()?.takeIf { it.isNotEmpty() }
+                                                    // A label another device of the account wrote is isolated like any user-supplied name.
+                                                    val title = customLabel?.let { Bidi.isolate(it, UntrustedKind.Name) } ?: roleLabel
+                                                    val subtitle = if (customLabel != null) roleLabel else null
+                                                    val avatarInitial = (customLabel ?: roleLabel).take(1)
                                                     KitRow(
-                                                        // A label another device of the account wrote is isolated like any user-supplied name.
-                                                        device.label?.let { Bidi.isolate(it, UntrustedKind.Name) } ?: device.id,
+                                                        title,
                                                         {},
-                                                        value = stringResource(
-                                                            when {
-                                                                device.local && device.isPrimary -> R.string.settings_current_primary_device
-                                                                device.local -> R.string.settings_current_device
-                                                                device.isPrimary -> R.string.settings_primary_device
-                                                                else -> R.string.settings_other_device
-                                                            }
-                                                        ),
+                                                        value = subtitle,
                                                         leading = {
-                                                            KitAvatar((device.label ?: device.id).take(1), 36f, KitAvatarKind.Person)
+                                                            KitAvatar(avatarInitial, 36f, KitAvatarKind.Person)
                                                         },
                                                         trailing = KitRowTrailing.None,
                                                         trailingContent = {
-                                                            if (!device.local) {
+                                                            if (!device.local && !device.isPrimary) {
                                                                 KitButton(
                                                                     stringResource(R.string.settings_revoke),
                                                                     { onAction(SettingsAction.Revoke(device.id)) },
                                                                     kind = KitButtonKind.QuietDestructive,
-                                                                    size = KitButtonSize.Compact
+                                                                    size = KitButtonSize.Compact,
+                                                                    tag = "revoke-" + device.id,
+                                                                    tagTarget = true
                                                                 )
                                                             }
                                                         },
@@ -272,6 +277,16 @@ fun SettingsScreen(
         }
     }
 }
+
+@Composable
+private fun deviceRoleLabel(device: SettingsDevice): String = stringResource(
+    when {
+        device.local && device.isPrimary -> R.string.settings_current_primary_device
+        device.local -> R.string.settings_current_device
+        device.isPrimary -> R.string.settings_primary_device
+        else -> R.string.settings_other_device
+    }
+)
 
 @Composable
 private fun AboutSection() {

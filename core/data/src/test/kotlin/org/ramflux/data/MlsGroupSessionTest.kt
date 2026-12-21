@@ -1984,6 +1984,50 @@ class MlsGroupSessionTest {
         assertEquals(11L, freshLocal.anchorLogSeq)
         assertEquals(50_000L, freshLocal.createdAt)
     }
+
+    @Test fun committedSendAndPostStateRefreshGroupQuotaWhileQueuedAndFailedDoNot() = runTest {
+        var now = 10_000L
+        fun groupWithQuota(remaining: Long) = testGroup(group).copy(
+            quotaPost = MlsGroupQuota(limit = 20L, remaining = remaining, firstDay = true, resetsAt = null)
+        )
+        val fake = Member()
+        fake.info = ClientResult.Ready(groupWithQuota(20L))
+        val s = MlsGroupSession(fake, scope(this), clock = { now })
+        s.watch(account)
+        s.openGroup(account, group)
+        runCurrent()
+        assertEquals(20L, s.info(account, group).first().group?.quotaPost?.remaining)
+        val infoAfterOpen = fake.count("info")
+
+        // Negative control 1: a queued send does not refresh group.info yet.
+        fake.send = ClientResult.Ready(MlsGroupSend("p-queued", MlsGroupPostState.Queued(MlsGroupQueuedReason.CATCHING_UP)))
+        s.send(account, group, "queued msg", null, emptyList())
+        runCurrent()
+        assertEquals(infoAfterOpen, fake.count("info"))
+        assertEquals(20L, s.info(account, group).first().group?.quotaPost?.remaining)
+
+        // Negative control 2: a failed send does not trigger an extra group.info read.
+        fake.send = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "host_unreachable"))
+        s.send(account, group, "failed msg", null, emptyList())
+        runCurrent()
+        assertEquals(infoAfterOpen, fake.count("info"))
+
+        // Positive control 1: a committed Sent send refreshes group.info and updates remaining quota immediately.
+        fake.info = ClientResult.Ready(groupWithQuota(19L))
+        fake.send = ClientResult.Ready(MlsGroupSend("p-sent", MlsGroupPostState.Sent(5L)))
+        s.send(account, group, "hello", null, emptyList())
+        runCurrent()
+        assertEquals(infoAfterOpen + 1, fake.count("info"))
+        assertEquals(19L, s.info(account, group).first().group?.quotaPost?.remaining)
+
+        // Positive control 2: a queued post completing via PostState(Sent) refreshes group.info after INFO_MIN_GAP.
+        now += MlsGroupSession.INFO_MIN_GAP
+        fake.info = ClientResult.Ready(groupWithQuota(18L))
+        fake.events.tryEmit(MlsGroupSignal.PostState(group, "p-queued", MlsGroupPostState.Sent(6L), 6L))
+        runCurrent()
+        assertEquals(infoAfterOpen + 2, fake.count("info"))
+        assertEquals(18L, s.info(account, group).first().group?.quotaPost?.remaining)
+    }
 }
 
 /** A group row of [id]: an owner of an approval group unless told otherwise. */

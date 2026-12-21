@@ -156,7 +156,7 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
 
 @Immutable data class SettingsThemeChoice(val id: String, val label: UiText)
 
-/** One linked device; [label] is the name the account gave it, shown in place of the id when present. */
+/** One linked device; [label] is the name the account gave it, falling back to the localized device role when absent. */
 @Immutable data class SettingsDevice(
     val id: String,
     val local: Boolean,

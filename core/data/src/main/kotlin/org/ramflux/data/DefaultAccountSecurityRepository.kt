@@ -66,21 +66,27 @@ internal class DefaultAccountSecurityRepository(
         leaseSeconds: Long,
         rendezvousQr: String?,
     ): ClientResult<PairingInvitation> {
-        if (!valid(account) || displayName.isBlank() || displayName.length > 128 || leaseSeconds !in 3600L..MAX_LEASE_SECONDS) return invalid()
+        val trimmedName = displayName.trim()
+        if (!valid(account) || trimmedName.isEmpty() || trimmedName.toByteArray(Charsets.UTF_8).size > MAX_DISPLAY_NAME_BYTES || leaseSeconds !in 3600L..MAX_LEASE_SECONDS) {
+            return invalid()
+        }
         val normalizedQr = if (rendezvousQr != null) {
             PairingRendezvousQr.parse(rendezvousQr)?.canonicalPayload ?: return invalid()
         } else {
             null
         }
+        val deviceLabel = normalizePairingDeviceLabel(trimmedName)
         val now = clock()
         val body = SecretBody.fields {
             header("Begin")
             charArrays("capabilities", CAPABILITIES.map { it.toCharArray() }.toTypedArray())
             publicUnsigned("lease_not_before", now.toULong())
             publicUnsigned("lease_expires_at", (now + leaseSeconds).toULong())
-            publicText("display_name", displayName)
-            publicText("device_label", displayName)
-            publicText("platform", "android")
+            publicText("display_name", trimmedName)
+            if (deviceLabel != null) {
+                publicText("device_label", deviceLabel)
+                publicText("platform", PAIRING_PLATFORM)
+            }
             if (normalizedQr != null) {
                 publicText("rendezvous_qr", normalizedQr)
             }
@@ -103,16 +109,22 @@ internal class DefaultAccountSecurityRepository(
     override suspend fun joinPairing(token: CharArray, code: CharArray, displayName: String): ClientResult<JoinedPairing> {
         val codeForCallback = code.copyOf()
         try {
-            if (displayName.isBlank() || displayName.length > 128) return invalid()
+            val trimmedName = displayName.trim()
+            if (trimmedName.isEmpty() || trimmedName.toByteArray(Charsets.UTF_8).size > MAX_DISPLAY_NAME_BYTES) return invalid()
             AccountCode.newCodeRefusal(code)?.let { return codeRefused(it) }
             val decoded = decodePairingToken(token) ?: return invalid()
             val tokenBytes = decoded.first
             val requestId = decoded.second
+            val deviceLabel = normalizePairingDeviceLabel(trimmedName)
             val body = try {
                 SecretBody.fields {
                     header("Join")
                     rawJsonObject("token", tokenBytes)
-                    publicText("display_name", displayName.trim())
+                    publicText("display_name", trimmedName)
+                    if (deviceLabel != null) {
+                        publicText("device_label", deviceLabel)
+                        publicText("platform", PAIRING_PLATFORM)
+                    }
                 }
             } catch (_: IllegalArgumentException) {
                 tokenBytes.close()
@@ -447,6 +459,8 @@ internal class DefaultAccountSecurityRepository(
         /** Sorted, as the SDK normalises them (`rights` in `local_dto.rs`). */
         val CAPABILITIES = listOf("call", "group", "message", "register", "sync")
         const val MAX_LEASE_SECONDS = 2_592_000L
+        const val MAX_DISPLAY_NAME_BYTES = 128
+        const val PAIRING_PLATFORM = "android"
         const val MAX_USERNAME_INPUT = 65
         /** The attended code window (60 s) plus a margin: the default request deadline would cut it short. */
         const val ATTENDED_DEADLINE_MS = 90_000L
