@@ -16,6 +16,7 @@ class AgentDirectoryDataTest {
         val abi = FakeAbi()
         var agents = (0 until 20).map { "anchor-$it" }
         var pending: String? = null
+        var pendingRequestJson: String? = null
         var refuse: String? = null
 
         /** The account root `account.status` reports; null answers without one, as an older SDK would. */
@@ -78,7 +79,11 @@ class AgentDirectoryDataTest {
                     put("custody", buildJsonObject {
                         put("requestId", "request-1"); put("state", "authorization_pending"); put("agentAnchor", "new-anchor"); put("expiresAt", "2000000000")
                         put("requestHash", "hash-1")
-                        put("requestJson", Base64.getEncoder().encodeToString("""{"display_name":"${pending ?: ""}","request_id":"request-1"}""".toByteArray()))
+                        put(
+                            "requestJson",
+                            pendingRequestJson ?: Base64.getEncoder()
+                                .encodeToString("""{"display_name":"${pending ?: ""}","request_id":"request-1"}""".toByteArray())
+                        )
                     })
                 }
                 "agent.creation.decide" -> buildJsonObject {
@@ -191,6 +196,73 @@ class AgentDirectoryDataTest {
             // A malformed anchor or the account's own root addresses no conversation.
             assertNull((repo.conversation("account", "anchor-3") as ClientResult.Ready).value)
             assertNull((repo.conversation("account", DirectConversationsTest.A) as ClientResult.Ready).value)
+        } finally { client.close() }
+    }
+
+    @Test fun pendingCreationDecodesStandardAndBase64UrlRegisterPlanAndFailsClosed() = runTest(timeout = 5.seconds) {
+        val oracle = Oracle()
+        val client = (CoreClient.open(oracle, "/test/agent-plan", "a".repeat(64), StandardTestDispatcher(testScheduler)) as CoreResult.Success).value
+        try {
+            val repo = DefaultAgentDirectoryRepository(SdkRepositoryTransport { client })
+            val standardJson = """{"display_name":"Planner","profile":{"responsibility":"Triages issues >?","provider":"acme","model":"reasoner-1"},"desktop":{"device_id":"desk-01"}}"""
+            val standardEncoded = Base64.getEncoder().encodeToString(standardJson.toByteArray())
+            assertTrue("+" in standardEncoded || "/" in standardEncoded || "=" in standardEncoded)
+            oracle.pendingRequestJson = standardEncoded
+            val fromStandard = (repo.pendingCreation("account") as ClientResult.Ready).value!!
+            assertEquals("Planner", fromStandard.name)
+            assertEquals("Triages issues >?", fromStandard.responsibility)
+            assertEquals("acme", fromStandard.provider)
+            assertEquals("reasoner-1", fromStandard.model)
+            assertEquals("acme / reasoner-1", fromStandard.formattedModel)
+            assertEquals("desk-01", fromStandard.desktopDeviceId)
+
+            // Unpadded base64url with bytes that produce '-' and '_' (UTF-8 + '>?').
+            val urlJson = """{"display_name":"研究助手 >?","profile":{"responsibility":"帮助整理资料 ??","model":"gpt-5"},"desktop":{"device_id":"desk-url-02"}}"""
+            val urlEncoded = Base64.getUrlEncoder().withoutPadding().encodeToString(urlJson.toByteArray())
+            assertTrue('-' in urlEncoded || '_' in urlEncoded)
+            oracle.pendingRequestJson = urlEncoded
+            val fromUrl = (repo.pendingCreation("account") as ClientResult.Ready).value!!
+            assertEquals("研究助手 >?", fromUrl.name)
+            assertEquals("帮助整理资料 ??", fromUrl.responsibility)
+            assertNull(fromUrl.provider)
+            assertEquals("gpt-5", fromUrl.model)
+            assertEquals("gpt-5", fromUrl.formattedModel)
+            assertEquals("desk-url-02", fromUrl.desktopDeviceId)
+
+            // Exact 16 KiB boundary succeeds.
+            val prefix = """{"display_name":"Exact","profile":{"responsibility":""""
+            val suffix = """"}}"""
+            val exactBody = prefix + "a".repeat(16 * 1024 - prefix.length - suffix.length) + suffix
+            assertEquals(16 * 1024, exactBody.toByteArray().size)
+            oracle.pendingRequestJson = Base64.getEncoder().encodeToString(exactBody.toByteArray())
+            val atLimit = (repo.pendingCreation("account") as ClientResult.Ready).value!!
+            assertEquals("Exact", atLimit.name)
+            assertEquals(16 * 1024 - prefix.length - suffix.length, atLimit.responsibility?.length)
+
+            // Negative controls: oversized (> 16 KiB), invalid base64, mixed alphabet, invalid JSON, non-object JSON, invalid UTF-8 fail closed.
+            val overLimitBody = prefix + "a".repeat(16 * 1024 - prefix.length - suffix.length + 1) + suffix
+            assertEquals(16 * 1024 + 1, overLimitBody.toByteArray().size)
+            val invalidPayloads = listOf(
+                Base64.getEncoder().encodeToString(overLimitBody.toByteArray()),
+                Base64.getUrlEncoder().withoutPadding().encodeToString(overLimitBody.toByteArray()),
+                "!!!not-valid-base64!!!",
+                "ab+cd_ef",
+                Base64.getEncoder().encodeToString("{broken-json".toByteArray()),
+                Base64.getEncoder().encodeToString("[1,2,3]".toByteArray()),
+                Base64.getEncoder().encodeToString(byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0xFD.toByte()))
+            )
+            for (payload in invalidPayloads) {
+                oracle.pendingRequestJson = payload
+                val waiting = (repo.pendingCreation("account") as ClientResult.Ready).value!!
+                assertEquals("request-1", waiting.requestId)
+                assertEquals("hash-1", waiting.requestHash)
+                assertNull(waiting.name)
+                assertNull(waiting.responsibility)
+                assertNull(waiting.provider)
+                assertNull(waiting.model)
+                assertNull(waiting.formattedModel)
+                assertNull(waiting.desktopDeviceId)
+            }
         } finally { client.close() }
     }
 

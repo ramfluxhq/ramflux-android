@@ -20,6 +20,7 @@ class FakeAgentDirectory : AgentDirectoryRepository {
     var changed: List<AgentSummary> = emptyList()
     var waiting: PendingAgentCreation? = null
     var dm: String? = "dm:nova"
+    var getFailure: ((String) -> ClientProblem?)? = null
 
     /** When set, `editPersona` is refused with this problem and changes nothing. */
     var editRefusal: ClientProblem? = null
@@ -45,9 +46,12 @@ class FakeAgentDirectory : AgentDirectoryRepository {
             )
         )
     }
-    override suspend fun agent(account: String, anchor: String): ClientResult<AgentSummary> = records.find {
-        it.anchor == anchor
-    }?.let { ClientResult.Ready(it) } ?: ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+    override suspend fun agent(account: String, anchor: String): ClientResult<AgentSummary> {
+        getFailure?.invoke(anchor)?.let { return ClientResult.Failed(it) }
+        return records.find {
+            it.anchor == anchor
+        }?.let { ClientResult.Ready(it) } ?: ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+    }
     override suspend fun changes(account: String, journal: String): ClientResult<AgentChanges> {
         watches++
         return ClientResult.Ready(AgentChanges(changed, journal + "+", false))
@@ -70,7 +74,11 @@ class FakeAgentDirectory : AgentDirectoryRepository {
                 anchor = current?.anchor,
                 name = current?.name,
                 expiresAt = current?.expiresAt,
-                requestHash = requestHash
+                requestHash = requestHash,
+                responsibility = current?.responsibility,
+                provider = current?.provider,
+                model = current?.model,
+                desktopDeviceId = current?.desktopDeviceId
             )
         )
     }

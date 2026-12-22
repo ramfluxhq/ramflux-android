@@ -139,4 +139,16 @@
     <string name="agents_pending_approved">Agent creation approved.</string>
     <string name="agents_pending_declined">Agent creation declined.</string>
     <string name="agents_account_fallback">Account</string>
+    <!-- Fallback display name when an agent's name has not synced yet -->
+    <string name="agents_unnamed">Unnamed agent</string>
+    <!-- Status or field placeholder while agent metadata is syncing -->
+    <string name="agents_status_syncing">Syncing…</string>
+    <!-- Non-blocking notice when a hosted agent's full metadata is still syncing -->
+    <string name="agents_syncing_details">Agent details are still syncing from your desktop. Editing will be available once syncing completes.</string>
+    <!-- Pending creation detail line; %1$s is the agent's responsibility -->
+    <string name="agents_pending_detail_responsibility">Responsibility: %1$s</string>
+    <!-- Pending creation detail line; %1$s is the configured provider/model -->
+    <string name="agents_pending_detail_model">Model: %1$s</string>
+    <!-- Pending creation detail line; %1$s is the desktop device identifier -->
+    <string name="agents_pending_detail_desktop">Desktop: %1$s</string>
 </resources>

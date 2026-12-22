@@ -77,4 +77,10 @@
     <string name="agents_pending_approved">에이전트 생성을 승인했어요.</string>
     <string name="agents_pending_declined">에이전트 생성을 거절했어요.</string>
     <string name="agents_account_fallback">계정</string>
+    <string name="agents_unnamed">이름 없는 에이전트</string>
+    <string name="agents_status_syncing">동기화하는 중…</string>
+    <string name="agents_syncing_details">컴퓨터에서 에이전트 정보를 동기화하는 중이에요. 동기화가 끝나면 편집할 수 있어요.</string>
+    <string name="agents_pending_detail_responsibility">담당 업무: %1$s</string>
+    <string name="agents_pending_detail_model">모델: %1$s</string>
+    <string name="agents_pending_detail_desktop">컴퓨터 기기: %1$s</string>
 </resources>

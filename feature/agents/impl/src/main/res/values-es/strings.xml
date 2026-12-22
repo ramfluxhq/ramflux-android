@@ -78,4 +78,10 @@
     <string name="agents_pending_approved">Creación de agente aprobada.</string>
     <string name="agents_pending_declined">Creación de agente rechazada.</string>
     <string name="agents_account_fallback">Cuenta</string>
+    <string name="agents_unnamed">Agente sin nombre</string>
+    <string name="agents_status_syncing">Sincronizando…</string>
+    <string name="agents_syncing_details">Los detalles del agente aún se están sincronizando desde tu ordenador. Podrás editarlos cuando termine la sincronización.</string>
+    <string name="agents_pending_detail_responsibility">Responsabilidad: %1$s</string>
+    <string name="agents_pending_detail_model">Modelo: %1$s</string>
+    <string name="agents_pending_detail_desktop">Ordenador: %1$s</string>
 </resources>

@@ -54,8 +54,25 @@ data class PendingAgentCreation(
     val anchor: String?,
     val name: String?,
     val expiresAt: Long?,
-    val requestHash: String? = null
+    val requestHash: String? = null,
+    val responsibility: String? = null,
+    val provider: String? = null,
+    val model: String? = null,
+    val desktopDeviceId: String? = null
 ) {
+    /** Formatted model identifier (`provider / model` when both are present, else `model` or `provider`). */
+    val formattedModel: String?
+        get() {
+            val cleanProvider = provider?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanModel = model?.trim()?.takeIf { it.isNotEmpty() }
+            return when {
+                cleanProvider != null && cleanModel != null -> "$cleanProvider / $cleanModel"
+                cleanModel != null -> cleanModel
+                cleanProvider != null -> cleanProvider
+                else -> null
+            }
+        }
+
     override fun toString() = "PendingAgentCreation(<redacted>)"
 }
 

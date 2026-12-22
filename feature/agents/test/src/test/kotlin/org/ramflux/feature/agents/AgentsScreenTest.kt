@@ -137,4 +137,150 @@ class AgentsScreenTest {
         compose.onNodeWithTag("agents-more").performClick()
         compose.runOnIdle { assertEquals(listOf(AgentsAction.More()), actions) }
     }
+
+    @Test fun blankResponsibilityOmitsMiddleDotAndUnnamedAgentHidesRawAnchor() {
+        val rawAnchor = "8RhfVrE9rW-hosted-stub-anchor"
+        val stub = AgentRow(rawAnchor, "", "", "bot", uiText(R.string.agents_status_active), true)
+        val named = AgentRow("nova", "Nova", "研究搭档", "orbit", uiText(R.string.agents_status_active), true)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList("zh-CN"))) {
+                RamfluxTheme {
+                    AgentsScreen(
+                        AgentsState(loaded = true, loadedCount = 2, rows = persistentListOf(stub, named)),
+                        {},
+                        rooted = true
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("未命名智能体").assertExists()
+        compose.onNodeWithText(rawAnchor, substring = true).assertDoesNotExist()
+        // Blank responsibility renders status directly with no leading " · ".
+        compose.onNodeWithText("使用中").assertExists()
+        compose.onNodeWithText(" · 使用中").assertDoesNotExist()
+        // Positive control: non-blank responsibility keeps " · " separator before status.
+        compose.onNodeWithText("研究搭档", substring = true).assertExists()
+        compose.onNodeWithText(" · 使用中", substring = true).assertExists()
+    }
+
+    @Test fun syncingUnnamedProfileOmitsEmptyResponsibilityDisablesEditAndShowsUnnamedDeleteTarget() {
+        val rawAnchor = "8RhfVrE9rW-hosted-stub-anchor"
+        val stubRow = AgentRow(rawAnchor, "", "", "bot", uiText(R.string.agents_status_active), true)
+        val stubProfile = AgentProfile(
+            stubRow,
+            "",
+            uiText(R.string.agents_status_syncing),
+            uiText(R.string.agents_status_syncing),
+            uiText(R.string.agents_status_syncing)
+        )
+        compose.setContent {
+            RamfluxTheme {
+                AgentsScreen(
+                    AgentsState(
+                        page = AgentsPage.PROFILE,
+                        loaded = true,
+                        selected = stubProfile,
+                        selectedSyncing = true,
+                        notice = uiText(R.string.agents_syncing_details)
+                    ),
+                    {}
+                )
+            }
+        }
+        compose.onNodeWithTag("agent-name").assertTextEquals("Unnamed agent")
+        compose.onNodeWithText(rawAnchor, substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Responsibility").assertDoesNotExist()
+        compose.onNodeWithTag("agents-notice").assertExists()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("agent-edit"))
+        compose.onNodeWithTag("agent-edit").assertIsNotEnabled()
+        compose.onNodeWithTag("agent-message").assertIsEnabled()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag("agent-delete"))
+        compose.onNodeWithTag("agent-delete").assertIsEnabled()
+    }
+
+    @Test fun deleteReviewForUnnamedAgentRendersLocalizedFallbackInsteadOfBlank() {
+        val stubRow = AgentRow("8RhfVrE9rW-hosted-stub-anchor", "", "", "bot", uiText(R.string.agents_status_active), true)
+        val stubProfile = AgentProfile(
+            stubRow,
+            "",
+            uiText(R.string.agents_role_named),
+            uiText(R.string.agents_access_owner),
+            uiText(R.string.agents_access_owner)
+        )
+        compose.setContent {
+            RamfluxTheme {
+                AgentsScreen(
+                    AgentsState(
+                        page = AgentsPage.PROFILE,
+                        loaded = true,
+                        selected = stubProfile,
+                        review = AgentReview(
+                            uiText(R.string.agents_delete),
+                            "",
+                            uiText(R.string.agents_delete_explanation),
+                            "Work"
+                        )
+                    ),
+                    {}
+                )
+            }
+        }
+        compose.onAllNodesWithText("Unnamed agent").assertCountEquals(2)
+        compose.onNodeWithText("8RhfVrE9rW-hosted-stub-anchor", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun pendingCreationCardShowsDecodedDetailsWhenPresentAndFallbackWhenAbsent() {
+        compose.setContent {
+            RamfluxTheme {
+                AgentsScreen(
+                    AgentsState(
+                        loaded = true,
+                        loadedCount = 1,
+                        rows = persistentListOf(nova),
+                        pending = PendingRow(
+                            id = "request-rich",
+                            name = "Planner",
+                            state = uiText(R.string.agents_pending_waiting),
+                            expiry = null,
+                            canDecide = true,
+                            model = "acme / reasoner-1",
+                            responsibility = "Triages PRs",
+                            desktopDeviceId = "desk-42"
+                        )
+                    ),
+                    {},
+                    rooted = true
+                )
+            }
+        }
+        compose.onNodeWithText("Triages PRs", substring = true).assertExists()
+        compose.onNodeWithText("acme / reasoner-1", substring = true).assertExists()
+        compose.onNodeWithText("desk-42", substring = true).assertExists()
+    }
+
+    @Test fun pendingCreationCardWithoutDecodedDetailsShowsPlainFallback() {
+        compose.setContent {
+            RamfluxTheme {
+                AgentsScreen(
+                    AgentsState(
+                        loaded = true,
+                        loadedCount = 1,
+                        rows = persistentListOf(nova),
+                        pending = PendingRow(
+                            id = "request-plain",
+                            name = "Planner",
+                            state = uiText(R.string.agents_pending_waiting),
+                            expiry = null,
+                            canDecide = true
+                        )
+                    ),
+                    {},
+                    rooted = true
+                )
+            }
+        }
+        compose.onNodeWithText("Allow your desktop to register and host this agent under your account.").assertExists()
+        compose.onNodeWithText("Model:", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Desktop:", substring = true).assertDoesNotExist()
+    }
 }

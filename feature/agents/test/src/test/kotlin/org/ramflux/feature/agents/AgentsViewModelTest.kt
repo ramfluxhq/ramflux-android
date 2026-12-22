@@ -274,6 +274,126 @@ class AgentsViewModelTest {
         assertEquals(3, vm.state.value.rows.size)
     }
 
+    @Test fun unnamedHostedStubDoesNotLeakAnchorAndHandlesAgentNotFoundGracefully() = runTest(timeout = 5.seconds) {
+        val rawAnchor = "8RhfVrE9rW-hosted-stub-anchor"
+        val hostedStub = AgentSummary(
+            anchor = rawAnchor,
+            persona = AgentPersona(name = "  ", avatar = "", responsibility = "  "),
+            lifecycle = AgentLifecycle.ACTIVE,
+            role = "",
+            access = AgentAccess(dm = "", groupInviters = "", allowedHumans = 0)
+        )
+        val namedBlankAccess = AgentSummary(
+            anchor = "named-blank-access",
+            persona = AgentPersona(name = "Atlas", avatar = "gem", responsibility = "Planner"),
+            lifecycle = AgentLifecycle.ACTIVE,
+            role = "named",
+            access = AgentAccess(dm = "", groupInviters = "", allowedHumans = 0)
+        )
+        val repo = FakeAgentDirectory().apply {
+            records = listOf(hostedStub, namedBlankAccess)
+            getFailure = { anchor ->
+                if (anchor == rawAnchor) {
+                    ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "agent_not_found")
+                } else {
+                    null
+                }
+            }
+        }
+        val vm = open(repo)
+        val stubRow = vm.state.value.rows.first { it.id == rawAnchor }
+        assertEquals("", stubRow.name)
+        assertEquals("", stubRow.responsibility)
+
+        // Selecting a hosted-only row whose agent.get returns agent_not_found keeps selected intact and sets syncing notice.
+        vm.onAction(AgentsAction.Select(rawAnchor))
+        settle()
+        assertEquals(AgentsPage.PROFILE, vm.state.value.page)
+        assertEquals(rawAnchor, vm.state.value.selected?.row?.id)
+        assertEquals("", vm.state.value.selected?.row?.name)
+        assertTrue(vm.state.value.selectedSyncing)
+        assertEquals(uiText(R.string.agents_syncing_details), vm.state.value.notice)
+        assertNull(vm.state.value.problem)
+        assertEquals(uiText(R.string.agents_status_syncing), vm.state.value.selected?.directMessages)
+        assertEquals(uiText(R.string.agents_status_syncing), vm.state.value.selected?.groupInvitations)
+        assertEquals(uiText(R.string.agents_status_syncing), vm.state.value.selected?.role)
+
+        // Edit is blocked while syncing; Delete stays available and does not leak raw anchor.
+        vm.onAction(AgentsAction.Edit)
+        settle()
+        assertEquals(AgentsPage.PROFILE, vm.state.value.page)
+        assertEquals("", vm.state.value.name)
+
+        vm.onAction(AgentsAction.Delete)
+        settle()
+        assertEquals("", vm.state.value.review?.target)
+        vm.onAction(AgentsAction.Deny)
+        settle()
+
+        // Negative control 1: a different agent.get failure sets problem and does not enter syncing notice state.
+        vm.onAction(AgentsAction.Back)
+        settle()
+        assertFalse(vm.state.value.selectedSyncing)
+        repo.getFailure = { anchor ->
+            if (anchor == rawAnchor) {
+                ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE, statusName = "transport_unavailable")
+            } else {
+                null
+            }
+        }
+        vm.onAction(AgentsAction.Select(rawAnchor))
+        settle()
+        assertFalse(vm.state.value.selectedSyncing)
+        assertNull(vm.state.value.notice)
+        assertNotNull(vm.state.value.problem)
+
+        // Negative control 2: when agent.get succeeds for an unnamed agent, Edit does not prefill raw anchor.
+        vm.onAction(AgentsAction.Back)
+        repo.getFailure = null
+        vm.onAction(AgentsAction.Select(rawAnchor))
+        settle()
+        assertFalse(vm.state.value.selectedSyncing)
+        vm.onAction(AgentsAction.Edit)
+        settle()
+        assertEquals(AgentsPage.EDIT, vm.state.value.page)
+        assertEquals("", vm.state.value.name)
+
+        // Negative control 3: a named agent with blank access still shows unknown rather than syncing.
+        vm.onAction(AgentsAction.Back)
+        vm.onAction(AgentsAction.Back)
+        vm.onAction(AgentsAction.Select("named-blank-access"))
+        settle()
+        assertEquals(uiText(R.string.agents_status_unknown), vm.state.value.selected?.directMessages)
+        assertEquals(uiText(R.string.agents_status_unknown), vm.state.value.selected?.groupInvitations)
+    }
+
+    @Test fun pendingCreationPropagatesDecodedModelResponsibilityAndDesktopDeviceId() = runTest(timeout = 5.seconds) {
+        val repo = FakeAgentDirectory().apply {
+            waiting = PendingAgentCreation(
+                requestId = "request-meta",
+                state = "authorization_pending",
+                anchor = "new",
+                name = "Planner",
+                expiresAt = 2_000_000_000,
+                requestHash = "hash-meta",
+                responsibility = "Triages PRs",
+                provider = "acme",
+                model = "reasoner-1",
+                desktopDeviceId = "desk-42"
+            )
+        }
+        val vm = open(repo)
+        val pending = vm.state.value.pending!!
+        assertEquals("acme / reasoner-1", pending.model)
+        assertEquals("Triages PRs", pending.responsibility)
+        assertEquals("desk-42", pending.desktopDeviceId)
+
+        repo.waiting = repo.waiting?.copy(provider = null, model = "gpt-5")
+        vm.onAction(AgentsAction.Refresh)
+        settle()
+        assertEquals("gpt-5", vm.state.value.pending?.model)
+    }
+
     private companion object {
         const val SETTLE_MS = 30L
     }

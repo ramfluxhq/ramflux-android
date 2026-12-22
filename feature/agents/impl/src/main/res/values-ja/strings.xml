@@ -77,4 +77,10 @@
     <string name="agents_pending_approved">エージェントの作成を承認しました。</string>
     <string name="agents_pending_declined">エージェントの作成を拒否しました。</string>
     <string name="agents_account_fallback">アカウント</string>
+    <string name="agents_unnamed">名前のないエージェント</string>
+    <string name="agents_status_syncing">同期中…</string>
+    <string name="agents_syncing_details">エージェントの詳細はパソコンから同期中です。同期が完了すると編集できます。</string>
+    <string name="agents_pending_detail_responsibility">担当範囲: %1$s</string>
+    <string name="agents_pending_detail_model">モデル: %1$s</string>
+    <string name="agents_pending_detail_desktop">パソコン端末: %1$s</string>
 </resources>

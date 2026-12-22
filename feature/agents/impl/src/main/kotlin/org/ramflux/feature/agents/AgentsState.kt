@@ -35,7 +35,10 @@ enum class AgentsPage { LIST, PROFILE, EDIT }
     val name: String?,
     val state: UiText,
     val expiry: UiText?,
-    val canDecide: Boolean = false
+    val canDecide: Boolean = false,
+    val model: String? = null,
+    val responsibility: String? = null,
+    val desktopDeviceId: String? = null
 )
 
 /** A host-confirmed review of an edit or a delete. [target] is the agent name (agent-controlled). */
@@ -53,6 +56,7 @@ enum class AgentsPage { LIST, PROFILE, EDIT }
     val hasBefore: Boolean = false,
     val query: String = "",
     val selected: AgentProfile? = null,
+    val selectedSyncing: Boolean = false,
     val pending: PendingRow? = null,
     val name: String = "",
     val responsibility: String = "",

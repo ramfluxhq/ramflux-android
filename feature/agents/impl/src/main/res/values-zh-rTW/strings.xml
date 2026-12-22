@@ -77,4 +77,10 @@
     <string name="agents_pending_approved">已核准代理人建立。</string>
     <string name="agents_pending_declined">已拒絕代理人建立。</string>
     <string name="agents_account_fallback">帳戶</string>
+    <string name="agents_unnamed">未命名代理人</string>
+    <string name="agents_status_syncing">同步中…</string>
+    <string name="agents_syncing_details">代理人資料仍在從你的電腦同步。同步完成後即可編輯。</string>
+    <string name="agents_pending_detail_responsibility">職責：%1$s</string>
+    <string name="agents_pending_detail_model">模型：%1$s</string>
+    <string name="agents_pending_detail_desktop">電腦裝置：%1$s</string>
 </resources>

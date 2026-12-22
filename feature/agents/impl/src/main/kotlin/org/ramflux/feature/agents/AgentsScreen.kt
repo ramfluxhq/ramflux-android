@@ -128,9 +128,7 @@ private fun LazyListScope.list(state: AgentsState, onAction: (AgentsAction) -> U
                     scopeLabel = stringResource(
                         if (pending.canDecide) R.string.agents_pending_scope_ready else R.string.agents_pending_scope
                     ),
-                    scopeDetail = stringResource(
-                        if (pending.canDecide) R.string.agents_pending_detail else R.string.agents_pending_blocked
-                    ),
+                    scopeDetail = pendingScopeLines(pending).map { it.render() }.joinToString(LINE_BREAK.toString()),
                     decline = stringResource(R.string.agents_pending_decline),
                     approve = stringResource(R.string.agents_pending_approve),
                     onDecline = { onAction(AgentsAction.DeclinePending) },
@@ -200,14 +198,15 @@ private fun LazyListScope.list(state: AgentsState, onAction: (AgentsAction) -> U
             val theme = LocalRFTheme.current
             KitSectionCard(Modifier.padding(horizontal = theme.gap.dp)) {
                 state.rows.forEachIndexed { index, row ->
+                    val displayName = row.name.ifBlank { stringResource(R.string.agents_unnamed) }
                     KitRow(
-                        row.name,
+                        displayName,
                         { onAction(AgentsAction.Select(row.id)) },
-                        value = uiText(R.string.agents_row_value, UiText.Untrusted(row.responsibility), row.status).render(),
+                        value = agentRowValue(row).render(),
                         leading = { KitAvatar("", AVATAR, KitAvatarKind.Agent, icon = row.icon) },
                         trailing = KitRowTrailing.None,
                         divider = index < state.rows.lastIndex,
-                        peer = true,
+                        peer = row.name.isNotBlank(),
                         testTag = "agent:" + row.id
                     )
                 }
@@ -242,17 +241,32 @@ private fun LazyListScope.profile(profile: AgentProfile, state: AgentsState, onA
             Row(Modifier.fillMaxWidth().padding(theme.gap.dp), verticalAlignment = Alignment.CenterVertically) {
                 KitAvatar("", PROFILE_AVATAR, KitAvatarKind.Agent, icon = profile.row.icon)
                 Column(Modifier.padding(start = theme.gap.dp).weight(1f)) {
-                    UntrustedText(profile.row.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.testTag("agent-name"))
+                    if (profile.row.name.isNotBlank()) {
+                        UntrustedText(
+                            profile.row.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.testTag("agent-name")
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.agents_unnamed),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = theme.text,
+                            modifier = Modifier.testTag("agent-name")
+                        )
+                    }
                     Text(profile.row.status.render(), color = theme.secondary, modifier = Modifier.testTag("agent-status"))
                 }
             }
         }
     }
-    item("responsibility", contentType = "body") {
-        val theme = LocalRFTheme.current
-        KitSectionCard(Modifier.padding(horizontal = theme.gap.dp), title = stringResource(R.string.agents_responsibility)) {
-            Column(Modifier.padding(theme.gap.dp)) {
-                UntrustedText(profile.row.responsibility, kind = UntrustedKind.Excerpt)
+    if (profile.row.responsibility.isNotBlank()) {
+        item("responsibility", contentType = "body") {
+            val theme = LocalRFTheme.current
+            KitSectionCard(Modifier.padding(horizontal = theme.gap.dp), title = stringResource(R.string.agents_responsibility)) {
+                Column(Modifier.padding(theme.gap.dp)) {
+                    UntrustedText(profile.row.responsibility, kind = UntrustedKind.Excerpt)
+                }
             }
         }
     }
@@ -306,7 +320,7 @@ private fun LazyListScope.profile(profile: AgentProfile, state: AgentsState, onA
                             { onAction(AgentsAction.Edit) },
                             Modifier.fillMaxWidth(),
                             KitButtonKind.Secondary,
-                            enabled = !state.busy,
+                            enabled = !state.busy && !state.selectedSyncing,
                             tag = "agent-edit"
                         )
                     }
@@ -380,7 +394,11 @@ private fun Review(review: AgentReview, state: AgentsState, onAction: (AgentsAct
         ) {
             KitSheetTitle(stringResource(R.string.agents_review))
             KitSheetBody(review.operation.render(), tone = theme.text)
-            UntrustedText(review.target, kind = UntrustedKind.Name)
+            if (review.target.isNotBlank()) {
+                UntrustedText(review.target, kind = UntrustedKind.Name)
+            } else {
+                KitSheetBody(stringResource(R.string.agents_unnamed), tone = theme.text)
+            }
             KitSheetBody(review.explanation.render())
             KitSheetBody(stringResource(R.string.agents_review_account, accountDisplay))
             HostConfirmationActions(
@@ -396,10 +414,30 @@ private fun Review(review: AgentReview, state: AgentsState, onAction: (AgentsAct
     }
 }
 
+private fun agentRowValue(row: AgentRow): UiText = if (row.responsibility.isBlank()) {
+    row.status
+} else {
+    uiText(R.string.agents_row_value, UiText.Untrusted(row.responsibility), row.status)
+}
+
+private fun pendingScopeLines(pending: PendingRow): List<UiText> = buildList {
+    add(uiText(if (pending.canDecide) R.string.agents_pending_detail else R.string.agents_pending_blocked))
+    pending.responsibility?.takeIf { it.isNotBlank() }?.let {
+        add(uiText(R.string.agents_pending_detail_responsibility, UiText.Untrusted(it, UntrustedKind.Excerpt)))
+    }
+    pending.model?.takeIf { it.isNotBlank() }?.let {
+        add(uiText(R.string.agents_pending_detail_model, UiText.Untrusted(it)))
+    }
+    pending.desktopDeviceId?.takeIf { it.isNotBlank() }?.let {
+        add(uiText(R.string.agents_pending_detail_desktop, UiText.Code(it)))
+    }
+}
+
 private const val SKELETON_ROWS = 4
 private const val EMPTY_ABOVE = 3f
 private const val EMPTY_BELOW = 7f
 private const val DIALOG_STROKE = 1f
+private const val LINE_BREAK = '\n'
 
 /** MOB-D01 agent avatar (44 dp). */
 private const val AVATAR = 44f

@@ -138,4 +138,10 @@
     <string name="agents_pending_approved">已批准智能体创建。</string>
     <string name="agents_pending_declined">已拒绝智能体创建。</string>
     <string name="agents_account_fallback">账户</string>
+    <string name="agents_unnamed">未命名智能体</string>
+    <string name="agents_status_syncing">同步中…</string>
+    <string name="agents_syncing_details">智能体资料仍在从你的桌面端同步。同步完成后即可编辑。</string>
+    <string name="agents_pending_detail_responsibility">职责：%1$s</string>
+    <string name="agents_pending_detail_model">模型：%1$s</string>
+    <string name="agents_pending_detail_desktop">桌面设备：%1$s</string>
 </resources>

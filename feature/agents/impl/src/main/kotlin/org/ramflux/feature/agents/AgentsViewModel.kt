@@ -93,7 +93,9 @@ class AgentsViewModel @Inject constructor(
                     local.value = AgentsState()
                     viewModelScope.launch { channel.send(AgentsEvent.Back) }
                 }
-                AgentsPage.PROFILE -> local.update { it.copy(page = AgentsPage.LIST, selected = null, notice = null, problem = null) }
+                AgentsPage.PROFILE -> local.update {
+                    it.copy(page = AgentsPage.LIST, selected = null, selectedSyncing = false, notice = null, problem = null)
+                }
                 AgentsPage.EDIT -> local.update { it.copy(page = AgentsPage.PROFILE, nameIssue = null, responsibilityIssue = null) }
             }
             AgentsAction.SetupAccount -> viewModelScope.launch { channel.send(AgentsEvent.SetupAccount) }
@@ -105,10 +107,12 @@ class AgentsViewModel @Inject constructor(
             }
             is AgentsAction.More -> more(action.forward)
             is AgentsAction.Select -> window.rows().find { it.anchor == action.id }?.let { record ->
-                local.update { it.copy(page = AgentsPage.PROFILE, selected = record.profile(), notice = null, problem = null) }
+                local.update {
+                    it.copy(page = AgentsPage.PROFILE, selected = record.profile(), selectedSyncing = false, notice = null, problem = null)
+                }
                 reread(record.anchor)
             }
-            AgentsAction.Edit -> local.value.selected?.takeIf { it.row.active }?.let { profile ->
+            AgentsAction.Edit -> local.value.selected?.takeIf { it.row.active && !local.value.selectedSyncing }?.let { profile ->
                 local.update {
                     it.copy(
                         page = AgentsPage.EDIT,
@@ -242,7 +246,13 @@ class AgentsViewModel @Inject constructor(
                     val selected = local.value.selected?.row?.id
                     read()
                     selected?.let { id -> changed.value.records.find { it.anchor == id } }?.let { record ->
-                        local.update { it.copy(selected = record.profile()) }
+                        local.update { screen ->
+                            screen.copy(
+                                selected = record.profile(),
+                                selectedSyncing = false,
+                                notice = if (screen.selectedSyncing) null else screen.notice
+                            )
+                        }
                     }
                 }
                 // A cursor the SDK no longer accepts (or any failure) falls back to a full read.
@@ -300,16 +310,38 @@ class AgentsViewModel @Inject constructor(
             current(expected, generation)
             when (result) {
                 is ClientResult.Ready -> local.update { screen ->
-                    if (screen.selected?.row?.id == anchor) screen.copy(selected = result.value.profile()) else screen
+                    if (screen.selected?.row?.id == anchor) {
+                        screen.copy(selected = result.value.profile(), selectedSyncing = false, notice = null)
+                    } else {
+                        screen
+                    }
                 }
-                else -> failure(result)
+                is ClientResult.Failed -> if (
+                    result.problem.statusName == AGENT_NOT_FOUND &&
+                    local.value.selected?.row?.id == anchor
+                ) {
+                    local.update { screen ->
+                        if (screen.selected?.row?.id == anchor) {
+                            screen.copy(
+                                selectedSyncing = true,
+                                notice = uiText(R.string.agents_syncing_details),
+                                problem = null
+                            )
+                        } else {
+                            screen
+                        }
+                    }
+                } else {
+                    failure(result)
+                }
+                is ClientResult.Unavailable -> failure(result)
             }
         }
     }
 
     private fun save() {
         val screen = local.value
-        val profile = screen.selected?.takeIf { it.row.active } ?: return
+        val profile = screen.selected?.takeIf { it.row.active && !screen.selectedSyncing } ?: return
         val account = owner ?: return
         if (screen.busy) return
         val persona = AgentPersona(screen.name, profile.avatar, screen.responsibility)
@@ -390,13 +422,19 @@ class AgentsViewModel @Inject constructor(
                                         it.copy(
                                             page = AgentsPage.LIST,
                                             selected = null,
+                                            selectedSyncing = false,
                                             notice = uiText(R.string.agents_deleted)
                                         )
                                     }
                                 } else {
                                     local.update {
                                         val saved = result.value.profile()
-                                        it.copy(page = AgentsPage.PROFILE, selected = saved, notice = uiText(R.string.agents_saved))
+                                        it.copy(
+                                            page = AgentsPage.PROFILE,
+                                            selected = saved,
+                                            selectedSyncing = false,
+                                            notice = uiText(R.string.agents_saved)
+                                        )
                                     }
                                 }
                             }
@@ -532,6 +570,7 @@ class AgentsViewModel @Inject constructor(
         /** Twelve SDK pages of eight agents: at most 96 rows held. */
         const val WINDOW_PAGES = 12
         const val MAX_QUERY = 256
+        const val AGENT_NOT_FOUND = "agent_not_found"
     }
 }
 
@@ -571,8 +610,8 @@ private fun avatarIcon(avatar: String) = when (avatar.lowercase()) {
 
 private fun AgentSummary.row() = AgentRow(
     anchor,
-    persona.name.ifBlank { anchor },
-    persona.responsibility,
+    persona.name.trim(),
+    persona.responsibility.trim(),
     avatarIcon(persona.avatar),
     uiText(
         when (lifecycle) {
@@ -584,20 +623,31 @@ private fun AgentSummary.row() = AgentRow(
     lifecycle == AgentLifecycle.ACTIVE
 )
 
-private fun AgentSummary.profile() = AgentProfile(
-    row(),
-    persona.avatar,
-    if (role == "named") uiText(R.string.agents_role_named) else uiText(R.string.agents_role_other, UiText.Data(role.ifBlank { "-" })),
-    access.dm.audience(access.allowedHumans),
-    access.groupInviters.audience(access.allowedHumans)
-)
+private fun AgentSummary.profile(): AgentProfile {
+    val syncingStub = persona.name.isBlank()
+    return AgentProfile(
+        row(),
+        persona.avatar,
+        when {
+            role == "named" -> uiText(R.string.agents_role_named)
+            role.isBlank() && syncingStub -> uiText(R.string.agents_status_syncing)
+            else -> uiText(R.string.agents_role_other, UiText.Data(role.ifBlank { "-" }))
+        },
+        access.dm.audience(access.allowedHumans, syncingStub),
+        access.groupInviters.audience(access.allowedHumans, syncingStub)
+    )
+}
 
-private fun String.audience(allowed: Int) = when (this) {
+private fun String.audience(allowed: Int, syncingStub: Boolean) = when (this) {
     "owner" -> uiText(R.string.agents_access_owner)
     "contacts" -> uiText(R.string.agents_access_contacts)
     "allowlist" -> UiText.Quantity(R.plurals.agents_access_allowlist, allowed.toULong())
     "open" -> uiText(R.string.agents_access_open)
-    else -> uiText(R.string.agents_status_unknown)
+    else -> if (isBlank() && syncingStub) {
+        uiText(R.string.agents_status_syncing)
+    } else {
+        uiText(R.string.agents_status_unknown)
+    }
 }
 
 private fun PendingAgentCreation.row() = PendingRow(
@@ -605,5 +655,8 @@ private fun PendingAgentCreation.row() = PendingRow(
     name = name,
     state = uiText(if (state == "authorization_pending") R.string.agents_pending_waiting else R.string.agents_status_unknown),
     expiry = expiresAt?.let { UiText.DateTime(it) },
-    canDecide = state == "authorization_pending" && !requestHash.isNullOrBlank()
+    canDecide = state == "authorization_pending" && !requestHash.isNullOrBlank(),
+    model = formattedModel,
+    responsibility = responsibility,
+    desktopDeviceId = desktopDeviceId
 )

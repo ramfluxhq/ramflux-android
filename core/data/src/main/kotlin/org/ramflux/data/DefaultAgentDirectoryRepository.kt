@@ -107,14 +107,21 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
         }
     }
 
-    private fun custody(status: JsonObject) = PendingAgentCreation(
-        requestId = requireNotNull(text(status, "requestId")),
-        state = requireNotNull(text(status, "state")),
-        anchor = text(status, "agentAnchor"),
-        name = text(status, "requestJson")?.let(::planName),
-        expiresAt = number(status, "expiresAt"),
-        requestHash = text(status, "requestHash")?.takeIf { it.isNotBlank() }
-    )
+    private fun custody(status: JsonObject): PendingAgentCreation {
+        val plan = text(status, "requestJson")?.let(::decodePlan) ?: DecodedRegisterPlan()
+        return PendingAgentCreation(
+            requestId = requireNotNull(text(status, "requestId")),
+            state = requireNotNull(text(status, "state")),
+            anchor = text(status, "agentAnchor"),
+            name = plan.name,
+            expiresAt = number(status, "expiresAt"),
+            requestHash = text(status, "requestHash")?.takeIf { it.isNotBlank() },
+            responsibility = plan.responsibility,
+            provider = plan.provider,
+            model = plan.model,
+            desktopDeviceId = plan.desktopDeviceId
+        )
+    }
 
     override suspend fun editPersona(account: String, anchor: String, persona: AgentPersona, confirmed: Boolean): ClientResult<AgentSummary> {
         if (!valid(account) || !valid(anchor) || !persona.valid) return invalid()
@@ -223,15 +230,45 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
 
     private fun number(row: JsonObject, camel: String): Long? = (field(row, camel) as? JsonPrimitive)?.let { it.longOrNull ?: it.contentOrNull?.toLongOrNull() }
 
-    /** The display name of a creation plan (canonical JSON, base64 in ProtoJSON); null when it cannot be read. */
-    private fun planName(encoded: String): String? = try {
-        val bytes = Base64.getDecoder().decode(encoded)
-        require(bytes.size <= MAX_PLAN_BYTES)
-        val plan = Json.parseToJsonElement(bytes.decodeToString()) as JsonObject
-        (plan["display_name"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.takeIf { it.isNotBlank() }
+    private fun nonBlankText(row: JsonObject, camel: String): String? = text(row, camel)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Decodes a creation plan (canonical JSON, base64 or base64url with or without padding in ProtoJSON).
+     * Fails closed to an empty plan when the payload is malformed, invalid UTF-8/JSON, or exceeds [MAX_PLAN_BYTES].
+     */
+    private fun decodePlan(encoded: String): DecodedRegisterPlan = try {
+        val bytes = decodePlanBytes(encoded) ?: return DecodedRegisterPlan()
+        val plan = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)) as JsonObject
+        val profile = plan["profile"] as? JsonObject
+        val desktop = plan["desktop"] as? JsonObject
+        DecodedRegisterPlan(
+            name = nonBlankText(plan, "displayName") ?: profile?.let { nonBlankText(it, "displayName") },
+            responsibility = profile?.let { nonBlankText(it, "responsibility") },
+            provider = profile?.let { nonBlankText(it, "provider") },
+            model = profile?.let { nonBlankText(it, "model") },
+            desktopDeviceId = desktop?.let { nonBlankText(it, "deviceId") }
+        )
     } catch (_: Exception) {
-        null
+        DecodedRegisterPlan()
     }
+
+    private fun decodePlanBytes(encoded: String): ByteArray? {
+        if (encoded.isEmpty() || encoded.length > MAX_PLAN_ENCODED_CHARS) return null
+        val hasStandard = '+' in encoded || '/' in encoded
+        val hasUrl = '-' in encoded || '_' in encoded
+        if (hasStandard && hasUrl) return null
+        val decoder = if (hasUrl) Base64.getUrlDecoder() else Base64.getDecoder()
+        val bytes = decoder.decode(encoded)
+        return bytes.takeIf { it.size <= MAX_PLAN_BYTES }
+    }
+
+    private data class DecodedRegisterPlan(
+        val name: String? = null,
+        val responsibility: String? = null,
+        val provider: String? = null,
+        val model: String? = null,
+        val desktopDeviceId: String? = null
+    )
 
     private fun valid(value: String) = value.isNotBlank() && value.length <= MAX_ID
     private fun invalid() = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
@@ -246,5 +283,6 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
         const val MAX_CONVERSATION_ID = 512
         const val MAX_TURN_ID = 128
         const val MAX_PLAN_BYTES = 16 * 1024
+        const val MAX_PLAN_ENCODED_CHARS = ((MAX_PLAN_BYTES + 2) / 3) * 4
     }
 }
