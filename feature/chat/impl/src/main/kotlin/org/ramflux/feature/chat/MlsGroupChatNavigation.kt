@@ -149,10 +149,15 @@ fun MlsGroupChatNavigation(
                     PickSource.FILE -> docPicker.launch(ANY_DOCUMENT)
                 }
                 is ChatEvent.File -> scope.launch {
-                    when (event.use) {
+                    val done = when (event.use) {
                         FileUse.OPEN -> ChatFileHandover.open(context, event.path, event.mime, event.name)
                         FileUse.SHARE -> ChatFileHandover.share(context, event.path, event.mime, event.name)
                         FileUse.SAVE -> ChatFileHandover.save(context, event.path, event.mime, event.name)
+                    }
+                    notice = when {
+                        !done -> R.string.chat_media_no_app
+                        event.use == FileUse.SAVE && event.mime.startsWith("image/") -> R.string.chat_media_saved
+                        else -> null
                     }
                 }
                 else -> Unit

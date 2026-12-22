@@ -34,11 +34,18 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     }
     /** The card runtime: sessions shared by every chat screen, suspended and resumed with the client. */
     val cardSessions: CardSessionRepository = cardPool
+    private val mlsGroupRepository = DefaultMlsGroupRepository(
+        driver.transport,
+        downloadRoot = File(context.applicationContext.cacheDir, "mls-attachments"),
+    ).also { repo ->
+        accountStores.register(repo)
+    }
+
     /**
      * The MLS groups session, one per process. It makes no call until a screen asks (none is linked yet); it is attached here so
      * the app lock, an account lock, a switch, sign-out and removal clear what it holds.
      */
-    val mlsGroups = MlsGroupSession(DefaultMlsGroupRepository(driver.transport), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    val mlsGroups = MlsGroupSession(mlsGroupRepository, CoroutineScope(SupervisorJob() + Dispatchers.IO))
         .also { it.attach(accountStores) }
     val mlsGroupNotices: MlsGroupNotices = AndroidMlsGroupNotices(context.applicationContext)
         .also { notices -> accountStores.register { account -> notices.clearAccount(account) } }

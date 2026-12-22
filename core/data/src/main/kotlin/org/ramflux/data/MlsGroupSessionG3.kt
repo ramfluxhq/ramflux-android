@@ -182,9 +182,43 @@ suspend fun MlsGroupSession.sendAttachment(
     return sent
 }
 
-/** Downloads a group attachment via `attachment.import.begin {group_id, post_id, index}`. */
-suspend fun MlsGroupSession.downloadAttachment(account: String, groupId: String, postId: String, index: Int): ClientResult<String> =
-    repository.importGroupAttachment(account, groupId, postId, index)
+/** Downloads a group attachment via `attachment.import.*` to local app-private storage and returns its absolute file path. */
+suspend fun MlsGroupSession.downloadAttachment(
+    account: String,
+    groupId: String,
+    postId: String,
+    index: Int,
+    fileName: String? = null,
+    mime: String? = null,
+    expectedSize: Long? = null,
+): ClientResult<String> = repository.importGroupAttachment(
+    account = account,
+    groupId = groupId,
+    postId = postId,
+    index = index,
+    fileName = fileName,
+    mime = mime,
+    expectedSize = expectedSize,
+)
+
+/** Returns the local cached file path of a previously downloaded group attachment, or null if not cached on disk. */
+fun MlsGroupSession.cachedAttachment(
+    account: String,
+    groupId: String,
+    postId: String,
+    index: Int,
+    fileName: String? = null,
+    mime: String? = null,
+    expectedSize: Long? = null,
+): String? = repository.cachedGroupAttachment(
+    account = account,
+    groupId = groupId,
+    postId = postId,
+    index = index,
+    fileName = fileName,
+    mime = mime,
+    expectedSize = expectedSize,
+)
 
 /** Creates an invite link immediately and returns it (used for direct contact invites after group creation). */
 suspend fun MlsGroupSession.createInviteNow(

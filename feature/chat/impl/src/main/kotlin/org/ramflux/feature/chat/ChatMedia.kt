@@ -423,6 +423,11 @@ private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onActio
     val meta = when {
         item.status == AttachmentStatus.UNSENT || item.status == AttachmentStatus.DELETE_FAILED ||
             item.status == AttachmentStatus.STOPPED -> size
+        item.status == AttachmentStatus.AVAILABLE -> if (item.size > 0) {
+            stringResource(R.string.chat_file_meta, size, stringResource(R.string.chat_media_download))
+        } else {
+            stringResource(R.string.chat_media_download)
+        }
         item.status == AttachmentStatus.FAILED && item.note != null -> stringResource(
             R.string.chat_file_meta,
             size,
@@ -1003,10 +1008,19 @@ internal fun BoxScope.Gallery(sheet: GallerySheet, bottomInset: WindowInsets, on
                     items(sheet.items, key = { it.key }, contentType = { it.kind }) { item ->
                         val status = statusText(item)
                         val size = sizeText(LocalContext.current, item.size)
+                        val value = when {
+                            item.status == AttachmentStatus.AVAILABLE -> if (item.size > 0) {
+                                stringResource(R.string.chat_file_meta, size, stringResource(R.string.chat_media_download))
+                            } else {
+                                stringResource(R.string.chat_media_download)
+                            }
+                            status == null -> size
+                            else -> stringResource(R.string.chat_file_meta, size, status)
+                        }
                         KitRow(
                             item.fileName.ifEmpty { stringResource(R.string.chat_attach_file) },
                             { onAction(ChatAction.OpenAttachment(item.key)) },
-                            value = if (status == null) size else stringResource(R.string.chat_file_meta, size, status),
+                            value = value,
                             trailing = KitRowTrailing.None,
                             peer = true,
                             testTag = "gallery-" + item.key

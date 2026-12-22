@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.chat
+import java.io.File
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -3694,5 +3695,164 @@ class ChatViewModelTest {
             listOf("floor", "l1", "uloc-1", "uloc-3", "l2", "l3", "l4"),
             vm.state.value.rows.map { it.id }
         )
+    }
+
+    @Test fun mlsGroupAttachmentDownloadsToDiskThenOpensImageInViewerAndFileExternally() = runTest(timeout = 5.seconds) {
+        val tempDir = java.nio.file.Files.createTempDirectory("mls-vm-attach").toFile()
+        try {
+            val realImage = File(tempDir, "photo.png").apply { writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)) }
+            val realPdf = File(tempDir, "report.pdf").apply { writeBytes("%PDF-1.7\n".toByteArray()) }
+            val calls = mutableListOf<Triple<String, String?, String?>>()
+            val posts = listOf(
+                MlsGroupPost(
+                    1L,
+                    "p-img",
+                    MlsGroupAuthor("a-ana", "Ana", false, false),
+                    10_000L,
+                    MlsGroupPostKind.ATTACHMENT,
+                    null,
+                    null,
+                    emptyList(),
+                    MlsGroupPostState.Sent(1L),
+                    emptyList(),
+                    null,
+                    null,
+                    null,
+                    attachments = listOf(
+                        MlsGroupAttachment("att-img", "photo.png", "image/png", realImage.length(), false, width = 400, height = 300)
+                    )
+                ),
+                MlsGroupPost(
+                    2L,
+                    "p-pdf",
+                    MlsGroupAuthor("a-ana", "Ana", false, false),
+                    11_000L,
+                    MlsGroupPostKind.ATTACHMENT,
+                    null,
+                    null,
+                    emptyList(),
+                    MlsGroupPostState.Sent(2L),
+                    emptyList(),
+                    null,
+                    null,
+                    null,
+                    attachments = listOf(
+                        MlsGroupAttachment("att-pdf", "report.pdf", "application/pdf", realPdf.length(), false)
+                    )
+                ),
+                MlsGroupPost(
+                    3L,
+                    "p-bad",
+                    MlsGroupAuthor("a-ana", "Ana", false, false),
+                    12_000L,
+                    MlsGroupPostKind.ATTACHMENT,
+                    null,
+                    null,
+                    emptyList(),
+                    MlsGroupPostState.Sent(3L),
+                    emptyList(),
+                    null,
+                    null,
+                    null,
+                    attachments = listOf(
+                        MlsGroupAttachment("att-bad", "ghost.png", "image/png", 128L, false)
+                    )
+                )
+            )
+            val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+                override suspend fun history(
+                    account: String,
+                    groupId: String,
+                    afterLogSeq: Long?,
+                    beforeLogSeq: Long?,
+                    limit: Int
+                ): ClientResult<MlsGroupHistory> =
+                    ClientResult.Ready(MlsGroupHistory(if (afterLogSeq == null) posts else emptyList(), 1L, 3L, false))
+
+                override suspend fun importGroupAttachment(
+                    account: String,
+                    groupId: String,
+                    postId: String,
+                    index: Int,
+                    fileName: String?,
+                    mime: String?,
+                    expectedSize: Long?
+                ): ClientResult<String> {
+                    calls += Triple(postId, fileName, mime)
+                    return when (postId) {
+                        "p-img" -> ClientResult.Ready(realImage.absolutePath)
+                        "p-pdf" -> ClientResult.Ready(realPdf.absolutePath)
+                        else -> ClientResult.Ready("opaque-import-id-not-a-file")
+                    }
+                }
+            }
+            val session = MlsGroupSession(repo, backgroundScope)
+            val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+            mlsTaking(vm.state)
+            val events = mlsTaking(vm.events)
+            vm.onAction(ChatAction.Load("a", "g", "g", "Team"))
+            runCurrent()
+
+            fun attachment(rowId: String): AttachmentItem =
+                vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id == rowId }.attachments.single()
+
+            suspend fun waitUntil(predicate: () -> Boolean) {
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (!predicate() && System.nanoTime() < deadline) {
+                    runCurrent()
+                    withContext(Dispatchers.Default) { delay(5) }
+                }
+                runCurrent()
+            }
+
+            // 1. First tap on AVAILABLE image downloads it and transitions to READY with real localPath (no external File event).
+            assertEquals(AttachmentStatus.AVAILABLE, attachment("l1").status)
+            vm.onAction(ChatAction.OpenAttachment("l1/0"))
+            waitUntil { attachment("l1").status == AttachmentStatus.READY }
+            assertEquals(AttachmentStatus.READY, attachment("l1").status)
+            assertEquals(realImage.absolutePath, attachment("l1").localPath)
+            assertNull(vm.state.value.viewer)
+            assertTrue("downloading an image must not emit external File open", events.none { it is ChatEvent.File })
+
+            // 2. Tapping the already-downloaded image opens the in-app full-screen Viewer; CloseViewer closes it.
+            vm.onAction(ChatAction.OpenAttachment("l1/0"))
+            waitUntil { vm.state.value.viewer != null }
+            assertEquals("l1/0", vm.state.value.viewer?.key)
+            assertEquals(realImage.absolutePath, vm.state.value.viewer?.localPath)
+            vm.onAction(ChatAction.CloseViewer)
+            runCurrent()
+            assertNull(vm.state.value.viewer)
+
+            // 3. First tap on AVAILABLE PDF downloads it to disk; second tap emits ChatEvent.File(..., FileUse.OPEN).
+            vm.onAction(ChatAction.OpenAttachment("l2/0"))
+            waitUntil { attachment("l2").status == AttachmentStatus.READY }
+            assertEquals(AttachmentStatus.READY, attachment("l2").status)
+            assertTrue(events.none { it is ChatEvent.File })
+            vm.onAction(ChatAction.OpenAttachment("l2/0"))
+            waitUntil { events.any { it is ChatEvent.File } }
+            val openEvent = events.filterIsInstance<ChatEvent.File>().single()
+            assertEquals(realPdf.absolutePath, openEvent.path)
+            assertEquals("application/pdf", openEvent.mime)
+            assertEquals("report.pdf", openEvent.name)
+            assertEquals(FileUse.OPEN, openEvent.use)
+
+            // 4. Negative control: an opaque non-existent path MUST NOT be marked READY and must surface an error.
+            vm.onAction(ChatAction.OpenAttachment("l3/0"))
+            waitUntil { vm.state.value.problem != null }
+            assertNotNull(vm.state.value.problem)
+            assertEquals(AttachmentStatus.AVAILABLE, attachment("l3").status)
+            assertNull(attachment("l3").localPath)
+
+            assertEquals(
+                listOf(
+                    Triple("p-img", "photo.png", "image/png"),
+                    Triple("p-pdf", "report.pdf", "application/pdf"),
+                    Triple("p-bad", "ghost.png", "image/png")
+                ),
+                calls
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

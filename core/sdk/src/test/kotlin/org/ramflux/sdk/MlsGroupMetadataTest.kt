@@ -510,4 +510,65 @@ class MlsGroupMetadataTest {
         assertTrue(MlsGroupMetadataReader.prepareBegin(reply("""{"prepare_id":"p","generation":1,"state":"Bad State"}""")) is CoreResult.Failure)
         assertTrue(MlsGroupMetadataReader.prepareBegin(reply("""{"prepare_id":"p","generation":1,"state":"accepting","max_chunk":0}""")) is CoreResult.Failure)
     }
+
+    @Test fun importBeginStatusAndReadParseValidPayloadsAndFailClosedOnMalformedInputs() {
+        val begun = ok(
+            MlsGroupMetadataReader.importBegin(
+                reply("""{"import_id":"imp-1","generation":2,"state":"pending","plaintext_length":1024,"file_name":"photo.png","mime":"image/png"}"""),
+            ),
+        )
+        assertEquals(MlsImportBeginMetadata("imp-1", 2L, "pending", 1024L, "photo.png", "image/png"), begun)
+        assertFalse(begun.toString().contains("imp-1"))
+        assertFalse(begun.toString().contains("photo.png"))
+
+        // Absent generation defaults to 1L.
+        val minimalBegin = ok(MlsGroupMetadataReader.importBegin(reply("""{"import_id":"imp-2","state":"ready"}""")))
+        assertEquals(MlsImportBeginMetadata("imp-2", 1L, "ready", null, null, null), minimalBegin)
+
+        // Negative controls for importBegin.
+        assertTrue(MlsGroupMetadataReader.importBegin(reply("""{"generation":1,"state":"ready"}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importBegin(reply("""{"import_id":"imp","generation":0,"state":"ready"}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importBegin(reply("""{"import_id":"imp","generation":1}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importBegin(reply("""{"import_id":"imp","generation":1,"state":"Bad State"}""")) is CoreResult.Failure)
+
+        val status = ok(
+            MlsGroupMetadataReader.importStatus(
+                reply("""{"import_id":"imp-1","generation":2,"state":"ready","plaintext_length":1024,"accepted_through":1024}"""),
+            ),
+        )
+        assertEquals(MlsImportStatusMetadata("ready", 2L, 1024L, 1024L), status)
+        assertTrue(MlsGroupMetadataReader.importStatus(reply("""{"import_id":"imp-1","state":"ready","generation":0}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importStatus(reply("""{"import_id":"","state":"ready"}""")) is CoreResult.Failure)
+
+        // Full 65,536-byte chunk encodes to 87,382 unpadded Base64URL chars (> 65,536 DisplayFields text cap) and includes `-`/`_`.
+        val fullChunk = ByteArray(65_536) { i ->
+            when (i % 4) {
+                0 -> 0xFB.toByte()
+                1 -> 0xFF.toByte()
+                2 -> 0xFE.toByte()
+                else -> (i and 0xFF).toByte()
+            }
+        }
+        val encoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(fullChunk)
+        assertTrue(encoded.length > 65_536)
+        assertTrue('-' in encoded && '_' in encoded)
+        val read = ok(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"bytes":"$encoded","eof":false}""")))
+        assertEquals(0L, read.offset)
+        assertFalse(read.eof)
+        assertTrue(fullChunk.contentEquals(read.bytes))
+
+        // Empty EOF chunk is valid.
+        val emptyEof = ok(MlsGroupMetadataReader.importRead(reply("""{"offset":65536,"bytes":"","eof":true}""")))
+        assertTrue(emptyEof.eof)
+        assertEquals(0, emptyEof.bytes.size)
+
+        // Negative controls for importRead: standard base64 `+`/`/`, padding `=`, invalid chars, bad length, non-bool eof.
+        assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"bytes":"ab+cd","eof":true}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"bytes":"ab/cd","eof":true}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"bytes":"AQID=","eof":true}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"bytes":"not!base64","eof":true}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"bytes":"A","eof":true}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"bytes":"AQID","eof":"yes"}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"eof":true}""")) is CoreResult.Failure)
+    }
 }

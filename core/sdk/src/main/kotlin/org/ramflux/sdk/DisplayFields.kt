@@ -24,6 +24,26 @@ internal class DisplayFields(raw: ByteArray) {
         return try { require(chars.size <= 65536 && (!required || chars.isNotEmpty())); chars.concatToString() }
         finally { chars.fill('\u0000') }
     }
+
+    /** Decodes an unpadded Base64URL string field directly into bytes and wipes intermediate buffers. */
+    fun base64UrlBytes(row: ByteJson.Node, key: String, maxEncoded: Int): ByteArray {
+        val value = field(row, key) ?: throw IllegalArgumentException("missing bytes")
+        require(value.kind == 34)
+        val chars = parser.chars(value)
+        val ascii = ByteArray(chars.size)
+        return try {
+            require(chars.size <= maxEncoded && chars.size % 4 != 1)
+            for (index in chars.indices) {
+                val c = chars[index]
+                require(c in 'A'..'Z' || c in 'a'..'z' || c in '0'..'9' || c == '-' || c == '_')
+                ascii[index] = c.code.toByte()
+            }
+            if (ascii.isEmpty()) ByteArray(0) else java.util.Base64.getUrlDecoder().decode(ascii)
+        } finally {
+            chars.fill('\u0000')
+            ascii.fill(0)
+        }
+    }
     fun unsigned(row: ByteJson.Node, key: String): ULong {
         val value = field(row, key) ?: throw IllegalArgumentException("missing count")
         if (value.kind == 34) return parser.unsignedDecimal(value)

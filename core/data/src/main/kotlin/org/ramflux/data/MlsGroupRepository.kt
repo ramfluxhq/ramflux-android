@@ -630,13 +630,27 @@ interface MlsGroupRepository {
         mentions: List<String> = emptyList(),
     ): ClientResult<MlsGroupSend> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
-    /** Starts a group attachment download via `attachment.import.begin {group_id, post_id, index}`. */
+    /** Downloads a group attachment via `attachment.import.*` into local app-private storage and returns its absolute file path. */
     suspend fun importGroupAttachment(
         account: String,
         groupId: String,
         postId: String,
         index: Int,
+        fileName: String? = null,
+        mime: String? = null,
+        expectedSize: Long? = null,
     ): ClientResult<String> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Returns the absolute local path of an already-downloaded group attachment if present and valid on disk. */
+    fun cachedGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String? = null,
+        mime: String? = null,
+        expectedSize: Long? = null,
+    ): String? = null
 
     /** The `group.event` topic of [account]. */
     fun events(account: String): Flow<MlsGroupSignal> = emptyFlow()

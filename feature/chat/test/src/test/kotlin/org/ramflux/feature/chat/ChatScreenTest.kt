@@ -485,4 +485,38 @@ class ChatScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
     }
+
+    @Test fun availableFileAttachmentShowsSizeOnceWhileImageStillShowsDownloadSize() {
+        val fileItem = AttachmentItem("m-file", 0, AttachmentKind.FILE, "report.pdf", 20_000L, 1f, AttachmentStatus.AVAILABLE)
+        val zeroFile = AttachmentItem("m-zero", 0, AttachmentKind.FILE, "empty.bin", 0L, 1f, AttachmentStatus.AVAILABLE)
+        val imageItem = AttachmentItem("m-img", 0, AttachmentKind.IMAGE, "photo.png", 20_000L, 1f, AttachmentStatus.AVAILABLE)
+        val rows = persistentListOf(
+            MessageItem("m-file", "Ana", false, false, UiText.Data(""), stamp, attachments = persistentListOf(fileItem)),
+            MessageItem("m-zero", "Ana", false, false, UiText.Data(""), stamp + 60L, attachments = persistentListOf(zeroFile)),
+            MessageItem("m-img", "Ana", false, false, UiText.Data(""), stamp + 120L, attachments = persistentListOf(imageItem))
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList("en"))) {
+                RamfluxTheme { ChatScreen(ChatState(loaded = true, rows = rows), {}, clock = clock) }
+            }
+        }
+        compose.waitForIdle()
+        fun collectTexts(node: androidx.compose.ui.semantics.SemanticsNode): List<String> =
+            node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { it.text } +
+                node.children.flatMap(::collectTexts)
+
+        val fileTexts = collectTexts(compose.onNodeWithTag("attachment-m-file/0", useUnmergedTree = true).fetchSemanticsNode())
+        val fileMeta = fileTexts.firstOrNull { it.contains("Tap to download") }
+        assertNotNull("Expected file meta text in $fileTexts", fileMeta)
+        assertEquals("20\u00A0kB · Tap to download", fileMeta)
+        assertEquals(1, Regex("20[\\s\\u00A0]*kB").findAll(fileMeta!!).count())
+        compose.onNodeWithText("20\u00A0kB · Tap to download, 20\u00A0kB", useUnmergedTree = true).assertDoesNotExist()
+
+        val zeroTexts = collectTexts(compose.onNodeWithTag("attachment-m-zero/0", useUnmergedTree = true).fetchSemanticsNode())
+        assertTrue("Zero-size file should render plain Tap to download: $zeroTexts", "Tap to download" in zeroTexts)
+        assertTrue("Zero-size file should not duplicate 0 B: $zeroTexts", zeroTexts.none { it.contains("0\u00A0B") })
+
+        // Image bubble keeps size in statusText ("Tap to download, 20 kB").
+        compose.onNodeWithText("Tap to download, 20\u00A0kB", useUnmergedTree = true).assertExists()
+    }
 }

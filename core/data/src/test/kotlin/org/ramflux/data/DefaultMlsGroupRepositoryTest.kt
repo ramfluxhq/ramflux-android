@@ -4,6 +4,9 @@
 package org.ramflux.data
 
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.security.MessageDigest
 import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.runTest
@@ -355,6 +358,9 @@ class DefaultMlsGroupRepositoryTest {
 
     @Test
     fun prepareGroupFileTreatsDuplicateOperationEnableAsEnabledAndCachesPerAccount() = runTest(timeout = 5.seconds) {
+        val tempRoot = Files.createTempDirectory("mls-attach-dup").toFile()
+        val payload = byteArrayOf(1, 2, 3, 4)
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(payload)
         val abi = FakeAbi().apply {
             frameFor = { frame ->
                 val method = frame["method"]!!.jsonPrimitive.content
@@ -366,50 +372,146 @@ class DefaultMlsGroupRepositoryTest {
                     )
                     "attachment.prepare.chunk" -> CoreMock.ok(method, json("""{"accepted_through":4}"""))
                     "attachment.prepare.finish" -> CoreMock.ok(method, json("""{"prepare_id":"prep-dup","state":"accepted"}"""))
-                    "attachment.import.begin" -> CoreMock.ok(method, json("""{"import_id":"imp-dup","generation":1,"state":"pending"}"""))
+                    "attachment.import.begin" -> CoreMock.ok(
+                        method,
+                        json("""{"import_id":"imp-dup","generation":1,"state":"ready","plaintext_length":4}"""),
+                    )
+                    "attachment.import.read" -> CoreMock.ok(
+                        method,
+                        json("""{"offset":0,"bytes":"$encoded","eof":true}"""),
+                    )
+                    "attachment.import.finish" -> CoreMock.ok(method, json("""{"import_id":"imp-dup","state":"finished"}"""))
                     else -> CoreMock.ok(method, json("""{}"""))
                 }
             }
         }
         val client = (CoreClient.open(abi, "/test/mls-attach-dup", "a".repeat(64)) as CoreResult.Success).value
         try {
-            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client }, newOpId = { "op-dup" })
+            val repo = DefaultMlsGroupRepository(
+                SdkRepositoryTransport { client },
+                newOpId = { "op-dup" },
+                downloadRoot = tempRoot,
+                pause = {},
+            )
 
-            val prepared = (repo.prepareGroupFile("acc-dup", "g1", "a.bin", "application/octet-stream", byteArrayOf(1, 2, 3, 4)) as ClientResult.Ready).value
+            val prepared = (repo.prepareGroupFile("acc-dup", "g1", "a.bin", "application/octet-stream", payload) as ClientResult.Ready).value
             assertEquals("prep-dup", prepared)
-            val imported = (repo.importGroupAttachment("acc-dup", "g1", "p1", 0) as ClientResult.Ready).value
-            assertEquals("imp-dup", imported)
+            val importedPath = (repo.importGroupAttachment("acc-dup", "g1", "p1", 0, fileName = "a.bin") as ClientResult.Ready).value
+            val importedFile = File(importedPath)
+            assertTrue("imported path must be a real file on disk", importedFile.isFile)
+            assertArrayEquals(payload, importedFile.readBytes())
 
             // Enabled once for acc-dup despite duplicate_operation; cached on subsequent import.
             assertEquals(1, abi.submitted.count { it["method"]?.jsonPrimitive?.content == "attachment.enable" })
         } finally {
             client.close()
+            tempRoot.deleteRecursively()
         }
     }
 
     @Test
-    fun importGroupAttachmentEnablesAttachmentsFirstAndSendsOperationId() = runTest(timeout = 5.seconds) {
+    fun importGroupAttachmentPollsStreamsMultiChunkBase64UrlWritesAtomicFileCachesAndFinishes() = runTest(timeout = 5.seconds) {
+        val tempRoot = Files.createTempDirectory("mls-attach-import").toFile()
+        // Includes 0xFB/0xFF/0xFE/0x3F bytes so unpadded Base64URL uses `-`/`_` across 3 chunks (> 128 KiB).
+        val pngPayload = ByteArray(140_005) { i ->
+            when (i % 5) {
+                0 -> 0xFB.toByte()
+                1 -> 0xFF.toByte()
+                2 -> 0xFE.toByte()
+                3 -> 0x3F.toByte()
+                else -> (i and 0xFF).toByte()
+            }
+        }
+        val pdfPayload = "%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n".toByteArray(Charsets.UTF_8)
+        var statusPollCount = 0
+        var activePayload = pngPayload
         val abi = FakeAbi().apply {
-            bodyFor = { method ->
+            frameFor = { frame ->
+                val method = frame["method"]!!.jsonPrimitive.content
+                val body = frame["body"]!!.jsonObject
                 when (method) {
-                    "attachment.enable" -> json("""{"enabled":true,"source":"node","authority_generation":1}""")
-                    "attachment.import.begin" -> json("""{"import_id":"imp-42","generation":1,"state":"pending"}""")
-                    else -> null
+                    "attachment.enable" -> CoreMock.ok(method, json("""{"enabled":true,"source":"node","authority_generation":1}"""))
+                    "attachment.import.begin" -> {
+                        val idx = body["index"]!!.jsonPrimitive.longOrNull
+                        activePayload = if (idx == 2L) pngPayload else pdfPayload
+                        statusPollCount = 0
+                        CoreMock.ok(
+                            method,
+                            json(
+                                """{"import_id":"imp-$idx","generation":3,"state":"pending","plaintext_length":${activePayload.size}}""",
+                            ),
+                        )
+                    }
+                    "attachment.import.status" -> {
+                        statusPollCount += 1
+                        val nextState = if (statusPollCount == 1) "downloading" else "ready"
+                        CoreMock.ok(
+                            method,
+                            json(
+                                """{"import_id":"${body["import_id"]!!.jsonPrimitive.content}","generation":3,"state":"$nextState","plaintext_length":${activePayload.size}}""",
+                            ),
+                        )
+                    }
+                    "attachment.import.read" -> {
+                        val offset = body["offset"]!!.jsonPrimitive.longOrNull!!.toInt()
+                        val maxBytes = body["max_bytes"]!!.jsonPrimitive.longOrNull!!.toInt()
+                        val end = minOf(offset + maxBytes, activePayload.size)
+                        val slice = activePayload.copyOfRange(offset, end)
+                        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(slice)
+                        val eof = end >= activePayload.size
+                        CoreMock.ok(method, json("""{"offset":$offset,"bytes":"$encoded","eof":$eof}"""))
+                    }
+                    "attachment.import.finish" -> CoreMock.ok(
+                        method,
+                        json("""{"import_id":"${body["import_id"]!!.jsonPrimitive.content}","state":"finished"}"""),
+                    )
+                    else -> CoreMock.ok(method, json("""{}"""))
                 }
             }
         }
         val client = (CoreClient.open(abi, "/test/mls-attach-import", "a".repeat(64)) as CoreResult.Success).value
         try {
             var opCounter = 0
-            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client }, newOpId = { "op-imp-${++opCounter}" })
+            val pauses = mutableListOf<Long>()
+            val repo = DefaultMlsGroupRepository(
+                SdkRepositoryTransport { client },
+                newOpId = { "op-imp-${++opCounter}" },
+                downloadRoot = tempRoot,
+                pause = { pauses += it },
+            )
 
-            val first = (repo.importGroupAttachment("acc-imp", "g1", "post-9", 2) as ClientResult.Ready).value
-            assertEquals("imp-42", first)
-            val second = (repo.importGroupAttachment("acc-imp", "g1", "post-9", 3) as ClientResult.Ready).value
-            assertEquals("imp-42", second)
+            // 1. Multi-chunk PNG download: enable -> begin -> status(downloading -> ready) -> 3x read -> finish.
+            val pngPath = (
+                repo.importGroupAttachment(
+                    account = "acc-imp",
+                    groupId = "g1",
+                    postId = "post-9",
+                    index = 2,
+                    fileName = "photo.png",
+                    mime = "image/png",
+                    expectedSize = pngPayload.size.toLong(),
+                ) as ClientResult.Ready
+            ).value
+            val pngFile = File(pngPath)
+            assertTrue("returned path must be a real file on disk, not an import id", pngFile.isFile)
+            assertTrue("file must stay strictly under downloadRoot", pngFile.canonicalPath.startsWith(tempRoot.canonicalPath))
+            assertTrue("PNG file must carry .png extension: $pngPath", pngPath.endsWith(".png"))
+            assertFalse("must never return opaque import_id", pngPath == "imp-2")
+            assertEquals(sha256(pngPayload), sha256(pngFile.readBytes()))
+            assertEquals(listOf(250L, 250L), pauses)
+            assertTrue("no .part staging files left behind", tempRoot.walkTopDown().none { it.name.endsWith(".part") })
 
             assertEquals(
-                listOf("attachment.enable", "attachment.import.begin", "attachment.import.begin"),
+                listOf(
+                    "attachment.enable",
+                    "attachment.import.begin",
+                    "attachment.import.status",
+                    "attachment.import.status",
+                    "attachment.import.read",
+                    "attachment.import.read",
+                    "attachment.import.read",
+                    "attachment.import.finish",
+                ),
                 abi.submitted.map { it["method"]?.jsonPrimitive?.content },
             )
             assertEquals(true, abi.submitted[0]["body"]?.jsonObject?.get("from_node")?.jsonPrimitive?.booleanOrNull)
@@ -418,13 +520,132 @@ class DefaultMlsGroupRepositoryTest {
             assertEquals("g1", importBody["group_id"]?.jsonPrimitive?.content)
             assertEquals("post-9", importBody["post_id"]?.jsonPrimitive?.content)
             assertEquals(2L, importBody["index"]?.jsonPrimitive?.longOrNull)
+            val readFrames = abi.submitted.filter { it["method"]?.jsonPrimitive?.content == "attachment.import.read" }
+            assertEquals(listOf(0L, 65_536L, 131_072L), readFrames.map { it["body"]!!.jsonObject["offset"]!!.jsonPrimitive.longOrNull })
+            readFrames.forEach { frame ->
+                val b = frame["body"]!!.jsonObject
+                assertEquals("imp-2", b["import_id"]?.jsonPrimitive?.content)
+                assertEquals(3L, b["generation"]?.jsonPrimitive?.longOrNull)
+                assertEquals(65_536L, b["max_bytes"]?.jsonPrimitive?.longOrNull)
+            }
+            val finishBody = abi.submitted.last()["body"]!!.jsonObject
+            assertEquals("imp-2", finishBody["import_id"]?.jsonPrimitive?.content)
+
+            // 2. Second call for the same attachment hits local disk cache with zero additional SDK calls.
+            val beforeCacheHit = abi.submitted.size
+            val cachedPath = (
+                repo.importGroupAttachment(
+                    account = "acc-imp",
+                    groupId = "g1",
+                    postId = "post-9",
+                    index = 2,
+                    fileName = "photo.png",
+                    mime = "image/png",
+                    expectedSize = pngPayload.size.toLong(),
+                ) as ClientResult.Ready
+            ).value
+            assertEquals(pngPath, cachedPath)
+            assertEquals(beforeCacheHit, abi.submitted.size)
+            assertEquals(pngPath, repo.cachedGroupAttachment("acc-imp", "g1", "post-9", 2, "photo.png", "image/png", pngPayload.size.toLong()))
+
+            // 3. PDF download with traversal filename still writes safely under downloadRoot with .pdf extension.
+            val pdfPath = (
+                repo.importGroupAttachment(
+                    account = "acc-imp",
+                    groupId = "g1",
+                    postId = "post-9",
+                    index = 3,
+                    fileName = "../../etc/report.pdf",
+                    mime = "application/pdf",
+                    expectedSize = pdfPayload.size.toLong(),
+                ) as ClientResult.Ready
+            ).value
+            val pdfFile = File(pdfPath)
+            assertTrue(pdfFile.isFile)
+            assertTrue(pdfFile.canonicalPath.startsWith(tempRoot.canonicalPath))
+            assertTrue("PDF file must carry .pdf extension: $pdfPath", pdfPath.endsWith(".pdf"))
+            assertEquals(sha256(pdfPayload), sha256(pdfFile.readBytes()))
+
+            // 4. purgeAccount removes cached files for that account and clears attachment enablement.
+            repo.purgeAccount("acc-imp")
+            assertFalse(pngFile.exists())
+            assertFalse(pdfFile.exists())
         } finally {
             client.close()
+            tempRoot.deleteRecursively()
         }
     }
 
     @Test
+    fun importGroupAttachmentFailsClosedOnTerminalStatusAndMalformedReadChunkWithoutLeavingPartOrCorruptTarget() = runTest(timeout = 5.seconds) {
+        val tempRoot = Files.createTempDirectory("mls-attach-import-neg").toFile()
+        val firstChunk = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(65_536) { 0x42 })
+        var mode = "failed"
+        var readCall = 0
+        val abi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame["method"]!!.jsonPrimitive.content
+                when (method) {
+                    "attachment.enable" -> CoreMock.ok(method, json("""{"enabled":true,"source":"node","authority_generation":1}"""))
+                    "attachment.import.begin" -> {
+                        readCall = 0
+                        val state = if (mode == "malformed_read") "ready" else "pending"
+                        CoreMock.ok(method, json("""{"import_id":"imp-$mode","generation":1,"state":"$state","plaintext_length":100000}"""))
+                    }
+                    "attachment.import.status" -> CoreMock.ok(
+                        method,
+                        json("""{"import_id":"imp-$mode","generation":1,"state":"$mode"}"""),
+                    )
+                    "attachment.import.read" -> {
+                        readCall += 1
+                        if (readCall == 1) {
+                            CoreMock.ok(method, json("""{"offset":0,"bytes":"$firstChunk","eof":false}"""))
+                        } else {
+                            CoreMock.ok(method, json("""{"offset":65536,"bytes":"not!valid+base64/==","eof":true}"""))
+                        }
+                    }
+                    else -> CoreMock.ok(method, json("""{}"""))
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-attach-import-neg", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultMlsGroupRepository(
+                SdkRepositoryTransport { client },
+                newOpId = { "op-$mode" },
+                downloadRoot = tempRoot,
+                pause = {},
+            )
+
+            for ((idx, terminal) in listOf("failed", "expired", "revoked", "cancelled").withIndex()) {
+                mode = terminal
+                val before = abi.submitted.size
+                val res = repo.importGroupAttachment("acc-neg", "g1", "post-term", idx, fileName = "x.png", mime = "image/png")
+                assertTrue("terminal status $terminal must fail closed", res is ClientResult.Failed)
+                assertEquals(terminal, (res as ClientResult.Failed).problem.statusName)
+                val statusCalls = abi.submitted.subList(before, abi.submitted.size)
+                    .count { it["method"]?.jsonPrimitive?.content == "attachment.import.status" }
+                assertEquals("terminal status $terminal must stop after single poll, never spin", 1, statusCalls)
+                assertTrue("no .part or target files for $terminal", tempRoot.walkTopDown().none { it.isFile })
+            }
+
+            // Negative control: malformed Base64 on chunk 2 fails closed, cleans up .part, and leaves NO target file on disk.
+            mode = "malformed_read"
+            val bad = repo.importGroupAttachment("acc-neg", "g1", "post-bad", 0, fileName = "corrupt.png", mime = "image/png")
+            assertTrue("malformed base64 chunk must fail closed", bad is ClientResult.Failed)
+            assertTrue("must clean up .part and leave zero files on disk", tempRoot.walkTopDown().none { it.isFile })
+        } finally {
+            client.close()
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    @Test
     fun attachmentEnableAuthorityUnavailableAbortsBeforeBeginAndDoesNotCache() = runTest(timeout = 5.seconds) {
+        val tempRoot = Files.createTempDirectory("mls-attach-unavail").toFile()
         var allowEnable = false
         val abi = FakeAbi().apply {
             frameFor = { frame ->
@@ -446,7 +667,12 @@ class DefaultMlsGroupRepositoryTest {
         }
         val client = (CoreClient.open(abi, "/test/mls-attach-neg", "a".repeat(64)) as CoreResult.Success).value
         try {
-            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client }, newOpId = { "op-neg" })
+            val repo = DefaultMlsGroupRepository(
+                SdkRepositoryTransport { client },
+                newOpId = { "op-neg" },
+                downloadRoot = tempRoot,
+                pause = {},
+            )
 
             val failPrepare = repo.prepareGroupFile("acc-fail", "g1", "a.txt", "text/plain", "abc".toByteArray())
             assertTrue(failPrepare is ClientResult.Failed)
@@ -469,6 +695,7 @@ class DefaultMlsGroupRepositoryTest {
             assertEquals(3, abi.submitted.count { it["method"]?.jsonPrimitive?.content == "attachment.enable" })
         } finally {
             client.close()
+            tempRoot.deleteRecursively()
         }
     }
 }

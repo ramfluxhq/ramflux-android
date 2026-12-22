@@ -6,6 +6,7 @@ package org.ramflux.feature.chat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
 import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ import org.ramflux.data.NoMediaStager
 import org.ramflux.data.StickerGuard
 import org.ramflux.data.UnavailableAgentDirectory
 import org.ramflux.data.admin
+import org.ramflux.data.cachedAttachment
 import org.ramflux.data.downloadAttachment
 import org.ramflux.data.epoch
 import org.ramflux.data.hideWarning
@@ -101,6 +103,7 @@ class MlsGroupChatViewModel(
         val resetAgentTarget: Pair<String, String>? = null,
         val downloads: Map<String, String> = emptyMap(),
         val downloading: Set<String> = emptySet(),
+        val viewerKey: String? = null,
         val attachmentError: UiText? = null
     ) {
         override fun toString() = "Local(<redacted>)"
@@ -177,6 +180,22 @@ class MlsGroupChatViewModel(
                 failure?.isSyncingRefusal == true ||
                 remote.info.failure?.isSyncingRefusal == true
             )
+        val viewer = local.viewerKey?.let { key ->
+            rows.asSequence()
+                .filterIsInstance<MessageItem>()
+                .flatMap { it.attachments.asSequence() }
+                .firstOrNull { it.key == key && it.status == AttachmentStatus.READY && it.localPath != null }
+        }
+        val viewerPosition = viewer?.let { current ->
+            val siblings = rows.asSequence()
+                .filterIsInstance<MessageItem>()
+                .firstOrNull { it.id == current.messageId }
+                ?.attachments
+                ?.filter { it.kind != AttachmentKind.FILE && it.status == AttachmentStatus.READY }
+                .orEmpty()
+            val pos = siblings.indexOfFirst { it.key == current.key }
+            if (siblings.size > 1 && pos >= 0) ViewerPosition(pos + 1, siblings.size) else null
+        }
         return ChatState(
             conversationId = ids.group,
             groupId = ids.group,
@@ -208,6 +227,8 @@ class MlsGroupChatViewModel(
             },
             hasOlder = t.window.hasOlder,
             loadingOlder = t.loadingOlder,
+            viewer = viewer,
+            viewerPosition = viewerPosition,
             mls = MlsChatUi(
                 readOnly = readOnly,
                 dissolvedBy = dissolvedBy,
@@ -445,6 +466,11 @@ class MlsGroupChatViewModel(
             is ChatAction.MentionPick -> pick(action.anchor)
             is ChatAction.Pick -> if (target != null && state.value.canSend) channel.send(ChatEvent.Pick(action.source))
             is ChatAction.OpenAttachment -> openAttachment(target, action.key)
+            ChatAction.CloseViewer -> local.value = local.value.copy(viewerKey = null)
+            is ChatAction.ViewerStep -> stepViewer(action.delta)
+            is ChatAction.SaveAttachment -> handOverAttachment(action.key, FileUse.SAVE)
+            is ChatAction.ShareAttachment -> handOverAttachment(action.key, FileUse.SHARE)
+            is ChatAction.OpenElsewhere -> handOverAttachment(action.key, FileUse.OPEN)
             ChatAction.Back -> channel.send(ChatEvent.Back)
             ChatAction.Details -> channel.send(ChatEvent.Details)
             else -> Unit
@@ -557,24 +583,103 @@ class MlsGroupChatViewModel(
             height = att.height,
             sizeBytes = att.size
         )
-        val existing = local.value.downloads[key]
-        if (existing != null) {
-            if (!sticker) channel.send(ChatEvent.File(existing, att.mime, att.name, FileUse.OPEN))
-            return
-        }
-        if (key in local.value.downloading || post.postId.isEmpty()) return
-        local.value = local.value.copy(downloading = local.value.downloading + key)
         viewModelScope.launch {
-            val res = session.downloadAttachment(target.account, target.group, post.postId, index)
-            val cur = local.value
-            val path = (res as? ClientResult.Ready)?.value
-            local.value = cur.copy(
-                downloading = cur.downloading - key,
-                downloads = if (path != null) cur.downloads + (key to path) else cur.downloads
+            val existing = local.value.downloads[key]
+            if (existing != null) {
+                val exists = withContext(Dispatchers.IO) { File(existing).isFile }
+                if (ids.value != target) return@launch
+                if (exists) {
+                    if (!sticker) {
+                        if (isVisualAttachment(att.mime)) {
+                            local.value = local.value.copy(viewerKey = key)
+                        } else {
+                            channel.send(ChatEvent.File(existing, att.mime, att.name, FileUse.OPEN))
+                        }
+                    }
+                    return@launch
+                }
+                local.value = local.value.copy(downloads = local.value.downloads - key)
+            }
+            if (key in local.value.downloading || post.postId.isEmpty()) return@launch
+            local.value = local.value.copy(downloading = local.value.downloading + key, attachmentError = null)
+            val res = session.downloadAttachment(
+                account = target.account,
+                groupId = target.group,
+                postId = post.postId,
+                index = index,
+                fileName = att.name,
+                mime = att.mime,
+                expectedSize = att.size.takeIf { it > 0L }
             )
-            if (path != null && !sticker) channel.send(ChatEvent.File(path, att.mime, att.name, FileUse.OPEN))
+            if (ids.value != target) return@launch
+            when (res) {
+                is ClientResult.Ready -> {
+                    val verified = withContext(Dispatchers.IO) { res.value.takeIf { File(it).isFile } }
+                    if (ids.value != target) return@launch
+                    val cur = local.value
+                    if (verified != null) {
+                        local.value = cur.copy(
+                            downloading = cur.downloading - key,
+                            downloads = cur.downloads + (key to verified)
+                        )
+                    } else {
+                        local.value = cur.copy(
+                            downloading = cur.downloading - key,
+                            attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed)
+                        )
+                    }
+                }
+                is ClientResult.Failed -> {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloading = cur.downloading - key,
+                        attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                    )
+                }
+                is ClientResult.Unavailable -> {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloading = cur.downloading - key,
+                        attachmentError = UiText.Resource(R.string.group_chat_error_unavailable)
+                    )
+                }
+            }
         }
     }
+
+    private fun handOverAttachment(key: String, use: FileUse) {
+        val target = ids.value ?: return
+        val item = state.value.rows.asSequence()
+            .filterIsInstance<MessageItem>()
+            .flatMap { it.attachments.asSequence() }
+            .firstOrNull { it.key == key && it.status == AttachmentStatus.READY }
+            ?: return
+        val path = item.localPath ?: return
+        viewModelScope.launch {
+            val exists = withContext(Dispatchers.IO) { File(path).isFile }
+            if (exists && ids.value == target) {
+                channel.send(ChatEvent.File(path, item.mime, item.fileName, use))
+            }
+        }
+    }
+
+    private fun stepViewer(delta: Int) {
+        val currentKey = local.value.viewerKey ?: return
+        val rowId = currentKey.substringBeforeLast('/', "")
+        val siblings = state.value.rows.asSequence()
+            .filterIsInstance<MessageItem>()
+            .firstOrNull { it.id == rowId }
+            ?.attachments
+            ?.filter { it.kind != AttachmentKind.FILE && it.status == AttachmentStatus.READY && it.localPath != null }
+            .orEmpty()
+        if (siblings.size <= 1) return
+        val index = siblings.indexOfFirst { it.key == currentKey }
+        if (index < 0) return
+        val next = (index + delta).coerceIn(0, siblings.lastIndex)
+        local.value = local.value.copy(viewerKey = siblings[next].key)
+    }
+
+    private fun isVisualAttachment(mime: String): Boolean = mime.startsWith("image/") || mime.startsWith("video/")
 
     /** "Undo this change": the head commit's row, or the log position `head_commit_rejected` names (`h<log_seq>`). */
     private fun askVoid(rowId: String) {
@@ -619,6 +724,7 @@ class MlsGroupChatViewModel(
         channel.reopened()
         local.value = Local()
         autoDownloadAttempted.clear()
+        cacheProbed.clear()
         lockWatch?.cancel()
         avatarWatch?.cancel()
         ownedAgentsJob?.cancel()
@@ -633,6 +739,7 @@ class MlsGroupChatViewModel(
                 groupAvatarPath.value = null
                 ownedAgentAnchors.value = emptySet()
                 autoDownloadAttempted.clear()
+                cacheProbed.clear()
                 local.value = Local()
                 ids.value = null
                 channel.lockBack(ChatEvent.Back)
@@ -770,6 +877,42 @@ class MlsGroupChatViewModel(
     private fun membersNow(target: Ids): List<org.ramflux.data.MlsGroupMember>? = loadedMembers.takeIf { ids.value == target }
 
     private val autoDownloadAttempted = HashSet<String>()
+    private val cacheProbed = HashSet<String>()
+
+    private fun hydrateCachedAttachments(target: Ids, timeline: MlsTimelineState) {
+        val candidates = ArrayList<Triple<String, Pair<String, Int>, org.ramflux.data.MlsGroupAttachment>>()
+        for (post in timeline.window.posts) {
+            if (post.postId.isEmpty() || post.attachments.isEmpty()) continue
+            post.attachments.forEachIndexed { index, att ->
+                if (att.expired) return@forEachIndexed
+                val key = MlsGroupChatMapping.POSTED + post.logSeq + "/" + index
+                if (key in local.value.downloads || !cacheProbed.add(key)) return@forEachIndexed
+                candidates += Triple(key, post.postId to index, att)
+            }
+        }
+        if (candidates.isEmpty()) return
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                buildMap {
+                    for ((key, postIndex, att) in candidates) {
+                        val path = session.cachedAttachment(
+                            account = target.account,
+                            groupId = target.group,
+                            postId = postIndex.first,
+                            index = postIndex.second,
+                            fileName = att.name,
+                            mime = att.mime,
+                            expectedSize = att.size.takeIf { it > 0L }
+                        )
+                        if (path != null) put(key, path)
+                    }
+                }
+            }
+            if (found.isNotEmpty() && ids.value == target) {
+                local.value = local.value.copy(downloads = found + local.value.downloads)
+            }
+        }
+    }
 
     private fun autoDownloadStickers(target: Ids, timeline: MlsTimelineState) {
         if (timeline.readOnly != null) return
@@ -783,10 +926,21 @@ class MlsGroupChatViewModel(
             if (key in cur.downloads || key in cur.downloading || !autoDownloadAttempted.add(key)) continue
             local.value = cur.copy(downloading = cur.downloading + key)
             viewModelScope.launch {
-                val res = session.downloadAttachment(target.account, target.group, post.postId, 0)
+                val res = session.downloadAttachment(
+                    account = target.account,
+                    groupId = target.group,
+                    postId = post.postId,
+                    index = 0,
+                    fileName = att.name,
+                    mime = att.mime,
+                    expectedSize = att.size.takeIf { it > 0L }
+                )
+                if (ids.value != target) return@launch
+                val path = (res as? ClientResult.Ready)?.value?.let { candidate ->
+                    withContext(Dispatchers.IO) { candidate.takeIf { File(it).isFile } }
+                }
                 if (ids.value != target) return@launch
                 val now = local.value
-                val path = (res as? ClientResult.Ready)?.value
                 local.value = now.copy(
                     downloading = now.downloading - key,
                     downloads = if (path != null) now.downloads + (key to path) else now.downloads
@@ -805,6 +959,7 @@ class MlsGroupChatViewModel(
                 loadedMembers = it.members.rows
                 ids.value?.let { target ->
                     followShow(target)
+                    hydrateCachedAttachments(target, it.timeline)
                     autoDownloadStickers(target, it.timeline)
                 }
             }

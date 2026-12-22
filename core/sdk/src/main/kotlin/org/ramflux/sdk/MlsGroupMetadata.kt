@@ -262,6 +262,44 @@ data class MlsPrepareBeginMetadata(
     override fun toString() = "MlsPrepareBeginMetadata(generation=$generation, state=$state)"
 }
 
+/** `attachment.import.begin` result (`import_id`, `generation`, `state`, optional length and file metadata). */
+data class MlsImportBeginMetadata(
+    val importId: String,
+    val generation: Long,
+    val state: String,
+    val plaintextLength: Long? = null,
+    val fileName: String? = null,
+    val mime: String? = null,
+) {
+    override fun toString() = "MlsImportBeginMetadata(generation=$generation, state=$state)"
+}
+
+/** `attachment.import.status` result (`state`, optional `generation`, `plaintext_length`, `accepted_through`). */
+data class MlsImportStatusMetadata(
+    val state: String,
+    val generation: Long? = null,
+    val plaintextLength: Long? = null,
+    val acceptedThrough: Long? = null,
+) {
+    override fun toString() = "MlsImportStatusMetadata(state=$state, generation=$generation)"
+}
+
+/** `attachment.import.read` result (`bytes` decoded from unpadded Base64URL, `eof`, optional `offset`). */
+data class MlsImportReadMetadata(
+    val bytes: ByteArray,
+    val eof: Boolean,
+    val offset: Long? = null,
+) {
+    override fun equals(other: Any?): Boolean = other is MlsImportReadMetadata &&
+        eof == other.eof &&
+        offset == other.offset &&
+        bytes.contentEquals(other.bytes)
+
+    override fun hashCode(): Int = 31 * (31 * bytes.contentHashCode() + eof.hashCode()) + (offset?.hashCode() ?: 0)
+
+    override fun toString() = "MlsImportReadMetadata(size=${bytes.size}, eof=$eof)"
+}
+
 /** A `group.list` row or the `group.info` result. */
 data class MlsGroupInfoMetadata(
     val groupId: String,
@@ -560,6 +598,7 @@ object MlsGroupMetadataReader {
     private const val BOUND = 4096
     private const val NAME = 4096
     private const val BODY = 65536
+    private const val MAX_IMPORT_READ_ENCODED = 700_000
     private const val PAGE = 200
     private const val CHANGES = 100
     private const val MENTIONS = 50
@@ -1367,6 +1406,34 @@ object MlsGroupMetadataReader {
 
     fun importId(reply: SecretReply): CoreResult<String> = decode(reply) { f ->
         requireNotNull(text(f, f.root, "import_id", BOUND)?.takeIf { it.isNotEmpty() })
+    }
+
+    fun importBegin(reply: SecretReply): CoreResult<MlsImportBeginMetadata> = decode(reply) { f ->
+        val importId = requireNotNull(text(f, f.root, "import_id", BOUND)?.takeIf { it.isNotEmpty() })
+        val generation = f.optionalUnsigned(f.root, "generation")?.also { require(it >= 1L) } ?: 1L
+        val state = requireNotNull(token(text(f, f.root, "state", 64)))
+        val plaintextLength = f.optionalUnsigned(f.root, "plaintext_length")
+        val fileName = text(f, f.root, "file_name", NAME)?.takeIf { it.isNotBlank() }
+        val mime = text(f, f.root, "mime", 128)?.takeIf { it.isNotBlank() }
+        MlsImportBeginMetadata(importId, generation, state, plaintextLength, fileName, mime)
+    }
+
+    fun importStatus(reply: SecretReply): CoreResult<MlsImportStatusMetadata> = decode(reply) { f ->
+        if (f.field(f.root, "import_id") != null) {
+            requireNotNull(text(f, f.root, "import_id", BOUND)?.takeIf { it.isNotEmpty() })
+        }
+        val state = requireNotNull(token(text(f, f.root, "state", 64)))
+        val generation = f.optionalUnsigned(f.root, "generation")?.also { require(it >= 1L) }
+        val plaintextLength = f.optionalUnsigned(f.root, "plaintext_length")
+        val acceptedThrough = f.optionalUnsigned(f.root, "accepted_through")
+        MlsImportStatusMetadata(state, generation, plaintextLength, acceptedThrough)
+    }
+
+    fun importRead(reply: SecretReply): CoreResult<MlsImportReadMetadata> = decode(reply) { f ->
+        val bytes = f.base64UrlBytes(f.root, "bytes", MAX_IMPORT_READ_ENCODED)
+        val eof = f.optionalBoolean(f.root, "eof") ?: false
+        val offset = f.optionalUnsigned(f.root, "offset")
+        MlsImportReadMetadata(bytes, eof, offset)
     }
 
     private fun strings(f: DisplayFields, row: ByteJson.Node, key: String, bound: Int): List<String> {

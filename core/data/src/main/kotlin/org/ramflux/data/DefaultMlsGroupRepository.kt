@@ -3,11 +3,20 @@
 
 package org.ramflux.data
 
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.MessageDigest
 import java.util.Base64
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -35,7 +44,9 @@ internal class DefaultMlsGroupRepository(
     private val transport: RepositoryTransport,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newOpId: () -> String = { UUID.randomUUID().toString() },
-) : MlsGroupRepository {
+    private val downloadRoot: File = File(System.getProperty("java.io.tmpdir", "/tmp"), "ramflux-mls-attachments"),
+    private val pause: suspend (Long) -> Unit = { delay(it) },
+) : MlsGroupRepository, AccountScopedStore {
     private val groups = DefaultGroupsRepository(transport)
     private val agents = DefaultAgentsRepository(transport)
     private val attachments = DefaultAttachmentsRepository(transport)
@@ -618,29 +629,230 @@ internal class DefaultMlsGroupRepository(
         return runDecoded(groups.send(mutatingContext(account), body), MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
     }
 
+    override suspend fun purgeAccount(account: String) {
+        attachmentsEnabled.remove(account)
+        if (!valid(account)) return
+        withContext(Dispatchers.IO) {
+            File(downloadRoot, sha256Hex(account)).deleteRecursively()
+        }
+    }
+
+    override fun cachedGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String?,
+        mime: String?,
+        expectedSize: Long?,
+    ): String? {
+        if (!valid(account) || !valid(groupId) || !valid(postId) || index < 0) return null
+        return findCachedFile(account, groupId, postId, index, fileName, mime, expectedSize)?.absolutePath
+    }
+
     override suspend fun importGroupAttachment(
         account: String,
         groupId: String,
         postId: String,
         index: Int,
+        fileName: String?,
+        mime: String?,
+        expectedSize: Long?,
     ): ClientResult<String> {
         if (!valid(account) || !valid(groupId) || !valid(postId) || index < 0) return invalid()
+        val cached = withContext(Dispatchers.IO) {
+            findCachedFile(account, groupId, postId, index, fileName, mime, expectedSize)
+        }
+        if (cached != null) return ClientResult.Ready(cached.absolutePath)
+
         ensureAttachmentsEnabled(account)?.let { return it }
         val opId = newOpId()
-        val body = SecretBody.fields {
+        val beginBody = SecretBody.fields {
             publicText("operation_id", opId)
             publicText("group_id", groupId)
             publicText("post_id", postId)
             publicUnsigned("index", index.toULong())
         }
-        return when (val res = attachments.importBegin(RepositoryContext(account, opId), body)) {
-            is CoreResult.Failure -> failed(res)
-            is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.importId(res.value)) {
-                is CoreResult.Failure -> failed(decoded)
-                is CoreResult.Success -> ClientResult.Ready(decoded.value)
+        val begun = when (val res = attachments.importBegin(RepositoryContext(account, opId), beginBody)) {
+            is CoreResult.Failure -> return failed(res)
+            is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.importBegin(res.value)) {
+                is CoreResult.Failure -> return failed(decoded)
+                is CoreResult.Success -> decoded.value
             }
         }
+        val importId = begun.importId
+        var generation = begun.generation
+        var state = begun.state
+        var plaintextLength = begun.plaintextLength ?: expectedSize?.takeIf { it > 0L }
+        var polls = 0
+        while (state != "ready") {
+            if (state in IMPORT_TERMINAL_FAILURE_STATES) return importTerminalFailure(state)
+            if (state !in IMPORT_POLLABLE_STATES) return importTerminalFailure(state)
+            if (polls >= MAX_IMPORT_STATUS_POLLS) return importTimeoutFailure()
+            pause(IMPORT_STATUS_POLL_MS)
+            polls += 1
+            val statusBody = buildJsonObject { put("import_id", importId) }
+            val status = when (val res = attachments.importStatus(RepositoryContext(account), statusBody)) {
+                is CoreResult.Failure -> return failed(res)
+                is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.importStatus(res.value)) {
+                    is CoreResult.Failure -> return failed(decoded)
+                    is CoreResult.Success -> decoded.value
+                }
+            }
+            state = status.state
+            status.generation?.let { generation = it }
+            status.plaintextLength?.let { plaintextLength = it }
+        }
+
+        val ext = safeExtension(fileName ?: begun.fileName, mime ?: begun.mime)
+        val written = streamImportToCache(
+            account = account,
+            groupId = groupId,
+            postId = postId,
+            index = index,
+            importId = importId,
+            generation = generation,
+            plaintextLength = plaintextLength,
+            extension = ext,
+        )
+        if (written !is ClientResult.Ready) return written
+
+        val finishBody = SecretBody.fields { publicText("import_id", importId) }
+        when (val finished = attachments.importFinish(RepositoryContext(account), finishBody)) {
+            is CoreResult.Success -> finished.value.close()
+            is CoreResult.Failure -> Unit
+        }
+        return written
     }
+
+    private suspend fun streamImportToCache(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        importId: String,
+        generation: Long,
+        plaintextLength: Long?,
+        extension: String,
+    ): ClientResult<String> = withContext(Dispatchers.IO) {
+        val dir = attachmentGroupDir(account, groupId)
+        if (!dir.exists() && !dir.mkdirs()) return@withContext storageFailure()
+        val target = File(dir, "${sha256Hex(postId)}-$index$extension")
+        val part = File(dir, "${target.name}.part")
+        var offset = 0L
+        var totalWritten = 0L
+        var done = false
+        try {
+            FileOutputStream(part).use { out ->
+                while (!done) {
+                    val readBody = SecretBody.fields {
+                        publicText("import_id", importId)
+                        publicUnsigned("generation", generation.toULong())
+                        publicUnsigned("offset", offset.toULong())
+                        publicUnsigned("max_bytes", CHUNK_BYTES.toULong())
+                    }
+                    val chunk = when (val res = attachments.importRead(RepositoryContext(account), readBody)) {
+                        is CoreResult.Failure -> return@withContext failed(res)
+                        is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.importRead(res.value)) {
+                            is CoreResult.Failure -> return@withContext failed(decoded)
+                            is CoreResult.Success -> decoded.value
+                        }
+                    }
+                    val bytes = chunk.bytes
+                    try {
+                        if (chunk.offset != null && chunk.offset != offset) {
+                            return@withContext ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+                        }
+                        if (bytes.isNotEmpty()) {
+                            out.write(bytes)
+                            offset += bytes.size.toLong()
+                            totalWritten += bytes.size.toLong()
+                        }
+                        val reachedLength = plaintextLength != null && offset >= plaintextLength
+                        if (chunk.eof || reachedLength) {
+                            done = true
+                        } else if (bytes.isEmpty()) {
+                            return@withContext ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+                        }
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
+                out.flush()
+                out.fd.sync()
+            }
+            if (totalWritten <= 0L || (plaintextLength != null && plaintextLength > 0L && totalWritten != plaintextLength)) {
+                return@withContext ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+            }
+            if (!part.renameTo(target)) {
+                return@withContext storageFailure()
+            }
+            ClientResult.Ready(target.absolutePath)
+        } catch (cancelled: CancellationException) {
+            part.delete()
+            throw cancelled
+        } catch (_: IOException) {
+            part.delete()
+            storageFailure()
+        } finally {
+            if (part.exists()) part.delete()
+        }
+    }
+
+    private fun attachmentGroupDir(account: String, groupId: String): File =
+        File(File(downloadRoot, sha256Hex(account)), sha256Hex(groupId))
+
+    private fun findCachedFile(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String?,
+        mime: String?,
+        expectedSize: Long?,
+    ): File? {
+        val dir = attachmentGroupDir(account, groupId)
+        if (!dir.isDirectory) return null
+        val baseName = "${sha256Hex(postId)}-$index"
+        val expected = expectedSize?.takeIf { it > 0L }
+        fun validCached(candidate: File): Boolean =
+            candidate.isFile && candidate.length() > 0L && (expected == null || candidate.length() == expected)
+
+        if (fileName != null || mime != null) {
+            val preferred = File(dir, "$baseName${safeExtension(fileName, mime)}")
+            if (validCached(preferred)) return preferred
+        }
+        return dir.listFiles()?.firstOrNull { candidate ->
+            !candidate.name.endsWith(".part") &&
+                (candidate.name == baseName || candidate.name.startsWith("$baseName.")) &&
+                validCached(candidate)
+        }
+    }
+
+    private fun importTerminalFailure(state: String): ClientResult<Nothing> = ClientResult.Failed(
+        ClientProblem(
+            ClientFailureKind.FAILED,
+            1,
+            ClientOutcome.REFUSED,
+            statusName = state,
+            check = state,
+        ),
+    )
+
+    private fun importTimeoutFailure(): ClientResult<Nothing> = ClientResult.Failed(
+        ClientProblem(
+            ClientFailureKind.UNAVAILABLE,
+            14,
+            ClientOutcome.UNKNOWN,
+            statusName = "import_timeout",
+            check = "import_timeout",
+            retryable = true,
+        ),
+    )
+
+    private fun storageFailure(): ClientResult<Nothing> = ClientResult.Failed(
+        ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE),
+    )
 
     /** Pins the account's relay authority via `attachment.enable { from_node: true }` once per account and process. */
     private suspend fun ensureAttachmentsEnabled(account: String): ClientResult<Nothing>? {
@@ -754,9 +966,68 @@ internal class DefaultMlsGroupRepository(
         private const val MAX_MENTIONS = 50
         private const val MAX_ATTACHMENTS = 16
         private const val CHUNK_BYTES = 65_536
+        private const val IMPORT_STATUS_POLL_MS = 250L
+        private const val MAX_IMPORT_STATUS_POLLS = 40
         private const val OP_DEADLINE_MS = 30_000L
         private const val MAX_DIMENSION = 16_384
         private const val THUMBNAIL_EDGE = 320
+
+        private val IMPORT_TERMINAL_FAILURE_STATES = setOf("failed", "expired", "revoked", "cancelled")
+        private val IMPORT_POLLABLE_STATES = setOf("pending", "downloading", "range_ready")
+
+        private val MIME_EXTENSIONS = mapOf(
+            "image/png" to ".png",
+            "image/jpeg" to ".jpg",
+            "image/jpg" to ".jpg",
+            "image/webp" to ".webp",
+            "image/gif" to ".gif",
+            "image/heic" to ".heic",
+            "image/heif" to ".heif",
+            "image/avif" to ".avif",
+            "video/mp4" to ".mp4",
+            "video/webm" to ".webm",
+            "video/quicktime" to ".mov",
+            "audio/mp4" to ".m4a",
+            "audio/m4a" to ".m4a",
+            "audio/x-m4a" to ".m4a",
+            "audio/mpeg" to ".mp3",
+            "audio/ogg" to ".ogg",
+            "audio/opus" to ".opus",
+            "audio/wav" to ".wav",
+            "audio/x-wav" to ".wav",
+            "audio/aac" to ".aac",
+            "application/pdf" to ".pdf",
+            "text/plain" to ".txt",
+            "text/csv" to ".csv",
+            "text/markdown" to ".md",
+            "application/json" to ".json",
+            "application/zip" to ".zip",
+            "application/gzip" to ".gz",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document" to ".docx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to ".xlsx",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation" to ".pptx",
+        )
+
+        private val SAFE_EXTENSIONS = setOf(
+            "png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "avif",
+            "mp4", "webm", "mov",
+            "m4a", "mp3", "ogg", "opus", "wav", "aac",
+            "pdf", "txt", "csv", "md", "json", "zip", "gz", "tar",
+            "docx", "xlsx", "pptx", "doc", "xls", "ppt",
+        )
+
+        internal fun safeExtension(fileName: String?, mime: String?): String {
+            val fromMime = mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)?.let { MIME_EXTENSIONS[it] }
+            if (fromMime != null) return fromMime
+            val leaf = fileName?.substringAfterLast('/')?.substringAfterLast('\\')
+            val ext = leaf?.substringAfterLast('.', "")?.trim()?.lowercase(Locale.ROOT)
+            if (ext != null && ext in SAFE_EXTENSIONS) return ".$ext"
+            return ".bin"
+        }
+
+        private fun sha256Hex(value: String): String =
+            MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
     }
 }
 
