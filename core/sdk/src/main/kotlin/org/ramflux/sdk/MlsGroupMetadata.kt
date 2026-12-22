@@ -252,6 +252,16 @@ data class MlsAgentGroupMetadata(val state: String, val groupId: String?) {
     override fun toString() = "MlsAgentGroupMetadata(state=$state)"
 }
 
+/** `attachment.prepare.begin` result (`prepare_id`, `generation`, `state`, optional `max_chunk`). */
+data class MlsPrepareBeginMetadata(
+    val prepareId: String,
+    val generation: Long,
+    val state: String,
+    val maxChunk: Long? = null,
+) {
+    override fun toString() = "MlsPrepareBeginMetadata(generation=$generation, state=$state)"
+}
+
 /** A `group.list` row or the `group.info` result. */
 data class MlsGroupInfoMetadata(
     val groupId: String,
@@ -1345,6 +1355,14 @@ object MlsGroupMetadataReader {
 
     fun prepareId(reply: SecretReply): CoreResult<String> = decode(reply) { f ->
         requireNotNull(text(f, f.root, "prepare_id", BOUND)?.takeIf { it.isNotEmpty() })
+    }
+
+    fun prepareBegin(reply: SecretReply): CoreResult<MlsPrepareBeginMetadata> = decode(reply) { f ->
+        val prepareId = requireNotNull(text(f, f.root, "prepare_id", BOUND)?.takeIf { it.isNotEmpty() })
+        val generation = requireNotNull(f.optionalUnsigned(f.root, "generation")).also { require(it >= 1L) }
+        val state = requireNotNull(token(text(f, f.root, "state", 64)))
+        val maxChunk = f.optionalUnsigned(f.root, "max_chunk")?.also { require(it >= 1L) }
+        MlsPrepareBeginMetadata(prepareId, generation, state, maxChunk)
     }
 
     fun importId(reply: SecretReply): CoreResult<String> = decode(reply) { f ->

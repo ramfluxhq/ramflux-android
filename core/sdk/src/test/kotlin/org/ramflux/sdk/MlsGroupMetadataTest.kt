@@ -486,4 +486,28 @@ class MlsGroupMetadataTest {
         val negativeInt = """{"groups":[{"group_id":"g-bad","name":"Bad","quota":{"post":{"limit":20,"remaining":20,"first_day":-1}}}]}"""
         assertTrue(MlsGroupMetadataReader.list(reply(negativeInt)) is CoreResult.Failure)
     }
+
+    @Test fun prepareBeginParsesRequiredFieldsAndFailsClosedOnInvalidOrMissingFields() {
+        val full = ok(
+            MlsGroupMetadataReader.prepareBegin(
+                reply("""{"prepare_id":"prep-1","generation":3,"state":"accepting","max_chunk":524288}"""),
+            ),
+        )
+        assertEquals(MlsPrepareBeginMetadata("prep-1", 3L, "accepting", 524_288L), full)
+        assertFalse(full.toString().contains("prep-1"))
+
+        val minimal = ok(
+            MlsGroupMetadataReader.prepareBegin(
+                reply("""{"prepare_id":"prep-2","generation":1,"state":"accepted"}"""),
+            ),
+        )
+        assertEquals(MlsPrepareBeginMetadata("prep-2", 1L, "accepted", null), minimal)
+
+        assertTrue(MlsGroupMetadataReader.prepareBegin(reply("""{"generation":1,"state":"accepting"}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.prepareBegin(reply("""{"prepare_id":"p","state":"accepting"}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.prepareBegin(reply("""{"prepare_id":"p","generation":0,"state":"accepting"}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.prepareBegin(reply("""{"prepare_id":"p","generation":1}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.prepareBegin(reply("""{"prepare_id":"p","generation":1,"state":"Bad State"}""")) is CoreResult.Failure)
+        assertTrue(MlsGroupMetadataReader.prepareBegin(reply("""{"prepare_id":"p","generation":1,"state":"accepting","max_chunk":0}""")) is CoreResult.Failure)
+    }
 }

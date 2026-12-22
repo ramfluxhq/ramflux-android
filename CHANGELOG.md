@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Fix MLS group attachment upload and download wire compatibility (`:core:sdk`, `:core:data`):
+  - **Relay Authority Enablement (`DefaultMlsGroupRepository`)**: Pin the account's attachment relay authority via `attachment.enable { from_node: true }` once per account (treating `duplicate_operation` as already enabled and retrying on other refusals without caching) before `attachment.prepare.begin` and `attachment.import.begin`.
+  - **Prepare Stream & Finish Contract (`MlsGroupMetadataReader`, `DefaultMlsGroupRepository`)**: Parse `prepare_id`, `generation`, `state`, and optional `max_chunk` from `attachment.prepare.begin` replies, skip chunking on already-accepted replays (and fail closed on cancelled/fenced rows), send `attachment.prepare.chunk` with `{ prepare_id, generation, offset, data_base64 }` using unpadded Base64URL, send `attachment.prepare.finish` with `{ prepare_id, generation, plaintext_length, plaintext_digest }` using the 64-hex unkeyed BLAKE3 plaintext digest, and include `operation_id` on group `attachment.import.begin` requests.
+
 - Repin Core SDK contract to `85704d3f318e` (`85704d3f318eb1bc1ff3c1a61286833bc588e29a`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`; no ABI, JNI, or runtime method changes; includes own-device-copy expired sibling isolation and target pruning, stale key-package filtering, welcome-wait visibility tightening, and group log replay on join approval).
 
 - Repin Core SDK contract to `c90730c1e0c5` (`c90730c1e0c5a4785391bde438051b7233c30eb0`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`; no ABI, JNI, or runtime method changes; includes orphaned self-group recovery, terminal agent plan settlement, approved group join commits, reserved agent name rejection in custody plans, and bounded clock-skew deadline handling).

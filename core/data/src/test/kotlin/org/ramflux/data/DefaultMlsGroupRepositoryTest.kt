@@ -3,12 +3,17 @@
 
 package org.ramflux.data
 
+import java.io.ByteArrayOutputStream
+import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import org.bouncycastle.crypto.digests.Blake3Digest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -223,6 +228,245 @@ class DefaultMlsGroupRepositoryTest {
             val react = (session.reactPost("acc", "g1", "p1", "👍") as ClientResult.Ready).value
             assertTrue(react.queued)
             assertTrue("p1" in session.data.value.accounts["acc"]!!.groups["g1"]!!.timeline.pendingMutations)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun prepareGroupFileEnablesAttachmentsStreamsBase64UrlChunksAndFinishesWithBlake3Digest() = runTest(timeout = 5.seconds) {
+        // Includes 0xFB/0xFF/0xFE/0x3F bytes so standard Base64 would contain `+`, `/`, and `=` whereas unpadded Base64URL uses `-`/`_`.
+        val payload = ByteArray(140_005) { i ->
+            when (i % 5) {
+                0 -> 0xFB.toByte()
+                1 -> 0xFF.toByte()
+                2 -> 0xFE.toByte()
+                3 -> 0x3F.toByte()
+                else -> (i and 0xFF).toByte()
+            }
+        }
+        val expectedDigest = Blake3Digest().let { digest ->
+            digest.update(payload, 0, payload.size)
+            ByteArray(digest.digestSize).also { digest.doFinal(it, 0) }.joinToString("") { "%02x".format(it) }
+        }
+        var beginCount = 0
+        val abi = FakeAbi().apply {
+            bodyFor = { method ->
+                when (method) {
+                    "attachment.enable" -> json("""{"enabled":true,"source":"node","authority_generation":1}""")
+                    "attachment.prepare.begin" -> {
+                        beginCount += 1
+                        when (beginCount) {
+                            1 -> json("""{"prepare_id":"prep-1","generation":3,"state":"accepting","max_chunk":524288}""")
+                            2 -> json("""{"prepare_id":"prep-abc","generation":2,"state":"accepting","max_chunk":524288}""")
+                            3 -> json("""{"prepare_id":"prep-reused","generation":4,"state":"accepted","max_chunk":524288}""")
+                            else -> json("""{"prepare_id":"prep-fenced","generation":5,"state":"fenced","max_chunk":524288}""")
+                        }
+                    }
+                    "attachment.prepare.chunk" -> json("""{"prepare_id":"prep-1","generation":3,"state":"accepting","accepted_through":65536}""")
+                    "attachment.prepare.finish" -> json("""{"prepare_id":"prep-1","generation":3,"state":"accepted"}""")
+                    else -> null
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-attach-prepare", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            var opCounter = 0
+            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client }, newOpId = { "op-${++opCounter}" })
+
+            val prepared = (repo.prepareGroupFile("acc-1", "g1", "photo.bin", "application/octet-stream", payload) as ClientResult.Ready).value
+            assertEquals("prep-1", prepared)
+
+            val methods = abi.submitted.map { it["method"]?.jsonPrimitive?.content }
+            assertEquals(
+                listOf(
+                    "attachment.enable",
+                    "attachment.prepare.begin",
+                    "attachment.prepare.chunk",
+                    "attachment.prepare.chunk",
+                    "attachment.prepare.chunk",
+                    "attachment.prepare.finish",
+                ),
+                methods,
+            )
+            assertEquals(true, abi.submitted[0]["body"]?.jsonObject?.get("from_node")?.jsonPrimitive?.booleanOrNull)
+
+            val beginBody = abi.submitted[1]["body"]!!.jsonObject
+            assertEquals("op-1", beginBody["operation_id"]?.jsonPrimitive?.content)
+            assertEquals("group", beginBody["kind"]?.jsonPrimitive?.content)
+            assertEquals("g1", beginBody["group_id"]?.jsonPrimitive?.content)
+            assertEquals("photo.bin", beginBody["file_name"]?.jsonPrimitive?.content)
+            assertEquals("application/octet-stream", beginBody["mime"]?.jsonPrimitive?.content)
+
+            val chunkFrames = abi.submitted.subList(2, 5)
+            val expectedOffsets = listOf(0L, 65_536L, 131_072L)
+            val reassembled = ByteArrayOutputStream()
+            chunkFrames.forEachIndexed { idx, frame ->
+                val body = frame["body"]!!.jsonObject
+                assertEquals(setOf("prepare_id", "generation", "offset", "data_base64"), body.keys)
+                assertEquals("prep-1", body["prepare_id"]?.jsonPrimitive?.content)
+                assertEquals(3L, body["generation"]?.jsonPrimitive?.longOrNull)
+                assertEquals(expectedOffsets[idx], body["offset"]?.jsonPrimitive?.longOrNull)
+                val encoded = body["data_base64"]!!.jsonPrimitive.content
+                assertFalse("chunk must use base64url without '+'", '+' in encoded)
+                assertFalse("chunk must use base64url without '/'", '/' in encoded)
+                assertFalse("chunk must omit '=' padding", '=' in encoded)
+                assertTrue("chunk should contain url-safe '-' or '_'", '-' in encoded || '_' in encoded)
+                reassembled.write(Base64.getUrlDecoder().decode(encoded))
+            }
+            assertArrayEquals(payload, reassembled.toByteArray())
+
+            val finishBody = abi.submitted[5]["body"]!!.jsonObject
+            assertEquals("prep-1", finishBody["prepare_id"]?.jsonPrimitive?.content)
+            assertEquals(3L, finishBody["generation"]?.jsonPrimitive?.longOrNull)
+            assertEquals(payload.size.toLong(), finishBody["plaintext_length"]?.jsonPrimitive?.longOrNull)
+            assertEquals(expectedDigest, finishBody["plaintext_digest"]?.jsonPrimitive?.content)
+
+            // Second call for the same account reuses cached enablement and matches the official BLAKE3("abc") vector.
+            val abcBytes = "abc".toByteArray(Charsets.UTF_8)
+            val second = (repo.prepareGroupFile("acc-1", "g1", "abc.txt", "text/plain", abcBytes) as ClientResult.Ready).value
+            assertEquals("prep-abc", second)
+            assertEquals(1, abi.submitted.count { it["method"]?.jsonPrimitive?.content == "attachment.enable" })
+            val abcFinish = abi.submitted.last()["body"]!!.jsonObject
+            assertEquals(2L, abcFinish["generation"]?.jsonPrimitive?.longOrNull)
+            assertEquals(3L, abcFinish["plaintext_length"]?.jsonPrimitive?.longOrNull)
+            assertEquals(
+                "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
+                abcFinish["plaintext_digest"]?.jsonPrimitive?.content,
+            )
+
+            // Non-accepting replay (`state == "accepted"`) skips chunks and finish and returns prepare_id directly.
+            val beforeReplay = abi.submitted.size
+            val reused = (repo.prepareGroupFile("acc-1", "g1", "abc.txt", "text/plain", abcBytes) as ClientResult.Ready).value
+            assertEquals("prep-reused", reused)
+            assertEquals(
+                listOf("attachment.prepare.begin"),
+                abi.submitted.subList(beforeReplay, abi.submitted.size).map { it["method"]?.jsonPrimitive?.content },
+            )
+
+            // Fenced prepare fails closed instead of returning a dead prepare_id.
+            val fenced = repo.prepareGroupFile("acc-1", "g1", "abc.txt", "text/plain", abcBytes)
+            assertTrue(fenced is ClientResult.Failed)
+            assertEquals("cancelled", (fenced as ClientResult.Failed).problem.statusName)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun prepareGroupFileTreatsDuplicateOperationEnableAsEnabledAndCachesPerAccount() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame["method"]!!.jsonPrimitive.content
+                when (method) {
+                    "attachment.enable" -> CoreMock.refused(method, "duplicate_operation")
+                    "attachment.prepare.begin" -> CoreMock.ok(
+                        method,
+                        json("""{"prepare_id":"prep-dup","generation":1,"state":"accepting","max_chunk":524288}"""),
+                    )
+                    "attachment.prepare.chunk" -> CoreMock.ok(method, json("""{"accepted_through":4}"""))
+                    "attachment.prepare.finish" -> CoreMock.ok(method, json("""{"prepare_id":"prep-dup","state":"accepted"}"""))
+                    "attachment.import.begin" -> CoreMock.ok(method, json("""{"import_id":"imp-dup","generation":1,"state":"pending"}"""))
+                    else -> CoreMock.ok(method, json("""{}"""))
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-attach-dup", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client }, newOpId = { "op-dup" })
+
+            val prepared = (repo.prepareGroupFile("acc-dup", "g1", "a.bin", "application/octet-stream", byteArrayOf(1, 2, 3, 4)) as ClientResult.Ready).value
+            assertEquals("prep-dup", prepared)
+            val imported = (repo.importGroupAttachment("acc-dup", "g1", "p1", 0) as ClientResult.Ready).value
+            assertEquals("imp-dup", imported)
+
+            // Enabled once for acc-dup despite duplicate_operation; cached on subsequent import.
+            assertEquals(1, abi.submitted.count { it["method"]?.jsonPrimitive?.content == "attachment.enable" })
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun importGroupAttachmentEnablesAttachmentsFirstAndSendsOperationId() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            bodyFor = { method ->
+                when (method) {
+                    "attachment.enable" -> json("""{"enabled":true,"source":"node","authority_generation":1}""")
+                    "attachment.import.begin" -> json("""{"import_id":"imp-42","generation":1,"state":"pending"}""")
+                    else -> null
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-attach-import", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            var opCounter = 0
+            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client }, newOpId = { "op-imp-${++opCounter}" })
+
+            val first = (repo.importGroupAttachment("acc-imp", "g1", "post-9", 2) as ClientResult.Ready).value
+            assertEquals("imp-42", first)
+            val second = (repo.importGroupAttachment("acc-imp", "g1", "post-9", 3) as ClientResult.Ready).value
+            assertEquals("imp-42", second)
+
+            assertEquals(
+                listOf("attachment.enable", "attachment.import.begin", "attachment.import.begin"),
+                abi.submitted.map { it["method"]?.jsonPrimitive?.content },
+            )
+            assertEquals(true, abi.submitted[0]["body"]?.jsonObject?.get("from_node")?.jsonPrimitive?.booleanOrNull)
+            val importBody = abi.submitted[1]["body"]!!.jsonObject
+            assertEquals("op-imp-1", importBody["operation_id"]?.jsonPrimitive?.content)
+            assertEquals("g1", importBody["group_id"]?.jsonPrimitive?.content)
+            assertEquals("post-9", importBody["post_id"]?.jsonPrimitive?.content)
+            assertEquals(2L, importBody["index"]?.jsonPrimitive?.longOrNull)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun attachmentEnableAuthorityUnavailableAbortsBeforeBeginAndDoesNotCache() = runTest(timeout = 5.seconds) {
+        var allowEnable = false
+        val abi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame["method"]!!.jsonPrimitive.content
+                when (method) {
+                    "attachment.enable" ->
+                        if (allowEnable) CoreMock.ok(method, json("""{"enabled":true,"source":"node","authority_generation":1}"""))
+                        else CoreMock.refused(method, "authority_unavailable")
+                    "attachment.prepare.begin" -> CoreMock.ok(
+                        method,
+                        json("""{"prepare_id":"prep-ok","generation":1,"state":"accepting","max_chunk":524288}"""),
+                    )
+                    "attachment.prepare.chunk" -> CoreMock.ok(method, json("""{"accepted_through":3}"""))
+                    "attachment.prepare.finish" -> CoreMock.ok(method, json("""{"prepare_id":"prep-ok","state":"accepted"}"""))
+                    "attachment.import.begin" -> CoreMock.ok(method, json("""{"import_id":"imp-ok","generation":1,"state":"pending"}"""))
+                    else -> CoreMock.ok(method, json("""{}"""))
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-attach-neg", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client }, newOpId = { "op-neg" })
+
+            val failPrepare = repo.prepareGroupFile("acc-fail", "g1", "a.txt", "text/plain", "abc".toByteArray())
+            assertTrue(failPrepare is ClientResult.Failed)
+            assertEquals("authority_unavailable", (failPrepare as ClientResult.Failed).problem.statusName)
+            assertEquals(listOf("attachment.enable"), abi.submitted.map { it["method"]?.jsonPrimitive?.content })
+
+            // Negative control: failure must NOT cache acc-fail as enabled; next call retries attachment.enable.
+            val failImport = repo.importGroupAttachment("acc-fail", "g1", "p1", 0)
+            assertTrue(failImport is ClientResult.Failed)
+            assertEquals("authority_unavailable", (failImport as ClientResult.Failed).problem.statusName)
+            assertEquals(
+                listOf("attachment.enable", "attachment.enable"),
+                abi.submitted.map { it["method"]?.jsonPrimitive?.content },
+            )
+
+            // Once relay authority becomes available, retry succeeds cleanly.
+            allowEnable = true
+            val okPrepare = (repo.prepareGroupFile("acc-fail", "g1", "a.txt", "text/plain", "abc".toByteArray()) as ClientResult.Ready).value
+            assertEquals("prep-ok", okPrepare)
+            assertEquals(3, abi.submitted.count { it["method"]?.jsonPrimitive?.content == "attachment.enable" })
         } finally {
             client.close()
         }

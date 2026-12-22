@@ -3,7 +3,9 @@
 
 package org.ramflux.data
 
+import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
@@ -12,6 +14,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.bouncycastle.crypto.digests.Blake3Digest
 import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.CoreUpdate
@@ -36,6 +39,7 @@ internal class DefaultMlsGroupRepository(
     private val groups = DefaultGroupsRepository(transport)
     private val agents = DefaultAgentsRepository(transport)
     private val attachments = DefaultAttachmentsRepository(transport)
+    private val attachmentsEnabled = ConcurrentHashMap.newKeySet<String>()
 
     /** Read from the pinned method table, so the leave text follows the core this build links, not a build flag. */
     override val ownerTransfer: Boolean = ownerTransferInCore()
@@ -502,29 +506,50 @@ internal class DefaultMlsGroupRepository(
         thumbnail: MediaThumbnail?,
     ): ClientResult<String> {
         if (!valid(account) || !valid(groupId) || fileName.isBlank() || mime.isBlank() || bytes.isEmpty()) return invalid()
+        ensureAttachmentsEnabled(account)?.let { return it }
         val opId = newOpId()
         val beginBody = SecretBody.fields {
             publicText("operation_id", opId)
             publicText("kind", "group")
             publicText("group_id", groupId)
-            publicText("file_name", fileName)
+            chars("file_name", fileName.toCharArray())
             publicText("mime", mime)
         }
-        val prepareId = when (val res = attachments.prepareBegin(RepositoryContext(account, opId), beginBody)) {
+        val begun = when (val res = attachments.prepareBegin(RepositoryContext(account, opId), beginBody)) {
             is CoreResult.Failure -> return failed(res)
-            is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.prepareId(res.value)) {
+            is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.prepareBegin(res.value)) {
                 is CoreResult.Failure -> return failed(decoded)
                 is CoreResult.Success -> decoded.value
             }
         }
+        if (begun.state == "cleaning" || begun.state == "fenced") {
+            return ClientResult.Failed(
+                ClientProblem(
+                    ClientFailureKind.FAILED,
+                    1,
+                    ClientOutcome.REFUSED,
+                    statusName = "cancelled",
+                    check = "cancelled",
+                ),
+            )
+        }
+        if (begun.state != "accepting") return ClientResult.Ready(begun.prepareId)
+        val chunkLimit = begun.maxChunk?.coerceAtMost(CHUNK_BYTES.toLong())?.toInt() ?: CHUNK_BYTES
+        val digest = Blake3Digest()
         var offset = 0
         while (offset < bytes.size) {
-            val end = minOf(offset + CHUNK_BYTES, bytes.size)
+            val end = minOf(offset + chunkLimit, bytes.size)
             val slice = bytes.copyOfRange(offset, end)
-            val b64 = java.util.Base64.getEncoder().encodeToString(slice)
+            digest.update(slice, 0, slice.size)
+            val encoded = Base64.getUrlEncoder().withoutPadding().encode(slice)
+            slice.fill(0)
+            val chars = CharArray(encoded.size) { encoded[it].toInt().toChar() }
+            encoded.fill(0)
             val chunkBody = SecretBody.fields {
-                publicText("prepare_id", prepareId)
-                publicText("data_b64", b64)
+                publicText("prepare_id", begun.prepareId)
+                publicUnsigned("generation", begun.generation.toULong())
+                publicUnsigned("offset", offset.toULong())
+                chars("data_base64", chars)
             }
             when (val res = attachments.prepareChunk(RepositoryContext(account), chunkBody)) {
                 is CoreResult.Failure -> return failed(res)
@@ -532,8 +557,14 @@ internal class DefaultMlsGroupRepository(
             }
             offset = end
         }
+        val digestBytes = ByteArray(digest.digestSize)
+        digest.doFinal(digestBytes, 0)
+        val digestHex = digestBytes.joinToString("") { "%02x".format(it) }
         val finishJson = buildJsonObject {
-            put("prepare_id", prepareId)
+            put("prepare_id", begun.prepareId)
+            put("generation", begun.generation)
+            put("plaintext_length", bytes.size.toLong())
+            put("plaintext_digest", digestHex)
             if (width != null && height != null && width in 1..MAX_DIMENSION && height in 1..MAX_DIMENSION) {
                 put("width", width)
                 put("height", height)
@@ -550,7 +581,7 @@ internal class DefaultMlsGroupRepository(
                         put("mime_type", thumb.mime)
                         put("width", thumb.width)
                         put("height", thumb.height)
-                        put("encoded_image_base64", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(thumb.bytes))
+                        put("encoded_image_base64", Base64.getUrlEncoder().withoutPadding().encodeToString(thumb.bytes))
                     },
                 )
             }
@@ -560,7 +591,7 @@ internal class DefaultMlsGroupRepository(
             is CoreResult.Failure -> failed(res)
             is CoreResult.Success -> {
                 res.value.close()
-                ClientResult.Ready(prepareId)
+                ClientResult.Ready(begun.prepareId)
             }
         }
     }
@@ -594,16 +625,42 @@ internal class DefaultMlsGroupRepository(
         index: Int,
     ): ClientResult<String> {
         if (!valid(account) || !valid(groupId) || !valid(postId) || index < 0) return invalid()
+        ensureAttachmentsEnabled(account)?.let { return it }
+        val opId = newOpId()
         val body = SecretBody.fields {
+            publicText("operation_id", opId)
             publicText("group_id", groupId)
             publicText("post_id", postId)
             publicUnsigned("index", index.toULong())
         }
-        return when (val res = attachments.importBegin(RepositoryContext(account), body)) {
+        return when (val res = attachments.importBegin(RepositoryContext(account, opId), body)) {
             is CoreResult.Failure -> failed(res)
             is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.importId(res.value)) {
                 is CoreResult.Failure -> failed(decoded)
                 is CoreResult.Success -> ClientResult.Ready(decoded.value)
+            }
+        }
+    }
+
+    /** Pins the account's relay authority via `attachment.enable { from_node: true }` once per account and process. */
+    private suspend fun ensureAttachmentsEnabled(account: String): ClientResult<Nothing>? {
+        if (account in attachmentsEnabled) return null
+        val body = SecretBody.fields { publicFlag("from_node", true) }
+        return when (val res = attachments.enable(RepositoryContext(account), body)) {
+            is CoreResult.Success -> {
+                res.value.close()
+                attachmentsEnabled += account
+                null
+            }
+            is CoreResult.Failure -> {
+                val failure = failed(res)
+                val problem = (failure as? ClientResult.Failed)?.problem
+                if (problem?.statusName == "duplicate_operation" || problem?.check == "duplicate_operation") {
+                    attachmentsEnabled += account
+                    null
+                } else {
+                    failure
+                }
             }
         }
     }
