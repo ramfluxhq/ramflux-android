@@ -389,4 +389,202 @@ class SettingsSecurityTest {
         assertNull(security.beginRendezvousQrs.last())
         assertTrue(vm.state.value.pairing.invitationModules > 0)
     }
+
+    private fun TestScope.openPairingAtReview(
+        security: FakeAccountSecurity,
+        proposalHash: String = "ph1",
+        transcriptHash: String = "th1"
+    ): SettingsViewModel {
+        security.begin = ClientResult.Ready(PairingInvitation("op", 2u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+        security.statuses += ClientResult.Ready(
+            state(PairingPhase.PROPOSAL_PENDING, proposal = proposalHash).copy(transcriptHash = transcriptHash)
+        )
+        val vm = open(security)
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm.onAction(SettingsAction.StartPairing)
+        runCurrent()
+        assertEquals(PairingStep.REVIEW, vm.state.value.pairing.step)
+        return vm
+    }
+
+    @Test fun approveRefusalPreservesProblemOnSameProposalAndClearsOnSubsequentAction() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity()
+        val vm = openPairingAtReview(security)
+
+        vm.onAction(SettingsAction.ApprovePairing)
+        runCurrent()
+        assertTrue(vm.state.value.pairing.confirmApprove)
+
+        security.step = ClientResult.Failed(
+            ClientProblem(
+                ClientFailureKind.FAILED,
+                3,
+                ClientOutcome.REFUSED,
+                statusName = "invalid_argument",
+                check = "max_active_devices"
+            )
+        )
+        security.statuses += ClientResult.Ready(
+            state(PairingPhase.PROPOSAL_PENDING, proposal = "ph1").copy(transcriptHash = "th1")
+        )
+        vm.onAction(SettingsAction.ConfirmApprovePairing)
+        runCurrent()
+
+        val approveIndex = security.calls.indexOfLast { it == "approve:true" }
+        val statusAfterApprove = security.calls.indexOfLast { it == "status" }
+        assertTrue("refused approve must poll pairing status", approveIndex >= 0 && statusAfterApprove > approveIndex)
+        assertEquals(PairingStep.REVIEW, vm.state.value.pairing.step)
+        assertFalse(vm.state.value.pairing.confirmApprove)
+        assertEquals(
+            org.ramflux.designsystem.uiText(org.ramflux.core.designsystem.R.string.failure_generic),
+            vm.state.value.pairing.problem
+        )
+
+        // Starting the next user action clears the preserved error immediately.
+        vm.onAction(SettingsAction.ApprovePairing)
+        runCurrent()
+        assertTrue(vm.state.value.pairing.confirmApprove)
+        assertNull(vm.state.value.pairing.problem)
+
+        // A second refusal with a mapped pairing error also survives unchanged status polling and clears on Cancel.
+        security.step = ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 9, ClientOutcome.REFUSED, statusName = PairingWireResult.HEAD_CHANGED)
+        )
+        security.statuses += ClientResult.Ready(
+            state(PairingPhase.PROPOSAL_PENDING, proposal = "ph1").copy(transcriptHash = "th1")
+        )
+        vm.onAction(SettingsAction.ConfirmApprovePairing)
+        runCurrent()
+        assertEquals(PairingStep.REVIEW, vm.state.value.pairing.step)
+        assertEquals(
+            org.ramflux.designsystem.uiText(org.ramflux.feature.settings.impl.R.string.settings_pairing_head_changed),
+            vm.state.value.pairing.problem
+        )
+
+        security.step = ClientResult.Ready(state(PairingPhase.CANCELLED, result = "Cancelled"))
+        vm.onAction(SettingsAction.CancelPairing)
+        runCurrent()
+        assertEquals(PairingStep.ENDED, vm.state.value.pairing.step)
+        assertEquals(PairingEnd.CANCELLED, vm.state.value.pairing.ended)
+        assertNull(vm.state.value.pairing.problem)
+    }
+
+    @Test fun approveRefusalPreservedProblemClearsWhenStatusAdvancesToEndedOrDifferentProposal() = runTest(timeout = 5.seconds) {
+        // Terminal advancement (EXPIRED) clears the preserved approval refusal.
+        val expiredSecurity = FakeAccountSecurity()
+        val expiredVm = openPairingAtReview(expiredSecurity)
+        expiredVm.onAction(SettingsAction.ApprovePairing)
+        expiredSecurity.step = ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 3, ClientOutcome.REFUSED, statusName = "invalid_argument")
+        )
+        expiredSecurity.statuses += ClientResult.Ready(state(PairingPhase.EXPIRED, result = PairingWireResult.EXPIRED))
+        expiredVm.onAction(SettingsAction.ConfirmApprovePairing)
+        runCurrent()
+        assertEquals(PairingStep.ENDED, expiredVm.state.value.pairing.step)
+        assertEquals(PairingEnd.EXPIRED, expiredVm.state.value.pairing.ended)
+        assertNull(expiredVm.state.value.pairing.problem)
+
+        // Terminal advancement (CANCELLED) also clears the preserved approval refusal.
+        val cancelledSecurity = FakeAccountSecurity()
+        val cancelledVm = openPairingAtReview(cancelledSecurity)
+        cancelledVm.onAction(SettingsAction.ApprovePairing)
+        cancelledSecurity.step = ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 3, ClientOutcome.REFUSED, statusName = "invalid_argument")
+        )
+        cancelledSecurity.statuses += ClientResult.Ready(state(PairingPhase.CANCELLED))
+        cancelledVm.onAction(SettingsAction.ConfirmApprovePairing)
+        runCurrent()
+        assertEquals(PairingStep.ENDED, cancelledVm.state.value.pairing.step)
+        assertEquals(PairingEnd.CANCELLED, cancelledVm.state.value.pairing.ended)
+        assertNull(cancelledVm.state.value.pairing.problem)
+
+        // A changed proposal hash on PROPOSAL_PENDING clears the preserved approval refusal.
+        val rotatedSecurity = FakeAccountSecurity()
+        val rotatedVm = openPairingAtReview(rotatedSecurity, proposalHash = "ph1", transcriptHash = "th1")
+        rotatedVm.onAction(SettingsAction.ApprovePairing)
+        rotatedSecurity.step = ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 3, ClientOutcome.REFUSED, statusName = "invalid_argument")
+        )
+        rotatedSecurity.statuses += ClientResult.Ready(
+            state(PairingPhase.PROPOSAL_PENDING, proposal = "ph2").copy(transcriptHash = "th1")
+        )
+        rotatedVm.onAction(SettingsAction.ConfirmApprovePairing)
+        runCurrent()
+        assertEquals(PairingStep.REVIEW, rotatedVm.state.value.pairing.step)
+        assertFalse(rotatedVm.state.value.pairing.confirmApprove)
+        assertNull(rotatedVm.state.value.pairing.problem)
+    }
+
+    @Test fun compareRefusalPreservesProblemOnSameTranscriptAndClearsOnChangeOrStepAdvance() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity().apply {
+            begin = ClientResult.Ready(PairingInvitation("op", 2u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+            statuses += ClientResult.Ready(
+                state(PairingPhase.SAS_PENDING, emoji = listOf(0, 1, 2, 3, 4, 5, 63)).copy(transcriptHash = "th1")
+            )
+        }
+        val vm = open(security)
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm.onAction(SettingsAction.StartPairing)
+        runCurrent()
+        assertEquals(PairingStep.COMPARE, vm.state.value.pairing.step)
+
+        security.step = ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 3, ClientOutcome.REFUSED, statusName = PairingWireResult.WRONG_CONTEXT)
+        )
+        security.statuses += ClientResult.Ready(
+            state(PairingPhase.SAS_PENDING, emoji = listOf(0, 1, 2, 3, 4, 5, 63)).copy(transcriptHash = "th1")
+        )
+        vm.onAction(SettingsAction.ComparePairing(true))
+        runCurrent()
+        assertEquals(PairingStep.COMPARE, vm.state.value.pairing.step)
+        assertEquals(
+            org.ramflux.designsystem.uiText(org.ramflux.feature.settings.impl.R.string.settings_pairing_wrong_context),
+            vm.state.value.pairing.problem
+        )
+
+        // A changed transcript hash clears the preserved error even while staying on COMPARE.
+        security.statuses += ClientResult.Ready(
+            state(PairingPhase.SAS_PENDING, emoji = listOf(0, 1, 2, 3, 4, 5, 63)).copy(transcriptHash = "th2")
+        )
+        vm.onAction(SettingsAction.ComparePairing(true))
+        runCurrent()
+        assertEquals(PairingStep.COMPARE, vm.state.value.pairing.step)
+        assertNull(vm.state.value.pairing.problem)
+
+        // Advancing from COMPARE to REVIEW clears the preserved error.
+        security.statuses += ClientResult.Ready(
+            state(PairingPhase.PROPOSAL_PENDING, proposal = "ph1").copy(transcriptHash = "th2")
+        )
+        vm.onAction(SettingsAction.ComparePairing(true))
+        runCurrent()
+        assertEquals(PairingStep.REVIEW, vm.state.value.pairing.step)
+        assertNull(vm.state.value.pairing.problem)
+    }
+
+    @Test fun transientStatusPollErrorClearsOnNextSuccessfulPoll() = runTest(timeout = 5.seconds) {
+        val security = FakeAccountSecurity().apply {
+            begin = ClientResult.Ready(PairingInvitation("op", 2u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+            statuses += ClientResult.Ready(state(PairingPhase.INVITED))
+            statuses += ClientResult.Failed(
+                ClientProblem(ClientFailureKind.UNAVAILABLE, 14, ClientOutcome.NONE, statusName = "network")
+            )
+            statuses += ClientResult.Ready(state(PairingPhase.INVITED))
+        }
+        val vm = open(security)
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm.onAction(SettingsAction.StartPairing)
+        runCurrent()
+        assertEquals(PairingStep.INVITED, vm.state.value.pairing.step)
+        assertNull(vm.state.value.pairing.problem)
+
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(PairingStep.INVITED, vm.state.value.pairing.step)
+        assertNotNull("transient poll failure should display inline", vm.state.value.pairing.problem)
+
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(PairingStep.INVITED, vm.state.value.pairing.step)
+        assertNull("successful status poll must clear transient poll error", vm.state.value.pairing.problem)
+    }
 }

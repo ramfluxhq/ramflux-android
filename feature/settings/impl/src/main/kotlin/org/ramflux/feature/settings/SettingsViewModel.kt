@@ -360,7 +360,9 @@ class SettingsViewModel @Inject constructor(
             is SettingsAction.ComparePairing -> pairingStep(
                 PairingStep.COMPARE
             ) { account, state -> security.confirmPairing(account, state, action.match) }
-            SettingsAction.ApprovePairing -> if (local.value.pairing.step == PairingStep.REVIEW) pairing { it.copy(confirmApprove = true) }
+            SettingsAction.ApprovePairing -> if (local.value.pairing.step == PairingStep.REVIEW && pairingJob?.isActive != true) {
+                pairing { it.copy(confirmApprove = true, problem = null) }
+            }
             SettingsAction.ConfirmApprovePairing -> if (local.value.pairing.confirmApprove) {
                 pairingStep(PairingStep.REVIEW) { account, state -> security.approvePairing(account, state, true) }
             }
@@ -769,7 +771,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     /** Follows the SDK's pairing state until the ceremony needs this phone or ends. */
-    private suspend fun follow(account: String, operationId: String, generation: ULong) {
+    private suspend fun follow(account: String, operationId: String, generation: ULong, preservedProblem: UiText? = null) {
+        var pendingActionProblem = preservedProblem
         while (true) {
             var pollDelay = PAIRING_POLL_MILLIS
             when (val read = security.pairingStatus(account, operationId, generation)) {
@@ -792,7 +795,9 @@ class SettingsViewModel @Inject constructor(
                         }
                         return
                     }
-                    if (apply(state)) return
+                    val stop = apply(state, preservedProblem = pendingActionProblem)
+                    pendingActionProblem = null
+                    if (stop) return
                 }
                 is ClientResult.Failed -> {
                     if (read.problem.statusName == PAIRING_BUSY) {
@@ -827,7 +832,9 @@ class SettingsViewModel @Inject constructor(
     }
 
     /** Shows [state]; true when following stops (this phone must act, or the ceremony ended). */
-    private fun apply(state: PairingState): Boolean {
+    private fun apply(state: PairingState, preservedProblem: UiText? = null): Boolean {
+        val previousState = pairingState
+        val currentStep = local.value.pairing.step
         pairingState = state
         if (state.phase != PairingPhase.INVITED) eraseInvitation()
         val step = when {
@@ -845,6 +852,14 @@ class SettingsViewModel @Inject constructor(
             else -> null
         }
         val finishing = state.phase in FINISHING_PHASES || state.result == PairingWireResult.PUBLICATION_PENDING
+        val keepProblem = preservedProblem != null &&
+            step != PairingStep.ENDED &&
+            step == currentStep &&
+            previousState != null &&
+            state.operationId == previousState.operationId &&
+            state.generation == previousState.generation &&
+            state.proposalHash == previousState.proposalHash &&
+            state.transcriptHash == previousState.transcriptHash
         if (step == PairingStep.ENDED) {
             pairingAccount?.let(pairingStore::clear)
             clearPairingSession()
@@ -853,7 +868,8 @@ class SettingsViewModel @Inject constructor(
             it.copy(
                 step = step, expiresAt = state.expiresAt, emoji = (state.emojiIndices ?: emptyList()).toPersistentList(),
                 peerName = state.peerName, peerDevice = state.peerDevice, capabilities = state.capabilities.toPersistentList(),
-                leaseExpiresAt = state.leaseExpiresAt, ended = ended, result = state.result, problem = null,
+                leaseExpiresAt = state.leaseExpiresAt, ended = ended, result = state.result,
+                problem = if (keepProblem) preservedProblem else null,
                 confirmApprove = false, canCancel = !finishing
             )
         }
@@ -870,9 +886,10 @@ class SettingsViewModel @Inject constructor(
             when (val result = withBusyRetry { call(account, state) }) {
                 is ClientResult.Ready -> if (!apply(result.value)) follow(account, state.operationId, state.generation)
                 is ClientResult.Failed -> {
-                    pairing { it.copy(step = expected, problem = result.problem.pairingMessage()) }
+                    val problem = result.problem.pairingMessage()
+                    pairing { it.copy(step = expected, problem = problem) }
                     if (result.problem.outcome == ClientOutcome.REFUSED && result.problem.statusName != PAIRING_BUSY) {
-                        follow(account, state.operationId, state.generation)
+                        follow(account, state.operationId, state.generation, preservedProblem = problem)
                     }
                 }
                 is ClientResult.Unavailable -> pairing { it.copy(step = expected, problem = result.reason.message()) }
@@ -891,7 +908,7 @@ class SettingsViewModel @Inject constructor(
             pairing { SettingsPairing(step = PairingStep.ENDED, ended = PairingEnd.CANCELLED) }
             return
         }
-        pairing { it.copy(step = PairingStep.WORKING, canCancel = false) }
+        pairing { it.copy(step = PairingStep.WORKING, confirmApprove = false, canCancel = false, problem = null) }
         pairingJob = viewModelScope.launch {
             when (val result = withBusyRetry { security.cancelPairing(account, operation, generation) }) {
                 is ClientResult.Ready -> apply(result.value)

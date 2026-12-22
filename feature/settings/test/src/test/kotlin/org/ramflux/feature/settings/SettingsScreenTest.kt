@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -432,5 +434,49 @@ class SettingsScreenTest {
         compose.onNodeWithTag(unlabeledSiblingId).assertTextEquals("其", "其他设备")
         compose.onNodeWithTag("revoke-$primaryId").assertDoesNotExist()
         compose.onNodeWithTag("revoke-$unlabeledSiblingId").assertTextEquals("撤销")
+    }
+
+    @Test fun pairingErrorScrollsIntoViewAboveTheFoldOnReviewAndCompare() {
+        var state by mutableStateOf(
+            SettingsState(
+                page = SettingsPage.PAIRING,
+                accountLabel = "Alice",
+                pairing = SettingsPairing(
+                    step = PairingStep.REVIEW,
+                    peerName = "Desktop",
+                    peerDevice = "device-01",
+                    capabilities = kotlinx.collections.immutable.persistentListOf("message", "sync"),
+                    confirmApprove = true
+                )
+            )
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, 500.dp))) {
+                RamfluxTheme { SettingsScreen(state, {}) }
+            }
+        }
+        // Scroll down to the confirmation button, then report an approval refusal on the same step.
+        compose.onNodeWithTag("pairing-confirm-approve").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {
+            state = state.copy(
+                pairing = state.pairing.copy(
+                    confirmApprove = false,
+                    problem = uiText(org.ramflux.core.designsystem.R.string.failure_generic)
+                )
+            )
+        }
+        compose.onNodeWithTag("pairing-error").assertIsDisplayed()
+
+        // Compare step also renders pairing errors visibly at the top above the fold.
+        compose.runOnIdle {
+            state = state.copy(
+                pairing = SettingsPairing(
+                    step = PairingStep.COMPARE,
+                    emoji = kotlinx.collections.immutable.persistentListOf(0, 1, 2, 3, 4, 5, 63),
+                    problem = uiText(org.ramflux.feature.settings.impl.R.string.settings_pairing_head_changed)
+                )
+            )
+        }
+        compose.onNodeWithTag("pairing-error").assertIsDisplayed()
     }
 }

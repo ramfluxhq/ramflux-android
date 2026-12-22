@@ -7,8 +7,10 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,11 +74,18 @@ fun SettingsScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(state.page, state.pairing.step, state.pairing.problem) {
+                            if (state.page == SettingsPage.PAIRING && state.pairing.problem != null) {
+                                listState.scrollToItem(0)
+                            }
+                        }
                         LazyColumn(
                             Modifier
                                 .widthIn(max = theme.column_max.dp)
                                 .fillMaxSize()
                                 .padding(horizontal = theme.gap.dp),
+                            state = listState,
                             contentPadding = PaddingValues(bottom = theme.gap.dp + LocalKitFloatingBarClearance.current),
                             verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                         ) {
