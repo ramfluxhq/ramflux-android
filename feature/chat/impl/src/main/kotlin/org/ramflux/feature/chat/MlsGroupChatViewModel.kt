@@ -773,14 +773,6 @@ class MlsGroupChatViewModel(
         val group = action.groupId ?: action.conversationId
         val next = Ids(action.accountId, group, action.title)
         if (ids.value == next) return
-        ids.value = next
-        channel.reopened()
-        local.value = Local()
-        autoDownloadAttempted.clear()
-        cacheProbed.clear()
-        cardOpenAttempted.clear()
-        cardQueue.clear()
-        inputNoticeAt.clear()
         cardSyncJob?.cancel()
         cardSyncJob = null
         lockWatch?.cancel()
@@ -788,6 +780,14 @@ class MlsGroupChatViewModel(
         ownedAgentsJob?.cancel()
         groupAvatarPath.value = null
         ownedAgentAnchors.value = emptySet()
+        channel.reopened()
+        local.value = Local()
+        autoDownloadAttempted.clear()
+        cacheProbed.clear()
+        cardOpenAttempted.clear()
+        cardQueue.clear()
+        inputNoticeAt.clear()
+        ids.value = next
         // The app lock engaged or the account went away: every dialog, sheet and draft of this chat is dropped and the chat closes
         // (a chat not on screen keeps no Back, so it does not close at once when opened again after the unlock).
         lockWatch = viewModelScope.launch {

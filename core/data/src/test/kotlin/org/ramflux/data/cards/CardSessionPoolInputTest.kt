@@ -54,6 +54,8 @@ import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreRequest
 import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.CoreUpdate
+import org.ramflux.sdk.Effect
+import org.ramflux.sdk.SdkMethodPolicy
 import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.SecretBytes
 import org.ramflux.sdk.SecretReply
@@ -142,63 +144,76 @@ class CardSessionPoolInputTest {
             batch?.let { put("batch", it) }
         }
 
-        override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> = when (request.method) {
-            "card.session.open" -> {
-                opens++
-                openGate?.await()
-                session++
-                if (resetOnOpen) editSeq = 0
-                CoreResult.Success(reply("opened", batch(0)))
+        override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> {
+            if (SdkMethodPolicy.methods[request.method]?.confidential == true) {
+                return CoreResult.Failure(CoreError.InvalidArgument(Effect.NONE), request.operationId)
             }
-            "card.session.present", "card.session.update" -> CoreResult.Success(reply("updated", batch(version)))
-            "card.session.dispose" -> CoreResult.Success(buildJsonObject { put("result", "disposed") })
-            else -> CoreResult.Failure(CoreError.Closed())
+            return CoreResult.Failure(CoreError.Closed())
         }
 
-        override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
-            secretCalls++
-            secretGate?.await()
-            secretFailure?.let {
-                secretFailure = null
-                throw it
-            }
-            if (replyDelay > 0) delay(replyDelay)
+        override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> = try {
             val body = Json.parseToJsonElement(String(readBody(request.body))).jsonObject
-            if (request.method == "card.session.submit") {
-                log += "submit"
-                return CoreResult.Success(secret(reply("submitted", null)))
-            }
-            val token = body["token"]?.jsonObject ?: return CoreResult.Failure(CoreError.Closed())
-            if (request.method == "card.session.slot") {
-                log += "slot:" + (body["slot_id"] as? JsonPrimitive)?.contentOrNull
-                editSeq++
-                return CoreResult.Success(secret(reply("edited", batch(version))))
-            }
-            val event = body["event"]?.jsonObject ?: return CoreResult.Failure(CoreError.Closed())
-            // The core's `token_matches`: session, signed version, edit sequence and tree version must all be current.
-            fun long(name: String) = (token[name] as? JsonPrimitive)?.longOrNull
-            val fresh = long("session") == session && long("signedVersion") == 1L && long("editSeq") == editSeq && long("treeVersion") == version
-            if (!fresh) return CoreResult.Success(secret(reply("stale_dropped", null)))
-            val value = event["value"] as? JsonPrimitive
-            val kind = (event["kind"] as? JsonPrimitive)?.contentOrNull
-            val key = (token["key"] as? JsonPrimitive)?.contentOrNull
-            log += "$kind:$key"
-            if (kind == "activate") {
-                when (key) {
-                    "btn" -> activations += text
-                    "sw" -> pointer = if (pointer == "/tf") "/tf2" else "/tf"
+            when (request.method) {
+                "card.session.open" -> {
+                    opens++
+                    openGate?.await()
+                    session++
+                    if (resetOnOpen) editSeq = 0
+                    CoreResult.Success(secret(reply("opened", batch(0))))
                 }
-            } else {
-                when (key) {
-                    "tf" -> {
-                        text = value?.contentOrNull.orEmpty()
-                        inputs += text
+                "card.session.present", "card.session.update" -> CoreResult.Success(secret(reply("updated", batch(version))))
+                "card.session.dispose" -> CoreResult.Success(secret(buildJsonObject { put("result", "disposed") }))
+                "card.session.event", "card.session.slot", "card.session.submit" -> {
+                    secretCalls++
+                    secretGate?.await()
+                    secretFailure?.let {
+                        secretFailure = null
+                        throw it
                     }
-                    "cb" -> checked = value?.booleanOrNull == true
+                    if (replyDelay > 0) delay(replyDelay)
+                    if (request.method == "card.session.submit") {
+                        log += "submit"
+                        return CoreResult.Success(secret(reply("submitted", null)))
+                    }
+                    val token = body["token"]?.jsonObject ?: return CoreResult.Failure(CoreError.Closed())
+                    if (request.method == "card.session.slot") {
+                        log += "slot:" + (body["slot_id"] as? JsonPrimitive)?.contentOrNull
+                        editSeq++
+                        return CoreResult.Success(secret(reply("edited", batch(version))))
+                    }
+                    val event = body["event"]?.jsonObject ?: return CoreResult.Failure(CoreError.Closed())
+                    // The core's `token_matches`: session, signed version, edit sequence and tree version must all be current.
+                    fun long(name: String) = (token[name] as? JsonPrimitive)?.longOrNull
+                    val fresh = long("session") == session &&
+                        long("signedVersion") == 1L &&
+                        long("editSeq") == editSeq &&
+                        long("treeVersion") == version
+                    if (!fresh) return CoreResult.Success(secret(reply("stale_dropped", null)))
+                    val value = event["value"] as? JsonPrimitive
+                    val kind = (event["kind"] as? JsonPrimitive)?.contentOrNull
+                    val key = (token["key"] as? JsonPrimitive)?.contentOrNull
+                    log += "$kind:$key"
+                    if (kind == "activate") {
+                        when (key) {
+                            "btn" -> activations += text
+                            "sw" -> pointer = if (pointer == "/tf") "/tf2" else "/tf"
+                        }
+                    } else {
+                        when (key) {
+                            "tf" -> {
+                                text = value?.contentOrNull.orEmpty()
+                                inputs += text
+                            }
+                            "cb" -> checked = value?.booleanOrNull == true
+                        }
+                    }
+                    editSeq++
+                    CoreResult.Success(secret(reply("edited", batch(version))))
                 }
+                else -> CoreResult.Failure(CoreError.Closed())
             }
-            editSeq++
-            return CoreResult.Success(secret(reply("edited", batch(version))))
+        } finally {
+            request.body.close()
         }
 
         override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = emptyFlow()
@@ -653,7 +668,12 @@ class CardSessionPoolInputTest {
         /** When set, `account.sign_out` waits for it before answering. */
         var signOutGate: CompletableDeferred<Unit>? = null
 
-        override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> = CoreResult.Failure(CoreError.Closed())
+        override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> {
+            if (SdkMethodPolicy.methods[request.method]?.confidential == true) {
+                return CoreResult.Failure(CoreError.InvalidArgument(Effect.NONE), request.operationId)
+            }
+            return CoreResult.Failure(CoreError.Closed())
+        }
 
         override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> = when (request.method) {
             "account.list" -> if (listThrows) {

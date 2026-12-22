@@ -6,12 +6,14 @@ package org.ramflux.data.cards
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -25,6 +27,9 @@ import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreRequest
 import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.CoreUpdate
+import org.ramflux.sdk.Effect
+import org.ramflux.sdk.SdkMethodPolicy
+import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.SecretBytes
 import org.ramflux.sdk.SecretReply
 import org.ramflux.sdk.SecretRequest
@@ -44,33 +49,59 @@ class CardSessionPoolTest {
         private var next = 1L
 
         override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> {
-            val session = (request.body["session"] as? JsonPrimitive)?.longOrNull ?: 0L
-            return when (request.method) {
+            if (SdkMethodPolicy.methods[request.method]?.confidential == true) {
+                return CoreResult.Failure(CoreError.InvalidArgument(Effect.NONE), request.operationId)
+            }
+            return CoreResult.Failure(CoreError.Closed())
+        }
+
+        override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> = try {
+            val body = Json.parseToJsonElement(String(readBody(request.body))).jsonObject
+            val session = (body["session"] as? JsonPrimitive)?.longOrNull ?: 0L
+            when (request.method) {
                 "card.session.open" -> {
                     opens++
-                    CoreResult.Success(reply("opened", next++))
+                    CoreResult.Success(secret(reply("opened", next++)))
                 }
-                "card.session.resume" -> resumeFails?.let { CoreResult.Failure(it) } ?: CoreResult.Success(reply("resumed", session))
+                "card.session.resume" -> resumeFails?.let { CoreResult.Failure(it) } ?: CoreResult.Success(secret(reply("resumed", session)))
                 "card.session.suspend" -> {
                     suspends += session
-                    if (suspendFails) CoreResult.Failure(CoreError.Closed())
-                    else CoreResult.Success(JsonObject(mapOf("result" to JsonPrimitive("suspended"), "render_allowed" to JsonPrimitive(true))))
+                    if (suspendFails) {
+                        CoreResult.Failure(CoreError.Closed())
+                    } else {
+                        CoreResult.Success(
+                            secret(JsonObject(mapOf("result" to JsonPrimitive("suspended"), "render_allowed" to JsonPrimitive(true))))
+                        )
+                    }
                 }
                 "card.session.dispose" -> {
                     disposes += session
-                    CoreResult.Success(JsonObject(mapOf("result" to JsonPrimitive("disposed"))))
+                    CoreResult.Success(secret(JsonObject(mapOf("result" to JsonPrimitive("disposed")))))
+                }
+                "card.session.event", "card.session.slot", "card.session.submit" -> {
+                    secretCalls++
+                    val raw = secretReplyFor?.invoke(request.method) ?: return CoreResult.Failure(CoreError.Closed())
+                    CoreResult.Success(secret(raw))
                 }
                 else -> CoreResult.Failure(CoreError.Closed())
             }
+        } finally {
+            request.body.close()
         }
 
-        override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
-            secretCalls++
-            val raw = secretReplyFor?.invoke(request.method) ?: return CoreResult.Failure(CoreError.Closed())
-            val constructor = SecretReply::class.java.getDeclaredConstructor(SecretBytes::class.java).apply { isAccessible = true }
-            return CoreResult.Success(constructor.newInstance(SecretBytes.take(raw.toByteArray())))
-        }
         override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = emptyFlow()
+
+        private fun readBody(body: SecretBody): ByteArray {
+            val field = SecretBody::class.java.getDeclaredField("storage").apply { isAccessible = true }
+            return (field.get(body) as SecretBytes).useOnce { it.copyOf() }
+        }
+
+        private fun secret(row: JsonObject): SecretReply = secret(row.toString())
+
+        private fun secret(raw: String): SecretReply {
+            val constructor = SecretReply::class.java.getDeclaredConstructor(SecretBytes::class.java).apply { isAccessible = true }
+            return constructor.newInstance(SecretBytes.take(raw.toByteArray()))
+        }
     }
 
     @Test fun peekingACardDoesNotMakeItMostRecentlyUsed() = runTest {

@@ -21,7 +21,6 @@ import org.ramflux.data.ClientOutcome
 import org.ramflux.data.ClientProblem
 import org.ramflux.data.RepositoryTransport
 import org.ramflux.data.appProblem
-import org.ramflux.sdk.CoreRequest
 import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.SecretReply
@@ -104,33 +103,34 @@ internal sealed interface CardCall {
 }
 
 /**
- * Typed `card.session.*` calls over the bus. Open, update, present, suspend, resume and dispose travel as plain
- * bodies; event, slot and submit are secret bodies, so their replies are read once and wiped. Only [submit]
- * reaches the network inside the SDK. Bodies above the bus limit are refused here, before they are sent.
+ * Typed `card.session.*` calls over the bus. Every `card.session.*` method is classified confidential
+ * (`secret_output = true`) in `SdkMethodPolicy`, so all calls travel through `executeSecret` and their replies are
+ * read once and wiped. Only [submit] reaches the network inside the SDK. Bodies above the bus limit are refused here,
+ * before they are sent.
  */
 internal class CardSessionClient(private val transport: RepositoryTransport) {
 
     suspend fun open(account: String, surfaceRef: String, locale: String, dark: Boolean): CardCall =
-        plain(account, "card.session.open", buildJsonObject {
+        secret(account, "card.session.open", buildJsonObject {
             put("surface_ref", surfaceRef)
             put("locale", locale)
             put("dark", dark)
         })
 
-    suspend fun update(account: String, session: Long): CardCall = plain(account, "card.session.update", sessionBody(session))
+    suspend fun update(account: String, session: Long): CardCall = secret(account, "card.session.update", sessionBody(session))
 
     suspend fun present(account: String, session: Long, locale: String, dark: Boolean): CardCall =
-        plain(account, "card.session.present", buildJsonObject {
+        secret(account, "card.session.present", buildJsonObject {
             put("session", session)
             put("locale", locale)
             put("dark", dark)
         })
 
-    suspend fun suspendSession(account: String, session: Long): CardCall = plain(account, "card.session.suspend", sessionBody(session))
+    suspend fun suspendSession(account: String, session: Long): CardCall = secret(account, "card.session.suspend", sessionBody(session))
 
-    suspend fun resume(account: String, session: Long): CardCall = plain(account, "card.session.resume", sessionBody(session))
+    suspend fun resume(account: String, session: Long): CardCall = secret(account, "card.session.resume", sessionBody(session))
 
-    suspend fun dispose(account: String, session: Long): CardCall = plain(account, "card.session.dispose", sessionBody(session))
+    suspend fun dispose(account: String, session: Long): CardCall = secret(account, "card.session.dispose", sessionBody(session))
 
     suspend fun event(account: String, session: Long, token: JsonObject, event: CardEvent): CardCall =
         secret(account, "card.session.event", buildJsonObject {
@@ -153,17 +153,12 @@ internal class CardSessionClient(private val transport: RepositoryTransport) {
 
     private fun sessionBody(session: Long): JsonObject = buildJsonObject { put("session", session) }
 
-    private suspend fun plain(account: String, method: String, body: JsonObject): CardCall {
-        if (body.toString().toByteArray(Charsets.UTF_8).size > MAX_BODY) return failed(LIMIT_CODE)
-        return when (val result = transport.execute(CoreRequest(method, SDK_API, account, null, body, 0))) {
-            is CoreResult.Failure -> CardCall.Failed(result.error.appProblem())
-            is CoreResult.Success -> CardReply.parse(result.value)?.let { CardCall.Replied(it) } ?: failed(INVALID_CODE)
-        }
-    }
-
     private suspend fun secret(account: String, method: String, body: JsonObject): CardCall {
         val bytes = body.toString().toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_BODY) return failed(LIMIT_CODE)
+        if (bytes.size > MAX_BODY) {
+            bytes.fill(0)
+            return failed(LIMIT_CODE)
+        }
         val request = SecretRequest(method, SDK_API, account, null, SecretBody.takeJson(bytes), 0)
         return when (val result = transport.executeSecret(request)) {
             is CoreResult.Failure -> CardCall.Failed(result.error.appProblem())

@@ -40,10 +40,14 @@ assert 'decodeToString' not in scanner and 'String(' not in scanner, 'secret sca
 PENDING_PIN = set()
 classified = sorted(PENDING_PIN & set(expected))
 assert not classified, f'PENDING_PIN must be empty at the W pin; the policy now classifies {classified}: remove them from PENDING_PIN'
-for file in (root / 'core/data/src/main/kotlin/org/ramflux/data').glob('*Repository.kt'):
+for file in (root / 'core/data/src/main/kotlin/org/ramflux/data').rglob('*.kt'):
     text = file.read_text()
     for method in re.findall(r'executeSecret\("([^"]+)"', text):
         assert method in expected or (method in PENDING_PIN and method not in expected), 'unclassified repository method'
-    for method in re.findall(r'(?<!Secret)execute\("([^"]+)"', text):
+    for method in re.findall(r'(?<!Secret)\bexecute\("([^"]+)"', text):
         assert method in expected and not any(expected[method][:2]), 'confidential method uses ordinary JSON path'
+    for method in re.findall(r'CoreRequest\(\s*"([^"]+)"', text):
+        assert method in expected and not any(expected[method][:2]), 'confidential method uses ordinary CoreRequest path'
+    if file.name != 'RepositoryContext.kt':
+        assert 'CoreRequest(' not in text, f'direct CoreRequest bypasses repository policy check in {file.relative_to(root)}'
 print(f'SECRET_BOUNDARY_OK: {len(expected)} SDK classifications; no immutable secret decoder')

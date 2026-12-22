@@ -12,6 +12,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -141,8 +143,11 @@ class MlsGroupCardSurfaceTest {
         private val states = LinkedHashMap<String, CardState>()
         private val rev = MutableStateFlow(0L)
         val shownRefs = ArrayList<String>()
+        val completedRefs = ArrayList<String>()
         val interacted = ArrayList<Triple<String, String, CardEvent>>()
         val submittedRefs = ArrayList<String>()
+        var showGate: CompletableDeferred<Unit>? = null
+        var cancelledShows = 0
         var submitResult: (String) -> ClientResult<CardReply> = {
             ClientResult.Ready(
                 CardReply(
@@ -169,8 +174,15 @@ class MlsGroupCardSurfaceTest {
 
         override suspend fun show(account: String, ref: String, locale: String, dark: Boolean): ClientResult<Unit> {
             shownRefs += ref
+            try {
+                showGate?.await()
+            } catch (cancelled: CancellationException) {
+                cancelledShows++
+                throw cancelled
+            }
             val built = factories[ref]?.invoke() ?: return ClientResult.Ready(Unit)
             states[ref] = built
+            completedRefs += ref
             rev.value = rev.value + 1
             return ClientResult.Ready(Unit)
         }
@@ -471,6 +483,66 @@ class MlsGroupCardSurfaceTest {
             assertNull(rows[4].card)
             assertNull(rows[4].line)
         } finally {
+            sessionScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun mlsGroupLoadWithAlreadyPopulatedTimelineOpensCardsWithoutCancellingCardSyncJob() {
+        val nowMs = 1_735_000_000_000L
+        val bot = MlsGroupAuthor("anchor-bot", "OpsBot", aiFlag = true, isMe = false)
+        val bob = MlsGroupAuthor("anchor-bob", "Bob", aiFlag = false, isMe = false)
+        val formPost = cardPost(30L, "p-form", bot, nowMs, "ref-form-30", "qa_form_30")
+        val chartPost = cardPost(31L, "p-chart", bob, nowMs + 1_000L, "ref-chart-31", "qa_chart_31")
+        val gate = CompletableDeferred<Unit>()
+        val cards = FakeGroupCards(
+            mapOf(
+                "ref-form-30" to { formCardState("ref-form-30") },
+                "ref-chart-31" to { barChartCardState("ref-chart-31") }
+            )
+        ).apply { showGate = gate }
+
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        try {
+            val repo = FakeMlsCardRepo(nowMs, listOf(formPost, chartPost))
+            val session = MlsGroupSession(repo, sessionScope, clock = { nowMs })
+            // Pre-populate session.timeline before ChatAction.Load (reopening a cached group).
+            session.openGroup("acct-1", "g-ops")
+            runBlocking {
+                withTimeout(3_000) {
+                    session.timeline("acct-1", "g-ops").first { it.loaded && it.window.posts.size == 2 }
+                }
+            }
+
+            val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices(), clock = { nowMs }, cards = cards)
+            vm.onAction(ChatAction.Load("acct-1", "g-ops", groupId = "g-ops", title = "Ops Room"))
+
+            // Under immediate Main dispatch, remote.collect starts cardSyncJob synchronously inside Load;
+            // state resets must have run BEFORE ids.value = next so cardSyncJob is never cancelled.
+            assertEquals(listOf("ref-form-30"), cards.shownRefs)
+            assertEquals(0, cards.cancelledShows)
+
+            gate.complete(Unit)
+
+            val loaded = runBlocking {
+                withTimeout(3_000) {
+                    vm.state.first { s ->
+                        val items = s.rows.filterIsInstance<MessageItem>()
+                        items.any { it.id == "l30" && it.card?.ref == "ref-form-30" } &&
+                            items.any { it.id == "l31" && it.card?.ref == "ref-chart-31" }
+                    }
+                }
+            }
+
+            assertEquals(0, cards.cancelledShows)
+            assertEquals(listOf("ref-form-30", "ref-chart-31"), cards.shownRefs)
+            assertEquals(listOf("ref-form-30", "ref-chart-31"), cards.completedRefs)
+            assertNotNull(loaded.rows.filterIsInstance<MessageItem>().first { it.id == "l30" }.card)
+            assertNotNull(loaded.rows.filterIsInstance<MessageItem>().first { it.id == "l31" }.card)
+        } finally {
+            gate.complete(Unit)
             sessionScope.cancel()
             Dispatchers.resetMain()
         }
