@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Repin Core SDK contract to `c90730c1e0c5` (`c90730c1e0c5a4785391bde438051b7233c30eb0`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`; no ABI, JNI, or runtime method changes; includes orphaned self-group recovery, terminal agent plan settlement, approved group join commits, reserved agent name rejection in custody plans, and bounded clock-skew deadline handling).
+
 - Harden Settings Devices list rendering and primary-device revocation protection, send Android device labels on pairing join, and refresh MLS group post quota after committed sends (`:core:data`, `:feature:settings`):
   - **Primary Device Revocation Guard (`SettingsScreen`, `SettingsViewModel`)**: Hide the `Revoke` action on the account's Primary device as well as the current device, and enforce `!device.local && !device.isPrimary` in both `SettingsAction.Revoke` and `SettingsAction.ConfirmRevoke`.
   - **Human-Readable Device Labels (`SettingsScreen`, `SettingsState`)**: Never render opaque raw `device_id` strings on `Settings -> Devices` or in the revoke confirmation card when Core omits `label`; fall back to the localized device role (`This device (Primary)`, `This device`, `Primary device`, `Other device`) without duplicating title and subtitle, and derive the avatar initial from the displayed label.
