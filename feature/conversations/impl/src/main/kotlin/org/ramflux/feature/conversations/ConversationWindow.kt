@@ -25,7 +25,7 @@ class ConversationWindow(private val capacity: Int = CAPACITY) {
 
     /** Merges one page. Returns how many of its rows are still in the window after eviction. */
     fun merge(page: List<ConversationSummary>): Int {
-        page.forEach { rows[it.id] = it }
+        page.forEach { rows[it.id] = it.normalized() }
         dirty = true
         ordered()
         return page.count { rows[it.id] != null }
@@ -33,13 +33,14 @@ class ConversationWindow(private val capacity: Int = CAPACITY) {
 
     /** A live row; a missing title keeps the one already known. */
     fun upsert(row: ConversationSummary, titled: Boolean) {
-        val previous = rows[row.id]
+        val incoming = row.normalized()
+        val previous = rows[incoming.id]
         // An event that carries no preview keeps the one already shown.
-        val keepPreview = if (row.preview == ConversationPreview.None && previous != null) previous.preview else row.preview
-        rows[row.id] = if (!titled && previous != null) {
-            row.copy(title = previous.title, titleIsIdentifier = previous.titleIsIdentifier, preview = keepPreview)
+        val keepPreview = if (incoming.preview == ConversationPreview.None && previous != null) previous.preview else incoming.preview
+        rows[incoming.id] = if (!titled && previous != null) {
+            incoming.copy(title = previous.title, titleIsIdentifier = previous.titleIsIdentifier, preview = keepPreview)
         } else {
-            row.copy(preview = keepPreview)
+            incoming.copy(preview = keepPreview)
         }
         dirty = true
     }
@@ -68,6 +69,17 @@ class ConversationWindow(private val capacity: Int = CAPACITY) {
 
     companion object {
         const val CAPACITY = 1_000
+        private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
+        private const val MILLIS_PER_SECOND = 1_000L
         private val ORDER = compareByDescending<ConversationSummary> { it.lastActivity ?: Long.MIN_VALUE }.thenBy { it.id }
+
+        private fun normalizeEpochSeconds(value: Long): Long =
+            if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value
+
+        private fun ConversationSummary.normalized(): ConversationSummary {
+            val activity = lastActivity ?: return this
+            val normalized = normalizeEpochSeconds(activity)
+            return if (normalized == activity) this else copy(lastActivity = normalized)
+        }
     }
 }

@@ -354,10 +354,10 @@ class SettingsScreenTest {
         compose.onNodeWithContentDescription("4 4").assertDoesNotExist()
     }
 
-    @Test fun devicesScreenHidesRawDeviceIdsAndBlocksRevokeOnPrimaryAndLocalDevices() {
+    @Test fun devicesScreenHidesRawDeviceIdsAndShowsRevokeOnlyWhenLocalDeviceIsPrimary() {
         var locale by mutableStateOf("en")
-        val localId = "dev-local-opaque-991"
-        val primaryId = "dev-primary-opaque-111"
+        val localPrimaryId = "dev-local-primary-991"
+        val remotePrimaryId = "dev-primary-opaque-111"
         val unlabeledSiblingId = "dev-sibling-unlabeled-222"
         val labeledSiblingId = "dev-sibling-named-333"
         val blankLabelPrimaryId = "dev-primary-blank-444"
@@ -368,8 +368,8 @@ class SettingsScreenTest {
                 accountLabel = "Alice",
                 devicesLoaded = true,
                 devices = kotlinx.collections.immutable.persistentListOf(
-                    SettingsDevice(localId, local = true, label = null, isPrimary = false),
-                    SettingsDevice(primaryId, local = false, label = null, isPrimary = true),
+                    SettingsDevice(localPrimaryId, local = true, label = null, isPrimary = true),
+                    SettingsDevice(remotePrimaryId, local = false, label = null, isPrimary = true),
                     SettingsDevice(unlabeledSiblingId, local = false, label = null, isPrimary = false),
                     SettingsDevice(labeledSiblingId, local = false, label = "Mac Workstation", isPrimary = false),
                     SettingsDevice(blankLabelPrimaryId, local = false, label = "   ", isPrimary = true)
@@ -383,13 +383,13 @@ class SettingsScreenTest {
         }
 
         // Negative controls: opaque device IDs must never appear as displayed text on Settings -> Devices.
-        listOf(localId, primaryId, unlabeledSiblingId, labeledSiblingId, blankLabelPrimaryId).forEach { rawId ->
+        listOf(localPrimaryId, remotePrimaryId, unlabeledSiblingId, labeledSiblingId, blankLabelPrimaryId).forEach { rawId ->
             compose.onNodeWithText(rawId, substring = true).assertDoesNotExist()
         }
 
         // Positive controls: avatar initials come from display titles (never raw device IDs), role fallbacks do not duplicate title + value, and real labels stay visible.
-        compose.onNodeWithTag(localId).assertTextEquals("T", "This device")
-        compose.onNodeWithTag(primaryId).assertTextEquals("P", "Primary device")
+        compose.onNodeWithTag(localPrimaryId).assertTextEquals("T", "This device (Primary)")
+        compose.onNodeWithTag(remotePrimaryId).assertTextEquals("P", "Primary device")
         compose.onNodeWithTag(blankLabelPrimaryId).assertTextEquals("P", "Primary device")
         compose.onNodeWithTag(unlabeledSiblingId).assertTextEquals("O", "Other device")
         compose.onNodeWithTag(labeledSiblingId).assertTextEquals(
@@ -398,12 +398,12 @@ class SettingsScreenTest {
             "Other device"
         )
 
-        // Negative controls: Revoke button must NOT render for local or remote Primary devices.
-        compose.onNodeWithTag("revoke-$localId").assertDoesNotExist()
-        compose.onNodeWithTag("revoke-$primaryId").assertDoesNotExist()
+        // Negative controls: Revoke button must NOT render for local or remote Primary devices even when local is Primary.
+        compose.onNodeWithTag("revoke-$localPrimaryId").assertDoesNotExist()
+        compose.onNodeWithTag("revoke-$remotePrimaryId").assertDoesNotExist()
         compose.onNodeWithTag("revoke-$blankLabelPrimaryId").assertDoesNotExist()
 
-        // Positive controls: Revoke button renders for non-local, non-primary siblings and emits Revoke(id).
+        // Positive controls: when local IS Primary, non-local non-primary siblings show Revoke and emit Revoke(id).
         compose.onNodeWithTag("revoke-$unlabeledSiblingId").assertExists().performClick()
         compose.onNodeWithTag("revoke-$labeledSiblingId").assertExists().performClick()
         compose.runOnIdle {
@@ -429,11 +429,41 @@ class SettingsScreenTest {
             locale = "zh-CN"
             state = state.copy(confirmRevoke = null)
         }
-        compose.onNodeWithTag(localId).assertTextEquals("本", "本设备")
-        compose.onNodeWithTag(primaryId).assertTextEquals("主", "主设备")
+        compose.onNodeWithTag(localPrimaryId).assertTextEquals("此", "此设备（主设备）")
+        compose.onNodeWithTag(remotePrimaryId).assertTextEquals("主", "主设备")
         compose.onNodeWithTag(unlabeledSiblingId).assertTextEquals("其", "其他设备")
-        compose.onNodeWithTag("revoke-$primaryId").assertDoesNotExist()
+        compose.onNodeWithTag("revoke-$remotePrimaryId").assertDoesNotExist()
         compose.onNodeWithTag("revoke-$unlabeledSiblingId").assertTextEquals("撤销")
+    }
+
+    @Test fun secondaryDeviceHidesAllRevokeButtonsAndConfirmationCardOnDevicesScreen() {
+        val localSecondaryId = "dev-local-secondary-1"
+        val remotePrimaryId = "dev-remote-primary-2"
+        val remoteSiblingId = "dev-remote-sibling-3"
+        val state = SettingsState(
+            page = SettingsPage.DEVICES,
+            accountLabel = "Alice",
+            devicesLoaded = true,
+            confirmRevoke = remoteSiblingId,
+            devices = kotlinx.collections.immutable.persistentListOf(
+                SettingsDevice(localSecondaryId, local = true, label = null, isPrimary = false),
+                SettingsDevice(remotePrimaryId, local = false, label = "iPhone", isPrimary = true),
+                SettingsDevice(remoteSiblingId, local = false, label = "Mac Workstation", isPrimary = false)
+            )
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList("en"))) {
+                RamfluxTheme { SettingsScreen(state, {}) }
+            }
+        }
+
+        compose.onNodeWithTag(localSecondaryId).assertTextEquals("T", "This device")
+        // Negative controls: when the local device is NOT primary, zero rows show Revoke and confirmation does not render.
+        compose.onNodeWithTag("revoke-$localSecondaryId").assertDoesNotExist()
+        compose.onNodeWithTag("revoke-$remotePrimaryId").assertDoesNotExist()
+        compose.onNodeWithTag("revoke-$remoteSiblingId").assertDoesNotExist()
+        compose.onNodeWithTag("confirm-revoke").assertDoesNotExist()
+        compose.onNodeWithText("Revoke").assertDoesNotExist()
     }
 
     @Test fun pairingErrorScrollsIntoViewAboveTheFoldOnReviewAndCompare() {

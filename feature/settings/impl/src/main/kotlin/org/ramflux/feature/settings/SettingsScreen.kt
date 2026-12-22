@@ -204,38 +204,41 @@ fun SettingsScreen(
                                     if (state.devicesLoaded && state.devices.isEmpty()) {
                                         item("no-devices") { KitMeta(stringResource(R.string.settings_empty_devices)) }
                                     }
-                                    state.confirmRevoke?.let { deviceId ->
-                                        item("confirm-revoke") {
-                                            val target = state.devices.firstOrNull { it.id == deviceId }
-                                            val targetLabel = target?.label?.trim()?.takeIf { it.isNotEmpty() }
-                                                ?.let { Bidi.isolate(it, UntrustedKind.Name) }
-                                                ?: target?.let { deviceRoleLabel(it) }
-                                                ?: stringResource(R.string.settings_other_device)
-                                            KitSectionCard {
-                                                Column(
-                                                    Modifier.padding(theme.gap.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
-                                                ) {
-                                                    KitSecurityWarning(
-                                                        stringResource(R.string.settings_revoke_confirm_title),
-                                                        stringResource(R.string.settings_revoke_confirm_body),
-                                                        KitWarningTone.Danger
-                                                    )
-                                                    KitMeta(targetLabel, tag = "revoke-device-label", tone = theme.text)
-                                                    KitButton(
-                                                        stringResource(R.string.settings_revoke_confirm),
-                                                        { onAction(SettingsAction.ConfirmRevoke) },
-                                                        Modifier.fillMaxWidth(),
-                                                        kind = KitButtonKind.Destructive,
-                                                        tag = "confirm-revoke"
-                                                    )
-                                                    KitButton(
-                                                        stringResource(R.string.settings_cancel),
-                                                        { onAction(SettingsAction.CancelRevoke) },
-                                                        Modifier.fillMaxWidth(),
-                                                        kind = KitButtonKind.Secondary,
-                                                        tag = "cancel-revoke"
-                                                    )
+                                    val localIsPrimary = state.devices.any { it.local && it.isPrimary }
+                                    if (localIsPrimary) {
+                                        state.confirmRevoke?.let { deviceId ->
+                                            item("confirm-revoke") {
+                                                val target = state.devices.firstOrNull { it.id == deviceId }
+                                                val targetLabel = target?.label?.trim()?.takeIf { it.isNotEmpty() }
+                                                    ?.let { Bidi.isolate(it, UntrustedKind.Name) }
+                                                    ?: target?.let { deviceRoleLabel(it) }
+                                                    ?: stringResource(R.string.settings_other_device)
+                                                KitSectionCard {
+                                                    Column(
+                                                        Modifier.padding(theme.gap.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                                                    ) {
+                                                        KitSecurityWarning(
+                                                            stringResource(R.string.settings_revoke_confirm_title),
+                                                            stringResource(R.string.settings_revoke_confirm_body),
+                                                            KitWarningTone.Danger
+                                                        )
+                                                        KitMeta(targetLabel, tag = "revoke-device-label", tone = theme.text)
+                                                        KitButton(
+                                                            stringResource(R.string.settings_revoke_confirm),
+                                                            { onAction(SettingsAction.ConfirmRevoke) },
+                                                            Modifier.fillMaxWidth(),
+                                                            kind = KitButtonKind.Destructive,
+                                                            tag = "confirm-revoke"
+                                                        )
+                                                        KitButton(
+                                                            stringResource(R.string.settings_cancel),
+                                                            { onAction(SettingsAction.CancelRevoke) },
+                                                            Modifier.fillMaxWidth(),
+                                                            kind = KitButtonKind.Secondary,
+                                                            tag = "cancel-revoke"
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -259,7 +262,7 @@ fun SettingsScreen(
                                                         },
                                                         trailing = KitRowTrailing.None,
                                                         trailingContent = {
-                                                            if (!device.local && !device.isPrimary) {
+                                                            if (localIsPrimary && !device.local && !device.isPrimary) {
                                                                 KitButton(
                                                                     stringResource(R.string.settings_revoke),
                                                                     { onAction(SettingsAction.Revoke(device.id)) },

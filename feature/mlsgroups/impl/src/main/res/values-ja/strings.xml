@@ -45,6 +45,7 @@
     <string name="group_list_retry">もう一度試す</string>
     <string name="group_list_refresh">更新</string>
     <string name="group_list_mention">あなたへのメンション</string>
+    <string name="group_list_attachment">添付ファイル</string>
     <string name="group_list_back">戻る</string>
     <string name="group_create_title">新しいグループ</string>
     <string name="group_create_name">グループ名</string>

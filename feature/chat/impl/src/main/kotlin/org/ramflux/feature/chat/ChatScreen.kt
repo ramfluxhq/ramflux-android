@@ -48,10 +48,13 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -419,7 +422,9 @@ private fun androidx.compose.foundation.layout.BoxScope.TimelineBody(
     if (state.rows.isEmpty()) {
         EmptyTimeline(state, onAction, Modifier.align(Alignment.Center))
     } else {
-        Timeline(state, stamps, anchors, focusSnapToken, onAction)
+        key(state.conversationId) {
+            Timeline(state, stamps, anchors, focusSnapToken, onAction)
+        }
     }
 }
 
@@ -629,7 +634,6 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, f
     val listState = rememberLazyListState()
     var scrollToBottomToken by remember { mutableIntStateOf(0) }
     // Reversed layout: index 0 is the newest entry at the bottom; the oldest loaded row has the last index.
-    val newestShown by remember { derivedStateOf { listState.firstVisibleItemIndex } }
     val showScrollToBottom by remember {
         derivedStateOf { listState.firstVisibleItemIndex >= SCROLL_TO_BOTTOM_THRESHOLD }
     }
@@ -649,6 +653,8 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, f
         }
     }
     val newestKey = list.firstOrNull()?.entry?.key
+    val preUpdateIndex = remember(newestKey) { Snapshot.withoutReadObservation { listState.firstVisibleItemIndex } }
+    var lastNewestKey by remember { mutableStateOf(newestKey) }
     // "Show" on an `undecryptable` banner scrolls to the placeholder row (an MLS group chat only).
     LaunchedEffect(state.mls?.scrollTo) {
         val target = state.mls?.scrollTo ?: return@LaunchedEffect
@@ -658,19 +664,25 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, f
     LaunchedEffect(nearOldest, state.hasOlder, state.rows.size) {
         if (nearOldest && state.hasOlder && !state.loadingOlder) onAction(ChatAction.LoadOlder)
     }
-    LaunchedEffect(newestShown, list) {
-        val shown = (newestShown until list.size).firstNotNullOfOrNull { index ->
-            when (val item = (list[index].entry as? Entry.Row)?.item) {
-                is MessageItem -> item.takeIf { it.delivery == null && !it.id.startsWith(IDENTITY_LINE) }
-                is CallItem -> item
-                else -> null
-            }
-        }
-        if (shown != null) onAction(ChatAction.Shown(shown.id))
-    }
-    // A new row at the bottom stays in view while the reader is at the bottom; prepends never move it.
+    // A new row (or gap-filled batch) at the bottom stays in view while the reader is at the bottom; prepends never move it.
     LaunchedEffect(newestKey) {
-        if (listState.firstVisibleItemIndex <= 1) listState.scrollToItem(0)
+        val previous = lastNewestKey
+        lastNewestKey = newestKey
+        if (newestKey == null || previous == newestKey) return@LaunchedEffect
+        val shift = previous?.let { key -> list.indexOfFirst { it.entry.key == key } }?.takeIf { it >= 0 } ?: 0
+        if (preUpdateIndex <= 1 || listState.firstVisibleItemIndex <= shift + 1) listState.scrollToItem(0)
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect { firstVisible ->
+            val shown = (firstVisible until list.size).firstNotNullOfOrNull { index ->
+                when (val item = (list[index].entry as? Entry.Row)?.item) {
+                    is MessageItem -> item.takeIf { it.delivery == null && !it.id.startsWith(IDENTITY_LINE) }
+                    is CallItem -> item
+                    else -> null
+                }
+            }
+            if (shown != null) onAction(ChatAction.Shown(shown.id))
+        }
     }
     // The bubble cap follows the whole timeline width, as on the board, not the width inside the gutters.
     BoxWithConstraints(Modifier.fillMaxSize()) {

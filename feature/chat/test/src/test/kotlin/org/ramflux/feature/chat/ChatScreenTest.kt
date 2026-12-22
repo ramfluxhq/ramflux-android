@@ -519,4 +519,68 @@ class ChatScreenTest {
         // Image bubble keeps size in statusText ("Tap to download, 20 kB").
         compose.onNodeWithText("Tap to download, 20\u00A0kB", useUnmergedTree = true).assertExists()
     }
+
+    @Test fun multiRowGapFillOnReopenedTimelineAutoScrollsToNewestWhenAtBottomAndPreservesScrollWhenReadingOlder() {
+        fun row(index: Int) = MessageItem(
+            id = "l$index",
+            sender = if (index % 2 == 0) "" else "Ana",
+            own = index % 2 == 0,
+            deleted = false,
+            content = UiText.Data("Group message seq $index with body copy."),
+            sentAt = stamp + index * 60L
+        )
+        val actions = mutableListOf<ChatAction>()
+        var state by androidx.compose.runtime.mutableStateOf(
+            ChatState(
+                conversationId = "group-r4",
+                groupId = "group-r4",
+                loaded = true,
+                rows = (1..25).map(::row).toPersistentList(),
+                mls = MlsChatUi()
+            )
+        )
+        compose.setContent {
+            RamfluxTheme { ChatScreen(state, actions::add, clock = clock) }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("l25", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
+
+        // Positive control: a 5-row gap-fill batch (e.g. reopening a cached MLS group while new posts arrived)
+        // must land at the newest bubble (l30) instead of remaining anchored to l25.
+        compose.runOnIdle {
+            state = state.copy(rows = (1..30).map(::row).toPersistentList())
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("l30", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
+        compose.runOnIdle {
+            assertTrue("Expected Shown(l30) after auto-scroll, got $actions", actions.any { it == ChatAction.Shown("l30") })
+        }
+
+        // Negative control: when the reader scrolled up to older history, another multi-row batch must NOT yank them to bottom.
+        compose.onNodeWithTag("chat-timeline").performScrollToIndex(15)
+        compose.waitForIdle()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertExists()
+        compose.runOnIdle {
+            state = state.copy(rows = (1..35).map(::row).toPersistentList())
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertExists()
+        compose.onNodeWithTag("l35", useUnmergedTree = true).assertDoesNotExist()
+
+        // Positive control: switching to another conversation resets scroll position to the newest bubble.
+        compose.runOnIdle {
+            state = ChatState(
+                conversationId = "group-r5",
+                groupId = "group-r5",
+                loaded = true,
+                rows = (1..25).map(::row).toPersistentList(),
+                mls = MlsChatUi()
+            )
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("l25", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
+    }
 }

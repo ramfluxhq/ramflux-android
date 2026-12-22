@@ -105,4 +105,57 @@ class ConversationDirectoryDataTest {
         assertEquals(ConversationChange.Requests, repo.change(ConversationDirectoryEvent("contact.requested", null)))
         assertEquals(ConversationChange.Reload, repo.change(ConversationDirectoryEvent("message.received", null)))
     }
+
+    @Test fun mergedMlsGroupsNormalizeMillisecondActivitySortWithDirectsAndMapAttachmentPreviews() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            bodyFor = { method ->
+                when (method) {
+                    "conversation.directory" -> buildJsonObject {
+                        put("conversations", buildJsonArray {
+                            add(buildJsonObject {
+                                put("id", "dm:older"); put("title", "Older DM"); put("unread_count", 0)
+                                put("is_unread", false); put("last_activity", 1_797_940_500L); put("archived", false); put("hidden", false)
+                            })
+                            add(buildJsonObject {
+                                put("id", "dm:newer"); put("title", "Newer DM"); put("unread_count", 0)
+                                put("is_unread", false); put("last_activity", 1_797_940_680L); put("archived", false); put("hidden", false)
+                            })
+                        })
+                        put("next_cursor", JsonNull)
+                    }
+                    "group.list" -> buildJsonObject {
+                        put("groups", buildJsonArray {
+                            add(buildJsonObject {
+                                put("group_id", "g:ms"); put("name", "MLS Group"); put("last_activity_at", 1_797_940_620_000L)
+                                put("unread", 1); put("unread_mentions", 0); put("state", "active")
+                                put("last_post", buildJsonObject {
+                                    put("log_seq", 42); put("kind", "attachment"); put("snippet", JsonNull)
+                                    put("appended_at", 1_797_940_620_000L)
+                                })
+                            })
+                            add(buildJsonObject {
+                                put("group_id", "g:caption"); put("name", "MLS Caption"); put("last_activity_at", 1_797_940_550_000L)
+                                put("unread", 0); put("unread_mentions", 0); put("state", "active")
+                                put("last_post", buildJsonObject {
+                                    put("log_seq", 43); put("kind", "attachment"); put("snippet", "Photo note")
+                                    put("author", buildJsonObject { put("anchor", "a1"); put("display", "Alice") })
+                                    put("appended_at", 1_797_940_550_000L)
+                                })
+                            })
+                        })
+                    }
+                    else -> null
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/directory-mls-time", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultConversationDirectoryRepository(SdkRepositoryTransport { client })
+            val rows = (repo.page("account", null) as ClientResult.Ready).value.rows
+            assertEquals(listOf("dm:newer", "g:ms", "g:caption", "dm:older"), rows.map { it.id })
+            assertEquals(listOf(1_797_940_680L, 1_797_940_620L, 1_797_940_550L, 1_797_940_500L), rows.map { it.lastActivity })
+            assertEquals(ConversationPreview.Attachment, rows[1].preview)
+            assertEquals(ConversationPreview.Text("Alice: Photo note"), rows[2].preview)
+        } finally { client.close() }
+    }
 }

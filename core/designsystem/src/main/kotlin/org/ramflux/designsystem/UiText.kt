@@ -64,7 +64,7 @@ fun UiText.render(): String {
             val unavailable = stringResource(R.string.time_unavailable)
             try {
                 val zone = ZoneId.systemDefault()
-                val then = Instant.ofEpochSecond(epochSeconds).atZone(zone)
+                val then = Instant.ofEpochSecond(normalizeEpochSeconds(epochSeconds)).atZone(zone)
                 val days = ChronoUnit.DAYS.between(then.toLocalDate(), LocalDate.now(zone))
                 when {
                     days <= 0L -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(then)
@@ -78,7 +78,7 @@ fun UiText.render(): String {
         }
         is UiText.DateTime -> try {
             DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale).withZone(ZoneId.systemDefault())
-                .format(Instant.ofEpochSecond(epochSeconds))
+                .format(Instant.ofEpochSecond(normalizeEpochSeconds(epochSeconds)))
         } catch (_: java.time.DateTimeException) {
             stringResource(R.string.time_unavailable)
         }
@@ -96,8 +96,14 @@ internal fun pluralQuantity(value: ULong): Int = if (value <= Int.MAX_VALUE.toUL
     (value % PLURAL_MODULUS + PLURAL_MODULUS).toInt()
 }
 
+/** Normalizes millisecond epoch values (> 100,000,000,000 in magnitude) to Unix seconds. */
+internal fun normalizeEpochSeconds(value: Long): Long =
+    if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value
+
 private const val PLURAL_MODULUS = 1_000_000uL
 private const val DAYS_IN_WEEK = 7L
+private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
+private const val MILLIS_PER_SECOND = 1_000L
 
 @Composable
 fun localizedUnsigned(value: String): String = NumberFormat.getIntegerInstance(LocalConfiguration.current.locales[0])

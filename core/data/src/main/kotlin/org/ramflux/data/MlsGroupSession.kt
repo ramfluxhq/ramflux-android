@@ -1619,11 +1619,24 @@ class MlsGroupSession(
         return copy(list = list.copy(rows = mergeRows(list.rows, listOf(row), replace = false)))
     }
 
-    /** An event is newer than any list row: it moves the row to the top with the post's time. */
+    /** An event is newer than any list row: it moves the row to the top with the post's time and preview. */
     private fun MlsAccountData.bumpList(id: String, post: MlsGroupPost): MlsAccountData {
         val at = post.appendedAt ?: return this
+        val preview = if (post.kind == MlsGroupPostKind.TEXT || post.kind == MlsGroupPostKind.ATTACHMENT) {
+            MlsGroupLastPost(post.logSeq, post.kind, post.author, post.text?.take(LAST_POST_SNIPPET_MAX), at)
+        } else {
+            null
+        }
         val rows = list.rows.map {
-            if (it.groupId == id && at >= (it.lastActivityAt ?: 0L)) it.copy(lastActivityAt = at, lastLogSeq = maxOf(it.lastLogSeq, post.logSeq ?: 0L)) else it
+            if (it.groupId == id && at >= (it.lastActivityAt ?: 0L)) {
+                it.copy(
+                    lastActivityAt = at,
+                    lastLogSeq = maxOf(it.lastLogSeq, post.logSeq ?: 0L),
+                    lastPost = preview ?: it.lastPost,
+                )
+            } else {
+                it
+            }
         }
         return copy(list = list.copy(rows = sortRows(rows)))
     }
@@ -1718,6 +1731,7 @@ class MlsGroupSession(
             MlsGroupPostKind.VOID, MlsGroupPostKind.MEMBERSHIP, MlsGroupPostKind.SETTINGS, MlsGroupPostKind.DISSOLVED,
         )
         const val NAME_MAX = 64
+        private const val LAST_POST_SNIPPET_MAX = 100
         internal const val TIMER_SEPARATOR = '\u0000'
         const val PAGE = 50
         const val GAP_PAGE = 200

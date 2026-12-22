@@ -296,14 +296,19 @@ private fun MlsGroupListRow(row: MlsGroupRowUi, onAction: (MlsGroupsAction) -> U
                         }
                     }
                     val snippet = row.snippet?.takeIf { it.isNotBlank() }
-                    if (snippet != null) {
+                    val attachmentLabel = if (snippet == null && row.attachmentPreview) {
+                        stringResource(R.string.group_list_attachment)
+                    } else {
+                        null
+                    }
+                    if (snippet != null || attachmentLabel != null) {
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
                         ) {
                             KitText(
-                                untrustedDisplay(snippet, UntrustedKind.Excerpt),
+                                snippet?.let { untrustedDisplay(it, UntrustedKind.Excerpt) } ?: attachmentLabel.orEmpty(),
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

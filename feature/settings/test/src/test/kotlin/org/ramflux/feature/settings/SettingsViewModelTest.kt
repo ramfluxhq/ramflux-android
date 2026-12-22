@@ -181,7 +181,14 @@ class SettingsViewModelTest {
 
     @Test fun backupAndRevokeStayTypedUnavailableWithoutOptimisticDeviceRemoval() = runTest(timeout = 5.seconds) {
         val devices = FakeDeviceDirectory().apply {
-            listing = { ClientResult.Ready(listOf(DeviceSummary("local", true, 1u), DeviceSummary("other", false, 2u))) }
+            listing = {
+                ClientResult.Ready(
+                    listOf(
+                        DeviceSummary("local", true, 1u, isPrimary = true),
+                        DeviceSummary("other", false, 2u, isPrimary = false)
+                    )
+                )
+            }
         }
         val vm =
             SettingsViewModel(
@@ -357,7 +364,16 @@ class SettingsViewModelTest {
 
     @Test fun immediateMainStartupRetainsAccountForSubsequentDeviceAction() = runTest(timeout = 5.seconds) {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
-        val devices = FakeDeviceDirectory().apply { listing = { ClientResult.Ready(listOf(DeviceSummary("other", false, 1u))) } }
+        val devices = FakeDeviceDirectory().apply {
+            listing = {
+                ClientResult.Ready(
+                    listOf(
+                        DeviceSummary("local", true, 1u, isPrimary = true),
+                        DeviceSummary("other", false, 2u, isPrimary = false)
+                    )
+                )
+            }
+        }
         val vm =
             SettingsViewModel(
                 FakeSettingsAccounts(),
@@ -676,10 +692,10 @@ class SettingsViewModelTest {
         assertNull(vm.state.value.status)
     }
 
-    @Test fun primaryDeviceCannotBeRevokedOrConfirmedWhileNonPrimarySiblingCan() = runTest(timeout = 5.seconds) {
+    @Test fun primaryDeviceCanRevokeSecondarySiblingsOnlyAndRefusesIfDemotedBeforeConfirm() = runTest(timeout = 5.seconds) {
         var currentDevices = listOf(
-            DeviceSummary("local-secondary", local = true, epoch = 2u, label = "OPPO CPH2701", isPrimary = false),
-            DeviceSummary("remote-primary", local = false, epoch = 1u, label = "iPhone", isPrimary = true),
+            DeviceSummary("local-primary", local = true, epoch = 1u, label = "Primary Phone", isPrimary = true),
+            DeviceSummary("remote-primary", local = false, epoch = 1u, label = "Other Primary", isPrimary = true),
             DeviceSummary("remote-sibling", local = false, epoch = 3u, label = "Mac Workstation", isPrimary = false)
         )
         val devices = FakeDeviceDirectory().apply { listing = { ClientResult.Ready(currentDevices) } }
@@ -696,7 +712,7 @@ class SettingsViewModelTest {
         runCurrent()
 
         // Negative controls: local device and remote Primary device cannot enter or execute revoke.
-        vm.onAction(SettingsAction.Revoke("local-secondary"))
+        vm.onAction(SettingsAction.Revoke("local-primary"))
         vm.onAction(SettingsAction.ConfirmRevoke)
         runCurrent()
         assertNull(vm.state.value.confirmRevoke)
@@ -708,7 +724,7 @@ class SettingsViewModelTest {
         assertNull(vm.state.value.confirmRevoke)
         assertEquals(0, devices.revokes)
 
-        // Negative control on ConfirmRevoke: if a queued sibling becomes Primary before confirmation, ConfirmRevoke still refuses.
+        // Negative control on ConfirmRevoke: if a queued sibling becomes Primary before confirmation, ConfirmRevoke refuses.
         vm.onAction(SettingsAction.Revoke("remote-sibling"))
         runCurrent()
         assertEquals("remote-sibling", vm.state.value.confirmRevoke)
@@ -722,9 +738,28 @@ class SettingsViewModelTest {
         assertNull(vm.state.value.confirmRevoke)
         assertEquals(0, devices.revokes)
 
-        // Positive control: a non-local, non-primary sibling device can request and confirm revocation.
+        // Negative control on ConfirmRevoke: if the local device loses Primary status before confirmation, ConfirmRevoke refuses.
         currentDevices = currentDevices.map {
             if (it.id == "remote-sibling") it.copy(isPrimary = false) else it
+        }
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        vm.onAction(SettingsAction.Revoke("remote-sibling"))
+        runCurrent()
+        assertEquals("remote-sibling", vm.state.value.confirmRevoke)
+        currentDevices = currentDevices.map {
+            if (it.id == "local-primary") it.copy(isPrimary = false) else it
+        }
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        vm.onAction(SettingsAction.ConfirmRevoke)
+        runCurrent()
+        assertNull(vm.state.value.confirmRevoke)
+        assertEquals(0, devices.revokes)
+
+        // Positive control: when local IS Primary, a non-local non-primary sibling can request and confirm revocation.
+        currentDevices = currentDevices.map {
+            if (it.id == "local-primary") it.copy(isPrimary = true) else it
         }
         vm.onAction(SettingsAction.Refresh)
         runCurrent()
@@ -735,5 +770,38 @@ class SettingsViewModelTest {
         runCurrent()
         assertNull(vm.state.value.confirmRevoke)
         assertEquals(1, devices.revokes)
+    }
+
+    @Test fun secondaryLocalDeviceIgnoresRevokeActionsForAllPeerDevices() = runTest(timeout = 5.seconds) {
+        val devices = FakeDeviceDirectory().apply {
+            listing = {
+                ClientResult.Ready(
+                    listOf(
+                        DeviceSummary("local-secondary", local = true, epoch = 2u, label = "Secondary Phone", isPrimary = false),
+                        DeviceSummary("remote-primary", local = false, epoch = 1u, label = "Primary Phone", isPrimary = true),
+                        DeviceSummary("remote-sibling", local = false, epoch = 3u, label = "Mac Workstation", isPrimary = false)
+                    )
+                )
+            }
+        }
+        val vm = SettingsViewModel(
+            FakeSettingsAccounts(),
+            devices,
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            FakeAccountSecurity()
+        )
+        observe(vm)
+        runCurrent()
+
+        for (target in listOf("local-secondary", "remote-primary", "remote-sibling")) {
+            vm.onAction(SettingsAction.Revoke(target))
+            vm.onAction(SettingsAction.ConfirmRevoke)
+            runCurrent()
+            assertNull("secondary device must ignore Revoke($target)", vm.state.value.confirmRevoke)
+        }
+        assertEquals(0, devices.revokes)
     }
 }

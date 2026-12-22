@@ -24,6 +24,10 @@ import org.ramflux.feature.mlsgroups.impl.R
 private const val SECS_PER_MINUTE = 60L
 private const val MINUTES_PER_HOUR = 60L
 private const val MILLIS_PER_MINUTE = 60_000L
+private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
+
+private fun epochInstant(value: Long): Instant =
+    if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) Instant.ofEpochMilli(value) else Instant.ofEpochSecond(value)
 
 /**
  * The typed text of a failed or unavailable call. An unknown code is the generic text, never the code itself. [adminAction] is set
@@ -91,13 +95,13 @@ internal fun refusalText(result: MlsJoinResultUi.Refused): String = when (result
     MlsGroupRefusal.UNKNOWN -> stringResource(R.string.group_join_refused_generic)
 }
 
-/** A unix-millisecond time as a short localized date and time. */
+/** A unix timestamp (milliseconds or seconds) as a short localized date and time. */
 @Composable
 internal fun timeText(epochMillis: Long): String {
     val locale = LocalConfiguration.current.locales[0]
     return try {
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(locale).withZone(ZoneId.systemDefault())
-            .format(Instant.ofEpochMilli(epochMillis))
+            .format(epochInstant(epochMillis))
     } catch (_: java.time.DateTimeException) {
         stringResource(R.string.group_info_loading)
     }
@@ -110,7 +114,7 @@ internal fun activityText(epochMillis: Long?): String {
     val locale = LocalConfiguration.current.locales[0]
     return try {
         val zone = ZoneId.systemDefault()
-        val moment = Instant.ofEpochMilli(epochMillis).atZone(zone)
+        val moment = epochInstant(epochMillis).atZone(zone)
         if (moment.toLocalDate() == LocalDate.now(zone)) {
             DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(moment)
         } else {

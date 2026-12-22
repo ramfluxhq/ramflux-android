@@ -3,11 +3,20 @@
 
 package org.ramflux.android
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.Locales
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.text.intl.LocaleList
 import kotlinx.collections.immutable.persistentListOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -22,6 +31,9 @@ import org.ramflux.feature.chat.DirectDetailsState
 import org.ramflux.feature.mlsgroups.MlsCreateAction
 import org.ramflux.feature.mlsgroups.MlsCreateScreen
 import org.ramflux.feature.mlsgroups.MlsCreateUi
+import org.ramflux.feature.mlsgroups.MlsGroupRowUi
+import org.ramflux.feature.mlsgroups.MlsGroupsScreen
+import org.ramflux.feature.mlsgroups.MlsGroupsState
 import org.ramflux.feature.mlsgroups.MlsInviteAction
 import org.ramflux.feature.mlsgroups.MlsInviteContactUi
 import org.ramflux.feature.mlsgroups.MlsInviteScreen
@@ -140,5 +152,54 @@ class MlsWave2UiTest {
             assertEquals(1, reviewClicks)
             assertEquals(1, galleryClicks)
         }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun mlsGroupsScreenRendersLocalizedAttachmentPreviewOnlyWhenMarked() {
+        var locale by mutableStateOf("en")
+        val state = MlsGroupsState(
+            loaded = true,
+            rows = persistentListOf(
+                MlsGroupRowUi(
+                    id = "g-att",
+                    name = "Media Group",
+                    members = 3L,
+                    agents = 0L,
+                    lastActivityAt = 1_797_940_620_000L,
+                    unread = 1L,
+                    unreadMentions = 0L,
+                    snippet = null,
+                    catchUp = false,
+                    attachmentPreview = true
+                ),
+                MlsGroupRowUi(
+                    id = "g-empty",
+                    name = "Quiet Group",
+                    members = 2L,
+                    agents = 0L,
+                    lastActivityAt = 1_797_940_620L,
+                    unread = 0L,
+                    unreadMentions = 0L,
+                    snippet = null,
+                    catchUp = false,
+                    attachmentPreview = false
+                )
+            )
+        )
+        val links = object : MlsLinkActions {
+            override fun copy(link: String) = Unit
+            override fun share(link: String) = Unit
+            override fun paste(): String? = null
+        }
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
+                RamfluxTheme { MlsGroupsScreen(state = state, onAction = {}, links = links, rooted = true) }
+            }
+        }
+        // Positive & negative control: only the attachment-marked row shows the localized Attachment label.
+        compose.onAllNodesWithText("Attachment").assertCountEquals(1)
+        compose.runOnIdle { locale = "zh-CN" }
+        compose.onAllNodesWithText("附件").assertCountEquals(1)
     }
 }

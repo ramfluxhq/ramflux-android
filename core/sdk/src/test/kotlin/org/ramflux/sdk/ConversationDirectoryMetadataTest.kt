@@ -89,4 +89,21 @@ class ConversationDirectoryMetadataTest {
         assertEquals("contact.requested", request.topic)
         assertNull(request.row)
     }
+
+    @Test fun millisecondLastActivityNormalizesToSecondsInReadAndChangeEvents() {
+        val rawRead = (
+            """{"conversations":[""" +
+                """{"id":"g-ms","title":"Group","unread_count":0,"is_unread":false,"last_activity":1797940620000,"archived":false,"hidden":false},""" +
+                """{"id":"dm-s","title":"Direct","unread_count":0,"is_unread":false,"last_activity":1797940620,"archived":false,"hidden":false}""" +
+                """],"next_cursor":null}"""
+            ).toByteArray()
+        val rows = (ConversationDirectoryMetadataReader.read(SecretReply(SecretBytes.take(rawRead))) as CoreResult.Success).value.rows
+        assertEquals(listOf(1_797_940_620L, 1_797_940_620L), rows.map { it.lastActivity })
+        assertTrue(rawRead.all { it == 0.toByte() })
+
+        val rawEvent = """{"method":"conversation.changed","body":{"id":"g-ms","title":"Group","archived":false,"hidden":false,"last_activity":1797940620000,"unread_count":0,"is_unread":false}}""".toByteArray()
+        val eventRow = ConversationDirectoryMetadataReader.change(SecretReply(SecretBytes.take(rawEvent))).row
+        assertEquals(1_797_940_620L, eventRow?.lastActivity)
+        assertTrue(rawEvent.all { it == 0.toByte() })
+    }
 }

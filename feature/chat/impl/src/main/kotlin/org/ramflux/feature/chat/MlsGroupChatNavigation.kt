@@ -4,14 +4,17 @@
 package org.ramflux.feature.chat
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
@@ -38,6 +41,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -75,6 +80,7 @@ fun MlsGroupChatNavigation(
 
     fun sendUris(uris: List<Uri>, discardCameraAfter: Boolean = false) {
         if (uris.isEmpty()) return
+        vm.onAction(ChatAction.Load(accountId, groupId, groupId, title))
         scope.launch {
             for (uri in uris.take(MediaAttachment.MAX_PER_MESSAGE)) {
                 when (val loaded = withContext(Dispatchers.IO) { readPickedUri(context, uri) }) {
@@ -190,36 +196,47 @@ fun MlsGroupChatNavigation(
 }
 
 /** Every document type; the picker itself is the user's choice. */
-private val ANY_DOCUMENT = arrayOf(charArrayOf('*', '/', '*').concatToString())
+private val ANY_MIME = charArrayOf('*', '/', '*').concatToString()
+private val ANY_DOCUMENT = arrayOf(ANY_MIME)
 
 private const val MAX_GROUP_ATTACHMENT_BYTES = 16L * 1024L * 1024L
 private const val STREAM_BUFFER_BYTES = 8 * 1024
+private const val MAX_PICKED_NAME = 200
 private const val MLS_NOTICE_MS = 2_000L
 
-private sealed interface PickedRead {
+@VisibleForTesting
+sealed interface PickedRead {
     class Ok(val name: String, val mime: String, val bytes: ByteArray) : PickedRead
     data object TooLarge : PickedRead
     data object Failed : PickedRead
 }
 
-private fun readPickedUri(context: Context, uri: Uri): PickedRead {
+@VisibleForTesting
+fun readPickedUri(context: Context, uri: Uri): PickedRead {
     val resolver = context.contentResolver
-    var name = "attachment"
+    var rawName: String? = null
     var declaredSize: Long? = null
     runCatching {
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIdx >= 0) cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { name = it }
+                if (nameIdx >= 0) cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { rawName = it }
                 val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) declaredSize = cursor.getLong(sizeIdx)
             }
         }
     }
     if ((declaredSize ?: -1L) > MAX_GROUP_ATTACHMENT_BYTES) return PickedRead.TooLarge
+    val name = (rawName ?: uri.lastPathSegment?.substringAfterLast('/'))
+        ?.filterNot { it.isISOControl() }
+        ?.trim()
+        ?.take(MAX_PICKED_NAME)
+        ?.takeIf { it.isNotEmpty() }
+        ?: "attachment"
     val out = ByteArrayOutputStream()
+    var tooLarge = false
     val readOk = runCatching {
-        val stream = resolver.openInputStream(uri) ?: return PickedRead.Failed
+        val stream = openPickedStream(resolver, uri) ?: return PickedRead.Failed
         stream.use { input ->
             val buf = ByteArray(STREAM_BUFFER_BYTES)
             var total = 0L
@@ -227,13 +244,51 @@ private fun readPickedUri(context: Context, uri: Uri): PickedRead {
                 val read = input.read(buf)
                 if (read < 0) break
                 total += read
-                if (total > MAX_GROUP_ATTACHMENT_BYTES) return PickedRead.TooLarge
+                if (total > MAX_GROUP_ATTACHMENT_BYTES) {
+                    tooLarge = true
+                    break
+                }
                 out.write(buf, 0, read)
             }
         }
         true
     }.getOrDefault(false)
-    if (!readOk) return PickedRead.Failed
-    val mime = resolver.getType(uri) ?: "application/octet-stream"
-    return PickedRead.Ok(name, mime, out.toByteArray())
+    if (tooLarge) return PickedRead.TooLarge
+    if (!readOk || out.size() <= 0) return PickedRead.Failed
+    val bytes = out.toByteArray()
+    val mime = resolvePickedMime(resolver, uri, name, bytes)
+    return PickedRead.Ok(name, mime, bytes)
+}
+
+private fun openPickedStream(resolver: ContentResolver, uri: Uri): InputStream? {
+    runCatching { resolver.openInputStream(uri) }.getOrNull()?.let { return it }
+    runCatching { resolver.openAssetFileDescriptor(uri, "r")?.createInputStream() }.getOrNull()?.let { return it }
+    return runCatching { resolver.openTypedAssetFileDescriptor(uri, ANY_MIME, null)?.createInputStream() }.getOrNull()
+}
+
+private fun resolvePickedMime(resolver: ContentResolver, uri: Uri, name: String, bytes: ByteArray): String {
+    val providerMime = runCatching { resolver.getType(uri) }.getOrNull()
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && it != ANY_MIME }
+    if (providerMime != null) return providerMime
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it.isNotEmpty() && it != name }
+    val byExt = ext?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    if (byExt != null) return byExt
+    return sniffImageMime(bytes) ?: "application/octet-stream"
+}
+
+private fun sniffImageMime(bytes: ByteArray): String? = when {
+    bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte() -> "image/jpeg"
+    bytes.size >= 8 &&
+        bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() &&
+        bytes[4] == 0x0D.toByte() && bytes[5] == 0x0A.toByte() && bytes[6] == 0x1A.toByte() && bytes[7] == 0x0A.toByte() -> "image/png"
+    bytes.size >= 6 &&
+        bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte() && bytes[3] == 0x38.toByte() &&
+        (bytes[4] == 0x37.toByte() || bytes[4] == 0x39.toByte()) && bytes[5] == 0x61.toByte() -> "image/gif"
+    bytes.size >= 12 &&
+        bytes[0] == 0x52.toByte() && bytes[1] == 0x49.toByte() && bytes[2] == 0x46.toByte() && bytes[3] == 0x46.toByte() &&
+        bytes[8] == 0x57.toByte() && bytes[9] == 0x45.toByte() && bytes[10] == 0x42.toByte() && bytes[11] == 0x50.toByte() -> "image/webp"
+    else -> null
 }

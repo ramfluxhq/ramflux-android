@@ -45,6 +45,7 @@
     <string name="group_list_retry">再試一次</string>
     <string name="group_list_refresh">重新整理</string>
     <string name="group_list_mention">提及了你</string>
+    <string name="group_list_attachment">附件</string>
     <string name="group_list_back">返回</string>
     <string name="group_create_title">建立群組</string>
     <string name="group_create_name">群組名稱</string>

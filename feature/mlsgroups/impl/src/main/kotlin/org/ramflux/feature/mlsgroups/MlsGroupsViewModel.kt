@@ -22,7 +22,9 @@ import org.ramflux.data.AccountAccessRepository
 import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.MlsGroupDeepLink
 import org.ramflux.data.MlsGroupListState
+import org.ramflux.data.MlsGroupPostKind
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsJoinOutcome
 import org.ramflux.data.MlsJoinState
@@ -121,11 +123,16 @@ class MlsGroupsViewModel(
         val now = clock()
         return MlsGroupsState(
             rows = list.rows.map {
+                val last = it.lastPost
+                val snippet = last?.snippet?.takeIf { text ->
+                    text.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(text)
+                }
                 MlsGroupRowUi(
                     it.groupId, it.name, it.members, it.agents, it.lastActivityAt, it.unread, it.unreadMentions,
-                    it.lastPost?.snippet, it.catchUp != org.ramflux.data.MlsGroupCatchUp.IDLE,
+                    snippet, it.catchUp != org.ramflux.data.MlsGroupCatchUp.IDLE,
                     avatarPath = avatars[it.groupId],
-                    syncing = it.isSyncing
+                    syncing = it.isSyncing,
+                    attachmentPreview = snippet == null && last?.kind == MlsGroupPostKind.ATTACHMENT
                 )
             }.toImmutableList(),
             pending = join.pending.filter { (it.expiresAt ?: Long.MAX_VALUE) > now }

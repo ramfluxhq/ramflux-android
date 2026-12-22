@@ -53,7 +53,7 @@ internal class DefaultConversationDirectoryRepository(
                 unread = g.unread.toULong(),
                 archived = false,
                 isUnread = g.unread > 0L,
-                lastActivity = g.lastActivityAt,
+                lastActivity = g.lastActivityAt?.let(::normalizeEpochSeconds),
                 muted = g.push == MlsPush.NONE,
                 group = true,
                 groupId = g.groupId,
@@ -67,9 +67,10 @@ internal class DefaultConversationDirectoryRepository(
 
     private fun MlsGroupInfoMetadata.groupPreview(): ConversationPreview {
         val last = lastPost ?: return ConversationPreview.None
-        if (last.kind == MlsPostKind.ATTACHMENT) return ConversationPreview.Attachment
         val snippet = last.snippet?.takeIf { it.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(it) }
-            ?: return ConversationPreview.None
+        if (snippet == null) {
+            return if (last.kind == MlsPostKind.ATTACHMENT) ConversationPreview.Attachment else ConversationPreview.None
+        }
         val author = last.author?.display?.takeIf { it.isNotBlank() }
         return ConversationPreview.Text(if (author != null) "$author: $snippet" else snippet)
     }
@@ -145,7 +146,7 @@ internal class DefaultConversationDirectoryRepository(
         val identifier = sdkTitle == null && named == null && !group
         val shown = sdkTitle ?: named ?: if (identifier) PeerDirectory.shortIdentifier(peer, id) else id
         return ConversationSummary(
-            id, shown, unread, archived, isUnread, lastActivity, muted, group, groupId.takeIf { group },
+            id, shown, unread, archived, isUnread, lastActivity?.let(::normalizeEpochSeconds), muted, group, groupId.takeIf { group },
             titleIsIdentifier = identifier, ai = known?.ai == true, peer = peer.takeIf { isDirect() },
             preview = preview()
         )
@@ -162,6 +163,11 @@ internal class DefaultConversationDirectoryRepository(
     companion object {
         const val PAGE = 100
         private const val MLS_GROUP_LIMIT = 200
+        private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
+        private const val MILLIS_PER_SECOND = 1_000L
+
+        private fun normalizeEpochSeconds(value: Long): Long =
+            if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value
 
         /** Journal topics of the pinned SDK (`bus/journal/project.rs`): rows, new messages, MLS group events and inbound requests. */
         private val REQUEST_TOPICS = setOf("contact.requested", "contact.accepted", "contact.declined", "contact.blocked", "contact.request.expired")

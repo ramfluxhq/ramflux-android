@@ -294,14 +294,20 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
             }
-            is SettingsAction.Revoke -> if (local.value.devices.any { it.id == action.id && !it.local && !it.isPrimary }) {
-                local.update { it.copy(confirmRevoke = action.id) }
+            is SettingsAction.Revoke -> {
+                val currentDevices = local.value.devices
+                val localIsPrimary = currentDevices.any { it.local && it.isPrimary }
+                if (localIsPrimary && currentDevices.any { it.id == action.id && !it.local && !it.isPrimary }) {
+                    local.update { it.copy(confirmRevoke = action.id) }
+                }
             }
             SettingsAction.CancelRevoke -> local.update { it.copy(confirmRevoke = null) }
             SettingsAction.ConfirmRevoke -> {
                 val device = local.value.confirmRevoke ?: return
                 local.update { it.copy(confirmRevoke = null) }
-                if (local.value.devices.none { it.id == device && !it.local && !it.isPrimary }) return
+                val currentDevices = local.value.devices
+                val localIsPrimary = currentDevices.any { it.local && it.isPrimary }
+                if (!localIsPrimary || currentDevices.none { it.id == device && !it.local && !it.isPrimary }) return
                 val account = activeAccount ?: return
                 capability {
                     devices.revoke(account, device).also { if (it is ClientResult.Ready) read() }

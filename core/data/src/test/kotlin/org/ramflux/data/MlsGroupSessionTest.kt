@@ -2028,6 +2028,99 @@ class MlsGroupSessionTest {
         assertEquals(infoAfterOpen + 2, fake.count("info"))
         assertEquals(18L, s.info(account, group).first().group?.quotaPost?.remaining)
     }
+
+    @Test fun livePostEventsUpdateGroupListLastPostForAttachmentAndTextWithoutOverwritingOnServiceRows() = runTest {
+        val fake = Fake()
+        fake.listRows = listOf(
+            testGroup(group).copy(
+                lastActivityAt = 1_797_940_500_000L,
+                lastLogSeq = 10L,
+                lastPost = MlsGroupLastPost(10L, MlsGroupPostKind.TEXT, null, "Earlier text", 1_797_940_500_000L),
+            )
+        )
+        val s = MlsGroupSession(fake, scope(this))
+        s.watch(account)
+        s.loadGroups(account)
+        runCurrent()
+
+        val author = MlsGroupAuthor("a1", "Alice", aiFlag = false, isMe = false)
+        fake.events.tryEmit(
+            MlsGroupSignal.Post(
+                group,
+                MlsGroupPost(
+                    logSeq = 11L,
+                    postId = "att-11",
+                    author = author,
+                    appendedAt = 1_797_940_620_000L,
+                    kind = MlsGroupPostKind.ATTACHMENT,
+                    text = null,
+                    replyTo = null,
+                    mentions = emptyList(),
+                    state = MlsGroupPostState.Sent(11L),
+                    changes = emptyList(),
+                    settingsName = null,
+                    settingsApproval = null,
+                    by = null,
+                ),
+            )
+        )
+        runCurrent()
+        val afterAttachment = s.groups(account).first().rows.single()
+        assertEquals(1_797_940_620_000L, afterAttachment.lastActivityAt)
+        assertEquals(MlsGroupPostKind.ATTACHMENT, afterAttachment.lastPost?.kind)
+        assertNull(afterAttachment.lastPost?.snippet)
+
+        // Service row bumps activity time but preserves the last content post preview.
+        fake.events.tryEmit(
+            MlsGroupSignal.Service(
+                group,
+                MlsGroupPost(
+                    logSeq = 12L,
+                    postId = "",
+                    author = null,
+                    appendedAt = 1_797_940_630_000L,
+                    kind = MlsGroupPostKind.SETTINGS,
+                    text = null,
+                    replyTo = null,
+                    mentions = emptyList(),
+                    state = MlsGroupPostState.Sent(12L),
+                    changes = emptyList(),
+                    settingsName = "Renamed",
+                    settingsApproval = null,
+                    by = author,
+                ),
+            )
+        )
+        runCurrent()
+        val afterService = s.groups(account).first().rows.single()
+        assertEquals(MlsGroupPostKind.ATTACHMENT, afterService.lastPost?.kind)
+
+        // Subsequent text post replaces preview cleanly.
+        fake.events.tryEmit(
+            MlsGroupSignal.Post(
+                group,
+                MlsGroupPost(
+                    logSeq = 13L,
+                    postId = "txt-13",
+                    author = author,
+                    appendedAt = 1_797_940_640_000L,
+                    kind = MlsGroupPostKind.TEXT,
+                    text = "Latest text",
+                    replyTo = null,
+                    mentions = emptyList(),
+                    state = MlsGroupPostState.Sent(13L),
+                    changes = emptyList(),
+                    settingsName = null,
+                    settingsApproval = null,
+                    by = null,
+                ),
+            )
+        )
+        runCurrent()
+        val afterText = s.groups(account).first().rows.single()
+        assertEquals(MlsGroupPostKind.TEXT, afterText.lastPost?.kind)
+        assertEquals("Latest text", afterText.lastPost?.snippet)
+    }
 }
 
 /** A group row of [id]: an owner of an approval group unless told otherwise. */

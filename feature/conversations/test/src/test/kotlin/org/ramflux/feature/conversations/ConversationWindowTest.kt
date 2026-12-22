@@ -57,6 +57,25 @@ class ConversationWindowTest {
         assertEquals(listOf("c000001", "c000004"), window.ordered().map { it.id })
     }
 
+    @Test fun windowNormalizesMillisecondTimestampsAndSortsConsistentlyWithDirectSeconds() {
+        val window = ConversationWindow(capacity = 10)
+        val dmOlder = ConversationSummary("dm-older", "Older DM", 0u, false, false, 1_797_940_500L)
+        val mlsMillis = ConversationSummary("g-mls", "MLS Group", 1u, false, true, 1_797_940_620_000L, group = true, groupId = "g-mls")
+        val dmEqual = ConversationSummary("dm-equal", "Same Second DM", 0u, false, false, 1_797_940_620L)
+        val dmNewer = ConversationSummary("dm-newer", "Newer DM", 0u, false, false, 1_797_940_680L)
+
+        window.merge(listOf(dmOlder, mlsMillis, dmEqual, dmNewer))
+        val ordered = window.ordered()
+        assertEquals(listOf("dm-newer", "dm-equal", "g-mls", "dm-older"), ordered.map { it.id })
+        assertEquals(listOf(1_797_940_680L, 1_797_940_620L, 1_797_940_620L, 1_797_940_500L), ordered.map { it.lastActivity })
+
+        // Live upsert with millisecond timestamp also normalizes to Unix seconds and sorts ahead of older rows only.
+        window.upsert(mlsMillis.copy(lastActivity = 1_797_940_650_000L), titled = true)
+        val afterUpsert = window.ordered()
+        assertEquals(listOf("dm-newer", "g-mls", "dm-equal", "dm-older"), afterUpsert.map { it.id })
+        assertEquals(1_797_940_650L, afterUpsert[1].lastActivity)
+    }
+
     @Test fun liveChangesReorderTheLoadedWindowAndStopWhenHidden() = runTest(timeout = 5.seconds) {
         val directory = FakeConversationDirectory().apply {
             response = { ClientResult.Ready(ConversationPage(listOf(row(1, 10), row(2, 20)), null)) }

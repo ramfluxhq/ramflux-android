@@ -45,6 +45,7 @@
     <string name="group_list_retry">Intentar de nuevo</string>
     <string name="group_list_refresh">Actualizar</string>
     <string name="group_list_mention">Te menciona</string>
+    <string name="group_list_attachment">Adjunto</string>
     <string name="group_list_back">Atrás</string>
     <string name="group_create_title">Nuevo grupo</string>
     <string name="group_create_name">Nombre del grupo</string>

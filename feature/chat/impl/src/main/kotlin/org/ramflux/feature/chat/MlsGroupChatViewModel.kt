@@ -475,10 +475,16 @@ class MlsGroupChatViewModel(
         }
     }
 
+    private fun canSendNow(): Boolean {
+        val effectiveReadOnly = if (latestInfo.group?.dissolved == true) MlsReadOnly.DISSOLVED else latest.readOnly
+        val limited = latest.limitedUntil?.takeIf { it > clock() }
+        return effectiveReadOnly == null && limited == null
+    }
+
     /** Uploads a picked file via `attachment.prepare.*` (`kind: "group"`) and sends it via `group.send {prepares}`. */
     fun sendPickedAttachment(fileName: String, mime: String, bytes: ByteArray) {
         val target = ids.value ?: return
-        if (!state.value.canSend) return
+        if (!canSendNow()) return
         val prevDraft = local.value.draft
         val caption = prevDraft.trim().takeIf { it.isNotEmpty() }
         local.value = local.value.copy(draft = "", attachmentError = null)
@@ -505,7 +511,7 @@ class MlsGroupChatViewModel(
 
     /** Stages a bundled static WebP sticker directly (bypassing MediaNormalizer) and sends it via `group.send`. */
     private fun sendSticker(target: Ids?, packId: String, stickerId: String) {
-        if (target == null || !state.value.canSend) return
+        if (target == null || !canSendNow()) return
         local.value = local.value.copy(attachmentError = null)
         viewModelScope.launch {
             val staged = stager.sticker(target.account, packId, stickerId)
