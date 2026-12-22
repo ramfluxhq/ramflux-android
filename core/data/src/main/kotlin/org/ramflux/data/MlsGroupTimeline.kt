@@ -122,7 +122,7 @@ data class MlsTimelineWindow(
         rows.forEach { row ->
             val slot = row.logSeq ?: return@forEach
             val stamped = if (row.postId in deleted || bySlot[slot]?.state == MlsGroupPostState.Deleted) {
-                row.copy(state = MlsGroupPostState.Deleted, text = null)
+                row.copy(state = MlsGroupPostState.Deleted, text = null, surfaceRef = null, surfaceId = null)
             } else {
                 row
             }
@@ -183,7 +183,11 @@ data class MlsTimelineWindow(
     /** A post became `deleted`: its row stays as a tombstone. [postLogSeq] is the post's own position. */
     fun tombstone(postId: String, postLogSeq: Long?): MlsTimelineWindow {
         val marked = posts.map {
-            if (it.postId == postId || (postLogSeq != null && it.logSeq == postLogSeq)) it.copy(state = MlsGroupPostState.Deleted, text = null) else it
+            if (it.postId == postId || (postLogSeq != null && it.logSeq == postLogSeq)) {
+                it.copy(state = MlsGroupPostState.Deleted, text = null, surfaceRef = null, surfaceId = null)
+            } else {
+                it
+            }
         }
         return copy(posts = marked, deleted = deleted + postId)
     }

@@ -698,4 +698,45 @@ class DefaultMlsGroupRepositoryTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun mlsGroupCardSurfaceMetadataPropagatesAndClearsOnTombstone() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            bodyFor = { method ->
+                if (method == "group.history") {
+                    json(
+                        """{"posts":[
+                            {"log_seq":10,"post_id":"p-card","author":{"anchor":"ag1","display":"OpsBot","ai_flag":true,"is_me":false},
+                             "appended_at":1735000000000,"kind":"card","body":"{\"surfaceId\":\"qa_form_10\"}",
+                             "surface_ref":"ref-card-10","surface_id":"qa_form_10","state":"sent"},
+                            {"log_seq":11,"post_id":"p-broken","author":{"anchor":"ag1","display":"OpsBot","ai_flag":true,"is_me":false},
+                             "appended_at":1735000001000,"kind":"card","body":"{bad","surface_ref":null,"surface_id":null,"state":"sent"}
+                        ],"floor_log_seq":1,"last_log_seq":11,"more":false}""",
+                    )
+                } else {
+                    null
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-card-surface", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client })
+            val history = (repo.history("acc", "g1", null, null, 50) as ClientResult.Ready).value
+            assertEquals(2, history.posts.size)
+            assertEquals("ref-card-10", history.posts[0].surfaceRef)
+            assertEquals("qa_form_10", history.posts[0].surfaceId)
+            assertEquals(null, history.posts[0].text)
+            assertEquals(null, history.posts[1].surfaceRef)
+            assertEquals(null, history.posts[1].surfaceId)
+
+            val window = MlsTimelineWindow().page(history, older = false, newestPage = true)
+            val tombstoned = window.tombstone("p-card", 10L)
+            val deleted = tombstoned.posts.first { it.postId == "p-card" }
+            assertEquals(MlsGroupPostState.Deleted, deleted.state)
+            assertEquals(null, deleted.surfaceRef)
+            assertEquals(null, deleted.surfaceId)
+        } finally {
+            client.close()
+        }
+    }
 }

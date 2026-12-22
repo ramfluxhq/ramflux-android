@@ -632,4 +632,67 @@ class MlsGroupMetadataTest {
         )
         assertEquals(MlsPostState.RateLimited(null, "post"), rateLimitedNullLimit.state)
     }
+
+    @Test fun cardPostsParseSurfaceRefAndSurfaceIdOnHistoryAndEventAndFailClosedWhenMissingOrBlank() {
+        val history = ok(
+            MlsGroupMetadataReader.history(
+                reply(
+                    """{"posts":[
+                    {"log_seq":30,"post_id":"p-form","author":$author,"appended_at":1735000000000,"kind":"card",
+                     "body":"{\"surfaceId\":\"qa_form_30\",\"fallbackText\":\"raw-must-not-be-read\"}",
+                     "surface_ref":"ref-form-30","surface_id":"qa_form_30","state":"sent"},
+                    {"log_seq":31,"post_id":"p-null","author":$author,"appended_at":1735000001000,"kind":"card",
+                     "body":"{\"broken\":true","surface_ref":null,"surface_id":null,"state":"sent"},
+                    {"log_seq":32,"post_id":"p-absent","author":$author,"appended_at":1735000002000,"kind":"card",
+                     "body":"{}","state":"sent"},
+                    {"log_seq":33,"post_id":"p-blank","author":$author,"appended_at":1735000003000,"kind":"card",
+                     "body":"{}","surface_ref":"","surface_id":"   ","state":"sent"},
+                    {"log_seq":34,"post_id":"p-text","author":$author,"appended_at":1735000004000,"kind":"text",
+                     "body":"hello","surface_ref":"spoof-ref","surface_id":"spoof-id","state":"sent"}],
+                    "floor_log_seq":1,"last_log_seq":34,"more":false}""",
+                ),
+            ),
+        )
+        assertEquals(5, history.posts.size)
+
+        val validCard = history.posts[0]
+        assertEquals(MlsPostKind.CARD, validCard.kind)
+        assertEquals("ref-form-30", validCard.surfaceRef)
+        assertEquals("qa_form_30", validCard.surfaceId)
+        assertNull("Raw card_json body must never be decoded into text", validCard.text)
+        assertFalse(validCard.toString().contains("ref-form-30"))
+        assertFalse(validCard.toString().contains("qa_form_30"))
+
+        // Negative controls: null, absent, and blank surface_ref / surface_id collapse to null.
+        assertNull(history.posts[1].surfaceRef)
+        assertNull(history.posts[1].surfaceId)
+        assertNull(history.posts[2].surfaceRef)
+        assertNull(history.posts[2].surfaceId)
+        assertNull(history.posts[3].surfaceRef)
+        assertNull(history.posts[3].surfaceId)
+        // Non-card posts ignore surface_ref / surface_id.
+        assertEquals("hello", history.posts[4].text)
+        assertNull(history.posts[4].surfaceRef)
+        assertNull(history.posts[4].surfaceId)
+
+        // group.event kind == "post" with kind == "card": positive & negative controls.
+        val liveCard = event(
+            """{"method":"group.event","body":{"seq":40,"group_id":"g1","kind":"post","log_seq":35,
+                "post":{"log_seq":35,"post_id":"p-live","author":$author,"appended_at":1735000005000,"kind":"card",
+                "body":"{\"surfaceId\":\"qa_chart_35\"}","surface_ref":"ref-chart-35","surface_id":"qa_chart_35","state":"sent"}}}""",
+        ) as MlsEventMetadata.Post
+        assertEquals(MlsPostKind.CARD, liveCard.post.kind)
+        assertEquals("ref-chart-35", liveCard.post.surfaceRef)
+        assertEquals("qa_chart_35", liveCard.post.surfaceId)
+        assertNull(liveCard.post.text)
+
+        val liveBroken = event(
+            """{"method":"group.event","body":{"seq":41,"group_id":"g1","kind":"post","log_seq":36,
+                "post":{"log_seq":36,"post_id":"p-live-bad","author":$author,"appended_at":1735000006000,"kind":"card",
+                "body":"{}","surface_ref":"   ","surface_id":null,"state":"sent"}}}""",
+        ) as MlsEventMetadata.Post
+        assertEquals(MlsPostKind.CARD, liveBroken.post.kind)
+        assertNull(liveBroken.post.surfaceRef)
+        assertNull(liveBroken.post.surfaceId)
+    }
 }

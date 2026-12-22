@@ -476,6 +476,8 @@ data class MlsPostMetadata(
     val reactions: List<MlsReactionMetadata> = emptyList(),
     val attachments: List<MlsAttachmentMetadata> = emptyList(),
     val closerReason: String? = null,
+    val surfaceRef: String? = null,
+    val surfaceId: String? = null,
 ) {
     override fun toString() = "MlsPostMetadata(<redacted>)"
 }
@@ -1198,6 +1200,8 @@ object MlsGroupMetadataReader {
                     editedAt = f.optionalUnsigned(row, "edited_at"),
                     reactions = reactions(f, row),
                     attachments = attachments(f, row),
+                    surfaceRef = if (kind == MlsPostKind.CARD) text(f, row, "surface_ref", BOUND)?.takeIf { it.isNotBlank() } else null,
+                    surfaceId = if (kind == MlsPostKind.CARD) text(f, row, "surface_id", BOUND)?.takeIf { it.isNotBlank() } else null,
                 )
             }
         }

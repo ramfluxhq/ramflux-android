@@ -358,6 +358,8 @@ data class MlsGroupPost(
     val reactions: List<MlsGroupReaction> = emptyList(),
     val attachments: List<MlsGroupAttachment> = emptyList(),
     val closerReason: String? = null,
+    val surfaceRef: String? = null,
+    val surfaceId: String? = null,
 ) {
     override fun toString() = "MlsGroupPost(<redacted>)"
 }

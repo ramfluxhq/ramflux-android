@@ -75,7 +75,11 @@ class CardRenderInput(
     /** The key of the control whose last event came back `stale_dropped`; it reverts to the shown value. */
     val staleKey: String? = null,
     /** Changes every time a stale event arrives, so the same stale answer reverts the field again. */
-    val staleSeq: Long = 0
+    val staleSeq: Long = 0,
+    /** Optional peer-controlled author display name for group or named card headers. */
+    val author: String? = null,
+    /** Whether to display the SDK-verified AI marker in the header (true by default for 1:1 agent cards). */
+    val showAiMarker: Boolean = true
 ) {
     override fun toString() = "CardRenderInput(<redacted>)"
 }
@@ -178,7 +182,7 @@ fun CardRenderer(
     }
 }
 
-/** Header row: the agent marker (spec 3.2) and the lifecycle chip. The author name is not in the surface feed yet. */
+/** Header row: optional author name, verified agent marker (spec 3.2), and lifecycle chip. */
 @Composable
 private fun CardHeader(input: CardRenderInput) {
     val chip = when (input.lifecycle) {
@@ -190,12 +194,28 @@ private fun CardHeader(input: CardRenderInput) {
         CardLifecycle.OVER_LIMIT -> R.string.card_status_over_limit
         else -> null
     }
+    val author = input.author?.takeIf { it.isNotBlank() }
+    if (author == null && !input.showAiMarker && chip == null) return
     val theme = LocalRFTheme.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        KitAiMarker()
-        Spacer(Modifier.width(8.dp))
-        Spacer(Modifier.weight(1f))
+        Row(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (author != null) {
+                UntrustedText(
+                    author,
+                    Modifier.weight(1f, fill = false),
+                    kind = UntrustedKind.Name,
+                    style = kitStyle(theme.size_secondary, FontWeight.SemiBold, theme.text, 1.35f),
+                    maxLines = 1
+                )
+            }
+            if (input.showAiMarker) KitAiMarker()
+        }
         if (chip != null) {
+            Spacer(Modifier.width(8.dp))
             Box(Modifier.background(theme.surface, shapeOf(theme.radius_chip)).padding(horizontal = 8.dp, vertical = 4.dp)) {
                 KitMeta(stringResource(chip))
             }

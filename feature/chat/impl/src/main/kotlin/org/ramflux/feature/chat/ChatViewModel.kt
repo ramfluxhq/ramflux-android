@@ -3693,8 +3693,6 @@ private const val CARD_WINDOW = 200
 /** At most one "input not applied" notice per card in this interval. */
 private const val INPUT_NOTICE_INTERVAL_NANOS = 5_000_000_000L
 
-private data class CardLook(val locale: String, val dark: Boolean)
-
 private fun localQueue(media: MediaRepository, session: ClientSessionRepository) =
     MediaTransfers(media, session, CoroutineScope(SupervisorJob() + Dispatchers.Main))
 private const val GALLERY_WINDOW = 2_000
@@ -3781,12 +3779,6 @@ private fun rank(state: String) = when (state) {
     "delivered" -> 2
     "sent" -> 1
     else -> 0
-}
-
-/** A card answer that failed: an unknown outcome is said plainly, so the user checks the conversation before resending. */
-private fun cardSubmitFailure(problem: ClientProblem): UiText = when (problem.outcome) {
-    ClientOutcome.UNKNOWN -> uiText(R.string.chat_card_submit_unknown)
-    else -> sendFailure(problem)
 }
 
 private fun sendFailure(problem: ClientProblem): UiText = when (problem.outcome) {

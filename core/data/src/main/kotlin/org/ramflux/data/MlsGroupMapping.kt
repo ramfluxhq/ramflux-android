@@ -274,6 +274,8 @@ internal object MlsGroupMapping {
         reactions = value.reactions.map(::reaction),
         attachments = value.attachments.map(::attachment),
         closerReason = value.closerReason,
+        surfaceRef = value.surfaceRef,
+        surfaceId = value.surfaceId,
     )
 
     fun history(value: MlsHistoryMetadata) =

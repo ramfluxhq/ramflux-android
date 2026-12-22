@@ -318,7 +318,8 @@ fun ChatScreen(
             val undoRow = state.mls?.voidableRowId?.takeIf { it == state.selectedId }
             if (undoRow != null && selected != null) MlsVoidActionSheet(selected, bottomInset, onAction)
             if (selected != null && undoRow == null && actionsFor(selected, state.mls != null).isNotEmpty()) {
-                MessageActions(selected, state, stamps, anchors.pressed, bottomInset, onAction) { text ->
+                val bubbleCap = kitBubbleCap(maxWidth)
+                MessageActions(selected, state, stamps, anchors.pressed, bubbleCap, bottomInset, onAction) { text ->
                     selectTextContent = text
                 }
             }
@@ -862,6 +863,17 @@ private fun Message(
                             onLongClick = if (open) select else null,
                             onAction = onAction
                         )
+                    } else if (row.card != null) {
+                        GroupCardMessage(
+                            row = row,
+                            card = row.card,
+                            own = own,
+                            group = state.groupId != null,
+                            stamps = stamps,
+                            cap = cap,
+                            modifier = press,
+                            onAction = onAction
+                        )
                     } else {
                         Attachments(row.attachments, own, stamps.time(row.sentAt), cap, onAction)
                         val text = (row.content as? UiText.Data)?.value
@@ -879,6 +891,49 @@ private fun Message(
             } else if (row.delivery == LocalDelivery.FAILED) {
                 FailedLine(row, onAction)
             }
+        }
+    }
+}
+
+/** Renders a group card post through `:feature:cards` while keeping reply context, author/AI metadata, and timestamp. */
+@Composable
+private fun GroupCardMessage(
+    row: MessageItem,
+    card: CardItem,
+    own: Boolean,
+    group: Boolean,
+    stamps: Stamps,
+    cap: Dp,
+    modifier: Modifier = Modifier,
+    onAction: (ChatAction) -> Unit = {}
+) {
+    val theme = LocalRFTheme.current
+    val author = if (group && !own) row.sender.ifBlank { stringResource(R.string.chat_member_fallback) } else null
+    val showAi = if (group) row.senderAi else true
+    val quote = row.replyPreview?.render()?.takeIf { it.isNotBlank() }
+    val time = stamps.time(row.sentAt)
+    Column(
+        modifier.widthIn(max = cap).testTag(row.id),
+        horizontalAlignment = if (own) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy((theme.gap * QUARTER).dp)
+    ) {
+        if (quote != null) {
+            Row(
+                Modifier
+                    .widthIn(max = cap)
+                    .clip(RoundedCornerShape(theme.radius_sm.dp))
+                    .background(theme.surface)
+                    .padding(horizontal = (theme.gap * HALF).dp, vertical = (theme.gap * QUARTER).dp),
+                horizontalArrangement = Arrangement.spacedBy((theme.gap * QUARTER).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KitIcon("reply", CARD_QUOTE_ICON, theme.secondary)
+                KitMeta(quote, tone = theme.secondary)
+            }
+        }
+        CardView(card, cap, Modifier.fillMaxWidth(), onAction, author = author, showAiMarker = showAi)
+        if (!time.isNullOrBlank()) {
+            KitMeta(time, Modifier.align(Alignment.End), tone = theme.secondary)
         }
     }
 }
@@ -1155,6 +1210,12 @@ private fun Composer(
             uiText(R.string.chat_replying_to, UiText.Untrusted(it)).render()
         } ?: stringResource(R.string.ui_replying)
     }
+    val replyExcerpt = if (author == null) {
+        null
+    } else {
+        target?.content?.render()?.takeIf { it.isNotBlank() }
+            ?: target?.card?.state?.fallback?.takeIf { it.isNotBlank() }
+    }
     KitComposer(
         state.draft,
         { onAction(ChatAction.Draft(it)) },
@@ -1164,7 +1225,7 @@ private fun Composer(
         sendActive = state.canSend && !state.sending && state.draft.isNotBlank(),
         attachEnabled = state.canSend && !state.sending && state.composer == ComposerMode.SEND,
         replyAuthor = author,
-        replyExcerpt = if (author == null) null else target?.content?.render(),
+        replyExcerpt = replyExcerpt,
         onCloseReply = if (state.composer == ComposerMode.SEND) null else ({ onAction(ChatAction.CancelComposer) }),
         maxLines = COMPOSER_LINES,
         enabled = !state.sending,
@@ -1470,6 +1531,7 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     state: ChatState,
     stamps: Stamps,
     anchor: Rect?,
+    cap: Dp,
     bottomInset: WindowInsets,
     onAction: (ChatAction) -> Unit,
     onSelectText: (String) -> Unit
@@ -1549,6 +1611,8 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
         }
         if (isStickerMessage(row)) {
             StickerMessage(row, own, state.groupId != null, stamps.time(row.sentAt), onAction = {})
+        } else if (row.card != null) {
+            GroupCardMessage(row, row.card, own, state.groupId != null, stamps, cap, onAction = {})
         } else {
             Bubble(row, own, state.groupId != null, stamps, null)
         }
@@ -1675,7 +1739,9 @@ private fun rememberStamps(clock: Clock): Stamps {
 
 private const val AVATAR = 36f
 private const val HEADER_HEIGHT = 60f
+private const val HALF = 0.5f
 private const val QUARTER = 0.25f
+private const val CARD_QUOTE_ICON = 14f
 private const val MENTION_PILL_HIT = 48f
 private const val MENTION_PILL_ICON = 20f
 private const val SELECT_TEXT_LINE = 1.45f

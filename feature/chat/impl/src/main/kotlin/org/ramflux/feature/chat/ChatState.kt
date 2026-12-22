@@ -165,7 +165,9 @@ enum class GroupReason {
     /** For a local row: what it is, which decides the actions it offers. */
     val local: LocalRow = LocalRow.LOCAL,
     /** For a local row: whether Retry or "Send again" is offered (not when the files to send are gone). */
-    val canRetry: Boolean = true
+    val canRetry: Boolean = true,
+    /** An MLS group card surface bound to this post via the SDK `card.session.*` pipeline; null for non-card rows. */
+    val card: CardItem? = null
 ) : TimelineItem {
     override fun toString() = "MessageItem(<redacted>)"
 }

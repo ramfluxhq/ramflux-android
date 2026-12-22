@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -48,6 +49,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.ramflux.data.MediaAttachment
+import org.ramflux.designsystem.LocalRFDark
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.rememberAppLockCheckedResult
@@ -137,6 +139,9 @@ fun MlsGroupChatNavigation(
     BackHandler(enabled = state.selectedId != null) { vm.onAction(ChatAction.Dismiss) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onForeground() }
     LaunchedEffect(vm, accountId, groupId, title) { vm.onAction(ChatAction.Load(accountId, groupId, groupId, title)) }
+    val cardLocale = LocalConfiguration.current.locales[0].toLanguageTag()
+    val cardDark = LocalRFDark.current
+    LaunchedEffect(vm, cardLocale, cardDark) { vm.onAction(ChatAction.CardAppearance(cardLocale, cardDark)) }
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
@@ -146,6 +151,19 @@ fun MlsGroupChatNavigation(
                 is ChatEvent.Copy -> {
                     clipboard.setText(AnnotatedString(event.text))
                     notice = R.string.chat_copied
+                }
+                is ChatEvent.OpenUrl -> runCatching {
+                    // Only web links leave the app; any other scheme in a card link is dropped.
+                    val uri = event.url.toUri()
+                    if (uri.scheme.equals("https", ignoreCase = true) || uri.scheme.equals("http", ignoreCase = true)) {
+                        // In the browser's own task, so it never sits above the app-lock cover in this one.
+                        context.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                uri
+                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
                 }
                 is ChatEvent.Pick -> when (event.source) {
                     PickSource.PHOTO -> photoPicker.launch(

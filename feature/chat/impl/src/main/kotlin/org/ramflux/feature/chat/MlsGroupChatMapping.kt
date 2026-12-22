@@ -19,6 +19,8 @@ import org.ramflux.data.MlsLocalPhase
 import org.ramflux.data.MlsLocalSend
 import org.ramflux.data.MlsSendFailure
 import org.ramflux.data.MlsTimelineState
+import org.ramflux.data.cards.CardImageSource
+import org.ramflux.data.cards.CardState
 import org.ramflux.designsystem.UiText
 
 /** Maps the session's timeline of one MLS group to the shared chat screen's rows. Pure; nothing here logs. */
@@ -45,7 +47,10 @@ internal object MlsGroupChatMapping {
         undecryptable: MlsGroupWarning.Undecryptable? = null,
         isAdmin: Boolean = false,
         downloads: Map<String, String> = emptyMap(),
-        downloading: Set<String> = emptySet()
+        downloading: Set<String> = emptySet(),
+        cardStates: Map<String, CardState> = emptyMap(),
+        cardStale: Map<String, Pair<String, Long>> = emptyMap(),
+        cardImages: CardImageSource = CardImageSource.None
     ): List<TimelineItem> {
         val window = timeline.window
         val undone = voided + MlsAdminRules.voidedBy(window)
@@ -68,7 +73,7 @@ internal object MlsGroupChatMapping {
         MlsLines.collapse(window.posts).forEach { line ->
             when (line) {
                 is MlsLine.Row -> push(
-                    row(line.post, timeline, byPost, undone, isAdmin, downloads, downloading),
+                    row(line.post, timeline, byPost, undone, isAdmin, downloads, downloading, cardStates, cardStale, cardImages),
                     line.post.logSeq,
                     line.post.appendedAt
                 )
@@ -195,7 +200,10 @@ internal object MlsGroupChatMapping {
         voided: Set<Long>,
         isAdmin: Boolean,
         downloads: Map<String, String>,
-        downloading: Set<String>
+        downloading: Set<String>,
+        cardStates: Map<String, CardState>,
+        cardStale: Map<String, Pair<String, Long>>,
+        cardImages: CardImageSource
     ): MessageItem {
         val id = POSTED + post.logSeq
         when (post.kind) {
@@ -205,7 +213,40 @@ internal object MlsGroupChatMapping {
                 post.logSeq,
                 voided
             )
-            MlsGroupPostKind.CARD -> return service(id, GroupLine.Unsupported, post.logSeq, voided)
+            MlsGroupPostKind.CARD -> if (post.state != MlsGroupPostState.Deleted) {
+                val surfaceRef = post.surfaceRef?.takeIf { it.isNotBlank() }
+                    ?: return service(id, GroupLine.Unsupported, post.logSeq, voided)
+                val cardState = cardStates[surfaceRef]
+                    ?: return service(id, GroupLine.Unsupported, post.logSeq, voided)
+                val author = post.author
+                val own = author?.isMe == true
+                val deleting = post.postId in timeline.deleting
+                val stale = cardStale[surfaceRef]
+                val sentAt = post.appendedAt?.let { it / MILLIS }
+                val card = CardItem(
+                    id = "card:" + surfaceRef,
+                    sentAt = sentAt,
+                    ref = surfaceRef,
+                    state = cardState,
+                    staleKey = stale?.first,
+                    staleSeq = stale?.second ?: 0L,
+                    images = cardImages
+                )
+                return MessageItem(
+                    id = id,
+                    sender = if (own) "" else author?.display.orEmpty(),
+                    own = own,
+                    deleted = false,
+                    content = UiText.Empty,
+                    sentAt = sentAt,
+                    replyPreview = replyPreviewOf(post, byPost, cardStates),
+                    reactions = post.reactions.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
+                    senderAi = author?.aiFlag == true,
+                    groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
+                    deletable = (own || isAdmin) && !deleting && post.logSeq != null,
+                    card = card
+                )
+            }
             MlsGroupPostKind.UNKNOWN, MlsGroupPostKind.MEMBERSHIP, MlsGroupPostKind.SETTINGS, MlsGroupPostKind.DISSOLVED -> return service(
                 id,
                 GroupLine.Updated,
@@ -275,14 +316,25 @@ internal object MlsGroupChatMapping {
             },
             sentAt = post.appendedAt?.let { it / MILLIS },
             edited = !deleted && (post.editedAt != null || post.revision > 1L),
-            replyPreview = post.replyTo?.let { byPost[it]?.text }?.takeIf { it.isNotBlank() }?.take(PREVIEW)
-                ?.let { UiText.Untrusted(it, org.ramflux.designsystem.UntrustedKind.Excerpt) },
+            replyPreview = replyPreviewOf(post, byPost, cardStates),
             reactions = post.reactions.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
             attachments = attachments.toImmutableList(),
             senderAi = author?.aiFlag == true,
             groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
             deletable = (own || isAdmin) && !deleted && !deleting && post.logSeq != null
         )
+    }
+
+    private fun replyPreviewOf(post: MlsGroupPost, byPost: Map<String, MlsGroupPost>, cardStates: Map<String, CardState>): UiText? {
+        val replied = post.replyTo?.let { byPost[it] } ?: return null
+        if (replied.state == MlsGroupPostState.Deleted) return null
+        val excerpt = replied.text?.takeIf { it.isNotBlank() }
+            ?: replied.takeIf { it.kind == MlsGroupPostKind.CARD }
+                ?.surfaceRef
+                ?.let { cardStates[it]?.fallback }
+                ?.takeIf { it.isNotBlank() }
+            ?: return null
+        return UiText.Untrusted(excerpt.take(PREVIEW), org.ramflux.designsystem.UntrustedKind.Excerpt)
     }
 
     private fun local(send: MlsLocalSend): MessageItem {

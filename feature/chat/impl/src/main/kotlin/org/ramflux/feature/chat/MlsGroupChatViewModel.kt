@@ -22,8 +22,10 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 import org.ramflux.data.AgentDirectoryRepository
 import org.ramflux.data.ChatReaction
+import org.ramflux.data.ClientOutcome
 import org.ramflux.data.ClientResult
 import org.ramflux.data.MediaStager
 import org.ramflux.data.MlsAdminKind
@@ -32,6 +34,8 @@ import org.ramflux.data.MlsAdminState
 import org.ramflux.data.MlsFailure
 import org.ramflux.data.MlsGroupCatchUp
 import org.ramflux.data.MlsGroupNotices
+import org.ramflux.data.MlsGroupPostKind
+import org.ramflux.data.MlsGroupPostState
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsGroupWarning
 import org.ramflux.data.MlsInfoState
@@ -44,6 +48,11 @@ import org.ramflux.data.StickerGuard
 import org.ramflux.data.UnavailableAgentDirectory
 import org.ramflux.data.admin
 import org.ramflux.data.cachedAttachment
+import org.ramflux.data.cards.CardEvent
+import org.ramflux.data.cards.CardReply
+import org.ramflux.data.cards.CardSessionRepository
+import org.ramflux.data.cards.CardSlotOutcome
+import org.ramflux.data.cards.UnavailableCardSessionRepository
 import org.ramflux.data.downloadAttachment
 import org.ramflux.data.epoch
 import org.ramflux.data.hideWarning
@@ -71,14 +80,16 @@ class MlsGroupChatViewModel(
     private val notices: MlsGroupNotices,
     private val clock: () -> Long = System::currentTimeMillis,
     private val agents: AgentDirectoryRepository = UnavailableAgentDirectory,
-    private val stager: MediaStager = NoMediaStager
+    private val stager: MediaStager = NoMediaStager,
+    private val cards: CardSessionRepository = UnavailableCardSessionRepository()
 ) : ViewModel() {
     @Inject constructor(
         session: MlsGroupSession,
         notices: MlsGroupNotices,
         agents: AgentDirectoryRepository,
-        stager: MediaStager
-    ) : this(session, notices, System::currentTimeMillis, agents, stager)
+        stager: MediaStager,
+        cards: CardSessionRepository
+    ) : this(session, notices, System::currentTimeMillis, agents, stager, cards)
     private data class Ids(val account: String, val group: String, val title: String?)
 
     private data class Local(
@@ -104,17 +115,33 @@ class MlsGroupChatViewModel(
         val downloads: Map<String, String> = emptyMap(),
         val downloading: Set<String> = emptySet(),
         val viewerKey: String? = null,
-        val attachmentError: UiText? = null
+        val attachmentError: UiText? = null,
+        val cardStale: Map<String, Pair<String, Long>> = emptyMap(),
+        val cardNotice: UiText? = null
     ) {
         override fun toString() = "Local(<redacted>)"
     }
+
+    private data class ScreenInputs(
+        val local: Local,
+        val avatarPath: String?,
+        val ownedAgents: Set<String>,
+        val cardRevision: Long,
+        val cardSync: Long
+    )
 
     private val ids = MutableStateFlow<Ids?>(null)
     private var lockWatch: Job? = null
     private var avatarWatch: Job? = null
     private var ownedAgentsJob: Job? = null
+    private var cardSyncJob: Job? = null
     private val groupAvatarPath = MutableStateFlow<String?>(null)
     private val ownedAgentAnchors = MutableStateFlow<Set<String>>(emptySet())
+    private val cardSyncRevision = MutableStateFlow(0L)
+    private var cardLook = CardLook("en", false)
+    private val cardOpenAttempted = HashSet<String>()
+    private val cardQueue = ArrayDeque<String>()
+    private val inputNoticeAt = HashMap<String, Long>()
     private val local = MutableStateFlow(Local())
     private val channel = MlsScreenEvents<ChatEvent>()
     val events = channel.flow
@@ -142,20 +169,18 @@ class MlsGroupChatViewModel(
         }
     }
 
-    val state: StateFlow<ChatState> = combine(ids, remote, local, groupAvatarPath, ownedAgentAnchors) {
-            ids,
-            remote,
-            local,
-            avatarPath,
-            ownedAgents
-        ->
-        build(ids, remote, local, avatarPath, ownedAgents)
+    val state: StateFlow<ChatState> = combine(
+        ids,
+        remote,
+        combine(local, groupAvatarPath, ownedAgentAnchors, cards.revision, cardSyncRevision, ::ScreenInputs)
+    ) { ids, remote, inputs ->
+        build(ids, remote, inputs.local, inputs.avatarPath, inputs.ownedAgents)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), ChatState())
 
     private fun build(ids: Ids?, remote: Remote, local: Local, avatarPath: String?, ownedAgents: Set<String>): ChatState {
         if (ids == null) return ChatState()
         val t = remote.timeline
-        val surfaces = surfaces(remote, local)
+        val surfaces = surfaces(ids.account, remote, local)
         val rows = surfaces.rows.toImmutableList()
         val now = clock()
         val limited = t.limitedUntil?.takeIf { it > now }
@@ -217,7 +242,7 @@ class MlsGroupChatViewModel(
             actionTarget = local.actionTarget,
             selectedId = local.selectedId,
             // A read-only group shows its state line only, not the server note of a group it is no longer in.
-            deliveryNotice = if (local.noticePending && remote.info.group != null && readOnly == null) {
+            deliveryNotice = local.cardNotice ?: if (local.noticePending && remote.info.group != null && readOnly == null) {
                 uiText(
                     R.string.group_chat_notice_host_ip,
                     remote.info.group?.hostNode?.let { UiText.Data(it) } ?: UiText.Resource(R.string.group_chat_host_unknown)
@@ -289,7 +314,7 @@ class MlsGroupChatViewModel(
         val placeholderId: String?
     )
 
-    private fun surfaces(remote: Remote, local: Local = Local()): Surfaces {
+    private fun surfaces(account: String?, remote: Remote, local: Local = Local()): Surfaces {
         val t = remote.timeline
         val admin = remote.admin
         val group = remote.info.group
@@ -297,13 +322,27 @@ class MlsGroupChatViewModel(
         // A group that is read-only shows no banner, no catch-up, no hint action and no void entry (A16).
         val warnings = if (readOnly != null) emptyList() else MlsAdminRules.visibleWarnings(admin.warnings, group?.myRole)
         val undecryptable = warnings.filterIsInstance<MlsGroupWarning.Undecryptable>().firstOrNull()
+        val cardStates = if (account == null) {
+            emptyMap()
+        } else {
+            buildMap {
+                for (post in t.window.posts) {
+                    if (post.kind != MlsGroupPostKind.CARD || post.state == MlsGroupPostState.Deleted) continue
+                    val ref = post.surfaceRef?.takeIf { it.isNotBlank() } ?: continue
+                    cards.state(account, ref)?.let { put(ref, it) }
+                }
+            }
+        }
         val rows = MlsGroupChatMapping.rows(
             t,
             admin.voided,
             undecryptable,
             isAdmin = group?.let { MlsAdminRules.isAdmin(it.myRole) } == true,
             downloads = local.downloads,
-            downloading = local.downloading
+            downloading = local.downloading,
+            cardStates = cardStates,
+            cardStale = local.cardStale,
+            cardImages = account?.let { cards.images(it) } ?: org.ramflux.data.cards.CardImageSource.None
         )
         val rejoin = warnings.filterIsInstance<MlsGroupWarning.RejoinNeeded>().firstOrNull()
         val record = admin.catchUp
@@ -337,7 +376,10 @@ class MlsGroupChatViewModel(
 
     /** The app returned to the foreground with this chat open: fill the gap and pull from the host. */
     fun onForeground() {
-        ids.value?.let { session.onForeground(it.account, it.group) }
+        ids.value?.let {
+            session.onForeground(it.account, it.group)
+            retryUnopenedCards(it)
+        }
     }
 
     fun onAction(action: ChatAction) {
@@ -351,9 +393,9 @@ class MlsGroupChatViewModel(
                     (next.length == 1 || next[next.length - 2].isWhitespace())
                 if (typedAt && target != null && state.value.canSend) {
                     if (!state.value.loaded || state.value.mls?.mention == null) session.loadMembers(target.account, target.group)
-                    local.value = local.value.copy(draft = next, mentionOpen = true, attachmentError = null)
+                    local.value = local.value.copy(draft = next, mentionOpen = true, attachmentError = null, cardNotice = null)
                 } else {
-                    local.value = local.value.copy(draft = next, attachmentError = null)
+                    local.value = local.value.copy(draft = next, attachmentError = null, cardNotice = null)
                 }
             }
             ChatAction.Send -> send(target)
@@ -405,8 +447,10 @@ class MlsGroupChatViewModel(
             ChatAction.LoadOlder -> target?.let { session.loadOlder(it.account, it.group) }
             ChatAction.Refresh -> target?.let {
                 // A refresh reloads a window that failed to load; the session reloads the newest page of a trimmed one, then pulls from the host (once per 5 s).
+                local.value = local.value.copy(cardNotice = null)
                 if (!state.value.loaded || state.value.problem != null) session.reloadGroup(it.account, it.group)
                 session.refreshGroup(it.account, it.group)
+                retryUnopenedCards(it)
             }
             ChatAction.Resume -> target?.let {
                 if (!state.value.loaded || state.value.problem != null) {
@@ -469,6 +513,11 @@ class MlsGroupChatViewModel(
             is ChatAction.SaveAttachment -> handOverAttachment(action.key, FileUse.SAVE)
             is ChatAction.ShareAttachment -> handOverAttachment(action.key, FileUse.SHARE)
             is ChatAction.OpenElsewhere -> handOverAttachment(action.key, FileUse.OPEN)
+            is ChatAction.CardInteract -> cardInteract(target, action)
+            is ChatAction.CardAnswer -> cardAnswer(target, action)
+            is ChatAction.CardShow -> cardShow(target, action.ref)
+            is ChatAction.CardResync -> cardResync(target, action.ref)
+            is ChatAction.CardAppearance -> cardLookChanged(target, action.locale, action.dark)
             ChatAction.Back -> channel.send(ChatEvent.Back)
             ChatAction.Details -> channel.send(ChatEvent.Details)
             else -> Unit
@@ -705,7 +754,7 @@ class MlsGroupChatViewModel(
     private fun followShow(target: Ids) {
         val current = local.value
         if (!current.showPending) return
-        val placeholder = surfaces(Remote(latest, MlsMembersState(), latestInfo, latestAdmin)).placeholderId
+        val placeholder = surfaces(target.account, Remote(latest, MlsMembersState(), latestInfo, latestAdmin)).placeholderId
         val loaded = placeholder != null && state.value.rows.any { it.id == placeholder }
         when {
             loaded -> local.value = current.copy(
@@ -729,6 +778,11 @@ class MlsGroupChatViewModel(
         local.value = Local()
         autoDownloadAttempted.clear()
         cacheProbed.clear()
+        cardOpenAttempted.clear()
+        cardQueue.clear()
+        inputNoticeAt.clear()
+        cardSyncJob?.cancel()
+        cardSyncJob = null
         lockWatch?.cancel()
         avatarWatch?.cancel()
         ownedAgentsJob?.cancel()
@@ -740,10 +794,15 @@ class MlsGroupChatViewModel(
             session.epoch(action.accountId).drop(1).collect {
                 avatarWatch?.cancel()
                 ownedAgentsJob?.cancel()
+                cardSyncJob?.cancel()
+                cardSyncJob = null
                 groupAvatarPath.value = null
                 ownedAgentAnchors.value = emptySet()
                 autoDownloadAttempted.clear()
                 cacheProbed.clear()
+                cardOpenAttempted.clear()
+                cardQueue.clear()
+                inputNoticeAt.clear()
                 local.value = Local()
                 ids.value = null
                 channel.lockBack(ChatEvent.Back)
@@ -815,7 +874,8 @@ class MlsGroupChatViewModel(
             selectedId = null,
             picked = emptyMap(),
             mentionOpen = false,
-            attachmentError = null
+            attachmentError = null,
+            cardNotice = null
         )
     }
 
@@ -953,6 +1013,158 @@ class MlsGroupChatViewModel(
         }
     }
 
+    private fun syncGroupCards(target: Ids, timeline: MlsTimelineState) {
+        val activeRefs = timeline.window.posts
+            .asSequence()
+            .filter { it.kind == MlsGroupPostKind.CARD && it.state != MlsGroupPostState.Deleted }
+            .mapNotNull { it.surfaceRef?.takeIf { ref -> ref.isNotBlank() } }
+            .distinct()
+            .toList()
+            .takeLast(CARD_WINDOW)
+        val activeSet = activeRefs.toHashSet()
+        if (cardQueue.isNotEmpty()) {
+            val kept = cardQueue.filter { it in activeSet }
+            cardQueue.clear()
+            cardQueue.addAll(kept)
+        }
+        for (ref in activeRefs) {
+            if (cards.state(target.account, ref) == null && cardOpenAttempted.add(ref)) {
+                cardQueue.addLast(ref)
+            }
+        }
+        if (cardQueue.isEmpty() || cardSyncJob?.isActive == true) return
+        cardSyncJob = viewModelScope.launch {
+            while (cardQueue.isNotEmpty() && ids.value == target) {
+                val ref = cardQueue.removeFirst()
+                val stillActive = latest.window.posts.any {
+                    it.kind == MlsGroupPostKind.CARD &&
+                        it.state != MlsGroupPostState.Deleted &&
+                        it.surfaceRef == ref
+                }
+                if (!stillActive) continue
+                if (cards.state(target.account, ref) == null) {
+                    cards.show(target.account, ref, cardLook.locale, cardLook.dark)
+                    if (ids.value == target) cardSyncRevision.value = cardSyncRevision.value + 1
+                }
+            }
+        }
+    }
+
+    private fun retryUnopenedCards(target: Ids) {
+        cardOpenAttempted.removeAll { ref -> cards.state(target.account, ref) == null }
+        syncGroupCards(target, latest)
+    }
+
+    private fun cardInteract(target: Ids?, action: ChatAction.CardInteract) {
+        if (target == null) return
+        local.value = local.value.copy(cardNotice = null)
+        viewModelScope.launch {
+            val sent = cards.event(target.account, action.ref, action.key, action.event, action.seen)
+            if (ids.value != target) return@launch
+            val reply = (sent as? ClientResult.Ready)?.value
+            if (reply == null) {
+                revertCard(action)
+                val notice = if ((sent as? ClientResult.Failed)?.problem?.outcome == ClientOutcome.UNKNOWN) {
+                    uiText(R.string.chat_card_result_unknown)
+                } else {
+                    cardNotAppliedNotice(action)
+                }
+                if (notice != null) local.value = local.value.copy(cardNotice = notice)
+                return@launch
+            }
+            when (reply.result) {
+                "pending_submit" -> {
+                    val submitted = cards.submit(target.account, action.ref)
+                    if (ids.value != target) return@launch
+                    when {
+                        submitted is ClientResult.Failed ->
+                            local.value = local.value.copy(cardNotice = cardSubmitFailure(submitted.problem))
+                        submitted is ClientResult.Ready && submitted.value.result == "refused" ->
+                            local.value = local.value.copy(cardNotice = uiText(R.string.chat_card_input_not_applied))
+                    }
+                }
+                "stale_dropped" -> {
+                    revertCard(action)
+                    if (reply.reason != CardReply.ACCOUNT_RETIRED) {
+                        cardNotAppliedNotice(action)?.let { notice ->
+                            local.value = local.value.copy(cardNotice = notice)
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun cardNotAppliedNotice(action: ChatAction.CardInteract): UiText? {
+        if (action.event !is CardEvent.Input) return uiText(R.string.chat_card_tap_again)
+        val now = System.nanoTime()
+        val last = inputNoticeAt[action.ref]
+        if (last != null && now - last < INPUT_NOTICE_INTERVAL_NANOS) return null
+        inputNoticeAt[action.ref] = now
+        return uiText(R.string.chat_card_input_not_applied)
+    }
+
+    private fun revertCard(action: ChatAction.CardInteract) {
+        val prev = local.value.cardStale[action.ref]?.second ?: 0L
+        local.value = local.value.copy(cardStale = local.value.cardStale + (action.ref to (action.key to prev + 1L)))
+    }
+
+    private fun cardAnswer(target: Ids?, action: ChatAction.CardAnswer) {
+        if (target == null) return
+        viewModelScope.launch {
+            val url = action.url
+            if (url != null && (cards.state(target.account, action.ref)?.hostRequest?.get("url") as? JsonPrimitive)?.content != url) {
+                return@launch
+            }
+            val answered = cards.slot(target.account, action.ref, action.slotId, action.requestId, action.token, action.outcome)
+            if (ids.value != target) return@launch
+            val reply = (answered as? ClientResult.Ready)?.value
+            if ((answered as? ClientResult.Failed)?.problem?.outcome == ClientOutcome.UNKNOWN) {
+                local.value = local.value.copy(cardNotice = uiText(R.string.chat_card_result_unknown))
+                return@launch
+            }
+            if (reply?.result == "approval_changed") {
+                local.value = local.value.copy(cardNotice = uiText(R.string.chat_card_request_changed))
+                return@launch
+            }
+            if (reply == null || reply.result == "stale_dropped") {
+                val retired = reply?.reason == CardReply.ACCOUNT_RETIRED
+                if (action.outcome != CardSlotOutcome.CANCEL && !retired) {
+                    local.value = local.value.copy(cardNotice = uiText(R.string.chat_card_tap_again))
+                }
+                return@launch
+            }
+            if (url != null && reply.result == "opened") channel.send(ChatEvent.OpenUrl(url))
+        }
+    }
+
+    private fun cardShow(target: Ids?, ref: String) {
+        if (target == null) return
+        local.value = local.value.copy(cardNotice = null)
+        viewModelScope.launch {
+            cards.show(target.account, ref, cardLook.locale, cardLook.dark)
+            if (ids.value == target) cardSyncRevision.value = cardSyncRevision.value + 1
+        }
+    }
+
+    private fun cardResync(target: Ids?, ref: String) {
+        if (target == null) return
+        local.value = local.value.copy(cardNotice = null)
+        viewModelScope.launch {
+            cards.dispose(target.account, ref)
+            cards.show(target.account, ref, cardLook.locale, cardLook.dark)
+            if (ids.value == target) cardSyncRevision.value = cardSyncRevision.value + 1
+        }
+    }
+
+    private fun cardLookChanged(target: Ids?, locale: String, dark: Boolean) {
+        if (cardLook.locale == locale && cardLook.dark == dark) return
+        cardLook = CardLook(locale, dark)
+        if (target == null) return
+        viewModelScope.launch { cards.present(target.account, locale, dark) }
+    }
+
     init {
         // Keep the latest session values for the lookups of an action (post ids and member names); the screen state is separate.
         viewModelScope.launch {
@@ -965,6 +1177,7 @@ class MlsGroupChatViewModel(
                     followShow(target)
                     hydrateCachedAttachments(target, it.timeline)
                     autoDownloadStickers(target, it.timeline)
+                    syncGroupCards(target, it.timeline)
                 }
             }
         }
@@ -975,6 +1188,8 @@ class MlsGroupChatViewModel(
         const val MAX_DRAFT = 65_536
         const val MAX_BANNERS = 2
         const val SHOW_PAGES = 12
+        const val CARD_WINDOW = 24
+        const val INPUT_NOTICE_INTERVAL_NANOS = 5_000_000_000L
         const val SPACE = ' '
         const val AT = '@'
     }

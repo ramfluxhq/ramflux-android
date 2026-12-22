@@ -63,7 +63,7 @@ sealed interface CardEvent {
 enum class CardSlotOutcome(val wire: String) { CONFIRM("confirm"), DENY("deny"), CANCEL("cancel"), UNAVAILABLE("unavailable") }
 
 /** A bus answer. [result] is the SDK's word (`opened`, `updated`, `refused`, ...); draw only the fallback when [renderAllowed] is false. */
-class CardReply internal constructor(
+class CardReply(
     val result: String,
     val session: Long?,
     val renderAllowed: Boolean,

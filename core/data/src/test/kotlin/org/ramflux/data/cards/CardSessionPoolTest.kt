@@ -17,19 +17,26 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.ramflux.data.ClientResult
 import org.ramflux.data.RepositoryTransport
 import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreRequest
 import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.CoreUpdate
+import org.ramflux.sdk.SecretBytes
 import org.ramflux.sdk.SecretReply
 import org.ramflux.sdk.SecretRequest
 import org.ramflux.sdk.SubscriptionFilter
 
 class CardSessionPoolTest {
     /** A bus that answers the card calls the pool makes. [suspendFails] makes suspend fail as it does once the account closed. */
-    private class FakeBus(var suspendFails: Boolean = false, var resumeFails: CoreError? = null) : RepositoryTransport {
+    private class FakeBus(
+        var suspendFails: Boolean = false,
+        var resumeFails: CoreError? = null,
+        var secretReplyFor: ((String) -> String?)? = null,
+    ) : RepositoryTransport {
         var opens = 0
         val suspends = ArrayList<Long>()
         val disposes = ArrayList<Long>()
@@ -59,7 +66,9 @@ class CardSessionPoolTest {
 
         override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
             secretCalls++
-            return CoreResult.Failure(CoreError.Closed())
+            val raw = secretReplyFor?.invoke(request.method) ?: return CoreResult.Failure(CoreError.Closed())
+            val constructor = SecretReply::class.java.getDeclaredConstructor(SecretBytes::class.java).apply { isAccessible = true }
+            return CoreResult.Success(constructor.newInstance(SecretBytes.take(raw.toByteArray())))
         }
         override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = emptyFlow()
     }
@@ -156,6 +165,31 @@ class CardSessionPoolTest {
     @Test fun aCardNodeNeverPrintsItsAttributes() {
         val node = CardNode("k", "c", "TextField", "card", null, emptyList(), null, buildJsonObject { put("value", "secret draft") }, emptyList())
         assertFalse(node.toString().contains("secret draft"))
+    }
+
+    @Test fun groupCardSubmitRefusalReturnsCardToReadyWithoutLosingTree() = runTest {
+        val bus = FakeBus(
+            secretReplyFor = { method ->
+                if (method == "card.session.submit") {
+                    """{"result":"refused","session":1,"render_allowed":true,"fallback_text":"fallback","reason":"card_session_refused"}"""
+                } else {
+                    null
+                }
+            },
+        )
+        val pool = CardSessionPool(bus, scope = this)
+        pool.show(ACCOUNT, "group-card")
+        assertEquals(CardLifecycle.READY, pool.state(ACCOUNT, "group-card")?.lifecycle)
+
+        val submitted = pool.submit(ACCOUNT, "group-card")
+        assertTrue(submitted is ClientResult.Ready)
+        val reply = (submitted as ClientResult.Ready).value
+        assertEquals("refused", reply.result)
+        assertEquals("card_session_refused", reply.reason)
+        val after = pool.state(ACCOUNT, "group-card")
+        assertEquals(CardLifecycle.READY, after?.lifecycle)
+        assertNotNull(after?.tree)
+        assertEquals(true, after?.resumed)
     }
 
     private companion object {
