@@ -89,7 +89,6 @@ enum class GroupReason {
     DELAYED,
     RATE_LIMITED,
     RATE_LIMITED_NO_RESET,
-    FIRST_DAY,
     TOO_LARGE,
     NOT_MEMBER,
     REJOIN_NEEDED,
@@ -272,9 +271,6 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER, DISSOLVED }
     override fun toString() = "MlsBannerUi(<redacted>)"
 }
 
-/** The post quota line above the composer (2.8). */
-@Immutable data class MlsQuotaUi(val remaining: Long, val limit: Long, val firstDay: Boolean, val resetsAt: Long?)
-
 /** Where "Show" scrolls the timeline to; the nonce makes a second tap on the same row scroll again. */
 @Immutable data class MlsScrollTarget(val rowId: String, val nonce: Int)
 
@@ -288,7 +284,7 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER, DISSOLVED }
      * (rows that are in memory stay visible with the footer notice).
      */
     val historyUnavailable: UiText? = null,
-    /** The composer is off until this unix-ms time (a daily limit). */
+    /** The composer is off until this unix-ms time (a temporary rate limit). */
     val limitedUntil: Long? = null,
     val refreshing: Boolean = false,
     /** The window lost its newest rows: posts of others are held out until it reloads, so the chat offers a jump to the newest. */
@@ -302,7 +298,6 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER, DISSOLVED }
     val bannersMore: Int = 0,
     /** The agent hint and "Get invite link" show with the admission banner (members of a group that is not read-only). */
     val admissionActions: Boolean = false,
-    val quotaLine: MlsQuotaUi? = null,
     /** Messages sent now go out around this time (a privacy delay in the future). */
     val privacyEta: Long? = null,
     /** The head commit's service row: the only row that can be selected, with the one action "Undo this change". */

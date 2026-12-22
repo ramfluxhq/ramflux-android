@@ -235,8 +235,8 @@
     <string name="group_send_queued_fetching_tokens">送信の準備中</string>
     <string name="group_send_queued_generic">送信待機中</string>
     <string name="group_send_delayed">プライバシー保護のため %1$s 頃に送信されます</string>
-    <string name="group_send_rate_limited">1 日の上限に達しました。%1$s 以降に再送信できます。</string>
-    <string name="group_send_rate_limited_no_reset">1 日の上限に達しました。しばらくしてからお試しください。</string>
+    <string name="group_send_rate_limited">一時的に混み合っています。%1$s 以降にもう一度お試しください。</string>
+    <string name="group_send_rate_limited_no_reset">一時的に混み合っています。しばらくしてからもう一度お試しください。</string>
     <string name="group_send_failed">未送信</string>
     <string name="group_send_retry">再試行</string>
     <string name="group_chat_error_not_member">あなたはこのグループのメンバーではありません。</string>
@@ -288,9 +288,6 @@
     <string name="group_chat_mention_close">閉じる</string>
     <string name="group_chat_notice_host_ip">グループサーバー（%1$s）にはあなたのネットワークアドレスが見えます。メッセージはエンドツーエンドで暗号化されます。</string>
     <string name="group_chat_host_unknown">グループホスト</string>
-    <plurals name="group_send_rate_limited_first_day">
-        <item quantity="other">新しいメンバーが初日に送信できるメッセージは %d 件までです。</item>
-    </plurals>
     <plurals name="group_timeline_joined_many">
         <item quantity="other">%1$s さんと他 %2$d 人が参加しました</item>
     </plurals>
@@ -339,9 +336,6 @@
     </plurals>
     <string name="group_chat_hint_agent_mobile">パソコンからエージェントを追加すると、グループへの参加をいつでも受け付けられます。</string>
     <string name="group_chat_hint_agent_invite">招待リンクを取得</string>
-    <string name="group_quota_post">本日の残り送信可能数：%1$d / %2$d 件</string>
-    <string name="group_quota_post_first_day">初日：残り %1$d / %2$d 件</string>
-    <string name="group_chat_quota_resets">%1$s にリセット</string>
     <string name="group_privacy_delay_eta">今送信したメッセージは %1$s 頃に配信されます。</string>
     <string name="group_chat_error_not_admin">管理者のみが実行できます。</string>
     <string name="group_chat_error_void_not_head">最新の変更のみ取り消せます。</string>

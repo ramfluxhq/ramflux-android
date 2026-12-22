@@ -1330,7 +1330,7 @@ object MlsGroupMetadataReader {
             )
             "delayed_privacy" -> MlsPostState.Delayed(f.optionalUnsigned(params, "send_after"), f.optionalUnsigned(params, "delay_s"))
             "rate_limited" -> MlsPostState.RateLimited(
-                if (f.field(params, "limit") != null) quota(f, params) else null,
+                if (f.field(params, "limit")?.let { it.kind != 110 } == true) quota(f, params) else null,
                 text(f, params, "bucket", 64),
             )
             "failed" -> MlsPostState.Failed(token(text(f, params, "reason", 64)))

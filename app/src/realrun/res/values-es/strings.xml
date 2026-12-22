@@ -65,7 +65,7 @@
     <string name="mls_group_f3_6">Ajustes y modo push</string>
     <string name="mls_group_f3_7">Sincronización, omitir, variantes tardía e indeterminada</string>
     <string name="mls_group_f3_8">Avisos, paso por botones, lectura obsoleta</string>
-    <string name="mls_group_f3_9">Cuota y retraso de privacidad</string>
+    <string name="mls_group_f3_9">Retraso de privacidad</string>
     <string name="mls_group_f3_10">Deshacer último cambio, variante no principal</string>
     <string name="mls_group_f3_11">Expulsado durante una acción</string>
     <string name="mls_group_f3_12">Bloqueo durante acciones</string>

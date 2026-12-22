@@ -276,8 +276,8 @@
     <string name="group_send_queued_fetching_tokens">正在准备发送</string>
     <string name="group_send_queued_generic">等待发送</string>
     <string name="group_send_delayed">为保护隐私，将在 %1$s 左右发出</string>
-    <string name="group_send_rate_limited">已达到今日上限。你可以在 %1$s 后再次发送。</string>
-    <string name="group_send_rate_limited_no_reset">已达到今日上限。请稍后再试。</string>
+    <string name="group_send_rate_limited">暂时繁忙，请在 %1$s 后再试。</string>
+    <string name="group_send_rate_limited_no_reset">暂时繁忙，请稍后再试。</string>
     <string name="group_send_failed">未发送</string>
     <string name="group_send_retry">重试</string>
     <string name="group_chat_error_not_member">你不是此群组的成员。</string>
@@ -329,16 +329,13 @@
     <string name="group_chat_mention_close">关闭</string>
     <string name="group_chat_notice_host_ip">群组服务器（%1$s）可以看到你的网络地址。消息仍保持端到端加密。</string>
     <string name="group_chat_host_unknown">群组服务器</string>
-    <plurals name="group_send_rate_limited_first_day">
-        <item quantity="other">新成员第一天最多可发送 %d 条消息。</item>
-    </plurals>
     <plurals name="group_timeline_joined_many">
         <item quantity="other">%1$s 和其他 %2$d 人加入了群组</item>
     </plurals>
     <plurals name="group_timeline_left_many">
         <item quantity="other">%1$s 和其他 %2$d 人退出了群组</item>
     </plurals>
-    <!-- MLS M3: catch-up, skip, void, banners, quota and privacy delay in the group chat -->
+    <!-- MLS M3: catch-up, skip, void, banners and privacy delay in the group chat -->
     <string name="group_catchup_running">正在同步消息… %1$d / %2$d</string>
     <string name="group_catchup_running_indeterminate">正在同步消息…</string>
     <string name="group_catchup_skip">跳过</string>
@@ -382,9 +379,6 @@
     </plurals>
     <string name="group_chat_hint_agent_mobile">你可以在桌面端添加智能体，让群组随时可以加入。</string>
     <string name="group_chat_hint_agent_invite">获取邀请链接</string>
-    <string name="group_quota_post">今天还可发送 %1$d 条消息，共 %2$d 条</string>
-    <string name="group_quota_post_first_day">第一天：还可发送 %1$d 条消息，共 %2$d 条</string>
-    <string name="group_chat_quota_resets">%1$s 重置</string>
     <string name="group_privacy_delay_eta">你现在发送的消息将在 %1$s 左右发出。</string>
     <string name="group_chat_error_not_admin">只有管理员可以执行此操作。</string>
     <string name="group_chat_error_void_not_head">只能撤销最近一次更改。</string>

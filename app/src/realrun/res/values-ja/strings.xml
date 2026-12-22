@@ -65,7 +65,7 @@
     <string name="mls_group_f3_6">設定とプッシュモード</string>
     <string name="mls_group_f3_7">追いつき、スキップ、遅延、および不確定バリアント</string>
     <string name="mls_group_f3_8">警告、ボタンで段階切替、古い読込</string>
-    <string name="mls_group_f3_9">クォータとプライバシー遅延</string>
+    <string name="mls_group_f3_9">プライバシー遅延</string>
     <string name="mls_group_f3_10">先頭コミットの取り消し、非先頭バリアント</string>
     <string name="mls_group_f3_11">操作中に削除</string>
     <string name="mls_group_f3_12">操作中にロック</string>

@@ -29,7 +29,7 @@
     <string name="group_error_tier_unavailable">此群組規模無法使用。</string>
     <string name="group_error_group_full">此群組已滿。</string>
     <string name="group_error_paced">操作過於頻繁。請在 %1$s 後再試。</string>
-    <string name="group_error_rate_limited">已達到上限。請稍後再試。</string>
+    <string name="group_error_rate_limited">暫時忙碌，請稍後再試。</string>
     <string name="group_error_host_unreachable">無法連線至群組伺服器。</string>
     <string name="group_error_unknown_invite">此邀請不存在。</string>
     <string name="group_error_request_not_found">此申請已不在等待中。</string>
@@ -247,8 +247,6 @@
     <string name="group_hint_agent_mobile">你可以從電腦新增代理人，讓群組隨時保持可加入狀態。</string>
     <string name="group_hint_agent_invite">取得邀請連結</string>
     <string name="group_join_pending_online_note">此群組僅在某位成員的裝置或代理人在線時接納新成員。</string>
-    <string name="group_quota_commit">此裝置今天還可進行 %1$d 次群組變更，共 %2$d 次</string>
-    <string name="group_quota_resets">%1$s 重設</string>
     <string name="group_privacy_delay_info">為保護隱私，訊息會隨機延遲片刻後送出。</string>
     <string name="group_invite_secret_note_open">任何持有此連結的人都能直接加入，無需核准。請只分享給你信任的人。</string>
     <string name="group_error_paced_later">操作過於頻繁。請稍後再試。</string>

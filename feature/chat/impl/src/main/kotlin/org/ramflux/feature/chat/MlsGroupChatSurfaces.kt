@@ -57,7 +57,7 @@ import org.ramflux.feature.chat.impl.R
 
 /*
  * The surfaces of an MLS group chat that M3 adds (D-M3-2 to D-M3-4): the catch-up banner, the warning banners, the skip and void
- * dialogs, the "Undo this change" sheet, the service row with its marks, and the quota and privacy-delay lines. ChatScreen calls
+ * dialogs, the "Undo this change" sheet, the service row with its marks, and the privacy-delay line. ChatScreen calls
  * them only when `state.mls != null`, so a direct chat and an old group chat are unchanged. Nothing here calls anything by
  * itself: every action is an explicit tap that reaches the view model.
  */
@@ -258,22 +258,13 @@ private fun RowScope.BannerButton(@StringRes label: Int, tag: String, onClick: (
     )
 }
 
-/** The lines above the composer: "Undoing…", the post quota (2.8) and the privacy-delay ETA. Information only. */
+/** The lines above the composer: "Undoing…" and the privacy-delay ETA. Information only. */
 @Composable
 internal fun MlsComposerLines(mls: MlsChatUi) {
     val theme = LocalRFTheme.current
-    if (!mls.voiding && mls.quotaLine == null && mls.privacyEta == null) return
+    if (!mls.voiding && mls.privacyEta == null) return
     Column(Modifier.fillMaxWidth().padding(horizontal = theme.gap.dp, vertical = (theme.gap * HALF).dp)) {
         if (mls.voiding) KitMeta(stringResource(R.string.group_void_undoing), tag = "mls-void-undoing")
-        mls.quotaLine?.let { q ->
-            val line = if (q.firstDay) {
-                stringResource(R.string.group_quota_post_first_day, q.remaining.toCount(), q.limit.toCount())
-            } else {
-                stringResource(R.string.group_quota_post, q.remaining.toCount(), q.limit.toCount())
-            }
-            val resets = q.resetsAt?.takeIf { q.remaining <= 0 }?.let { stringResource(R.string.group_chat_quota_resets, clock(it)) }
-            KitMeta(listOfNotNull(line, resets).joinToString(SPACE), tag = "mls-quota-line")
-        }
         mls.privacyEta?.let { KitMeta(stringResource(R.string.group_privacy_delay_eta, timeOfDay(it)), tag = "mls-privacy-eta") }
     }
 }
@@ -450,7 +441,6 @@ private fun Long.toCount(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 /** The row id the `head_commit_rejected` banner action passes: the view model reads the log position after the letter. */
 private const val REJECTED_ROW = "h"
 private const val TAG_KEY = 40
-private val SPACE = charArrayOf(' ').concatToString()
 private const val HALF = .5f
 private const val CANCEL_FIRST = -1f
 private const val ICON = 18f

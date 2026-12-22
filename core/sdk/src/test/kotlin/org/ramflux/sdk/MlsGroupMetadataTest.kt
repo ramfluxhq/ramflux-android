@@ -571,4 +571,65 @@ class MlsGroupMetadataTest {
         assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"bytes":"AQID","eof":"yes"}""")) is CoreResult.Failure)
         assertTrue(MlsGroupMetadataReader.importRead(reply("""{"offset":0,"eof":true}""")) is CoreResult.Failure)
     }
+
+    @Test fun groupInfoAndListParseWhenQuotaIsOmittedNullEmptyOrLegacy() {
+        val absentQuotaInfo = """{"group_id":"g-absent","name":"No Quota","tier":1000,"members":3,"leaves":3,"agents":0,
+            "approval":false,"my_role":"member","push":"all","catch_up":{"state":"idle","done":0,"total":0},
+            "last_log_seq":4,"unread":0,"unread_mentions":0,"read_log_seq":4,"warnings":[]}"""
+        val absent = ok(MlsGroupMetadataReader.info(reply(absentQuotaInfo)))
+        assertEquals("g-absent", absent.groupId)
+        assertNull(absent.quotaPost)
+        assertNull(absent.quotaCommit)
+
+        val nullQuotaInfo = """{"group_id":"g-null","name":"Null Quota","tier":1000,"members":3,"leaves":3,"agents":0,
+            "approval":false,"my_role":"owner","push":"all","catch_up":{"state":"idle","done":0,"total":0},
+            "quota":null,"last_log_seq":5,"unread":0,"unread_mentions":0,"read_log_seq":5,"warnings":[]}"""
+        val nullQuota = ok(MlsGroupMetadataReader.info(reply(nullQuotaInfo)))
+        assertEquals("g-null", nullQuota.groupId)
+        assertNull(nullQuota.quotaPost)
+        assertNull(nullQuota.quotaCommit)
+
+        val emptyQuotaInfo = """{"group_id":"g-empty","name":"Empty Quota","quota":{},"warnings":[]}"""
+        val emptyQuota = ok(MlsGroupMetadataReader.info(reply(emptyQuotaInfo)))
+        assertEquals("g-empty", emptyQuota.groupId)
+        assertNull(emptyQuota.quotaPost)
+        assertNull(emptyQuota.quotaCommit)
+
+        val nullBucketsInfo = """{"group_id":"g-null-buckets","name":"Null Buckets",
+            "quota":{"post":null,"commit":null},"warnings":[]}"""
+        val nullBuckets = ok(MlsGroupMetadataReader.info(reply(nullBucketsInfo)))
+        assertEquals("g-null-buckets", nullBuckets.groupId)
+        assertNull(nullBuckets.quotaPost)
+        assertNull(nullBuckets.quotaCommit)
+
+        val mixedList = """{"groups":[
+            {"group_id":"g-1","name":"Absent"},
+            {"group_id":"g-2","name":"Null","quota":null},
+            {"group_id":"g-3","name":"Empty","quota":{}},
+            {"group_id":"g-4","name":"Legacy","quota":{"post":{"limit":20,"remaining":1,"first_day":true},
+                "commit":{"limit":16,"remaining":2,"first_day":16}}}
+        ],"cursor":null}"""
+        val list = ok(MlsGroupMetadataReader.list(reply(mixedList)))
+        assertEquals(4, list.groups.size)
+        assertNull(list.groups[0].quotaPost)
+        assertNull(list.groups[0].quotaCommit)
+        assertNull(list.groups[1].quotaPost)
+        assertNull(list.groups[1].quotaCommit)
+        assertNull(list.groups[2].quotaPost)
+        assertNull(list.groups[2].quotaCommit)
+        assertEquals(1L, list.groups[3].quotaPost?.remaining)
+        assertEquals(2L, list.groups[3].quotaCommit?.remaining)
+
+        val rateLimitedNoQuota = ok(
+            MlsGroupMetadataReader.sent(reply("""{"post_id":"p1","state":"rate_limited","params":{}}""")),
+        )
+        assertEquals(MlsPostState.RateLimited(null, null), rateLimitedNoQuota.state)
+
+        val rateLimitedNullLimit = ok(
+            MlsGroupMetadataReader.sent(
+                reply("""{"post_id":"p2","state":"rate_limited","params":{"limit":null,"bucket":"post"}}"""),
+            ),
+        )
+        assertEquals(MlsPostState.RateLimited(null, "post"), rateLimitedNullLimit.state)
+    }
 }

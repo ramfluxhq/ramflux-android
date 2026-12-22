@@ -69,7 +69,7 @@
     <string name="mls_group_f3_6">Settings and push mode</string>
     <string name="mls_group_f3_7">Catch-up, skip, late and indeterminate variants</string>
     <string name="mls_group_f3_8">Warnings, stepped by buttons, stale read</string>
-    <string name="mls_group_f3_9">Quota and privacy delay</string>
+    <string name="mls_group_f3_9">Privacy delay</string>
     <string name="mls_group_f3_10">Void the head commit, not-head variant</string>
     <string name="mls_group_f3_11">Removed during an action</string>
     <string name="mls_group_f3_12">Lock during actions</string>

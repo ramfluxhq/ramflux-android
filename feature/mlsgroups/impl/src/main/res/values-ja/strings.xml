@@ -29,7 +29,7 @@
     <string name="group_error_tier_unavailable">このグループサイズは利用できません。</string>
     <string name="group_error_group_full">このグループは満員です。</string>
     <string name="group_error_paced">変更が速すぎます。%1$s 以降にもう一度お試しください。</string>
-    <string name="group_error_rate_limited">上限に達しました。しばらくしてからもう一度お試しください。</string>
+    <string name="group_error_rate_limited">一時的に混み合っています。しばらくしてからもう一度お試しください。</string>
     <string name="group_error_host_unreachable">グループサーバーに接続できません。</string>
     <string name="group_error_unknown_invite">この招待は存在しません。</string>
     <string name="group_error_request_not_found">このリクエストはすでに保留中ではありません。</string>
@@ -247,8 +247,6 @@
     <string name="group_hint_agent_mobile">パソコンからエージェントを追加すると、グループへの参加をいつでも受け付けられます。</string>
     <string name="group_hint_agent_invite">招待リンクを取得</string>
     <string name="group_join_pending_online_note">このグループはメンバーのデバイスまたはエージェントがオンラインのときにのみ新メンバーを受け入れます。</string>
-    <string name="group_quota_commit">このデバイスでの本日のグループ変更残り回数：%1$d / %2$d 回</string>
-    <string name="group_quota_resets">%1$s にリセット</string>
     <string name="group_privacy_delay_info">プライバシー保護のため、メッセージは短いランダムな遅延の後に送信されます。</string>
     <string name="group_invite_secret_note_open">このリンクを持つ誰でも承認なしで参加できます。信頼できる相手にのみ共有してください。</string>
     <string name="group_error_paced_later">変更が速すぎます。しばらくしてからもう一度お試しください。</string>

@@ -195,7 +195,7 @@ data class MlsGroupLastPost(val logSeq: Long?, val kind: MlsGroupPostKind, val a
     override fun toString() = "MlsGroupLastPost(<redacted>)"
 }
 
-/** One group of the list or the info read. Quota, privacy delay and catch-up are parsed for M3 and not shown in M2. */
+/** One group of the list or the info read. */
 data class MlsGroup(
     val groupId: String,
     val name: String,

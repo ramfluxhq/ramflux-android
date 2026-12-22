@@ -93,9 +93,6 @@ internal fun groupDeliveryText(delivery: GroupDelivery): String = when (delivery
     GroupReason.RATE_LIMITED -> delivery.number?.let { stringResource(R.string.group_send_rate_limited, clock(it)) }
         ?: stringResource(R.string.group_send_rate_limited_no_reset)
     GroupReason.RATE_LIMITED_NO_RESET -> stringResource(R.string.group_send_rate_limited_no_reset)
-    GroupReason.FIRST_DAY -> delivery.number?.coerceIn(0L, Int.MAX_VALUE.toLong())?.toInt()?.let {
-        pluralStringResource(R.plurals.group_send_rate_limited_first_day, it, it)
-    } ?: stringResource(R.string.group_send_rate_limited_no_reset)
     GroupReason.TOO_LARGE -> delivery.number?.let {
         stringResource(R.string.group_chat_error_too_large, Formatter.formatFileSize(LocalContext.current, it))
     } ?: stringResource(R.string.group_chat_error_generic)

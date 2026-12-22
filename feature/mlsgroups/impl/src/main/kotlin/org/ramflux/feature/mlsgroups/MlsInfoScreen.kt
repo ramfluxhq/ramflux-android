@@ -282,13 +282,6 @@ private fun DetailsSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) 
             if (state.admin.privacyDelay) {
                 KitMeta(stringResource(R.string.group_privacy_delay_info), tag = "mls-info-privacy-delay")
             }
-            state.admin.commitQuota?.let { q ->
-                val line = stringResource(R.string.group_quota_commit, q.remaining.toCount(), q.limit.toCount())
-                val resets = q.resetsAt?.takeIf { q.remaining <= 0 }?.let {
-                    stringResource(R.string.group_quota_resets, timeText(it))
-                }
-                KitMeta(dotted(listOfNotNull(line, resets)), tag = "mls-info-commit-quota")
-            }
         }
     }
 }

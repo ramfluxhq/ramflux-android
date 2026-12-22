@@ -237,8 +237,8 @@
     <string name="group_send_queued_fetching_tokens">Preparando el envío</string>
     <string name="group_send_queued_generic">Esperando para enviar</string>
     <string name="group_send_delayed">Se envía hacia las %1$s por privacidad</string>
-    <string name="group_send_rate_limited">Límite diario alcanzado. Podrás volver a enviar a las %1$s.</string>
-    <string name="group_send_rate_limited_no_reset">Límite diario alcanzado. Inténtalo más tarde.</string>
+    <string name="group_send_rate_limited">Ocupado temporalmente. Inténtalo de nuevo después de %1$s.</string>
+    <string name="group_send_rate_limited_no_reset">Ocupado temporalmente. Inténtalo más tarde.</string>
     <string name="group_send_failed">No enviado</string>
     <string name="group_send_retry">Reintentar</string>
     <string name="group_chat_error_not_member">No eres miembro de este grupo.</string>
@@ -290,10 +290,6 @@
     <string name="group_chat_mention_close">Cerrar</string>
     <string name="group_chat_notice_host_ip">El servidor del grupo (%1$s) puede ver tu dirección de red. Los mensajes siguen cifrados de extremo a extremo.</string>
     <string name="group_chat_host_unknown">el servidor del grupo</string>
-    <plurals name="group_send_rate_limited_first_day">
-        <item quantity="one">Los nuevos miembros pueden enviar %d mensaje en su primer día.</item>
-        <item quantity="other">Los nuevos miembros pueden enviar %d mensajes en su primer día.</item>
-    </plurals>
     <plurals name="group_timeline_joined_many">
         <item quantity="one">%1$s y %2$d más se unieron</item>
         <item quantity="other">%1$s y %2$d más se unieron</item>
@@ -347,9 +343,6 @@
     </plurals>
     <string name="group_chat_hint_agent_mobile">Puedes añadir un agente desde tu ordenador para mantener el grupo abierto a ingresos.</string>
     <string name="group_chat_hint_agent_invite">Obtener enlace de invitación</string>
-    <string name="group_quota_post">Quedan %1$d de %2$d mensajes hoy</string>
-    <string name="group_quota_post_first_day">Primer día: quedan %1$d de %2$d mensajes</string>
-    <string name="group_chat_quota_resets">Se restablece %1$s</string>
     <string name="group_privacy_delay_eta">Los mensajes que envíes ahora saldrán hacia las %1$s.</string>
     <string name="group_chat_error_not_admin">Solo los administradores pueden hacer esto.</string>
     <string name="group_chat_error_void_not_head">Solo se puede deshacer el último cambio.</string>

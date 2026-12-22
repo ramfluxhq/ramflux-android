@@ -29,7 +29,7 @@
     <string name="group_error_tier_unavailable">此群组规模不可用。</string>
     <string name="group_error_group_full">此群组已满。</string>
     <string name="group_error_paced">操作过于频繁。请在 %1$s 之后再试。</string>
-    <string name="group_error_rate_limited">已达到上限。请稍后再试。</string>
+    <string name="group_error_rate_limited">暂时繁忙，请稍后再试。</string>
     <string name="group_error_host_unreachable">无法连接到群组服务器。</string>
     <string name="group_error_unknown_invite">此邀请不存在。</string>
     <string name="group_error_request_not_found">此申请已不在等待中。</string>
@@ -233,7 +233,7 @@
     <string name="group_push_help">此设置仅对此设备生效。</string>
     <string name="group_push_saving">正在保存…</string>
     <string name="group_push_failed">无法更改通知设置。请重试。</string>
-    <!-- MLS M3: warnings, hint, quota and privacy delay in group info -->
+    <!-- MLS M3: warnings, hint and privacy delay in group info -->
     <string name="group_warning_fork_alarm">此群组的历史记录出现了分叉。消息可能无法送达所有人。请告知管理员。</string>
     <string name="group_warning_rejoin_needed_pruned">此设备离开太久，正在重新加入群组。这段时间的消息无法在此设备上阅读。</string>
     <string name="group_warning_rejoin_needed_gate_rejected">此设备的一项更改被拒绝，正在重新加入群组。</string>
@@ -251,8 +251,6 @@
     <string name="group_hint_agent_mobile">你可以在桌面端添加智能体，让群组随时可以加入。</string>
     <string name="group_hint_agent_invite">获取邀请链接</string>
     <string name="group_join_pending_online_note">此群组只在某位成员的设备或智能体在线时接纳新成员。</string>
-    <string name="group_quota_commit">此设备今天还可进行 %1$d 次群组更改，共 %2$d 次</string>
-    <string name="group_quota_resets">%1$s 重置</string>
     <string name="group_privacy_delay_info">为保护隐私，消息会随机延迟片刻后发出。</string>
     <string name="group_invite_secret_note_open">任何持有此链接的人都可以直接加入，无需审批。请只分享给你信任的人。</string>
     <string name="group_error_paced_later">操作过于频繁。请稍后再试。</string>

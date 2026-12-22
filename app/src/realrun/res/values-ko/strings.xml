@@ -65,7 +65,7 @@
     <string name="mls_group_f3_6">설정 및 푸시 모드</string>
     <string name="mls_group_f3_7">따라잡기, 건너뛰기, 지연 및 미정 변형</string>
     <string name="mls_group_f3_8">경고, 버튼 단계별 전환, 오래된 읽기</string>
-    <string name="mls_group_f3_9">할당량 및 개인정보 보호 지연</string>
+    <string name="mls_group_f3_9">개인정보 보호 지연</string>
     <string name="mls_group_f3_10">헤드 커밋 취소, 비헤드 변형</string>
     <string name="mls_group_f3_11">작업 중 제거됨</string>
     <string name="mls_group_f3_12">작업 중 잠김</string>

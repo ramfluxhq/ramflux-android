@@ -235,8 +235,8 @@
     <string name="group_send_queued_fetching_tokens">正在準備傳送</string>
     <string name="group_send_queued_generic">等待傳送</string>
     <string name="group_send_delayed">為保護隱私，將於 %1$s 左右送出</string>
-    <string name="group_send_rate_limited">已達今日上限。你可以在 %1$s 後再次傳送。</string>
-    <string name="group_send_rate_limited_no_reset">已達今日上限。請稍後再試。</string>
+    <string name="group_send_rate_limited">暫時忙碌，請在 %1$s 後再試。</string>
+    <string name="group_send_rate_limited_no_reset">暫時忙碌，請稍後再試。</string>
     <string name="group_send_failed">未送出</string>
     <string name="group_send_retry">重試</string>
     <string name="group_chat_error_not_member">你不是此群組的成員。</string>
@@ -288,9 +288,6 @@
     <string name="group_chat_mention_close">關閉</string>
     <string name="group_chat_notice_host_ip">群組伺服器（%1$s）可以看到你的網路位址。訊息仍保持端對端加密。</string>
     <string name="group_chat_host_unknown">群組伺服器</string>
-    <plurals name="group_send_rate_limited_first_day">
-        <item quantity="other">新成員第一天最多可傳送 %d 則訊息。</item>
-    </plurals>
     <plurals name="group_timeline_joined_many">
         <item quantity="other">%1$s 與其他 %2$d 人加入了群組</item>
     </plurals>
@@ -339,9 +336,6 @@
     </plurals>
     <string name="group_chat_hint_agent_mobile">你可以從電腦新增代理人，讓群組隨時保持可加入狀態。</string>
     <string name="group_chat_hint_agent_invite">取得邀請連結</string>
-    <string name="group_quota_post">今日還可傳送 %1$d 則訊息，共 %2$d 則</string>
-    <string name="group_quota_post_first_day">第一天：還可傳送 %1$d 則訊息，共 %2$d 則</string>
-    <string name="group_chat_quota_resets">%1$s 重設</string>
     <string name="group_privacy_delay_eta">你現在傳送的訊息將於 %1$s 左右送出。</string>
     <string name="group_chat_error_not_admin">只有管理員可以執行此操作。</string>
     <string name="group_chat_error_void_not_head">只能復原最近一次變更。</string>

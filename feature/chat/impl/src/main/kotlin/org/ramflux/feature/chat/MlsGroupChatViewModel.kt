@@ -260,8 +260,6 @@ class MlsGroupChatViewModel(
                 banners = surfaces.banners.toImmutableList(),
                 bannersMore = surfaces.more,
                 admissionActions = surfaces.readOnly == null && remote.info.group != null,
-                quotaLine = remote.info.group?.quotaPost?.takeIf { surfaces.readOnly == null && MlsAdminRules.quotaLineVisible(it) }
-                    ?.let { MlsQuotaUi(it.remaining, it.limit, it.firstDay, it.resetsAt) },
                 privacyEta = remote.info.group?.privacySendAfter?.takeIf { surfaces.readOnly == null && it > now },
                 voidableRowId = surfaces.voidableRowId,
                 voiding = (remote.admin.slot ?: remote.admin.pending?.action)?.kind == MlsAdminKind.VOID,

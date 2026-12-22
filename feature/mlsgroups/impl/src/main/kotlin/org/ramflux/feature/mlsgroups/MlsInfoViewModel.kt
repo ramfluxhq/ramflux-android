@@ -40,7 +40,7 @@ import org.ramflux.data.uploadAvatar
 
 /**
  * The info page: counts, the host row, approval, the per-device push picker, the requests and settings entries for an owner or
- * admin, the quota, privacy-delay and warning rows, the entries and Leave. A read-only group shows none of the admin rows (A16).
+ * admin, the privacy-delay and warning rows, the entries and Leave. A read-only group shows none of the admin rows (A16).
  * Opening it as an owner or admin of an approval group reads the first page of requests once. W: a `@HiltViewModel` constructor.
  */
 @HiltViewModel
@@ -309,8 +309,6 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
                 requestsMore = requests.cursor != null,
                 settingsEntry = isAdmin,
                 push = if (group != null && !readOnly) MlsPushUi(group.push, admin.pushSaving, admin.pushFailure) else null,
-                commitQuota = group?.quotaCommit?.takeIf { !readOnly && MlsAdminRules.quotaLineVisible(it) }
-                    ?.let { MlsQuotaLineUi(it.remaining, it.limit, it.firstDay, it.resetsAt) },
                 privacyDelay = group != null && !readOnly && group.privacyDelayArmed,
                 warnings = warnings.toImmutableList(),
                 hintActions = group != null && !readOnly

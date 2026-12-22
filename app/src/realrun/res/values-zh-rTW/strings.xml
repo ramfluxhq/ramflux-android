@@ -65,7 +65,7 @@
     <string name="mls_group_f3_6">設定與推播模式</string>
     <string name="mls_group_f3_7">同步、略過、延遲與未知總數變體</string>
     <string name="mls_group_f3_8">警告，按鈕逐步觸發，過期讀取</string>
-    <string name="mls_group_f3_9">配額與隱私延遲</string>
+    <string name="mls_group_f3_9">隱私延遲</string>
     <string name="mls_group_f3_10">復原最新提交，非最新變體</string>
     <string name="mls_group_f3_11">操作期間被移出</string>
     <string name="mls_group_f3_12">操作期間鎖定</string>

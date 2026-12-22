@@ -67,7 +67,7 @@
     <string name="mls_group_f3_6">设置与推送模式</string>
     <string name="mls_group_f3_7">同步、跳过、迟到与未知总数变体</string>
     <string name="mls_group_f3_8">警告，按钮逐步触发，过期读取</string>
-    <string name="mls_group_f3_9">配额与隐私延迟</string>
+    <string name="mls_group_f3_9">隐私延迟</string>
     <string name="mls_group_f3_10">撤销头部提交，非头部变体</string>
     <string name="mls_group_f3_11">操作期间被移出</string>
     <string name="mls_group_f3_12">操作期间锁定</string>

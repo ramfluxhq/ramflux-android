@@ -196,10 +196,6 @@ object MlsAdminRules {
         return current.copy(items = items, counter = counter, touched = current.touched + (warning.key to counter))
     }
 
-    /** A quota line shows on the first day, or when [MlsGroupQuota.remaining] is at most a fifth of the limit (at least 1) (2.8). */
-    fun quotaLineVisible(quota: MlsGroupQuota?): Boolean =
-        quota != null && quota.limit > 0 && (quota.firstDay || quota.remaining <= maxOf(1L, quota.limit / 5))
-
     /** The banner order of 3.7: critical codes, then warnings, then the admission hint, unknown codes last. */
     fun severity(warning: MlsGroupWarning): Int = when (warning) {
         is MlsGroupWarning.ForkAlarm -> 0

@@ -29,7 +29,7 @@
     <string name="group_error_tier_unavailable">Este tamaño de grupo no está disponible.</string>
     <string name="group_error_group_full">Este grupo está lleno.</string>
     <string name="group_error_paced">Estás haciendo cambios demasiado rápido. Inténtalo de nuevo después de %1$s.</string>
-    <string name="group_error_rate_limited">Has alcanzado el límite. Inténtalo más tarde.</string>
+    <string name="group_error_rate_limited">Ocupado temporalmente. Inténtalo más tarde.</string>
     <string name="group_error_host_unreachable">No se puede conectar al servidor del grupo.</string>
     <string name="group_error_unknown_invite">Esta invitación no existe.</string>
     <string name="group_error_request_not_found">Esta solicitud ya no está pendiente.</string>
@@ -259,8 +259,6 @@
     <string name="group_hint_agent_mobile">Puedes añadir un agente desde tu ordenador para mantener el grupo abierto a ingresos.</string>
     <string name="group_hint_agent_invite">Obtener enlace de invitación</string>
     <string name="group_join_pending_online_note">Este grupo solo admite nuevos miembros mientras el dispositivo de un miembro o un agente está en línea.</string>
-    <string name="group_quota_commit">Quedan %1$d de %2$d cambios de grupo hoy en este dispositivo</string>
-    <string name="group_quota_resets">Se restablece %1$s</string>
     <string name="group_privacy_delay_info">Los mensajes se envían con un breve retraso aleatorio por privacidad.</string>
     <string name="group_invite_secret_note_open">Cualquiera con este enlace puede unirse sin aprobación. Compártelo solo con personas de confianza.</string>
     <string name="group_error_paced_later">Estás haciendo cambios demasiado rápido. Inténtalo de nuevo en un momento.</string>

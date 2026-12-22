@@ -29,7 +29,7 @@
     <string name="group_error_tier_unavailable">This group size isn\'t available.</string>
     <string name="group_error_group_full">This group is full.</string>
     <string name="group_error_paced">You\'re making changes too quickly. Try again after %1$s.</string>
-    <string name="group_error_rate_limited">You\'ve reached the limit. Try again later.</string>
+    <string name="group_error_rate_limited">Temporarily busy. Try again later.</string>
     <string name="group_error_host_unreachable">Can\'t reach the group\'s server.</string>
     <string name="group_error_unknown_invite">This invite doesn\'t exist.</string>
     <string name="group_error_request_not_found">This request is no longer pending.</string>
@@ -244,7 +244,7 @@
     <string name="group_push_help">This applies only to this device.</string>
     <string name="group_push_saving">Saving…</string>
     <string name="group_push_failed">Couldn\'t change notifications. Try again.</string>
-    <!-- MLS M3: warnings, hint, quota and privacy delay in group info -->
+    <!-- MLS M3: warnings, hint and privacy delay in group info -->
     <string name="group_warning_fork_alarm">This group\'s history has split. Messages may not reach everyone. Tell an admin.</string>
     <string name="group_warning_rejoin_needed_pruned">This device was away too long and is rejoining the group. Messages from that time can\'t be read here.</string>
     <string name="group_warning_rejoin_needed_gate_rejected">A change from this device was refused. It is rejoining the group.</string>
@@ -263,8 +263,6 @@
     <string name="group_hint_agent_mobile">You can add an agent from your desktop to keep the group open for joins.</string>
     <string name="group_hint_agent_invite">Get invite link</string>
     <string name="group_join_pending_online_note">This group admits new members only while a member\'s device or an agent is online.</string>
-    <string name="group_quota_commit" tools:ignore="PluralsCandidate">%1$d of %2$d group changes left today on this device</string>
-    <string name="group_quota_resets">Resets %1$s</string>
     <string name="group_privacy_delay_info">Messages are sent with a short random delay for privacy.</string>
     <string name="group_invite_secret_note_open">Anyone with this link can join without approval. Share it only with people you trust.</string>
     <string name="group_error_paced_later">You\'re making changes too quickly. Try again in a moment.</string>

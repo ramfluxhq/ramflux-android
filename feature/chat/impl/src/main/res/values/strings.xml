@@ -284,8 +284,8 @@
     <string name="group_send_queued_fetching_tokens">Preparing to send</string>
     <string name="group_send_queued_generic">Waiting to send</string>
     <string name="group_send_delayed">Sends around %1$s for privacy</string>
-    <string name="group_send_rate_limited">Daily limit reached. You can send again at %1$s.</string>
-    <string name="group_send_rate_limited_no_reset">Daily limit reached. Try again later.</string>
+    <string name="group_send_rate_limited">Temporarily busy. Try again after %1$s.</string>
+    <string name="group_send_rate_limited_no_reset">Temporarily busy. Try again later.</string>
     <string name="group_send_failed">Not sent</string>
     <string name="group_send_retry">Retry</string>
     <string name="group_chat_error_not_member">You\'re not a member of this group.</string>
@@ -337,10 +337,6 @@
     <string name="group_chat_mention_close">Close</string>
     <string name="group_chat_notice_host_ip">The group\'s server (%1$s) can see your network address. Messages stay end-to-end encrypted.</string>
     <string name="group_chat_host_unknown">the group host</string>
-    <plurals name="group_send_rate_limited_first_day">
-        <item quantity="one">New members can send %d message on their first day.</item>
-        <item quantity="other">New members can send %d messages on their first day.</item>
-    </plurals>
     <plurals name="group_timeline_joined_many">
         <item quantity="one">%1$s and %2$d other joined</item>
         <item quantity="other">%1$s and %2$d others joined</item>
@@ -349,7 +345,7 @@
         <item quantity="one">%1$s and %2$d other left</item>
         <item quantity="other">%1$s and %2$d others left</item>
     </plurals>
-    <!-- MLS M3: catch-up, skip, void, banners, quota and privacy delay in the group chat -->
+    <!-- MLS M3: catch-up, skip, void, banners and privacy delay in the group chat -->
     <string name="group_catchup_running">Catching up on messages… %1$d of %2$d</string>
     <string name="group_catchup_running_indeterminate">Catching up on messages…</string>
     <string name="group_catchup_skip">Skip</string>
@@ -396,9 +392,6 @@
     </plurals>
     <string name="group_chat_hint_agent_mobile">You can add an agent from your desktop to keep the group open for joins.</string>
     <string name="group_chat_hint_agent_invite">Get invite link</string>
-    <string name="group_quota_post" tools:ignore="PluralsCandidate">%1$d of %2$d messages left today</string>
-    <string name="group_quota_post_first_day" tools:ignore="PluralsCandidate">First day: %1$d of %2$d messages left</string>
-    <string name="group_chat_quota_resets">Resets %1$s</string>
     <string name="group_privacy_delay_eta">Messages you send now go out around %1$s.</string>
     <string name="group_chat_error_not_admin">Only admins can do this.</string>
     <string name="group_chat_error_void_not_head">Only the latest change can be undone.</string>

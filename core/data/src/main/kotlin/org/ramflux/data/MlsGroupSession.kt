@@ -52,7 +52,7 @@ class MlsGroupSession(
     internal val data = MutableStateFlow(MlsSessionData())
     private val watchers = HashMap<String, Job>()
 
-    /** One wake per `(account, group)` at the reset time of a daily limit. A wake only lifts the lock; it never sends. */
+    /** One wake per `(account, group)` at the reset time of a temporary rate limit. A wake only lifts the lock; it never sends. */
     private val limitTimers = HashMap<String, Pair<Long, Job>>()
 
     /** One wake per `(account, group)` at the earliest `pacedUntil` or request expiry. A wake only bumps a tick; it never calls. */
@@ -983,7 +983,7 @@ class MlsGroupSession(
         val local = txn(account, epoch) { a ->
             val timeline = (a.groups[group] ?: MlsGroupData()).timeline
             val old = timeline.locals.firstOrNull { it.localId == localId && it.phase == MlsLocalPhase.NOT_SENT }
-            // A locked composer (daily limit) or a read-only group keeps the bubble and sends nothing.
+            // A locked composer (temporary rate limit) or a read-only group keeps the bubble and sends nothing.
             val locked = a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || timeline.limitedUntil?.let { it > clock() } == true
             if (old == null || locked) a to null
             else a.withGroup(group) { it.copy(timeline = it.timeline.copy(locals = it.timeline.locals.filterNot { l -> l.localId == localId })) } to
@@ -1036,7 +1036,7 @@ class MlsGroupSession(
     }
 
     /**
-     * The composer lock of a used-up daily limit lifts at its reset time while the chat stays open. The wake is a timer: it
+     * The composer lock of a temporary rate limit lifts at its reset time while the chat stays open. The wake is a timer: it
      * clears the lock and calls nothing. A lock of the account (clear) cancels it, and a later reset time re-arms it (the same time is
      * not armed twice).
      */

@@ -29,7 +29,7 @@
     <string name="group_error_tier_unavailable">이 그룹 규모는 사용할 수 없어요.</string>
     <string name="group_error_group_full">이 그룹은 정원이 찼어요.</string>
     <string name="group_error_paced">변경을 너무 빠르게 하고 있어요. %1$s 후에 다시 시도해 주세요.</string>
-    <string name="group_error_rate_limited">한도에 도달했어요. 나중에 다시 시도해 주세요.</string>
+    <string name="group_error_rate_limited">일시적으로 혼잡해요. 나중에 다시 시도해 주세요.</string>
     <string name="group_error_host_unreachable">그룹 서버에 연결할 수 없어요.</string>
     <string name="group_error_unknown_invite">이 초대는 존재하지 않아요.</string>
     <string name="group_error_request_not_found">이 요청은 더 이상 대기 중이 아니에요.</string>
@@ -247,8 +247,6 @@
     <string name="group_hint_agent_mobile">컴퓨터에서 에이전트를 추가하면 그룹에 언제든 가입할 수 있도록 유지할 수 있어요.</string>
     <string name="group_hint_agent_invite">초대 링크 받기</string>
     <string name="group_join_pending_online_note">이 그룹은 멤버의 기기나 에이전트가 온라인일 때만 새 멤버를 받아들여요.</string>
-    <string name="group_quota_commit">오늘 이 기기에서 남은 그룹 변경 %1$d / %2$d회</string>
-    <string name="group_quota_resets">%1$s에 초기화</string>
     <string name="group_privacy_delay_info">개인정보 보호를 위해 메시지가 잠시 무작위 지연 후 전송돼요.</string>
     <string name="group_invite_secret_note_open">이 링크가 있는 누구나 승인 없이 바로 가입할 수 있어요. 신뢰할 수 있는 사람에게만 공유하세요.</string>
     <string name="group_error_paced_later">변경을 너무 빠르게 하고 있어요. 잠시 후 다시 시도해 주세요.</string>

@@ -161,10 +161,6 @@ data class MlsDetailsUi(val hostNode: String?, val tier: Long, val latestPositio
     override fun toString() = "MlsDetailsUi(<redacted>)"
 }
 
-/** A quota line of group info (the commit quota). */
-@Immutable
-data class MlsQuotaLineUi(val remaining: Long, val limit: Long, val firstDay: Boolean, val resetsAt: Long?)
-
 /** The admin rows of group info; each is null or empty for a read-only group (A16). */
 @Immutable
 data class MlsInfoAdminUi(
@@ -174,7 +170,6 @@ data class MlsInfoAdminUi(
     val requestsMore: Boolean = false,
     val settingsEntry: Boolean = false,
     val push: MlsPushUi? = null,
-    val commitQuota: MlsQuotaLineUi? = null,
     val privacyDelay: Boolean = false,
     /** Warning rows, most severe first. `host_ip_visible` is the M2 row and is not in this list. */
     val warnings: ImmutableList<MlsGroupWarning> = persistentListOf(),

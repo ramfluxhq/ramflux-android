@@ -235,8 +235,8 @@
     <string name="group_send_queued_fetching_tokens">보낼 준비 중</string>
     <string name="group_send_queued_generic">전송 대기 중</string>
     <string name="group_send_delayed">개인정보 보호를 위해 %1$s경에 전송돼요</string>
-    <string name="group_send_rate_limited">일일 한도에 도달했어요. %1$s에 다시 보낼 수 있어요.</string>
-    <string name="group_send_rate_limited_no_reset">일일 한도에 도달했어요. 나중에 다시 시도해 주세요.</string>
+    <string name="group_send_rate_limited">일시적으로 혼잡해요. %1$s 후에 다시 시도해 주세요.</string>
+    <string name="group_send_rate_limited_no_reset">일시적으로 혼잡해요. 나중에 다시 시도해 주세요.</string>
     <string name="group_send_failed">전송되지 않음</string>
     <string name="group_send_retry">다시 시도</string>
     <string name="group_chat_error_not_member">이 그룹의 멤버가 아니에요.</string>
@@ -288,9 +288,6 @@
     <string name="group_chat_mention_close">닫기</string>
     <string name="group_chat_notice_host_ip">그룹 서버(%1$s)에서 내 네트워크 주소를 볼 수 있어요. 메시지는 종단간 암호화 상태로 유지돼요.</string>
     <string name="group_chat_host_unknown">그룹 호스트</string>
-    <plurals name="group_send_rate_limited_first_day">
-        <item quantity="other">새 멤버는 첫날에 메시지를 %d개까지 보낼 수 있어요.</item>
-    </plurals>
     <plurals name="group_timeline_joined_many">
         <item quantity="other">%1$s님 외 %2$d명이 가입했어요</item>
     </plurals>
@@ -339,9 +336,6 @@
     </plurals>
     <string name="group_chat_hint_agent_mobile">컴퓨터에서 에이전트를 추가하면 그룹에 언제든 가입할 수 있도록 유지할 수 있어요.</string>
     <string name="group_chat_hint_agent_invite">초대 링크 받기</string>
-    <string name="group_quota_post">오늘 남은 메시지 %1$d / %2$d개</string>
-    <string name="group_quota_post_first_day">첫날: 남은 메시지 %1$d / %2$d개</string>
-    <string name="group_chat_quota_resets">%1$s에 초기화</string>
     <string name="group_privacy_delay_eta">지금 보내는 메시지는 %1$s경에 전송돼요.</string>
     <string name="group_chat_error_not_admin">관리자만 할 수 있어요.</string>
     <string name="group_chat_error_void_not_head">가장 최근 변경만 취소할 수 있어요.</string>

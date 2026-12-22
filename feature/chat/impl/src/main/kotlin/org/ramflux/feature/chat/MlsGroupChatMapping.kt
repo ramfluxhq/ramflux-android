@@ -331,11 +331,11 @@ internal object MlsGroupChatMapping {
         failure == null -> GroupDelivery(GroupDeliveryKind.NOT_SENT, GroupReason.GENERIC)
         failure.unavailable -> GroupDelivery(GroupDeliveryKind.NOT_SENT, GroupReason.UNAVAILABLE)
         failure.rateLimited -> {
-            val quota = failure.quota
-            when {
-                quota?.firstDay == true -> GroupDelivery(GroupDeliveryKind.NOT_SENT, GroupReason.FIRST_DAY, quota.limit)
-                quota?.resetsAt != null -> GroupDelivery(GroupDeliveryKind.NOT_SENT, GroupReason.RATE_LIMITED, quota.resetsAt)
-                else -> GroupDelivery(GroupDeliveryKind.NOT_SENT, GroupReason.RATE_LIMITED_NO_RESET)
+            val resetsAt = failure.quota?.resetsAt
+            if (resetsAt != null) {
+                GroupDelivery(GroupDeliveryKind.NOT_SENT, GroupReason.RATE_LIMITED, resetsAt)
+            } else {
+                GroupDelivery(GroupDeliveryKind.NOT_SENT, GroupReason.RATE_LIMITED_NO_RESET)
             }
         }
         else -> GroupDelivery(GroupDeliveryKind.NOT_SENT, reasonOf(failure.code), failure.detail)
