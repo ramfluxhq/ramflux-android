@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Repin Core SDK contract to `85704d3f318e` (`85704d3f318eb1bc1ff3c1a61286833bc588e29a`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`; no ABI, JNI, or runtime method changes; includes own-device-copy expired sibling isolation and target pruning, stale key-package filtering, welcome-wait visibility tightening, and group log replay on join approval).
+
 - Repin Core SDK contract to `c90730c1e0c5` (`c90730c1e0c5a4785391bde438051b7233c30eb0`) (`sdk-contract/pin.json`, `sdk-contract/descriptor.json`; no ABI, JNI, or runtime method changes; includes orphaned self-group recovery, terminal agent plan settlement, approved group join commits, reserved agent name rejection in custody plans, and bounded clock-skew deadline handling).
 
 - Harden Settings Devices list rendering and primary-device revocation protection, send Android device labels on pairing join, and refresh MLS group post quota after committed sends (`:core:data`, `:feature:settings`):
