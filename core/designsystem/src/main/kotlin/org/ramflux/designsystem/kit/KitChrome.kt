@@ -273,6 +273,12 @@ fun KitChatHeader(
     } else {
         theme.surface_white.copy(alpha = RfMetrics.chromeGlassLightAlpha)
     }
+    val trailingCount = (if (onCall != null) 1 else 0) + (if (onVideoCall != null) 1 else 0) + (if (onMore != null) 1 else 0)
+    val denseActions = trailingCount >= DENSE_TRAILING_ACTION_COUNT
+    val headerPadH = if (denseActions) RfMetrics.chatHeaderDensePadH else RfMetrics.gutter
+    val outerGap = if (denseActions) RfMetrics.chatHeaderDenseGap else RfMetrics.headerGap
+    val avatarGap = if (denseActions) RfMetrics.chatHeaderDenseAvatarGap else RfMetrics.headerGap
+    val iconSlot = if (denseActions) RfMetrics.chatHeaderDenseIconSlot else RfMetrics.iconButton
     Row(
         modifier
             .fillMaxWidth()
@@ -280,9 +286,9 @@ fun KitChatHeader(
             .background(headerSurface)
             .kitHairline(theme.line)
             .kitTag(tag)
-            .padding(horizontal = dp(RfMetrics.gutter), vertical = dp(RfMetrics.headerPadV)),
+            .padding(horizontal = dp(headerPadH), vertical = dp(RfMetrics.headerPadV)),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
+        horizontalArrangement = Arrangement.spacedBy(dp(outerGap))
     ) {
         if (onBack != null) {
             IconHit(
@@ -292,7 +298,8 @@ fun KitChatHeader(
                 onBack,
                 label = backLabel,
                 tag = tag?.let { "$it-back" },
-                vector = Icons.AutoMirrored.Filled.ArrowBack
+                vector = Icons.AutoMirrored.Filled.ArrowBack,
+                slotSize = iconSlot
             )
         }
         Row(
@@ -314,14 +321,14 @@ fun KitChatHeader(
                     }
                 ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
+            horizontalArrangement = Arrangement.spacedBy(dp(avatarGap))
         ) {
             avatar()
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))) {
                     KitText(
                         untrustedDisplay(title, UntrustedKind.Excerpt),
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier.weight(1f, fill = false).kitTag(tag?.let { "$it-title" }),
                         designLine = true,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -350,18 +357,39 @@ fun KitChatHeader(
                 }
             }
         }
-        if (onCall != null) IconHit("phone", RfMetrics.iconBack, theme.text, onCall, label = callLabel)
-        if (onVideoCall != null) {
-            IconHit(
-                "video",
-                RfMetrics.iconBack,
-                theme.text,
-                onVideoCall,
-                label = videoCallLabel,
-                tag = "chat-video-call"
-            )
+        if (denseActions) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.chatHeaderDenseActionGap))
+            ) {
+                if (onCall != null) IconHit("phone", RfMetrics.iconBack, theme.text, onCall, label = callLabel, slotSize = iconSlot)
+                if (onVideoCall != null) {
+                    IconHit(
+                        "video",
+                        RfMetrics.iconBack,
+                        theme.text,
+                        onVideoCall,
+                        label = videoCallLabel,
+                        tag = "chat-video-call",
+                        slotSize = iconSlot
+                    )
+                }
+                if (onMore != null) IconHit("ellipsis", RfMetrics.iconBack, theme.text, onMore, label = moreLabel, slotSize = iconSlot)
+            }
+        } else {
+            if (onCall != null) IconHit("phone", RfMetrics.iconBack, theme.text, onCall, label = callLabel)
+            if (onVideoCall != null) {
+                IconHit(
+                    "video",
+                    RfMetrics.iconBack,
+                    theme.text,
+                    onVideoCall,
+                    label = videoCallLabel,
+                    tag = "chat-video-call"
+                )
+            }
+            if (onMore != null) IconHit("ellipsis", RfMetrics.iconBack, theme.text, onMore, label = moreLabel)
         }
-        if (onMore != null) IconHit("ellipsis", RfMetrics.iconBack, theme.text, onMore, label = moreLabel)
     }
 }
 
@@ -634,6 +662,7 @@ private fun KitTabCell(tab: KitTab, on: Boolean, modifier: Modifier = Modifier) 
 
 private const val DARK_LUMINANCE_THRESHOLD = 0.5f
 private const val TAB_TRANSITION_MS = 180
+private const val DENSE_TRAILING_ACTION_COUNT = 3
 
 @Composable
 fun KitIconButton(
@@ -674,11 +703,12 @@ internal fun IconHit(
     label: String = icon,
     tag: String? = null,
     vector: ImageVector? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    slotSize: Float = RfMetrics.iconButton
 ) {
     val theme = LocalRFTheme.current
     val hit = dp(RfMetrics.hit)
-    val slot = dp(RfMetrics.iconButton)
+    val slot = dp(slotSize)
     val interaction = remember { MutableInteractionSource() }
     Layout(modifier = modifier, content = {
         Box(

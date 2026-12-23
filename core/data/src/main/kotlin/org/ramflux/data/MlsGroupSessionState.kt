@@ -20,11 +20,17 @@ data class MlsFailure(
     val isSyncingRefusal: Boolean
         get() = code == "not_ready" || code == "policy_not_ready" || code == "catch_up_running"
 
+    /** True when Core refused the call due to per-account command queue saturation (`account_command_backpressure`). */
+    val isBackpressure: Boolean
+        get() = code == ACCOUNT_COMMAND_BACKPRESSURE
+
     override fun toString() = "MlsFailure(code=$code, unavailable=$unavailable, retryable=$retryable)"
 
     companion object {
+        const val ACCOUNT_COMMAND_BACKPRESSURE = ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE
+
         fun of(problem: ClientProblem) = MlsFailure(
-            problem.statusName ?: problem.check,
+            if (problem.isAccountCommandBackpressure) ACCOUNT_COMMAND_BACKPRESSURE else (problem.statusName ?: problem.check),
             problem.detail,
             problem.retryAfterSecs,
             retryable = problem.retryable,

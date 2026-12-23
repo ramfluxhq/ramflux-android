@@ -723,4 +723,69 @@ class MentionAndVideoViewModelTest {
         runCurrent()
         assertEquals(listOf(7L), emptyMarked)
     }
+
+    @Test fun mlsGroupHistoryBackpressureUsesFriendlySyncBusyCopyWhileUnknownErrorKeepsGenericCopy() = runTest(main, timeout = 5.seconds) {
+        val backpressureProblem = ClientProblem(
+            ClientFailureKind.FAILED,
+            15,
+            ClientOutcome.NONE,
+            statusName = "RateLimited",
+            check = "account_command_backpressure"
+        )
+        // Positive control: account_command_backpressure arriving via check (with statusName = RateLimited) maps both
+        // timeline load failure and send failure to friendly sync-busy copy / GroupReason.SYNC_BUSY.
+        val backpressureRepo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(sampleGroup(groupId))
+            override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                ClientResult.Failed(backpressureProblem)
+
+            override suspend fun send(account: String, groupId: String, text: String, replyTo: String?, mentions: List<String>) =
+                ClientResult.Failed(backpressureProblem)
+        }
+        val backpressureSession = MlsGroupSession(backpressureRepo, backgroundScope)
+        val backpressureVm = MlsGroupChatViewModel(backpressureSession, InMemoryMlsGroupNotices())
+        taking(backpressureVm.state)
+        backpressureVm.onAction(ChatAction.Load("a", "g-bp", "g-bp", "Busy Group"))
+        runCurrent()
+        assertEquals(
+            UiText.Resource(org.ramflux.core.designsystem.R.string.failure_sync_busy),
+            backpressureVm.state.value.problem
+        )
+        backpressureVm.onAction(ChatAction.Draft("Hello busy"))
+        backpressureVm.onAction(ChatAction.Send)
+        runCurrent()
+        val busyRow = backpressureVm.state.value.rows.filterIsInstance<MessageItem>().single()
+        assertEquals(GroupReason.SYNC_BUSY, busyRow.groupDelivery?.reason)
+
+        // Negative control: unknown error still maps to generic MLS group error copy / GroupReason.GENERIC.
+        val unknownProblem = ClientProblem(
+            ClientFailureKind.FAILED,
+            13,
+            ClientOutcome.NONE,
+            statusName = "Internal",
+            check = "unexpected_fault"
+        )
+        val unknownRepo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(sampleGroup(groupId))
+            override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                ClientResult.Failed(unknownProblem)
+
+            override suspend fun send(account: String, groupId: String, text: String, replyTo: String?, mentions: List<String>) =
+                ClientResult.Failed(unknownProblem)
+        }
+        val unknownSession = MlsGroupSession(unknownRepo, backgroundScope)
+        val unknownVm = MlsGroupChatViewModel(unknownSession, InMemoryMlsGroupNotices())
+        taking(unknownVm.state)
+        unknownVm.onAction(ChatAction.Load("a", "g-err", "g-err", "Broken Group"))
+        runCurrent()
+        assertEquals(
+            UiText.Resource(org.ramflux.feature.chat.impl.R.string.group_chat_error_generic),
+            unknownVm.state.value.problem
+        )
+        unknownVm.onAction(ChatAction.Draft("Hello broken"))
+        unknownVm.onAction(ChatAction.Send)
+        runCurrent()
+        val unknownRow = unknownVm.state.value.rows.filterIsInstance<MessageItem>().single()
+        assertEquals(GroupReason.GENERIC, unknownRow.groupDelivery?.reason)
+    }
 }

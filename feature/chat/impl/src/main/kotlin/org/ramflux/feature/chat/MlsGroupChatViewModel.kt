@@ -257,7 +257,11 @@ class MlsGroupChatViewModel(
             canSend = canSend,
             problem = when {
                 failure != null && !failure.unavailable && !failure.isSyncingRefusal ->
-                    UiText.Resource(R.string.group_chat_error_generic)
+                    if (failure.isBackpressure) {
+                        uiText(org.ramflux.core.designsystem.R.string.failure_sync_busy)
+                    } else {
+                        UiText.Resource(R.string.group_chat_error_generic)
+                    }
                 local.attachmentError != null -> local.attachmentError
                 else -> null
             },

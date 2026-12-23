@@ -51,6 +51,7 @@ internal fun failureText(failure: MlsFailure, adminAction: Boolean = false): Str
     failure.code == "rate_limited" -> stringResource(R.string.group_error_rate_limited)
     failure.code == "paced" -> pacedText(failure.detail)
     failure.isSyncingRefusal -> stringResource(R.string.group_state_syncing)
+    failure.isBackpressure -> stringResource(org.ramflux.core.designsystem.R.string.failure_sync_busy)
     else -> stringResource(R.string.group_error_generic)
 }
 

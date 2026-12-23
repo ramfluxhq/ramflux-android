@@ -1088,7 +1088,19 @@ class MlsGroupSession(
                     else -> keep(local.copy(postId = sent.postId, phase = MlsLocalPhase.QUEUED, queuedReason = MlsGroupQueuedReason.UNKNOWN))
                 }
             }
-            is ClientResult.Failed -> notSent(g, local, rest, MlsSendFailure(result.problem.statusName ?: result.problem.check, detail = result.problem.detail))
+            is ClientResult.Failed -> notSent(
+                g,
+                local,
+                rest,
+                MlsSendFailure(
+                    if (result.problem.isAccountCommandBackpressure) {
+                        ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE
+                    } else {
+                        result.problem.statusName ?: result.problem.check
+                    },
+                    detail = result.problem.detail
+                )
+            )
             is ClientResult.Unavailable -> notSent(g, local, rest, MlsSendFailure(null, unavailable = true))
         }
     }

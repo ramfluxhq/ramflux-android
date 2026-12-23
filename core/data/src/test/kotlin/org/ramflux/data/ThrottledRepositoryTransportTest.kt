@@ -111,11 +111,11 @@ class ThrottledRepositoryTransportTest {
                 when (idx % 4) {
                     0 -> transport.executeSecret(
                         SecretRequest(
-                            "group.history",
+                            "group.avatar.get",
                             "group",
                             "acct-a",
                             null,
-                            SecretBody.publicJson("group.history", buildJsonObject { put("group_id", "g1") })
+                            SecretBody.publicJson("group.avatar.get", buildJsonObject { put("group_id", "g1") })
                         )
                     )
                     1 -> transport.executeSecret(
@@ -470,6 +470,7 @@ class ThrottledRepositoryTransportTest {
         // While ALL 3 semaphore permits on acct-a are saturated by slow Actors, Core Reader, Supervisor,
         // and user attachment calls on acct-a must complete immediately with zero head-of-line blocking.
         val unblockedSecretCalls = listOf(
+            "group.history",
             "group.members",
             "group.info",
             "conversation.directory",
@@ -835,5 +836,87 @@ class ThrottledRepositoryTransportTest {
 
         releaseHeld.complete(Unit)
         assertTrue(held.awaitAll().all { it is CoreResult.Success })
+    }
+
+    @Test fun groupHistoryBypassesActorSemaphoreWhileGroupRefreshRemainsThrottled() = runBlocking {
+        val activeActors = AtomicInteger(0)
+        val threeHeld = CompletableDeferred<Unit>()
+        val releaseHeld = CompletableDeferred<Unit>()
+        val fourthRefreshEntered = CompletableDeferred<Unit>()
+
+        val inner = object : RepositoryTransport {
+            override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> = CoreResult.Success(JsonObject(emptyMap()))
+
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> = try {
+                readBody(request.body)
+                if (request.method == "group.refresh") {
+                    val current = activeActors.incrementAndGet()
+                    if (current == 3) threeHeld.complete(Unit)
+                    if (request.operationId == "refresh-4") fourthRefreshEntered.complete(Unit)
+                    try {
+                        releaseHeld.await()
+                    } finally {
+                        activeActors.decrementAndGet()
+                    }
+                }
+                CoreResult.Success(secretReply())
+            } finally {
+                request.body.close()
+            }
+
+            override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = emptyFlow()
+        }
+
+        val transport = ThrottledRepositoryTransport(inner, maxConcurrentPerAccount = 3, delayFn = {})
+        val held = List(3) { idx ->
+            async(Dispatchers.Default) {
+                transport.executeSecret(
+                    SecretRequest(
+                        "group.refresh",
+                        "group",
+                        "acct-a",
+                        "refresh-$idx",
+                        SecretBody.publicJson("group.refresh", buildJsonObject { put("group_id", "g1") })
+                    )
+                )
+            }
+        }
+        withTimeout(3_000L) { threeHeld.await() }
+
+        // Positive control: group.history (Core MethodRoute::Reader) bypasses Semaphore(3) immediately.
+        val historyRes = withTimeout(2_000L) {
+            transport.executeSecret(
+                SecretRequest(
+                    "group.history",
+                    "group",
+                    "acct-a",
+                    "history-1",
+                    SecretBody.publicJson("group.history", buildJsonObject { put("group_id", "g1") })
+                )
+            )
+        }
+        assertTrue("group.history must bypass Actor Semaphore(3)", historyRes is CoreResult.Success)
+        (historyRes as CoreResult.Success).value.close()
+
+        // Negative control: a 4th group.refresh (Core MethodRoute::Actor) still waits on Semaphore(3).
+        val fourthRefresh = async(Dispatchers.Default) {
+            transport.executeSecret(
+                SecretRequest(
+                    "group.refresh",
+                    "group",
+                    "acct-a",
+                    "refresh-4",
+                    SecretBody.publicJson("group.refresh", buildJsonObject { put("group_id", "g1") })
+                )
+            )
+        }
+        delay(80L)
+        assertFalse("group.refresh must stay queued behind saturated Actor permits", fourthRefreshEntered.isCompleted)
+        assertFalse(fourthRefresh.isCompleted)
+
+        releaseHeld.complete(Unit)
+        assertTrue(held.awaitAll().all { it is CoreResult.Success })
+        assertTrue(withTimeout(2_000L) { fourthRefresh.await() } is CoreResult.Success)
+        assertTrue(fourthRefreshEntered.isCompleted)
     }
 }

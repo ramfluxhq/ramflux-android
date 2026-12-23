@@ -5,6 +5,7 @@ package org.ramflux.feature.chat
 
 import kotlinx.collections.immutable.toImmutableList
 import org.ramflux.data.MlsAdminRules
+import org.ramflux.data.MlsFailure
 import org.ramflux.data.MlsGroupAuthor
 import org.ramflux.data.MlsGroupChangeKind
 import org.ramflux.data.MlsGroupPost
@@ -410,6 +411,7 @@ internal object MlsGroupChatMapping {
         "not_admin", "not_owner" -> GroupReason.NOT_ADMIN
         "void_not_head" -> GroupReason.VOID_NOT_HEAD
         "not_ready", "policy_not_ready", "catch_up_running" -> GroupReason.SYNCING
+        MlsFailure.ACCOUNT_COMMAND_BACKPRESSURE -> GroupReason.SYNC_BUSY
         "mutation_refused", "reaction_capacity", "edit_conflict" -> GroupReason.MUTATION_REFUSED
         else -> GroupReason.GENERIC
     }

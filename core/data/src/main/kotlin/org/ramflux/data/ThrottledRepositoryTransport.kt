@@ -344,6 +344,7 @@ internal class ThrottledRepositoryTransport(
             "grant.list",
             "grant.list_standing_approvals",
             "group.bans.list",
+            "group.history",
             "group.info",
             "group.invite.list",
             "group.join.pending",

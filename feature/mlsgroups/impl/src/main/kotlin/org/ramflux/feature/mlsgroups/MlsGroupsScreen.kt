@@ -129,15 +129,22 @@ private fun Body(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit) {
             KitEmpty("loader-circle", stringResource(R.string.group_state_syncing), "", Modifier.testTag("mls-group-syncing"))
         state.rows.isEmpty() && failure != null -> {
             val offline = failure.code == "host_unreachable"
+            val busy = failure.isBackpressure
             val text = when {
                 failure.unavailable -> stringResource(R.string.group_error_unavailable)
                 offline -> stringResource(R.string.group_list_offline)
+                busy -> stringResource(org.ramflux.core.designsystem.R.string.failure_sync_busy_title)
                 else -> stringResource(R.string.group_list_error)
             }
+            val body = if (busy) stringResource(org.ramflux.core.designsystem.R.string.failure_sync_busy) else ""
             KitEmpty(
-                if (offline) "cloud-off" else "circle-alert",
+                when {
+                    offline -> "cloud-off"
+                    busy -> "refresh-cw"
+                    else -> "circle-alert"
+                },
                 text,
-                "",
+                body,
                 Modifier.testTag("mls-group-error"),
                 action = if (failure.unavailable) null else stringResource(R.string.group_list_retry),
                 onAction = if (failure.unavailable) null else ({ onAction(MlsGroupsAction.Refresh) }),

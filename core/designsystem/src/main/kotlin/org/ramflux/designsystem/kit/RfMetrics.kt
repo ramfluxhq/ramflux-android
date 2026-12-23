@@ -235,6 +235,11 @@ internal object RfMetrics {
     val headerGap = 8f
     val headerActionMax = 128f
     val iconButton = 44f
+    val chatHeaderDensePadH = 6f
+    val chatHeaderDenseGap = 4f
+    val chatHeaderDenseAvatarGap = 6f
+    val chatHeaderDenseActionGap = 2f
+    val chatHeaderDenseIconSlot = 38f
     val markdownGap = 6f
     val markdownListIndent = 6f
     val markdownListGap = 6f

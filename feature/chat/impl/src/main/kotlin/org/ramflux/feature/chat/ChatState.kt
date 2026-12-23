@@ -136,6 +136,7 @@ enum class GroupReason {
     NOT_ADMIN,
     VOID_NOT_HEAD,
     SYNCING,
+    SYNC_BUSY,
     MUTATION_REFUSED,
     GENERIC
 }

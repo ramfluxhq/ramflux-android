@@ -261,7 +261,7 @@ fun ChatScreen(
                 mls?.notice?.let {
                     KitTipBar(
                         groupDeliveryText(it),
-                        "circle-alert",
+                        if (it.reason == GroupReason.SYNC_BUSY) "refresh-cw" else "circle-alert",
                         Modifier.padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
                         tag = "mls-notice"
                     )
@@ -561,14 +561,19 @@ private fun EmptyTimeline(state: ChatState, onAction: (ChatAction) -> Unit, modi
             centered = true,
             tag = "mls-history-unavailable"
         )
-        problem != null -> KitEmpty(
-            "circle-alert",
-            stringResource(R.string.ui_unable_to_continue),
-            problem.render(),
-            modifier,
-            action = stringResource(R.string.ui_try_again),
-            onAction = { onAction(ChatAction.Refresh) }
-        )
+        problem != null -> {
+            val syncBusy = problem == uiText(org.ramflux.core.designsystem.R.string.failure_sync_busy)
+            KitEmpty(
+                if (syncBusy) "refresh-cw" else "circle-alert",
+                stringResource(
+                    if (syncBusy) org.ramflux.core.designsystem.R.string.failure_sync_busy_title else R.string.ui_unable_to_continue
+                ),
+                problem.render(),
+                modifier,
+                action = stringResource(R.string.ui_try_again),
+                onAction = { onAction(ChatAction.Refresh) }
+            )
+        }
         state.loading -> KitEmpty(
             "loader-circle",
             stringResource(R.string.ui_loading_messages),
@@ -1184,7 +1189,8 @@ private fun Notices(state: ChatState, onAction: (ChatAction) -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
         verticalArrangement = Arrangement.spacedBy((gap * .5f).dp)
     ) {
-        failures.forEach { KitTipBar(it.render(), "circle-alert") }
+        val syncBusy = uiText(org.ramflux.core.designsystem.R.string.failure_sync_busy)
+        failures.forEach { KitTipBar(it.render(), if (it == syncBusy) "refresh-cw" else "circle-alert") }
         notes.forEach { KitTipBar(it.render(), "info") }
         if (showStopAgent) {
             KitTipBar(

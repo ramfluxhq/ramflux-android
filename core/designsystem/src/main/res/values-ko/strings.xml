@@ -23,6 +23,8 @@
     <string name="failure_credential_input_refused">입력이 취소되었거나 거부되었어요. 다시 시도해 주세요.</string>
     <string name="failure_home_profile_missing">이 계정에 연결된 노드가 아직 없어요. 설정 → 노드에서 노드를 연결해 주세요.</string>
     <string name="failure_home_profile_stale">노드 연결을 확인해야 해요. 설정 → 노드에서 다시 확인해 주세요.</string>
+    <string name="failure_sync_busy_title">동기화가 혼잡해요</string>
+    <string name="failure_sync_busy">지금 동기화가 혼잡해요. 잠시 후 다시 시도해 주세요.</string>
     <string name="identity_sheet_title">%1$s님의 새 신원</string>
     <string name="identity_sheet_body">%1$s님이 이제 새 신원을 사용합니다. 앱을 다시 설치하거나 복원하거나 새 기기로 옮길 때 발생할 수 있지만, 누군가 계정을 탈취하려 할 때도 나타날 수 있습니다. 예상된 변경이거나 다른 경로로 본인에게 확인한 경우에만 수락하세요.</string>
     <string name="identity_sheet_accept">새 신원 수락</string>

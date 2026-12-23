@@ -33,6 +33,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.ramflux.designsystem.RamfluxTheme
 import org.ramflux.designsystem.UiText
+import org.ramflux.designsystem.uiText
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 @OptIn(ExperimentalTestApi::class)
@@ -582,5 +583,100 @@ class ChatScreenTest {
         compose.waitForIdle()
         compose.onNodeWithTag("l25", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("chat-scroll-to-bottom").assertDoesNotExist()
+    }
+
+    @Test fun emptyTimelineShowsCalmTitleForBackpressureWhilePreservingUnableToContinueForFatalErrors() {
+        var state by androidx.compose.runtime.mutableStateOf(
+            ChatState(
+                conversationId = "group-bp",
+                groupId = "group-bp",
+                problem = uiText(org.ramflux.core.designsystem.R.string.failure_sync_busy),
+                mls = MlsChatUi()
+            )
+        )
+        val actions = mutableListOf<ChatAction>()
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList("en"))) {
+                RamfluxTheme { ChatScreen(state, actions::add, clock = clock) }
+            }
+        }
+        compose.waitForIdle()
+
+        // Positive control: backpressure renders calm title + busy-sync sentence + Try again (never "Unable to continue").
+        compose.onNodeWithText("Syncing is busy").assertExists()
+        compose.onNodeWithText("Syncing is busy right now. Try again in a moment.").assertExists()
+        compose.onNodeWithText("Unable to continue").assertDoesNotExist()
+        compose.onNodeWithText("Try again").performClick()
+        compose.runOnIdle { assertEquals(ChatAction.Refresh, actions.last()) }
+
+        // Negative control: generic/fatal errors keep "Unable to continue" + generic sentence.
+        compose.runOnIdle {
+            state = state.copy(problem = uiText(org.ramflux.core.designsystem.R.string.failure_generic))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Unable to continue").assertExists()
+        compose.onNodeWithText("Something went wrong. Try again.").assertExists()
+        compose.onNodeWithText("Syncing is busy").assertDoesNotExist()
+    }
+
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    @Test
+    fun dmHeaderFitsNineToFourteenCharTitlesWithoutTruncationAt360dpWhileLongTitleEllipsizesSafely() {
+        fun titleLayout(): TextLayoutResult {
+            val results = mutableListOf<TextLayoutResult>()
+            val action = compose.onNodeWithTag("chat-header-title", useUnmergedTree = true)
+                .fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)
+            checkNotNull(action).action?.invoke(results)
+            return results.single()
+        }
+
+        var peerTitle by androidx.compose.runtime.mutableStateOf("QA-Bot-R4")
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList("en"))) {
+                RamfluxTheme {
+                    Box(Modifier.width(360.dp).testTag("dm-header-frame")) {
+                        ChatScreen(
+                            ChatState(
+                                conversationId = "dm-1",
+                                title = UiText.Data(peerTitle),
+                                loaded = true,
+                                rows = persistentListOf(message("m1", "Hello"))
+                            ),
+                            {},
+                            clock = clock,
+                            showDetails = true,
+                            showCall = true,
+                            showVideoCall = true
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val frame = compose.onNodeWithTag("dm-header-frame").fetchSemanticsNode().boundsInRoot
+
+        // Positive control 1: 9-char "QA-Bot-R4" renders untruncated on 360dp with Voice + Video + More.
+        assertFalse("QA-Bot-R4 must not truncate on 360dp", titleLayout().hasVisualOverflow)
+        for (label in listOf("Navigate up", "Call", "Video call", "More")) {
+            val node = compose.onNodeWithContentDescription(label, useUnmergedTree = true)
+            node.assertExists().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            val bounds = node.fetchSemanticsNode().boundsInRoot
+            assertTrue("$label left=${bounds.left} must stay inside frame=$frame", bounds.left >= frame.left)
+            assertTrue("$label right=${bounds.right} must stay inside frame=$frame", bounds.right <= frame.right)
+        }
+
+        // Positive control 2: 14-char title fits cleanly on 360dp without premature truncation.
+        compose.runOnIdle { peerTitle = "QA-Bot-R4-Test" }
+        compose.waitForIdle()
+        assertFalse("14-char title must not truncate on 360dp", titleLayout().hasVisualOverflow)
+
+        // Negative control: 60-char title ellipsizes cleanly without pushing trailing action buttons off-screen.
+        compose.runOnIdle { peerTitle = "VeryLongContactDisplayNameThatExceedsTheTopAppBarWidthBudget" }
+        compose.waitForIdle()
+        assertTrue("60-char title must ellipsize on 360dp", titleLayout().hasVisualOverflow)
+        for (label in listOf("Call", "Video call", "More")) {
+            val bounds = compose.onNodeWithContentDescription(label, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue("$label must remain on-screen: $bounds in $frame", bounds.left >= frame.left && bounds.right <= frame.right)
+        }
     }
 }

@@ -34,8 +34,16 @@ data class ClientProblem(
     /** Whether the SDK marked this refusal as retryable (`details.retryable`). */
     val retryable: Boolean = false,
 ) {
+    /** True when Core refused the call due to per-account command mailbox saturation (`account_command_backpressure`). */
+    val isAccountCommandBackpressure: Boolean
+        get() = statusName == ACCOUNT_COMMAND_BACKPRESSURE || check == ACCOUNT_COMMAND_BACKPRESSURE
+
     override fun toString() = "ClientProblem(kind=$kind, code=$code, outcome=$outcome, reason=$reason, statusName=$statusName, " +
         "check=$check, retryAfterSecs=$retryAfterSecs, retryable=$retryable, codeAttemptsLeft=$codeAttemptsLeft, cause=${if (cause == null) "null" else "<redacted>"})"
+
+    companion object {
+        const val ACCOUNT_COMMAND_BACKPRESSURE = "account_command_backpressure"
+    }
 }
 /**
  * [suspended] is true while the app is in the background: the open client has released its files and network but

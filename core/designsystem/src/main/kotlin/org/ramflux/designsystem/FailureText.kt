@@ -48,6 +48,7 @@ fun failureWords(reason: String?): UiText? = when (reason) {
     "credential_input_refused" -> uiText(R.string.failure_credential_input_refused)
     "home_profile_missing" -> uiText(R.string.failure_home_profile_missing)
     "home_profile_stale" -> uiText(R.string.failure_home_profile_stale)
+    "account_command_backpressure" -> uiText(R.string.failure_sync_busy)
     else -> null
 }
 
