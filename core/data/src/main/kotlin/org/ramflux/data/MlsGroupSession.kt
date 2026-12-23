@@ -728,8 +728,9 @@ class MlsGroupSession(
     // ---- timeline, send owner --------------------------------------------------------------------------------------
 
     /**
-     * Opens a group: the newest history page, then a pull from the host (once per 5 s), then the info. A group whose window is
-     * already loaded only fills the gap after its newest row; a window that was trimmed at the newest end is loaded again.
+     * Opens a group: the newest history page, then the info (local reader, settling membership before member reads),
+     * then a pull from the host (once per 5 s). A group whose window is already loaded only fills the gap after its
+     * newest row; a window that was trimmed at the newest end is loaded again.
      */
     fun openGroup(account: String, group: String) = launchFor(account) { epoch ->
         val first = txn(account, epoch) { a ->
@@ -754,8 +755,8 @@ class MlsGroupSession(
         }
         if (first == null) return@launchFor
         if (first) loadNewest(account, epoch, group) else fillGap(account, group, force = true)
-        refreshNow(account, epoch, group)
         loadInfo(account, group)
+        refreshNow(account, epoch, group)
     }
 
     /** A reload of the newest page (the "Refresh" action when the window was trimmed or loading failed). */

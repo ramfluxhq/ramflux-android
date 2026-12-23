@@ -739,4 +739,96 @@ class DefaultMlsGroupRepositoryTest {
             client.close()
         }
     }
+
+    @Test
+    fun importGroupAttachmentSurvivesSlowWanDownloadPastTenSecondsAndTimesOutAtThirtySeconds() = runTest(timeout = 5.seconds) {
+        val tempRoot = Files.createTempDirectory("mls-attach-timeout").toFile()
+        val payload = ByteArray(1024) { (it * 31 and 0xFF).toByte() }
+        val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(payload)
+        var pollsBeforeReady = 60
+        var pollCount = 0
+        val abi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame["method"]!!.jsonPrimitive.content
+                val body = frame["body"]!!.jsonObject
+                when (method) {
+                    "attachment.enable" -> CoreMock.ok(method, json("""{"enabled":true,"source":"node","authority_generation":1}"""))
+                    "attachment.import.begin" -> {
+                        pollCount = 0
+                        CoreMock.ok(
+                            method,
+                            json("""{"import_id":"imp-wan","generation":1,"state":"downloading","plaintext_length":${payload.size}}"""),
+                        )
+                    }
+                    "attachment.import.status" -> {
+                        pollCount += 1
+                        val nextState = if (pollCount >= pollsBeforeReady) "ready" else "downloading"
+                        CoreMock.ok(
+                            method,
+                            json(
+                                """{"import_id":"${body["import_id"]!!.jsonPrimitive.content}","generation":1,"state":"$nextState","plaintext_length":${payload.size}}""",
+                            ),
+                        )
+                    }
+                    "attachment.import.read" -> CoreMock.ok(
+                        method,
+                        json("""{"offset":0,"bytes":"$encoded","eof":true}"""),
+                    )
+                    "attachment.import.finish" -> CoreMock.ok(
+                        method,
+                        json("""{"import_id":"${body["import_id"]!!.jsonPrimitive.content}","state":"finished"}"""),
+                    )
+                    else -> CoreMock.ok(method, json("""{}"""))
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-attach-wan", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val pauses = mutableListOf<Long>()
+            val repo = DefaultMlsGroupRepository(
+                SdkRepositoryTransport { client },
+                newOpId = { "op-wan" },
+                downloadRoot = tempRoot,
+                pause = { pauses += it },
+            )
+
+            // Positive control: a 15-second WAN download (60 polls * 250ms, exceeding old 40-poll / 10s limit) succeeds.
+            pollsBeforeReady = 60
+            val ready = repo.importGroupAttachment(
+                account = "acc-wan",
+                groupId = "g1",
+                postId = "post-slow-mp4",
+                index = 0,
+                fileName = "clip.mp4",
+                mime = "video/mp4",
+                expectedSize = payload.size.toLong(),
+            )
+            assertTrue("60-poll WAN download must succeed instead of failing at 10s: $ready", ready is ClientResult.Ready)
+            val file = File((ready as ClientResult.Ready).value)
+            assertTrue(file.isFile)
+            assertEquals(sha256(payload), sha256(file.readBytes()))
+            assertEquals(60, pauses.size)
+            assertTrue(pauses.all { it == 250L })
+
+            // Negative control: an import stuck in downloading forever still fails closed at 120 polls (30s).
+            pauses.clear()
+            pollsBeforeReady = Int.MAX_VALUE
+            val timedOut = repo.importGroupAttachment(
+                account = "acc-wan",
+                groupId = "g1",
+                postId = "post-stalled-mp4",
+                index = 0,
+                fileName = "stalled.mp4",
+                mime = "video/mp4",
+                expectedSize = payload.size.toLong(),
+            )
+            assertTrue("stalled download must fail closed with import_timeout", timedOut is ClientResult.Failed)
+            assertEquals("import_timeout", (timedOut as ClientResult.Failed).problem.statusName)
+            assertEquals(120, pauses.size)
+            assertTrue("no .part files left after timeout", tempRoot.walkTopDown().none { it.name.endsWith(".part") })
+        } finally {
+            client.close()
+            tempRoot.deleteRecursively()
+        }
+    }
 }

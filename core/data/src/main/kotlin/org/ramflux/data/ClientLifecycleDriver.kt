@@ -58,12 +58,13 @@ internal class AndroidClientLifecycleDriver(
     @Volatile private var watching: Job? = null
     @Volatile private var watchingSessions: Job? = null
     private val sdk: RepositoryTransport = SdkRepositoryTransport { (host?.state?.value as? HostState.Running)?.client }
-    private val throttled: RepositoryTransport = ThrottledRepositoryTransport(sdk)
+    private val throttled = ThrottledRepositoryTransport(sdk)
     val transport: RepositoryTransport = AppLockRefusalTransport(throttled) { refused?.invoke() }
     private val reader = AppLockReader(transport, presented)
     override suspend fun open(): ClientResult<Unit> = open(networkBeforeResume = null)
 
     override suspend fun open(networkBeforeResume: NetworkChange?): ClientResult<Unit> {
+        throttled.endSuspend()
         if (host == null) when (val created = AndroidCoreHost.create(context, descriptor, openConfig)) {
             is CoreResult.Failure -> return ClientResult.Failed(created.error.appProblem())
             is CoreResult.Success -> host = created.value
@@ -77,8 +78,14 @@ internal class AndroidClientLifecycleDriver(
     }
     override suspend fun suspend(): ClientResult<Unit> {
         val current = host ?: return ClientResult.Ready(Unit)
+        throttled.beginSuspend()
         return when (val suspended = current.background()) {
-            is CoreResult.Failure -> ClientResult.Failed(suspended.error.appProblem())
+            is CoreResult.Failure -> {
+                if (suspended.error.code == SdkStatus.ACCOUNT_BUSY.code && current.state.value is HostState.Running) {
+                    throttled.endSuspend()
+                }
+                ClientResult.Failed(suspended.error.appProblem())
+            }
             is CoreResult.Success -> ClientResult.Ready(Unit)
         }
     }

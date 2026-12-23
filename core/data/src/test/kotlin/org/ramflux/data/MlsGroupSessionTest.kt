@@ -2121,6 +2121,89 @@ class MlsGroupSessionTest {
         assertEquals(MlsGroupPostKind.TEXT, afterText.lastPost?.kind)
         assertEquals("Latest text", afterText.lastPost?.snippet)
     }
+
+    @Test fun openGroupRunsInfoBeforeSlowOrFailingRefreshSoMembersLoadImmediately() = runTest {
+        val callOrder = mutableListOf<String>()
+        val hungRefresh = CompletableDeferred<ClientResult<Unit>>()
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            var refreshResult: suspend () -> ClientResult<Unit> = { hungRefresh.await() }
+
+            override suspend fun history(
+                account: String,
+                groupId: String,
+                afterLogSeq: Long?,
+                beforeLogSeq: Long?,
+                limit: Int,
+            ): ClientResult<MlsGroupHistory> {
+                callOrder += "history"
+                return ClientResult.Ready(MlsGroupHistory(emptyList(), 1L, 0L, false))
+            }
+
+            override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> {
+                callOrder += "info"
+                return ClientResult.Ready(testGroup(groupId))
+            }
+
+            override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> {
+                callOrder += "refresh"
+                return refreshResult()
+            }
+
+            override suspend fun members(
+                account: String,
+                groupId: String,
+                cursor: String?,
+            ): ClientResult<MlsGroupPage<MlsGroupMember>> {
+                callOrder += "members"
+                return ClientResult.Ready(
+                    MlsGroupPage(
+                        listOf(
+                            MlsGroupMember("a-me", "Me", MlsGroupRole.OWNER, false, 1L, true),
+                            MlsGroupMember("a-bob", "Bob", MlsGroupRole.MEMBER, false, 1L, false),
+                        ),
+                        null,
+                    ),
+                )
+            }
+        }
+
+        // Positive 1: openGroup launches group.info before awaiting a hung group.refresh, so loadMembers resolves immediately.
+        val s1 = MlsGroupSession(repo, scope(this))
+        assertEquals(MlsMembership.UNKNOWN, s1.membershipNow(account, group))
+        s1.openGroup(account, group)
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s1.membershipNow(account, group))
+        assertEquals(testGroup(group).name, s1.info(account, group).first().group?.name)
+        assertTrue(
+            "group.info must be issued before group.refresh: $callOrder",
+            callOrder.indexOf("info") in 0 until callOrder.indexOf("refresh"),
+        )
+        s1.loadMembers(account, group)
+        runCurrent()
+        assertEquals(listOf("a-me", "a-bob"), s1.members(account, group).first().rows.map { it.anchor })
+        hungRefresh.complete(ClientResult.Ready(Unit))
+        runCurrent()
+
+        // Positive 2: group.refresh failing with account_command_backpressure still lets info + members succeed cleanly.
+        callOrder.clear()
+        repo.refreshResult = {
+            ClientResult.Failed(
+                ClientProblem(
+                    ClientFailureKind.FAILED,
+                    15,
+                    ClientOutcome.NONE,
+                    statusName = ThrottledRepositoryTransport.ACCOUNT_COMMAND_BACKPRESSURE,
+                    check = ThrottledRepositoryTransport.ACCOUNT_COMMAND_BACKPRESSURE,
+                ),
+            )
+        }
+        val s2 = MlsGroupSession(repo, scope(this))
+        s2.openGroup(account, group)
+        s2.loadMembers(account, group)
+        runCurrent()
+        assertEquals(MlsMembership.MEMBER, s2.membershipNow(account, group))
+        assertEquals(listOf("a-me", "a-bob"), s2.members(account, group).first().rows.map { it.anchor })
+    }
 }
 
 /** A group row of [id]: an owner of an approval group unless told otherwise. */

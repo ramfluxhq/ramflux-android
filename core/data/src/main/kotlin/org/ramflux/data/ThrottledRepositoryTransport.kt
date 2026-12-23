@@ -4,10 +4,17 @@
 package org.ramflux.data
 
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
 import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreRequest
@@ -23,10 +30,11 @@ import org.ramflux.sdk.SubscriptionFilter
 import org.ramflux.sdk.UsernamePrepared
 
 /**
- * Bounds concurrent per-account SDK read/background commands to avoid saturating Core's per-account command mailbox
- * residence budget (`account_command_backpressure`), keeps critical interactive/auth/call/mutation paths unblocked,
- * and applies bounded retries strictly for allowlisted idempotent read/present methods that fail cleanly with
- * `account_command_backpressure` (`Effect != UNKNOWN`).
+ * Bounds concurrent per-account SDK `Actor` background commands to avoid saturating Core's per-account command mailbox
+ * residence budget (`account_command_backpressure`), bypasses the per-account throttle for Core `Reader`, `Supervisor`,
+ * attachment transfer, and critical interactive/auth/call/mutation paths, fences non-priority calls cleanly across
+ * client lifecycle suspend transitions, and applies bounded retries strictly for allowlisted idempotent read/present
+ * methods that fail cleanly with `account_command_backpressure` (`Effect != UNKNOWN`).
  */
 internal class ThrottledRepositoryTransport(
     private val inner: RepositoryTransport,
@@ -41,14 +49,30 @@ internal class ThrottledRepositoryTransport(
 
     private val accountPermits = ConcurrentHashMap<String, Semaphore>()
 
+    @Volatile private var suspending = false
+    private val suspendEpoch = MutableStateFlow(0L)
+
+    /** Arms the suspend fence before `client.suspend()`, aborting queued waits and retry delays immediately. */
+    fun beginSuspend() {
+        suspending = true
+        suspendEpoch.update { it + 1L }
+    }
+
+    /** Clears the suspend fence before `client.foreground()` / `resume()` so normal calls run immediately. */
+    fun endSuspend() {
+        suspending = false
+    }
+
     override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> {
         var attempt = 0
         while (true) {
-            val result = runWithGate(request.accountId, request.method) {
+            val result = runWithGate(request.accountId, request.method, request.operationId) {
                 inner.execute(request)
             }
             if (!shouldRetry(request.method, request.deadlineUnixMs, result, attempt)) return result
-            delayFn(retryDelaysMs[attempt])
+            if (!awaitRetryDelayOrSuspend(retryDelaysMs[attempt])) {
+                return CoreResult.Failure(CoreError.Closed(), request.operationId)
+            }
             attempt++
         }
     }
@@ -71,7 +95,7 @@ internal class ThrottledRepositoryTransport(
                         request.deadlineUnixMs
                     )
                 }
-                val result = runWithGate(request.accountId, request.method) {
+                val result = runWithGate(request.accountId, request.method, request.operationId) {
                     pendingBody = null
                     inner.executeSecret(currentRequest)
                 }
@@ -79,7 +103,9 @@ internal class ThrottledRepositoryTransport(
                 // Only non-secret public JSON read bodies can be reconstructed; secret-input bodies never retry.
                 val nextBody = request.body.copyPublic(request.method) ?: return result
                 pendingBody = nextBody
-                delayFn(retryDelaysMs[attempt])
+                if (!awaitRetryDelayOrSuspend(retryDelaysMs[attempt])) {
+                    return CoreResult.Failure(CoreError.Closed(), request.operationId)
+                }
                 attempt++
             }
         } finally {
@@ -87,13 +113,106 @@ internal class ThrottledRepositoryTransport(
         }
     }
 
-    private suspend inline fun <T> runWithGate(accountId: String?, method: String, block: () -> T): T {
+    private suspend inline fun <T> runWithGate(
+        accountId: String?,
+        method: String,
+        operationId: String?,
+        block: () -> CoreResult<T>
+    ): CoreResult<T> {
         if (isPriorityBypass(accountId, method)) return block()
+        if (suspending) return CoreResult.Failure(CoreError.Closed(), operationId)
+        if (isNonActorBypass(method)) return block()
         val semaphore = accountPermits.computeIfAbsent(requireNotNull(accountId)) { Semaphore(maxConcurrentPerAccount) }
-        return semaphore.withPermit { block() }
+        if (!acquirePermitOrSuspend(semaphore)) {
+            return CoreResult.Failure(CoreError.Closed(), operationId)
+        }
+        return try {
+            if (suspending) CoreResult.Failure(CoreError.Closed(), operationId) else block()
+        } finally {
+            semaphore.release()
+        }
+    }
+
+    private suspend fun acquirePermitOrSuspend(semaphore: Semaphore): Boolean {
+        val epoch = suspendEpoch.value
+        if (suspending) return false
+        if (semaphore.tryAcquire()) {
+            if (suspending) {
+                semaphore.release()
+                return false
+            }
+            return true
+        }
+        val handedOff = AtomicBoolean(false)
+        val permitOwned = AtomicBoolean(false)
+        try {
+            coroutineScope {
+                val suspendJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                    suspendEpoch.first { it != epoch }
+                }
+                val acquireJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                    semaphore.acquire()
+                    if (suspending || !handedOff.compareAndSet(false, true)) {
+                        semaphore.release()
+                    } else {
+                        permitOwned.set(true)
+                    }
+                }
+                try {
+                    select<Unit> {
+                        acquireJob.onJoin { }
+                        suspendJob.onJoin { }
+                    }
+                } finally {
+                    handedOff.set(true)
+                    acquireJob.cancel()
+                    suspendJob.cancel()
+                }
+            }
+        } catch (t: Throwable) {
+            if (permitOwned.compareAndSet(true, false)) {
+                semaphore.release()
+            }
+            throw t
+        }
+        if (permitOwned.get()) {
+            if (suspending && permitOwned.compareAndSet(true, false)) {
+                semaphore.release()
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    private suspend fun awaitRetryDelayOrSuspend(delayMs: Long): Boolean {
+        val epoch = suspendEpoch.value
+        if (suspending) return false
+        var completed = false
+        coroutineScope {
+            val suspendJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                suspendEpoch.first { it != epoch }
+            }
+            val delayJob = launch(start = CoroutineStart.UNDISPATCHED) {
+                if (suspending) return@launch
+                delayFn(delayMs)
+                completed = true
+            }
+            try {
+                select<Unit> {
+                    delayJob.onJoin { }
+                    suspendJob.onJoin { }
+                }
+            } finally {
+                delayJob.cancel()
+                suspendJob.cancel()
+            }
+        }
+        return completed && !suspending && suspendEpoch.value == epoch
     }
 
     private fun shouldRetry(method: String, deadlineUnixMs: Long, result: CoreResult<*>, attempt: Int): Boolean {
+        if (suspending) return false
         if (attempt >= retryDelaysMs.size) return false
         if (method !in IDEMPOTENT_BACKPRESSURE_RETRY_METHODS) return false
         if (result !is CoreResult.Failure) return false
@@ -163,9 +282,11 @@ internal class ThrottledRepositoryTransport(
         val PRIORITY_BYPASS_METHODS: Set<String> = setOf(
             "account.unlock",
             "account.lock",
+            "account.passphrase.rotate",
             "account.switch",
             "account.sign_out",
             "account.delete",
+            "account.delete_with_recovery",
             "account.remove_local",
             "conversation.send",
             "conversation.reply",
@@ -189,6 +310,117 @@ internal class ThrottledRepositoryTransport(
             "device.pair.approve",
             "device.pair.confirm",
             "device.pair.cancel"
+        )
+
+        /**
+         * Core `Reader` and `Supervisor` methods (matching `crates/ramflux-sdk/src/bus/method_table.rs`) never enter
+         * the per-account `Actor` command mailbox, and explicit user-tapped attachment transfer methods must never
+         * queue behind background `group.refresh` / `card.session.open` / `agent.list` Actor work.
+         */
+        val NON_ACTOR_BYPASS_METHODS: Set<String> = setOf(
+            // Core MethodRoute::Reader (local read pool, never touches Account Actor mailbox)
+            "a2i.list",
+            "account.status",
+            "attachment.import.export",
+            "attachment.import.read",
+            "attachment.import.status",
+            "attachment.limits",
+            "attachment.transfer.list",
+            "bot.list",
+            "bus.subscribe",
+            "call.list",
+            "contact.list",
+            "contact.rejected",
+            "contact.requests.list",
+            "contact.requests.policy.get",
+            "contact.verification.status",
+            "conversation.directory",
+            "conversation.dm.id",
+            "conversation.list",
+            "conversation.security",
+            "device.list",
+            "grant.list",
+            "grant.list_standing_approvals",
+            "group.bans.list",
+            "group.info",
+            "group.invite.list",
+            "group.join.pending",
+            "group.list",
+            "group.members",
+            "identity.directory",
+            "mcp.approval.list",
+            "mcp.audit.list",
+            "mcp.server.list",
+            "mcp.server.refresh",
+            "mcp.tool.list",
+            "message.franking_evidence",
+            "message.read",
+            "object.directory",
+            "object.get.status",
+            "object.list",
+            "object.put.status",
+            "object.transfer.status",
+            "search.index.status",
+            "search.query",
+            "stream.read",
+            "surface.get",
+            "surface.list",
+            "sync.status.get",
+            "task.get",
+            "task.list",
+            // Core MethodRoute::Supervisor (never touches Account Actor mailbox)
+            "account.app_lock.configure",
+            "account.app_lock.lifecycle",
+            "account.app_lock.lock",
+            "account.app_lock.state",
+            "account.create",
+            "account.delete",
+            "account.delete_with_recovery",
+            "account.export_agent_credentials",
+            "account.list",
+            "account.remove_local",
+            "account.switch",
+            "agent.group.join",
+            "agent.group.leave",
+            "attachment.transfer.pause",
+            "attachment.transfer.resume",
+            "call.transport.push_frame",
+            "call.transport.push_pcm",
+            "call.transport.take_pcm",
+            "call.transport.video_status",
+            "call.transport.video_submit",
+            "call.transport.video_take",
+            "daemon.status",
+            "daemon.stop",
+            "device.pair.join_qr",
+            "device.pair.join_qr.cancel",
+            "device.pair.join_qr.status",
+            "device.unlink_self",
+            "diag.export",
+            "diag.snapshot",
+            "network.changed",
+            "node.add",
+            "node.confirm",
+            "node.list",
+            "node.probe",
+            "node.remove",
+            "node.set_default",
+            "node.set_enabled",
+            "search.cancel",
+            "search.cursor.close",
+            "search.index.rebuild.cancel",
+            "subscription.open",
+            // User-tapped attachment downloads and uploads (never starved behind background Actor calls)
+            "attachment.enable",
+            "attachment.import.begin",
+            "attachment.import.cancel",
+            "attachment.import.finish",
+            "attachment.prepare.begin",
+            "attachment.prepare.cancel",
+            "attachment.prepare.chunk",
+            "attachment.prepare.finish",
+            "attachment.prepare.renew",
+            "attachment.prepare.status"
         )
 
         val IDEMPOTENT_BACKPRESSURE_RETRY_METHODS: Set<String> = setOf(
@@ -216,6 +448,8 @@ internal class ThrottledRepositoryTransport(
             "task.get",
             "grant.list",
             "surface.list",
+            "card.session.open",
+            "card.session.resume",
             "card.session.present",
             "card.session.update",
             "contact.list",
@@ -230,6 +464,9 @@ internal class ThrottledRepositoryTransport(
             if (method.startsWith("call.")) return true
             return method in PRIORITY_BYPASS_METHODS
         }
+
+        fun isNonActorBypass(method: String): Boolean =
+            method in NON_ACTOR_BYPASS_METHODS || method.startsWith("attachment.prepare.")
 
         private fun CoreError.isAccountCommandBackpressure(): Boolean =
             statusName == ACCOUNT_COMMAND_BACKPRESSURE || reasonCode == ACCOUNT_COMMAND_BACKPRESSURE

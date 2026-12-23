@@ -27,6 +27,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.ramflux.data.ClientFailureKind
+import org.ramflux.data.ClientOutcome
+import org.ramflux.data.ClientProblem
 import org.ramflux.data.ClientResult
 import org.ramflux.data.InMemoryMlsGroupNotices
 import org.ramflux.data.MediaAttachment
@@ -167,14 +170,16 @@ class MentionAndVideoViewModelTest {
         taking(vm.state)
         vm.onAction(ChatAction.Load("a", "g1", "g1", "QA Group"))
         runCurrent()
+        // Opening a group eagerly prefetches local Reader group.members once so typing "@" opens instantly.
+        assertEquals(1, memberLoads)
 
-        // Negative control: email address MUST NOT trigger mention autocomplete or load members.
+        // Negative control: email address MUST NOT trigger mention autocomplete or extra member loads even after prefetch.
         vm.onAction(ChatAction.Draft("user@example.com"))
         runCurrent()
         assertNull(vm.state.value.mls?.mention)
-        assertEquals(0, memberLoads)
+        assertEquals(1, memberLoads)
 
-        // Positive control: "@" at index 0 loads members and shows all non-self members (Alice, PRX Bot, Bob).
+        // Positive control: "@" at index 0 shows all non-self members immediately from prefetched cache without an extra RPC.
         vm.onAction(ChatAction.Draft("@"))
         runCurrent()
         assertEquals(1, memberLoads)
@@ -247,6 +252,87 @@ class MentionAndVideoViewModelTest {
         vm.sendPickedAttachment("clip.mp4", "video/mp4", minimalMp4Bytes())
         runCurrent()
         assertEquals(listOf("look @PRX Bot" to listOf("a-prx")), sentAttachments)
+    }
+
+    @Test
+    fun mlsMentionOpensImmediatelyUnderHungOrBackpressuredRefreshAndRetriesAfterTransientFailure() = runTest(main, timeout = 5.seconds) {
+        // Positive 1: hung group.refresh must NOT block group.info or group.members prefetch; "@" opens immediately.
+        val hungRefresh = CompletableDeferred<ClientResult<Unit>>()
+        val hungRepo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(sampleGroup(groupId))
+            override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                ClientResult.Ready(MlsGroupHistory(emptyList(), 1L, 1L, false))
+            override suspend fun refresh(account: String, groupId: String) = hungRefresh.await()
+            override suspend fun members(account: String, groupId: String, cursor: String?) =
+                ClientResult.Ready(MlsGroupPage(sampleMembers(), null))
+        }
+        val hungSession = MlsGroupSession(hungRepo, backgroundScope)
+        val hungVm = MlsGroupChatViewModel(hungSession, InMemoryMlsGroupNotices())
+        taking(hungVm.state)
+        hungVm.onAction(ChatAction.Load("a", "g1", "g1", "QA Group"))
+        runCurrent()
+
+        // Negative control: email address still yields mention == null even after loadMembers prefetch.
+        hungVm.onAction(ChatAction.Draft("user@example.com"))
+        runCurrent()
+        assertNull(hungVm.state.value.mls?.mention)
+
+        hungVm.onAction(ChatAction.Draft("@"))
+        runCurrent()
+        assertEquals(
+            listOf("a-alice", "a-prx", "a-bob"),
+            hungVm.state.value.mls?.mention?.rows?.map { it.anchor }
+        )
+        hungRefresh.complete(ClientResult.Ready(Unit))
+        runCurrent()
+
+        // Positive 2: group.refresh failing with account_command_backpressure still lets "@" open immediately,
+        // and a transient initial group.members failure retries cleanly when "@" is typed.
+        var memberCalls = 0
+        val failingRefreshRepo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(sampleGroup(groupId))
+            override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                ClientResult.Ready(MlsGroupHistory(emptyList(), 1L, 1L, false))
+            override suspend fun refresh(account: String, groupId: String) = ClientResult.Failed(
+                ClientProblem(
+                    ClientFailureKind.FAILED,
+                    15,
+                    ClientOutcome.NONE,
+                    statusName = "account_command_backpressure",
+                    check = "account_command_backpressure"
+                )
+            )
+            override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> {
+                memberCalls++
+                return if (memberCalls == 1) {
+                    ClientResult.Failed(
+                        ClientProblem(
+                            ClientFailureKind.FAILED,
+                            15,
+                            ClientOutcome.NONE,
+                            statusName = "account_command_backpressure",
+                            check = "account_command_backpressure"
+                        )
+                    )
+                } else {
+                    ClientResult.Ready(MlsGroupPage(sampleMembers(), null))
+                }
+            }
+        }
+        val retrySession = MlsGroupSession(failingRefreshRepo, backgroundScope)
+        val retryVm = MlsGroupChatViewModel(retrySession, InMemoryMlsGroupNotices())
+        taking(retryVm.state)
+        retryVm.onAction(ChatAction.Load("a", "g1", "g1", "QA Group"))
+        runCurrent()
+        assertEquals(1, memberCalls)
+
+        retryVm.onAction(ChatAction.Draft("@"))
+        runCurrent()
+        assertEquals(2, memberCalls)
+        assertEquals(
+            listOf("a-alice", "a-prx", "a-bob"),
+            retryVm.state.value.mls?.mention?.rows?.map { it.anchor }
+        )
     }
 
     @Test

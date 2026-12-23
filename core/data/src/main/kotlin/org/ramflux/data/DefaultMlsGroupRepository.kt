@@ -967,7 +967,7 @@ internal class DefaultMlsGroupRepository(
         private const val MAX_ATTACHMENTS = 16
         private const val CHUNK_BYTES = 65_536
         private const val IMPORT_STATUS_POLL_MS = 250L
-        private const val MAX_IMPORT_STATUS_POLLS = 40
+        private const val MAX_IMPORT_STATUS_POLLS = 120
         private const val OP_DEADLINE_MS = 30_000L
         private const val MAX_DIMENSION = 16_384
         private const val THUMBNAIL_EDGE = 320

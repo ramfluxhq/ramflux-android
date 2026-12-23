@@ -895,6 +895,8 @@ class MlsGroupChatViewModel(
         }
         session.watch(action.accountId)
         session.openGroup(action.accountId, group)
+        membersRequested = true
+        session.loadMembers(action.accountId, group)
         // The one-time host notice: once per account and group, shown as a note above the composer.
         if (!notices.hostIpSeen(action.accountId, group)) {
             notices.markHostIpSeen(action.accountId, group)
