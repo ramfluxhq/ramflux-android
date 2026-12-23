@@ -19,6 +19,7 @@ class FakeAgentDirectory : AgentDirectoryRepository {
     var listing: (suspend () -> ClientResult<Unit>)? = null
     var changed: List<AgentSummary> = emptyList()
     var waiting: PendingAgentCreation? = null
+    var pendingHandler: (suspend (String) -> ClientResult<PendingAgentCreation?>)? = null
     var dm: String? = "dm:nova"
     var getFailure: ((String) -> ClientProblem?)? = null
 
@@ -56,7 +57,8 @@ class FakeAgentDirectory : AgentDirectoryRepository {
         watches++
         return ClientResult.Ready(AgentChanges(changed, journal + "+", false))
     }
-    override suspend fun pendingCreation(account: String): ClientResult<PendingAgentCreation?> = ClientResult.Ready(waiting)
+    override suspend fun pendingCreation(account: String): ClientResult<PendingAgentCreation?> =
+        pendingHandler?.invoke(account) ?: ClientResult.Ready(waiting)
     override suspend fun decideCreation(
         account: String,
         requestId: String,
@@ -105,6 +107,8 @@ class FakeAgentDirectory : AgentDirectoryRepository {
     override suspend fun conversation(account: String, anchor: String): ClientResult<String?> = ClientResult.Ready(dm)
 }
 class FakeAgentAccounts : AccountAccessRepository {
+    val revisionFeed = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    override val revisions: Flow<Int> = revisionFeed
     var result: ClientResult<AccountCatalog> = ClientResult.Ready(
         AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a")
     )

@@ -40,9 +40,11 @@ class CardSessionPoolTest {
     private class FakeBus(
         var suspendFails: Boolean = false,
         var resumeFails: CoreError? = null,
+        var presentFails: CoreError? = null,
         var secretReplyFor: ((String) -> String?)? = null,
     ) : RepositoryTransport {
         var opens = 0
+        var presentCalls = 0
         val suspends = ArrayList<Long>()
         val disposes = ArrayList<Long>()
         var secretCalls = 0
@@ -77,6 +79,10 @@ class CardSessionPoolTest {
                 "card.session.dispose" -> {
                     disposes += session
                     CoreResult.Success(secret(JsonObject(mapOf("result" to JsonPrimitive("disposed")))))
+                }
+                "card.session.present" -> {
+                    presentCalls++
+                    presentFails?.let { CoreResult.Failure(it) } ?: CoreResult.Success(secret(reply("presented", session)))
                 }
                 "card.session.event", "card.session.slot", "card.session.submit" -> {
                     secretCalls++
@@ -221,6 +227,35 @@ class CardSessionPoolTest {
         assertEquals(CardLifecycle.READY, after?.lifecycle)
         assertNotNull(after?.tree)
         assertEquals(true, after?.resumed)
+    }
+
+    @Test fun presentSkipsUnchangedLookSendsWhenChangedAndPreservesStateOnFailure() = runTest {
+        val bus = FakeBus()
+        val pool = CardSessionPool(bus, scope = this)
+        pool.show(ACCOUNT, "card-1", locale = "en", dark = false)
+        assertEquals(0, bus.presentCalls)
+
+        // Calling present twice with the same locale/dark must issue ZERO redundant card.session.present RPCs.
+        assertTrue(pool.present(ACCOUNT, "en", false) is ClientResult.Ready)
+        assertTrue(pool.present(ACCOUNT, "en", false) is ClientResult.Ready)
+        assertEquals(0, bus.presentCalls)
+
+        // Sensitivity control: changing dark mode MUST issue card.session.present.
+        assertTrue(pool.present(ACCOUNT, "en", true) is ClientResult.Ready)
+        assertEquals(1, bus.presentCalls)
+        // Repeating the newly applied look again skips the RPC.
+        assertTrue(pool.present(ACCOUNT, "en", true) is ClientResult.Ready)
+        assertEquals(1, bus.presentCalls)
+
+        // State atomicity: a failed present must not advance cached locale/dark, so the retry still sends.
+        bus.presentFails = CoreError.Native(15, Effect.NONE, statusName = "account_command_backpressure")
+        assertTrue(pool.present(ACCOUNT, "zh-CN", true) is ClientResult.Failed)
+        assertEquals(2, bus.presentCalls)
+        bus.presentFails = null
+        assertTrue(pool.present(ACCOUNT, "zh-CN", true) is ClientResult.Ready)
+        assertEquals(3, bus.presentCalls)
+        assertTrue(pool.present(ACCOUNT, "zh-CN", true) is ClientResult.Ready)
+        assertEquals(3, bus.presentCalls)
     }
 
     private companion object {

@@ -22,7 +22,8 @@ fun KitEmpty(
     action: String? = null,
     onAction: (() -> Unit)? = null,
     tag: String? = null,
-    compactAction: Boolean = false
+    compactAction: Boolean = false,
+    actionTag: String? = tag?.let { "$it-action" }
 ) {
     val theme = LocalRFTheme.current
     Column(
@@ -36,8 +37,6 @@ fun KitEmpty(
             KitText(body, style = kitStyle(theme.size_body, FontWeight.Normal, theme.secondary, RfMetrics.lineBody))
         }
         if (action != null && onAction != null) {
-            // Both button forms carry the action tag, so the action is addressable whichever form a screen uses.
-            val actionTag = tag?.let { "$it-action" }
             // Boards MOB-B01X and MOB-B12 use a compact outlined button sized to its label.
             if (compactAction) {
                 KitButton(action, onAction, kind = KitButtonKind.Secondary, size = KitButtonSize.Compact, tag = actionTag)

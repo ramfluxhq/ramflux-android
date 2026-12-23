@@ -625,11 +625,14 @@ internal class CardSessionPool(
             val resumed = synchronized(guard) { acc.slots.values.filter { it.state.resumed } }
             for (slot in resumed) {
                 val session = slot.session ?: continue
-                slot.locale = locale
-                slot.dark = dark
+                if (slot.locale == locale && slot.dark == dark) continue
                 when (val call = client.present(account, session, locale, dark)) {
                     is CardCall.Failed -> return@exclusive ClientResult.Failed(call.problem)
-                    is CardCall.Replied -> if (!absorb(slot, call.reply)) reread(acc, account, slot)
+                    is CardCall.Replied -> {
+                        slot.locale = locale
+                        slot.dark = dark
+                        if (!absorb(slot, call.reply)) reread(acc, account, slot)
+                    }
                 }
             }
             ClientResult.Ready(Unit)

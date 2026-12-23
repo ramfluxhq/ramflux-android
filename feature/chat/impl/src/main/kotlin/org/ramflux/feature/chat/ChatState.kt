@@ -8,6 +8,8 @@ import org.ramflux.data.IdentityReviewState
 import org.ramflux.data.IdentityState
 import org.ramflux.data.MlsGroupRejoinReason
 import org.ramflux.data.MlsGroupWarning
+import org.ramflux.data.TaskPermission
+import org.ramflux.data.TaskRecord
 import org.ramflux.data.cards.CardImageSource
 import org.ramflux.data.cards.CardState
 import org.ramflux.designsystem.UiText
@@ -36,6 +38,40 @@ import org.ramflux.designsystem.UiText
     val images: CardImageSource = CardImageSource.None
 ) : TimelineItem {
     override fun toString() = "CardItem(<redacted>)"
+}
+
+/**
+ * A task (or standalone conversation-level approval) rendered inside a direct-message timeline.
+ * All peer/agent-controlled strings inside [task] and [approvals] are rendered through `UntrustedText`.
+ */
+@Immutable data class TaskItem(
+    override val id: String,
+    override val sentAt: Long?,
+    val task: TaskRecord,
+    val approvals: ImmutableList<TaskPermission> = persistentListOf(),
+    val expanded: Boolean = false,
+    val busy: Boolean = false,
+    val notice: UiText? = null,
+    val standaloneApproval: Boolean = false
+) : TimelineItem {
+    override fun toString() = "TaskItem(<redacted>)"
+}
+
+/** Pending host confirmation for cancelling a task or answering a linked approval in a direct chat. */
+@Immutable sealed interface TaskConfirm {
+    val taskId: String
+
+    data class CancelTask(override val taskId: String, val title: String) : TaskConfirm {
+        override fun toString() = "TaskConfirm.CancelTask(<redacted>)"
+    }
+
+    data class DecideApproval(
+        override val taskId: String,
+        val permission: TaskPermission,
+        val approve: Boolean
+    ) : TaskConfirm {
+        override fun toString() = "TaskConfirm.DecideApproval(<redacted>)"
+    }
 }
 
 /** The strongest delivery state the read model reports for an own message. */
@@ -237,7 +273,9 @@ enum class GroupReason {
     /** The agent history erase that a delete for everyone started (`prx.history.erase.changed`); null when none runs. */
     val erase: EraseNotice? = null,
     /** True while a stop request (`agent.turn.stop`) is in flight for an active agent reply. */
-    val stoppingAgentTurn: Boolean = false
+    val stoppingAgentTurn: Boolean = false,
+    /** Pending host confirmation for a DM task cancellation or approval decision; null when none is open. */
+    val pendingTaskConfirm: TaskConfirm? = null
 ) {
     override fun toString() = "ChatState(<redacted>)"
 }

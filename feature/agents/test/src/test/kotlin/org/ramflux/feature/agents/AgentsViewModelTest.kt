@@ -394,6 +394,97 @@ class AgentsViewModelTest {
         assertEquals("gpt-5", vm.state.value.pending?.model)
     }
 
+    @Test fun slowOrFailingPendingCreationNeverSticksAgentsOnSkeleton() = runTest(timeout = 5.seconds) {
+        val gate = CompletableDeferred<ClientResult<PendingAgentCreation?>>()
+        val repo = FakeAgentDirectory().apply {
+            pendingHandler = { gate.await() }
+        }
+        val vm = open(repo)
+        // Even while agent.operation.get is still suspended, agent.list rows MUST already be loaded and visible!
+        assertTrue(vm.state.value.loaded)
+        assertFalse(vm.state.value.loading)
+        assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
+        assertNull(vm.state.value.pending)
+
+        // Completing pendingCreation updates pending asynchronously without disturbing the loaded list.
+        gate.complete(
+            ClientResult.Ready(
+                PendingAgentCreation("req-async", "authorization_pending", "a1", "AsyncBot", 2_000_000_000, "hash-async")
+            )
+        )
+        settle()
+        assertEquals("AsyncBot", vm.state.value.pending?.name)
+        assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
+
+        // If pendingCreation fails with account_command_backpressure, the loaded agent list stays intact (never reverts to skeleton).
+        val failingRepo = FakeAgentDirectory().apply {
+            pendingHandler = {
+                ClientResult.Failed(
+                    ClientProblem(
+                        ClientFailureKind.FAILED,
+                        15,
+                        ClientOutcome.NONE,
+                        statusName = "account_command_backpressure",
+                        check = "account_command_backpressure"
+                    )
+                )
+            }
+        }
+        val vmFailedPending = open(failingRepo)
+        assertTrue(vmFailedPending.state.value.loaded)
+        assertFalse(vmFailedPending.state.value.loading)
+        assertNull(vmFailedPending.state.value.problem)
+        assertEquals(listOf("nova", "atlas", "mira"), vmFailedPending.state.value.rows.map { it.id })
+    }
+
+    @Test fun sameAccountRevisionPreservesLoadedListWhileAccountSwitchOrLockResets() = runTest(timeout = 5.seconds) {
+        val repo = FakeAgentDirectory()
+        val accounts = FakeAgentAccounts()
+        val vm = open(repo, accounts = accounts)
+        assertTrue(vm.state.value.loaded)
+        assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
+
+        // Track every intermediate loaded state during a same-account revision emission: must NEVER drop back to loaded=false.
+        val observedLoaded = mutableListOf<Boolean>()
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.state.collect { observedLoaded += it.loaded }
+        }
+        accounts.revisionFeed.tryEmit(2)
+        settle()
+        assertTrue("same-account revision must never flash back to unloaded skeleton", observedLoaded.all { it })
+        assertTrue(vm.state.value.loaded)
+        assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
+        assertTrue("same-account revision refreshes via agent.watch", repo.watches >= 1)
+        collector.cancel()
+
+        // Sensitivity control 1: switching to a DIFFERENT unlocked account MUST reset and reload that account's agents.
+        repo.records = listOf(agentRecord("orion", "Orion"))
+        accounts.result = ClientResult.Ready(
+            AccountCatalog(
+                listOf(
+                    AccountSummary("a", "Work", true, "unlocked"),
+                    AccountSummary("b", "Personal", true, "unlocked")
+                ),
+                "b"
+            )
+        )
+        accounts.revisionFeed.tryEmit(3)
+        settle()
+        assertTrue(vm.state.value.loaded)
+        assertEquals("Personal", vm.state.value.account)
+        assertEquals(listOf("orion"), vm.state.value.rows.map { it.id })
+
+        // Sensitivity control 2: locking the active account MUST clear all agent rows immediately.
+        accounts.result = ClientResult.Ready(
+            AccountCatalog(listOf(AccountSummary("b", "Personal", false, "locked")), null)
+        )
+        accounts.revisionFeed.tryEmit(4)
+        settle()
+        assertFalse(vm.state.value.loaded)
+        assertTrue(vm.state.value.accountRequired)
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
+
     private companion object {
         const val SETTLE_MS = 30L
     }

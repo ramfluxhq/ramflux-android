@@ -40,6 +40,7 @@ class AgentsViewModel @Inject constructor(
     private var ownerLabel: String? = null
     private var journal: String? = null
     private var request: Job? = null
+    private var pendingJob: Job? = null
     private var pageJob: Job? = null
     private var filterJob: Job? = null
     private var ticket = 0L
@@ -68,6 +69,21 @@ class AgentsViewModel @Inject constructor(
             }
             skippedInitial = true
             if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            val currentOwner = owner
+            if (currentOwner != null) {
+                val listed = accounts.list()
+                if (session.status.value.phase != ClientPhase.OPEN) return@collect
+                val active = (listed as? ClientResult.Ready)?.value?.let { catalog ->
+                    catalog.accounts.singleOrNull { it.id == catalog.activeId && it.unlocked }
+                }
+                if (active != null && active.id == currentOwner) {
+                    val label = active.label?.takeIf { it.isNotBlank() }
+                    ownerLabel = label
+                    local.update { it.copy(account = label) }
+                    if (visible) refresh()
+                    return@collect
+                }
+            }
             reset()
             local.value = AgentsState()
             if (visible) read()
@@ -161,6 +177,7 @@ class AgentsViewModel @Inject constructor(
 
     private fun pauseJobs() {
         request?.cancel()
+        pendingJob?.cancel()
         pageJob?.cancel()
         filterJob?.cancel()
         ticket++
@@ -169,6 +186,7 @@ class AgentsViewModel @Inject constructor(
 
     private fun reset() {
         request?.cancel()
+        pendingJob?.cancel()
         pageJob?.cancel()
         filterJob?.cancel()
         ticket++
@@ -180,10 +198,11 @@ class AgentsViewModel @Inject constructor(
         window.reset(WindowedPage(emptyList(), null, null))
     }
 
-    /** Reads the first page of agents and the creation that waits for this device. */
+    /** Reads the first page of agents and then loads any pending desktop creation asynchronously. */
     private fun read() {
         if (!visible || session.status.value.phase != ClientPhase.OPEN || local.value.busy) return
         request?.cancel()
+        pendingJob?.cancel()
         pageJob?.cancel()
         val expected = ++ticket
         val generation = session.status.value.generation
@@ -193,28 +212,43 @@ class AgentsViewModel @Inject constructor(
                 val account = account(expected, generation) ?: return@launch
                 val listed = agents.agentPage(account.id)
                 current(expected, generation)
-                val waiting = agents.pendingCreation(account.id)
-                current(expected, generation)
                 if (account(expected, generation, account.id) == null) return@launch
                 when (listed) {
                     is ClientResult.Ready -> {
                         window.reset(listed.value.page)
                         journal = listed.value.journal
-                        val pendingValue = (waiting as? ClientResult.Ready)?.value
-                        pendingCreation = pendingValue
                         local.update {
                             it.copy(
                                 loaded = true,
-                                account = account.label?.takeIf { label -> label.isNotBlank() },
-                                pending = pendingValue?.row()
+                                loading = false,
+                                account = account.label?.takeIf { label -> label.isNotBlank() }
                             )
                         }
                         publish()
+                        loadPendingCreation(account.id, expected, generation)
                     }
                     else -> failure(listed)
                 }
             } finally {
                 if (expected == ticket) local.update { it.copy(loading = false) }
+            }
+        }
+    }
+
+    /** Loads pending desktop agent creation without blocking or unsetting an already-loaded agent list. */
+    private fun loadPendingCreation(accountId: String, expected: Long, generation: Long) {
+        pendingJob?.cancel()
+        pendingJob = viewModelScope.launch {
+            val waiting = agents.pendingCreation(accountId)
+            if (!visible || ticket != expected || owner != accountId ||
+                session.status.value.generation != generation ||
+                session.status.value.phase != ClientPhase.OPEN
+            ) {
+                return@launch
+            }
+            if (waiting is ClientResult.Ready) {
+                pendingCreation = waiting.value
+                local.update { it.copy(pending = waiting.value?.row()) }
             }
         }
     }
@@ -236,12 +270,7 @@ class AgentsViewModel @Inject constructor(
             when (changed) {
                 is ClientResult.Ready -> if (changed.value.records.isEmpty() && !changed.value.more) {
                     journal = changed.value.journal
-                    val waiting = agents.pendingCreation(account)
-                    current(expected, generation)
-                    if (waiting is ClientResult.Ready) {
-                        pendingCreation = waiting.value
-                        local.update { it.copy(pending = waiting.value?.row()) }
-                    }
+                    loadPendingCreation(account, expected, generation)
                 } else {
                     val selected = local.value.selected?.row?.id
                     read()

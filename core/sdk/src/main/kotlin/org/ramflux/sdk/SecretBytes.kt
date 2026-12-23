@@ -42,16 +42,32 @@ class SecretBytes private constructor(private var bytes: ByteArray?) : Closeable
 }
 
 /** A JSON body supplied as owned UTF-8 bytes, never an immutable secret String/JsonPrimitive. */
-class SecretBody private constructor(internal val storage: SecretBytes) : Closeable {
+class SecretBody private constructor(
+    internal val storage: SecretBytes,
+    private val publicMethod: String? = null,
+    private val publicSource: kotlinx.serialization.json.JsonObject? = null,
+) : Closeable {
     override fun close() = storage.close()
     override fun toString() = "SecretBody(<redacted>)"
+
+    /**
+     * Builds a fresh single-use [SecretBody] only when this instance was constructed via [publicJson] for [method]
+     * and the pinned method policy classifies [method] as `secretInput == false`. Always returns null for secret inputs.
+     */
+    fun copyPublic(method: String): SecretBody? {
+        val source = publicSource ?: return null
+        if (publicMethod != method) return null
+        if (SdkMethodPolicy.methods[method]?.secretInput != false) return null
+        return publicJson(method, source)
+    }
+
     companion object {
         fun takeJson(bytes: ByteArray): SecretBody = SecretBody(SecretBytes.take(bytes))
         /** Only for SDK methods whose generated policy says secret_input=false. */
         fun publicJson(method: String, body: kotlinx.serialization.json.JsonObject): SecretBody {
             require(SdkMethodPolicy.methods[method]?.secretInput == false)
             require(BoundedJson.accepts(body))
-            return takeJson(body.toString().toByteArray())
+            return SecretBody(SecretBytes.take(body.toString().toByteArray()), method, body)
         }
         fun fields(block: SecretFields.() -> Unit): SecretBody {
             val fields = SecretFields()

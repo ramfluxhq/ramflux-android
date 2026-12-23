@@ -82,8 +82,23 @@ class AgentsScreenTest {
             }
         }
         compose.onNodeWithTag("agents-empty").assertDoesNotExist()
-        compose.onNodeWithText("Try again").performClick()
+        compose.onNodeWithTag("agents-skeleton").assertDoesNotExist()
+        compose.onNodeWithTag("agents-retry").performClick()
         compose.runOnIdle { assertEquals(AgentsAction.Refresh, actions.last()) }
+    }
+
+    @Test fun initialLoadingShowsSkeletonAndNotRetryButton() {
+        compose.setContent {
+            RamfluxTheme {
+                AgentsScreen(
+                    AgentsState(loading = true, loaded = false),
+                    {},
+                    rooted = true
+                )
+            }
+        }
+        compose.onAllNodesWithTag("agents-skeleton").assertCountEquals(4)
+        compose.onNodeWithTag("agents-retry").assertDoesNotExist()
     }
 
     @Test fun pendingCreationWithDecisionOffersApproveAndDeclineActions() {

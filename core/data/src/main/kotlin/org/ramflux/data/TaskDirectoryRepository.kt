@@ -3,6 +3,7 @@
 
 package org.ramflux.data
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 data class TaskStep(val id: String, val title: String, val state: String, val intervention: String?)
 data class TaskRecord(val id: String, val conversation: String, val version: ULong, val title: String, val state: String,
@@ -74,4 +75,19 @@ interface TaskDirectoryRepository {
 
     /** One emission per change on [topics] (or a resync); collect while the screen is visible. */
     fun updates(account: String, topics: Set<TaskTopic>): Flow<ClientResult<Unit>>
+}
+
+/** Fallback repository for tests and previews that do not wire a task directory. */
+object UnavailableTaskDirectory : TaskDirectoryRepository {
+    private fun unavailable() = ClientResult.Unavailable(ClientFeature.TASKS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun contextPage(account: String, cursor: String?) = unavailable()
+    override suspend fun taskPage(account: String, conversation: String, cursor: String?) = unavailable()
+    override suspend fun detail(account: String, conversation: String, task: String) = unavailable()
+    override suspend fun permissionPage(account: String, cursor: String?) = unavailable()
+    override suspend fun permission(account: String, kind: TaskPermissionKind, reference: String) = unavailable()
+    override suspend fun decideApproval(account: String, expected: TaskPermission, approve: Boolean) = unavailable()
+    override suspend fun mutate(account: String, attempt: TaskAttempt) = unavailable()
+    override fun pending(account: String): TaskAttempt? = null
+    override suspend fun contextualAvailability() = unavailable()
+    override fun updates(account: String, topics: Set<TaskTopic>): Flow<ClientResult<Unit>> = emptyFlow()
 }

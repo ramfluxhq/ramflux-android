@@ -22,6 +22,7 @@ import org.ramflux.data.ClientProblem
 import org.ramflux.data.RepositoryTransport
 import org.ramflux.data.appProblem
 import org.ramflux.sdk.CoreResult
+import org.ramflux.sdk.SdkMethodPolicy
 import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.SecretReply
 import org.ramflux.sdk.SecretRequest
@@ -159,7 +160,17 @@ internal class CardSessionClient(private val transport: RepositoryTransport) {
             bytes.fill(0)
             return failed(LIMIT_CODE)
         }
-        val request = SecretRequest(method, SDK_API, account, null, SecretBody.takeJson(bytes), 0)
+        val secretBody = if (SdkMethodPolicy.methods[method]?.secretInput == false) {
+            bytes.fill(0)
+            try {
+                SecretBody.publicJson(method, body)
+            } catch (_: IllegalArgumentException) {
+                return failed(INVALID_CODE)
+            }
+        } else {
+            SecretBody.takeJson(bytes)
+        }
+        val request = SecretRequest(method, SDK_API, account, null, secretBody, 0)
         return when (val result = transport.executeSecret(request)) {
             is CoreResult.Failure -> CardCall.Failed(result.error.appProblem())
             is CoreResult.Success -> readSecret(result.value)?.let { CardCall.Replied(it) } ?: failed(INVALID_CODE)

@@ -73,19 +73,22 @@ private fun LazyListScope.notices(state: AgentsState, onAction: (AgentsAction) -
     val initialBusy = state.busy && !state.loaded && state.selected == null && state.page != AgentsPage.LIST
     if (initialBusy) item("busy", contentType = "notice") { KitEmpty("loader-circle", stringResource(R.string.agents_loading), "") }
     state.notice?.let { item("notice", contentType = "notice") { Notice(it.render(), "agents-notice") } }
-    // A failed first read is a centred failure with retry, never an empty directory.
+    // A failed first read is a centred failure with retry, never an empty directory or stuck skeleton.
     state.problem?.let { problem ->
-        item("problem", contentType = "notice") {
-            if (!state.loaded) {
+        if (!state.loaded && !state.loading) {
+            item("problem", contentType = "notice") {
                 KitEmpty(
                     "circle-alert",
                     stringResource(R.string.agents_unavailable),
                     problem.render(),
                     action = stringResource(R.string.agents_try_again),
                     onAction = { onAction(AgentsAction.Refresh) },
-                    tag = "agents-error"
+                    tag = "agents-error",
+                    actionTag = "agents-retry"
                 )
-            } else {
+            }
+        } else if (state.loaded) {
+            item("problem", contentType = "notice") {
                 Notice(problem.render())
             }
         }

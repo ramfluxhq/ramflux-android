@@ -58,7 +58,8 @@ internal class AndroidClientLifecycleDriver(
     @Volatile private var watching: Job? = null
     @Volatile private var watchingSessions: Job? = null
     private val sdk: RepositoryTransport = SdkRepositoryTransport { (host?.state?.value as? HostState.Running)?.client }
-    val transport: RepositoryTransport = AppLockRefusalTransport(sdk) { refused?.invoke() }
+    private val throttled: RepositoryTransport = ThrottledRepositoryTransport(sdk)
+    val transport: RepositoryTransport = AppLockRefusalTransport(throttled) { refused?.invoke() }
     private val reader = AppLockReader(transport, presented)
     override suspend fun open(): ClientResult<Unit> = open(networkBeforeResume = null)
 

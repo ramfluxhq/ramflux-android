@@ -204,4 +204,13 @@ sealed interface ChatAction {
     data class MentionPick(val anchor: String, val fallbackDisplay: String? = null) : ChatAction {
         override fun toString() = "MentionPick(<redacted>)"
     }
+
+    /** Direct chat tasks and linked approvals (`task.*`, `grant.approve`, `grant.deny`). */
+    data class TaskAccept(val taskId: String) : ChatAction
+    data class TaskDecline(val taskId: String) : ChatAction
+    data class TaskRequestCancel(val taskId: String) : ChatAction
+    data class TaskToggleSteps(val taskId: String) : ChatAction
+    data class TaskRequestApprovalDecision(val taskId: String, val reference: String, val approve: Boolean) : ChatAction
+    data object TaskConfirmAction : ChatAction
+    data object TaskDismissConfirm : ChatAction
 }

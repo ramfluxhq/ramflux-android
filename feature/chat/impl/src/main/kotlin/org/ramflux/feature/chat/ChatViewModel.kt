@@ -43,7 +43,8 @@ class ChatViewModel @Inject constructor(
     private val identity: ContactIdentityRepository = UnavailableContactIdentity,
     private val avatars: AvatarRepository = NoOpAvatarRepository,
     private val agents: AgentDirectoryRepository = UnavailableAgentDirectory,
-    private val network: NetworkConnectivity = NetworkConnectivity { false }
+    private val network: NetworkConnectivity = NetworkConnectivity { false },
+    private val tasks: TaskDirectoryRepository = UnavailableTaskDirectory
 ) : ViewModel() {
     /**
      * The outbox and the one gate of its sends. The application hands its process-wide gate; a host that hands a bare store
@@ -151,6 +152,18 @@ class ChatViewModel @Inject constructor(
     private var cardLook = CardLook("en", false)
     private var needsResumeRefresh = false
 
+    /** Direct-chat tasks and linked approvals (`task.list`, `grant.list`). */
+    private val taskRecords = LinkedHashMap<String, TaskRecord>()
+    private val taskPermissions = LinkedHashMap<String, TaskPermission>()
+    private val taskExpanded = HashSet<String>()
+    private val taskBusy = HashSet<String>()
+    private val taskNotices = HashMap<String, UiText>()
+    private val taskMutationJobs = HashMap<String, Job>()
+    private var taskJob: Job? = null
+    private var taskReloadPending = false
+    private var taskWatch: Job? = null
+    private var taskWatchTarget: Target? = null
+
     init {
         // A card that changed (signed update, lifecycle, sync) redraws the timeline.
         viewModelScope.launch { cards.revision.drop(1).collect { if (target != null) publish() } }
@@ -158,6 +171,20 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch {
             network.networkChanges.collect {
                 if (target != null && outboxRestored == target && workable()) resendQueued()
+            }
+        }
+        // Engaging the app lock immediately clears all in-memory DM task/approval state and stops task updates.
+        viewModelScope.launch {
+            session.status.map { it.appLock == AppLockPhase.LOCKED }.distinctUntilChanged().drop(1).collect { locked ->
+                if (locked) {
+                    clearTasks(republish = true)
+                } else {
+                    val currentTarget = target
+                    if (currentTarget != null && currentTarget.group == null && session.status.value.phase == ClientPhase.OPEN) {
+                        ensureTaskWatch(currentTarget)
+                        loadTasks(currentTarget)
+                    }
+                }
             }
         }
     }
@@ -248,6 +275,7 @@ class ChatViewModel @Inject constructor(
                     title = namedHeader?.takeIf { it.first == openTarget }?.second
                 )
                 ensureWatch(openTarget)
+                ensureTaskWatch(openTarget)
                 restoreDraft(openTarget)
                 restoreOutbox(openTarget)
                 onAction(ChatAction.Refresh)
@@ -343,6 +371,7 @@ class ChatViewModel @Inject constructor(
                         title = action.title?.takeIf { it.isNotBlank() }?.let { UiText.Data(it) }
                     )
                     ensureWatch(next)
+                    ensureTaskWatch(next)
                     restoreDraft(next)
                     restoreOutbox(next)
                     read()
@@ -354,7 +383,10 @@ class ChatViewModel @Inject constructor(
             }
             ChatAction.Resume -> {
                 val currentTarget = target
-                if (currentTarget != null) ensureWatch(currentTarget)
+                if (currentTarget != null) {
+                    ensureWatch(currentTarget)
+                    ensureTaskWatch(currentTarget)
+                }
                 if (request?.isActive != true && (!local.value.loaded || watch?.isActive != true || needsResumeRefresh)) {
                     needsResumeRefresh = false
                     read()
@@ -530,6 +562,14 @@ class ChatViewModel @Inject constructor(
             is ChatAction.MentionPick -> Unit
             is ChatAction.JoinGroupFromLink -> viewModelScope.launch { channel.send(ChatEvent.JoinGroupLink(action.link)) }
             is ChatAction.StopAgentTurn -> stopAgentTurn(action.agentAnchor, action.turnId)
+            is ChatAction.TaskAccept -> mutateTask(action.taskId, TaskDecision.ACCEPT)
+            is ChatAction.TaskDecline -> mutateTask(action.taskId, TaskDecision.DECLINE)
+            is ChatAction.TaskRequestCancel -> requestTaskCancel(action.taskId)
+            is ChatAction.TaskToggleSteps -> toggleTaskSteps(action.taskId)
+            is ChatAction.TaskRequestApprovalDecision ->
+                requestTaskApprovalDecision(action.taskId, action.reference, action.approve)
+            ChatAction.TaskConfirmAction -> confirmTaskAction()
+            ChatAction.TaskDismissConfirm -> local.update { it.copy(pendingTaskConfirm = null) }
         }
     }
 
@@ -599,6 +639,7 @@ class ChatViewModel @Inject constructor(
             // Right after an unlock the same account can read as not yet open for a moment; its draft is kept so the next
             // successful read restores the timeline around the same composer text. Another active account drops it.
             val sameAccount = selected != null && (value.activeId == null || value.activeId == expectedTarget.account)
+            clearTasks(republish = false)
             local.value = ChatState(problem = uiText(notice), draft = if (sameAccount) local.value.draft else "")
         }
         return valid
@@ -691,6 +732,7 @@ class ChatViewModel @Inject constructor(
                         }
                         publish()
                         loadCards(currentTarget)
+                        loadTasks(currentTarget)
                         sendReady = capability is ClientResult.Ready
                         if (sendReady) resendQueued()
                     }
@@ -1803,7 +1845,7 @@ class ChatViewModel @Inject constructor(
         }
         local.update {
             it.copy(
-                rows = withCards(mergeLocalRows(window, localEntries)).toPersistentList(),
+                rows = withTasks(withCards(mergeLocalRows(window, localEntries))).toPersistentList(),
                 hasOlder = older != null,
                 queued = !network.isOnline() && outbox.values.any { item ->
                     item.delivery == LocalDelivery.QUEUED && !item.paused && !item.deleting
@@ -1981,6 +2023,7 @@ class ChatViewModel @Inject constructor(
         if (leaving != null && held.isNotEmpty()) viewModelScope.launch { held.forEach { cards.dispose(leaving, it) } }
         cardStale.clear()
         inputNoticeAt.clear()
+        clearTasks(republish = false)
         olderJob?.cancel()
         forwardJob?.cancel()
         forwarding = null
@@ -3435,6 +3478,393 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch { cards.present(account, locale, dark) }
     }
 
+    /** Clears all in-memory direct-chat task, approval, expansion, busy, notice, and confirmation state. */
+    private fun clearTasks(republish: Boolean) {
+        taskJob?.cancel()
+        taskJob = null
+        taskReloadPending = false
+        taskWatch?.cancel()
+        taskWatch = null
+        taskWatchTarget = null
+        taskMutationJobs.values.forEach { it.cancel() }
+        taskMutationJobs.clear()
+        val hadData = taskRecords.isNotEmpty() || taskPermissions.isNotEmpty() ||
+            local.value.pendingTaskConfirm != null
+        taskRecords.clear()
+        taskPermissions.clear()
+        taskExpanded.clear()
+        taskBusy.clear()
+        taskNotices.clear()
+        local.update { it.copy(pendingTaskConfirm = null) }
+        if (republish && hadData) publish()
+    }
+
+    /** Subscribes to task and approval events while a direct chat is open and unlocked. */
+    private fun ensureTaskWatch(current: Target) {
+        if (current.group != null || tasks === UnavailableTaskDirectory) return
+        if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) return
+        if (taskWatchTarget == current && taskWatch?.isActive == true) return
+        taskWatch?.cancel()
+        taskWatchTarget = current
+        taskWatch = viewModelScope.launch {
+            var backoffMs = WATCH_RETRY_INITIAL_MS
+            while (currentCoroutineContext().isActive && target == current) {
+                if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) break
+                var delivered = false
+                var failed = false
+                var unavailable = false
+                try {
+                    tasks.updates(current.account, TASK_WATCH_TOPICS).collect { result ->
+                        if (target != current || session.status.value.phase != ClientPhase.OPEN ||
+                            session.status.value.appLock == AppLockPhase.LOCKED
+                        ) {
+                            return@collect
+                        }
+                        when (result) {
+                            is ClientResult.Ready -> {
+                                delivered = true
+                                backoffMs = WATCH_RETRY_INITIAL_MS
+                                loadTasks(current)
+                            }
+                            is ClientResult.Unavailable -> unavailable = true
+                            is ClientResult.Failed -> failed = true
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    failed = true
+                }
+                if (unavailable || (!delivered && !failed) || !currentCoroutineContext().isActive || target != current) break
+                if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) break
+                if (delivered) backoffMs = WATCH_RETRY_INITIAL_MS
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2L).coerceAtMost(WATCH_RETRY_MAX_MS)
+            }
+        }
+    }
+
+    /**
+     * Single-flight coalesced read of `task.list` and `grant.list` for a direct chat.
+     * Rapid updates while a load is active coalesce into at most one trailing refresh.
+     */
+    private fun loadTasks(currentTarget: Target) {
+        if (currentTarget.group != null || tasks === UnavailableTaskDirectory) return
+        if (target != currentTarget || session.status.value.phase != ClientPhase.OPEN ||
+            session.status.value.appLock == AppLockPhase.LOCKED
+        ) {
+            return
+        }
+        if (taskJob?.isActive == true) {
+            taskReloadPending = true
+            return
+        }
+        val generation = session.status.value.generation
+        taskJob = viewModelScope.launch {
+            try {
+                val loadedTasks = ArrayList<TaskRecord>()
+                var taskCursor: String? = null
+                var tasksReady = false
+                for (pageIndex in 0 until TASK_PAGES) {
+                    val page = tasks.taskPage(currentTarget.account, currentTarget.conversation, taskCursor)
+                    if (page is ClientResult.Ready) {
+                        tasksReady = true
+                        loadedTasks.addAll(page.value.rows)
+                        taskCursor = page.value.next ?: break
+                    } else {
+                        break
+                    }
+                }
+                val loadedPerms = ArrayList<TaskPermission>()
+                var permCursor: String? = null
+                var permsReady = false
+                for (pageIndex in 0 until PERMISSION_PAGES) {
+                    val page = tasks.permissionPage(currentTarget.account, permCursor)
+                    if (page is ClientResult.Ready) {
+                        permsReady = true
+                        loadedPerms.addAll(page.value.rows)
+                        permCursor = page.value.next ?: break
+                    } else {
+                        break
+                    }
+                }
+                if (target != currentTarget || session.status.value.phase != ClientPhase.OPEN ||
+                    session.status.value.generation != generation || session.status.value.appLock == AppLockPhase.LOCKED
+                ) {
+                    return@launch
+                }
+                if (!tasksReady && !permsReady) return@launch
+                if (tasksReady) {
+                    taskRecords.clear()
+                    for (record in loadedTasks) {
+                        taskRecords[record.id] = record
+                    }
+                    taskExpanded.retainAll(taskRecords.keys)
+                }
+                if (permsReady) {
+                    taskPermissions.clear()
+                    for (perm in loadedPerms) {
+                        if (perm.kind != TaskPermissionKind.APPROVAL) continue
+                        val belongsToConversation = perm.conversation == currentTarget.conversation ||
+                            (perm.task != null && perm.task in taskRecords)
+                        if (belongsToConversation) {
+                            taskPermissions[perm.reference] = perm
+                        }
+                    }
+                }
+                val validNoticeIds = HashSet<String>(taskRecords.keys).apply {
+                    taskPermissions.values.forEach { add(STANDALONE_APPROVAL_PREFIX + it.reference) }
+                }
+                taskNotices.keys.retainAll(validNoticeIds)
+                reconcileTaskConfirm()
+                publish()
+            } finally {
+                val retry = taskReloadPending
+                taskReloadPending = false
+                if (retry && target == currentTarget && session.status.value.phase == ClientPhase.OPEN &&
+                    session.status.value.generation == generation && session.status.value.appLock != AppLockPhase.LOCKED
+                ) {
+                    taskJob = null
+                    loadTasks(currentTarget)
+                }
+            }
+        }
+    }
+
+    private fun reconcileTaskConfirm() {
+        val confirm = local.value.pendingTaskConfirm ?: return
+        val stillValid = when (confirm) {
+            is TaskConfirm.CancelTask -> taskRecords[confirm.taskId]?.cancellable == true
+            is TaskConfirm.DecideApproval -> {
+                val fresh = taskPermissions[confirm.permission.reference]
+                fresh != null && fresh.decidable && (!confirm.approve || fresh.approvable)
+            }
+        }
+        if (!stillValid) local.update { it.copy(pendingTaskConfirm = null) }
+    }
+
+    /** Appends direct-chat [TaskItem] rows (and any unmatched pending conversation approvals) to the timeline. */
+    private fun withTasks(rows: List<TimelineItem>): List<TimelineItem> {
+        val current = target ?: return rows
+        if (current.group != null) return rows
+        if (taskRecords.isEmpty() && taskPermissions.isEmpty()) return rows
+        val approvalsByTask = HashMap<String, MutableList<TaskPermission>>()
+        val standalone = ArrayList<TaskPermission>()
+        for (perm in taskPermissions.values) {
+            if (perm.kind != TaskPermissionKind.APPROVAL) continue
+            val linkedTask = perm.task?.takeIf { it in taskRecords }
+            if (linkedTask != null) {
+                approvalsByTask.getOrPut(linkedTask) { ArrayList() }.add(perm)
+            } else if (perm.conversation == current.conversation && perm.decidable) {
+                standalone.add(perm)
+            }
+        }
+        if (taskRecords.isEmpty() && standalone.isEmpty()) return rows
+        val out = ArrayList<TimelineItem>(rows.size + taskRecords.size + standalone.size)
+        out.addAll(rows)
+        for (record in taskRecords.values) {
+            val linked = approvalsByTask[record.id].orEmpty()
+                .sortedByDescending { it.decidable }
+                .toPersistentList()
+            out += TaskItem(
+                id = TASK_PREFIX + record.id,
+                sentAt = null,
+                task = record,
+                approvals = linked,
+                expanded = record.id in taskExpanded,
+                busy = record.id in taskBusy,
+                notice = taskNotices[record.id]
+            )
+        }
+        for (perm in standalone) {
+            val syntheticId = STANDALONE_APPROVAL_PREFIX + perm.reference
+            val placeholderRecord = TaskRecord(
+                id = syntheticId,
+                conversation = current.conversation,
+                version = 0uL,
+                title = "",
+                state = "needs_me",
+                requester = perm.requester,
+                assignee = perm.assignee.orEmpty(),
+                steps = emptyList(),
+                result = null,
+                pendingResolution = true,
+                stalled = false
+            )
+            out += TaskItem(
+                id = TASK_PREFIX + syntheticId,
+                sentAt = null,
+                task = placeholderRecord,
+                approvals = persistentListOf(perm),
+                expanded = false,
+                busy = syntheticId in taskBusy,
+                notice = taskNotices[syntheticId],
+                standaloneApproval = true
+            )
+        }
+        return out
+    }
+
+    private fun toggleTaskSteps(taskId: String) {
+        if (taskId !in taskRecords) return
+        if (!taskExpanded.add(taskId)) taskExpanded.remove(taskId)
+        publish()
+    }
+
+    private fun requestTaskCancel(taskId: String) {
+        val current = target?.takeIf { it.group == null } ?: return
+        if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) return
+        val record = taskRecords[taskId] ?: return
+        if (!record.cancellable || taskId in taskBusy || record.conversation != current.conversation) return
+        taskNotices.remove(taskId)
+        local.update { it.copy(pendingTaskConfirm = TaskConfirm.CancelTask(taskId, record.title)) }
+    }
+
+    private fun requestTaskApprovalDecision(taskId: String, reference: String, approve: Boolean) {
+        val current = target?.takeIf { it.group == null } ?: return
+        if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) return
+        if (taskId in taskBusy) return
+        val perm = taskPermissions[reference] ?: return
+        val validOwner = perm.task == taskId ||
+            (taskId == STANDALONE_APPROVAL_PREFIX + reference && perm.conversation == current.conversation)
+        if (!validOwner) return
+        // Fail-closed validation before opening confirmation or calling the SDK.
+        if (!perm.decidable) {
+            taskNotices[taskId] = uiText(R.string.chat_task_approval_not_decidable)
+            publish()
+            return
+        }
+        if (approve && !perm.approvable) {
+            taskNotices[taskId] = uiText(R.string.chat_task_approval_remote_app_only)
+            publish()
+            return
+        }
+        taskNotices.remove(taskId)
+        publish()
+        local.update { it.copy(pendingTaskConfirm = TaskConfirm.DecideApproval(taskId, perm, approve)) }
+    }
+
+    private fun confirmTaskAction() {
+        val confirm = local.value.pendingTaskConfirm ?: return
+        local.update { it.copy(pendingTaskConfirm = null) }
+        when (confirm) {
+            is TaskConfirm.CancelTask -> mutateTask(confirm.taskId, TaskDecision.CANCEL)
+            is TaskConfirm.DecideApproval -> decideTaskApproval(confirm.taskId, confirm.permission, confirm.approve)
+        }
+    }
+
+    private fun mutateTask(taskId: String, decision: TaskDecision) {
+        val current = target?.takeIf { it.group == null } ?: return
+        if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) return
+        val record = taskRecords[taskId] ?: return
+        if (taskId in taskBusy) return
+        if (decision == TaskDecision.CANCEL && !record.cancellable) return
+        if (decision != TaskDecision.CANCEL && !record.decidable) return
+        val retained = tasks.pending(current.account)
+        val attempt = if (retained != null && retained.expected.id == record.id && retained.decision == decision) {
+            retained
+        } else {
+            TaskAttempt(UUID.randomUUID().toString(), record, decision)
+        }
+        val generation = session.status.value.generation
+        taskBusy.add(taskId)
+        taskNotices.remove(taskId)
+        publish()
+        taskMutationJobs[taskId]?.cancel()
+        taskMutationJobs[taskId] = viewModelScope.launch {
+            try {
+                val result = tasks.mutate(current.account, attempt)
+                if (target != current || session.status.value.phase != ClientPhase.OPEN ||
+                    session.status.value.generation != generation || session.status.value.appLock == AppLockPhase.LOCKED
+                ) {
+                    return@launch
+                }
+                taskBusy.remove(taskId)
+                when (result) {
+                    is ClientResult.Ready -> {
+                        if (result.value.pending) {
+                            taskNotices[taskId] = uiText(R.string.chat_task_outcome_pending)
+                        } else {
+                            taskNotices.remove(taskId)
+                        }
+                        publish()
+                        loadTasks(current)
+                    }
+                    is ClientResult.Failed -> {
+                        taskNotices[taskId] = if (result.problem.outcome == ClientOutcome.UNKNOWN) {
+                            uiText(R.string.chat_task_outcome_unknown)
+                        } else {
+                            failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
+                        }
+                        publish()
+                    }
+                    is ClientResult.Unavailable -> {
+                        taskNotices[taskId] = uiText(R.string.chat_task_unavailable)
+                        publish()
+                    }
+                }
+            } finally {
+                taskMutationJobs.remove(taskId)
+                if (taskBusy.remove(taskId) && target == current) publish()
+            }
+        }
+    }
+
+    private fun decideTaskApproval(taskId: String, expected: TaskPermission, approve: Boolean) {
+        val current = target?.takeIf { it.group == null } ?: return
+        if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) return
+        if (taskId in taskBusy) return
+        // Re-check fail-closed guards before issuing any SDK approval mutation.
+        if (!expected.decidable) {
+            taskNotices[taskId] = uiText(R.string.chat_task_approval_not_decidable)
+            publish()
+            return
+        }
+        if (approve && !expected.approvable) {
+            taskNotices[taskId] = uiText(R.string.chat_task_approval_remote_app_only)
+            publish()
+            return
+        }
+        val generation = session.status.value.generation
+        taskBusy.add(taskId)
+        taskNotices.remove(taskId)
+        publish()
+        taskMutationJobs[taskId]?.cancel()
+        taskMutationJobs[taskId] = viewModelScope.launch {
+            try {
+                val result = tasks.decideApproval(current.account, expected, approve)
+                if (target != current || session.status.value.phase != ClientPhase.OPEN ||
+                    session.status.value.generation != generation || session.status.value.appLock == AppLockPhase.LOCKED
+                ) {
+                    return@launch
+                }
+                taskBusy.remove(taskId)
+                when (result) {
+                    is ClientResult.Ready -> {
+                        taskNotices.remove(taskId)
+                        publish()
+                        loadTasks(current)
+                    }
+                    is ClientResult.Failed -> {
+                        taskNotices[taskId] = if (result.problem.outcome == ClientOutcome.UNKNOWN) {
+                            uiText(R.string.chat_task_outcome_unknown)
+                        } else {
+                            failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
+                        }
+                        publish()
+                    }
+                    is ClientResult.Unavailable -> {
+                        taskNotices[taskId] = uiText(R.string.chat_task_unavailable)
+                        publish()
+                    }
+                }
+            } finally {
+                taskMutationJobs.remove(taskId)
+                if (taskBusy.remove(taskId) && target == current) publish()
+            }
+        }
+    }
+
     /** Steps the viewer through the ready pictures and videos of the same message. */
     private fun viewerStep(delta: Int) {
         val open = local.value.viewer ?: return
@@ -3748,6 +4178,7 @@ private fun TimelineItem.isIncomingReadable(): Boolean = when (this) {
     is MessageItem -> !own && !deleted
     is CallItem -> !own
     is CardItem -> false
+    is TaskItem -> false
 }
 
 private fun shouldFallbackCallRead(problem: ClientProblem): Boolean = problem.code == PERMISSION_DENIED_CODE ||
@@ -3892,6 +4323,16 @@ private const val UNSUPPORTED_FOR_GROUP = "unsupported_for_group"
 private const val TYPING_REFRESH_MS = 4_000L
 private const val WATCH_RETRY_INITIAL_MS = 250L
 private const val WATCH_RETRY_MAX_MS = 30_000L
+private const val TASK_PREFIX = "task:"
+private const val STANDALONE_APPROVAL_PREFIX = "approval:"
+private const val TASK_PAGES = 4
+private const val PERMISSION_PAGES = 4
+private val TASK_WATCH_TOPICS = setOf(
+    TaskTopic.TASKS,
+    TaskTopic.APPROVAL_REQUESTED,
+    TaskTopic.APPROVAL_GRANTED,
+    TaskTopic.APPROVAL_DENIED
+)
 
 private fun UnavailableReason.description(): UiText = when (this) {
     UnavailableReason.FEATURE_NOT_INSTALLED -> uiText(R.string.ui_the_feature_is_not_installed)

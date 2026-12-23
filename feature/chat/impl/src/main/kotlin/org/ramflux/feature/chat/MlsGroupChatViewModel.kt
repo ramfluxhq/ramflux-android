@@ -136,6 +136,7 @@ class MlsGroupChatViewModel(
     private var lockWatch: Job? = null
     private var avatarWatch: Job? = null
     private var ownedAgentsJob: Job? = null
+    private var ownedAgentsLoaded = false
     private var cardSyncJob: Job? = null
     private val groupAvatarPath = MutableStateFlow<String?>(null)
     private val ownedAgentAnchors = MutableStateFlow<Set<String>>(emptySet())
@@ -390,7 +391,7 @@ class MlsGroupChatViewModel(
     /** The app returned to the foreground with this chat open: fill the gap and pull from the host. */
     fun onForeground() {
         ids.value?.let {
-            session.onForeground(it.account, it.group)
+            if (!latest.loading) session.onForeground(it.account, it.group)
             retryUnopenedCards(it)
         }
     }
@@ -480,16 +481,18 @@ class MlsGroupChatViewModel(
             ChatAction.JumpToNewest -> target?.let { session.refreshGroup(it.account, it.group) }
             ChatAction.LoadOlder -> target?.let { session.loadOlder(it.account, it.group) }
             ChatAction.Refresh -> target?.let {
-                // A refresh reloads a window that failed to load; the session reloads the newest page of a trimmed one, then pulls from the host (once per 5 s).
+                // A refresh reloads a window that failed to load; reloadGroup already pulls from the host (once per 5 s).
                 local.value = local.value.copy(cardNotice = null)
-                if (!state.value.loaded || state.value.problem != null) session.reloadGroup(it.account, it.group)
-                session.refreshGroup(it.account, it.group)
+                if (!latest.loaded || latest.failure != null) {
+                    session.reloadGroup(it.account, it.group)
+                } else {
+                    session.refreshGroup(it.account, it.group)
+                }
                 retryUnopenedCards(it)
             }
             ChatAction.Resume -> target?.let {
-                if (!state.value.loaded || state.value.problem != null) {
+                if ((!latest.loaded && !latest.loading) || latest.failure != null) {
                     session.reloadGroup(it.account, it.group)
-                    session.refreshGroup(it.account, it.group)
                 }
             }
             is ChatAction.Shown -> if (target != null && action.id.startsWith(MlsGroupChatMapping.POSTED)) {
@@ -838,6 +841,7 @@ class MlsGroupChatViewModel(
         lockWatch?.cancel()
         avatarWatch?.cancel()
         ownedAgentsJob?.cancel()
+        ownedAgentsLoaded = false
         groupAvatarPath.value = null
         ownedAgentAnchors.value = emptySet()
         channel.reopened()
@@ -856,6 +860,7 @@ class MlsGroupChatViewModel(
             session.epoch(action.accountId).drop(1).collect {
                 avatarWatch?.cancel()
                 ownedAgentsJob?.cancel()
+                ownedAgentsLoaded = false
                 cardSyncJob?.cancel()
                 cardSyncJob = null
                 groupAvatarPath.value = null
@@ -870,12 +875,6 @@ class MlsGroupChatViewModel(
                 local.value = Local()
                 ids.value = null
                 channel.lockBack(ChatEvent.Back)
-            }
-        }
-        ownedAgentsJob = viewModelScope.launch {
-            val loaded = agents.ownedActiveAnchors(action.accountId)
-            if (ids.value?.account == action.accountId && ids.value?.group == group) {
-                ownedAgentAnchors.value = loaded
             }
         }
         avatarWatch = viewModelScope.launch {
@@ -1246,6 +1245,15 @@ class MlsGroupChatViewModel(
                     hydrateCachedAttachments(target, it.timeline)
                     autoDownloadStickers(target, it.timeline)
                     syncGroupCards(target, it.timeline)
+                    if (it.timeline.loaded && !ownedAgentsLoaded && ownedAgentsJob?.isActive != true) {
+                        ownedAgentsLoaded = true
+                        ownedAgentsJob = viewModelScope.launch {
+                            val loaded = agents.ownedActiveAnchors(target.account)
+                            if (ids.value == target) {
+                                ownedAgentAnchors.value = loaded
+                            }
+                        }
+                    }
                 }
             }
         }

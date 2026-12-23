@@ -162,9 +162,12 @@ fun ChatScreen(
     // The attach menu and expression tray open at the bottom edge: the keyboard is closed first, or it would cover them.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(appLockCovered, state.canSend, state.mls?.readOnly, state.mls?.limitedUntil) {
+    LaunchedEffect(appLockCovered, state.canSend, state.mls?.readOnly, state.mls?.limitedUntil, state.pendingTaskConfirm) {
         if (appLockCovered || !state.canSend || state.mls?.readOnly != null || state.mls?.limitedUntil != null) {
             expressionTrayOpen = false
+        }
+        if (appLockCovered && state.pendingTaskConfirm != null) {
+            onAction(ChatAction.TaskDismissConfirm)
         }
         if (state.mls?.readOnly != null || state.mls?.limitedUntil != null) {
             keyboard?.hide()
@@ -175,6 +178,7 @@ fun ChatScreen(
         state.mls?.confirmDelete == true ||
         state.mls?.confirmSkip == true ||
         state.mls?.confirmVoid == true ||
+        state.pendingTaskConfirm != null ||
         state.gallery != null ||
         state.forward != null
     LaunchedEffect(overlayBlocksInput) {
@@ -397,6 +401,7 @@ fun ChatScreen(
                     destructive = true
                 )
             }
+            state.pendingTaskConfirm?.let { confirm -> TaskConfirmDialog(confirm, onAction) }
             state.gallery?.let { Gallery(it, bottomInset, onAction) }
             state.preview?.let { SendPreviewSheet(it, bottomInset, onAction) }
             state.forward?.let { ForwardChooser(it, bottomInset, onAction) }
@@ -799,6 +804,7 @@ private fun TimelineList(
                         Message(row, state, stamps, cap, padded, actionsLabel, anchors, onAction)
                     }
                     is CardItem -> CardView(row, cap, padded, onAction)
+                    is TaskItem -> ChatTaskCard(row, cap, padded, onAction)
                 }
             }
         }
