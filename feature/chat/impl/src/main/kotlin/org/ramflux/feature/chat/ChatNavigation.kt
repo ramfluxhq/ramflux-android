@@ -30,8 +30,10 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.ramflux.data.MediaAttachment
 import org.ramflux.designsystem.LocalRFDark
 import org.ramflux.designsystem.LocalRFTheme
@@ -137,16 +139,19 @@ fun ChatNavigation(
     }
     fun hand(file: ChatEvent.File) {
         scope.launch {
+            val resolvedMime = withContext(Dispatchers.IO) {
+                ChatFileHandover.resolveMime(file.path, file.mime, file.name)
+            }
             val done = when (file.use) {
-                FileUse.OPEN -> ChatFileHandover.open(context, file.path, file.mime, file.name)
-                FileUse.SHARE -> ChatFileHandover.share(context, file.path, file.mime, file.name)
-                FileUse.SAVE -> ChatFileHandover.save(context, file.path, file.mime, file.name)
+                FileUse.OPEN -> ChatFileHandover.open(context, file.path, resolvedMime, file.name)
+                FileUse.SHARE -> ChatFileHandover.share(context, file.path, resolvedMime, file.name)
+                FileUse.SAVE -> ChatFileHandover.save(context, file.path, resolvedMime, file.name)
             }
             notice = when {
                 !done -> R.string.chat_media_no_app
                 file.use == FileUse.SAVE && (
-                    file.mime.startsWith("image/") ||
-                        (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && file.mime.startsWith("video/"))
+                    resolvedMime.startsWith("image/") ||
+                        (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && resolvedMime.startsWith("video/"))
                     ) -> R.string.chat_media_saved
                 else -> null
             }

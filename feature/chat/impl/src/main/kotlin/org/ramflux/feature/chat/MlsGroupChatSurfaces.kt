@@ -83,6 +83,7 @@ internal fun bannerText(warning: MlsGroupWarning): String = when (warning) {
         pluralStringResource(R.plurals.group_chat_warning_undecryptable, count, count)
     }
     MlsGroupWarning.AdmissionNeedsOnline -> stringResource(R.string.group_chat_warning_admission_needs_online)
+    MlsGroupWarning.MembershipUnconfirmed -> stringResource(R.string.group_chat_warning_membership_unconfirmed)
     is MlsGroupWarning.HostUnusual -> stringResource(R.string.group_chat_warning_host_unusual)
     is MlsGroupWarning.HeadCommitRejected -> stringResource(R.string.group_chat_warning_head_commit_rejected)
     is MlsGroupWarning.HostIpVisible, is MlsGroupWarning.Unknown -> stringResource(R.string.group_chat_warning_generic)
@@ -139,7 +140,7 @@ private enum class BannerTone { Critical, Warning, Info }
 
 private fun toneOf(warning: MlsGroupWarning) = when (warning) {
     is MlsGroupWarning.ForkAlarm, is MlsGroupWarning.RejoinNeeded, is MlsGroupWarning.HeadCommitRejected -> BannerTone.Critical
-    is MlsGroupWarning.Undecryptable, is MlsGroupWarning.HostUnusual -> BannerTone.Warning
+    is MlsGroupWarning.Undecryptable, is MlsGroupWarning.HostUnusual, MlsGroupWarning.MembershipUnconfirmed -> BannerTone.Warning
     else -> BannerTone.Info
 }
 

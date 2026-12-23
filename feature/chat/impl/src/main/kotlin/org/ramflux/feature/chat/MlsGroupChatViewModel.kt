@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
 import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -495,10 +496,15 @@ class MlsGroupChatViewModel(
                     session.reloadGroup(it.account, it.group)
                 }
             }
-            is ChatAction.Shown -> if (target != null && action.id.startsWith(MlsGroupChatMapping.POSTED)) {
-                action.id.removePrefix(
-                    MlsGroupChatMapping.POSTED
-                ).toLongOrNull()?.let { session.markRead(target.account, target.group, it) }
+            is ChatAction.Shown -> if (target != null) {
+                shownLogSeq(action.id)?.let { slot ->
+                    if (slot > lastShownLogSeq) lastShownLogSeq = slot
+                    val atNewest = !latest.window.trimmedNewest &&
+                        latest.window.gapAfter == null &&
+                        slot >= latest.window.newest
+                    val markSeq = if (atNewest) maxOf(slot, latestInfo.group?.lastLogSeq ?: 0L) else slot
+                    session.markRead(target.account, target.group, markSeq)
+                }
             }
             ChatAction.MlsSkip -> if (state.value.mls?.catchUp is MlsCatchUpUi.Running) local.value = local.value.copy(skipOpen = true)
             ChatAction.MlsCancelSkip -> local.value = local.value.copy(skipOpen = false)
@@ -688,6 +694,7 @@ class MlsGroupChatViewModel(
                 val exists = withContext(Dispatchers.IO) { File(existing).isFile }
                 if (ids.value != target) return@launch
                 if (exists) {
+                    local.value = local.value.copy(attachmentError = null)
                     if (!sticker) {
                         if (visual) {
                             local.value = local.value.copy(viewerKey = key, pendingViewerKey = null)
@@ -699,7 +706,10 @@ class MlsGroupChatViewModel(
                 }
                 local.value = local.value.copy(downloads = local.value.downloads - key)
             }
-            if (post.postId.isEmpty()) return@launch
+            if (post.postId.isEmpty()) {
+                local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed))
+                return@launch
+            }
             if (key in local.value.downloading) {
                 if (!sticker && visual) local.value = local.value.copy(pendingViewerKey = key)
                 return@launch
@@ -709,15 +719,29 @@ class MlsGroupChatViewModel(
                 pendingViewerKey = if (!sticker && visual) key else local.value.pendingViewerKey,
                 attachmentError = null
             )
-            val res = session.downloadAttachment(
-                account = target.account,
-                groupId = target.group,
-                postId = post.postId,
-                index = index,
-                fileName = att.name,
-                mime = att.mime,
-                expectedSize = att.size.takeIf { it > 0L }
-            )
+            val res = try {
+                session.downloadAttachment(
+                    account = target.account,
+                    groupId = target.group,
+                    postId = post.postId,
+                    index = index,
+                    fileName = att.name,
+                    mime = att.mime,
+                    expectedSize = att.size.takeIf { it > 0L }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (ids.value == target) {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloading = cur.downloading - key,
+                        pendingViewerKey = if (cur.pendingViewerKey == key) null else cur.pendingViewerKey,
+                        attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed)
+                    )
+                }
+                return@launch
+            }
             if (ids.value != target) return@launch
             when (res) {
                 is ClientResult.Ready -> {
@@ -730,7 +754,8 @@ class MlsGroupChatViewModel(
                             downloading = cur.downloading - key,
                             downloads = cur.downloads + (key to verified),
                             viewerKey = if (autoOpen) key else cur.viewerKey,
-                            pendingViewerKey = if (cur.pendingViewerKey == key) null else cur.pendingViewerKey
+                            pendingViewerKey = if (cur.pendingViewerKey == key) null else cur.pendingViewerKey,
+                            attachmentError = null
                         )
                     } else {
                         local.value = cur.copy(
@@ -770,8 +795,17 @@ class MlsGroupChatViewModel(
         val path = item.localPath ?: return
         viewModelScope.launch {
             val exists = withContext(Dispatchers.IO) { File(path).isFile }
-            if (exists && ids.value == target) {
+            if (ids.value != target) return@launch
+            if (exists) {
+                local.value = local.value.copy(attachmentError = null)
                 channel.send(ChatEvent.File(path, item.mime, item.fileName, use))
+            } else {
+                val cur = local.value
+                local.value = cur.copy(
+                    downloads = cur.downloads - key,
+                    viewerKey = if (cur.viewerKey == key) null else cur.viewerKey,
+                    attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed)
+                )
             }
         }
     }
@@ -848,6 +882,7 @@ class MlsGroupChatViewModel(
         local.value = Local()
         membersRequested = false
         latestMembersLoading = false
+        lastShownLogSeq = 0L
         autoDownloadAttempted.clear()
         cacheProbed.clear()
         cardOpenAttempted.clear()
@@ -867,6 +902,7 @@ class MlsGroupChatViewModel(
                 ownedAgentAnchors.value = emptySet()
                 membersRequested = false
                 latestMembersLoading = false
+                lastShownLogSeq = 0L
                 autoDownloadAttempted.clear()
                 cacheProbed.clear()
                 cardOpenAttempted.clear()
@@ -967,7 +1003,25 @@ class MlsGroupChatViewModel(
     private var latest: MlsTimelineState = MlsTimelineState()
     private var latestInfo: MlsInfoState = MlsInfoState()
     private var latestAdmin: MlsAdminState = MlsAdminState()
+    private var lastShownLogSeq: Long = 0L
     private val latestInfoAdmin get() = latestInfo.group?.let { MlsAdminRules.isAdmin(it.myRole) } == true
+
+    /** Extracts the group log sequence from a posted or service timeline row (`l`, `g`, `c`, `s`), ignoring local/placeholder rows. */
+    private fun shownLogSeq(rowId: String): Long? {
+        val prefix = rowId.firstOrNull() ?: return null
+        if (prefix != 'l' && prefix != 'g' && prefix != 'c' && prefix != 's') return null
+        return MlsGroupChatMapping.slotOf(rowId)
+    }
+
+    private fun advanceReadIfAtTail(target: Ids, timeline: MlsTimelineState, info: MlsInfoState) {
+        if (!timeline.loaded || timeline.window.trimmedNewest || timeline.window.gapAfter != null || timeline.readOnly != null) return
+        val group = info.group ?: return
+        if (group.unread <= 0L || group.lastLogSeq <= group.readLogSeq) return
+        val atTail = timeline.window.posts.isEmpty() || (lastShownLogSeq > 0L && lastShownLogSeq >= timeline.window.newest)
+        if (atTail) {
+            session.markRead(target.account, target.group, group.lastLogSeq)
+        }
+    }
     private fun canResetAgent(anchor: String): Boolean =
         state.value.mls?.readOnly == null && (latestInfoAdmin || anchor in ownedAgentAnchors.value)
 
@@ -1244,6 +1298,7 @@ class MlsGroupChatViewModel(
                 latestMembersLoading = it.members.loading
                 ids.value?.let { target ->
                     followShow(target)
+                    advanceReadIfAtTail(target, it.timeline, it.info)
                     hydrateCachedAttachments(target, it.timeline)
                     autoDownloadStickers(target, it.timeline)
                     syncGroupCards(target, it.timeline)

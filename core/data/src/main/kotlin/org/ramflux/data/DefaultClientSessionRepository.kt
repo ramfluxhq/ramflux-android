@@ -232,15 +232,18 @@ internal class DefaultClientSessionRepository(
                 }
                 val stillBusy = (suspended as? ClientResult.Failed)?.problem?.code == ACCOUNT_BUSY
                 val timedOut = (suspended as? ClientResult.Failed)?.problem?.code == TIMEOUT
+                val storageFailed = (suspended as? ClientResult.Failed)?.problem?.code == STORAGE_FAILED
+                val parkedOnFailure = timedOut || storageFailed
                 val abortedBusy = stillBusy && !shouldProceed()
                 mutable.update {
                     when (suspended) {
                         is ClientResult.Ready -> it.copy(suspended = true, problem = null)
-                        // Core timed out waiting for the 10 s suspend call while the actor continues its 30 s drain
-                        // (AndroidCoreHost parked HostState.Suspended): keep phase OPEN and mark suspended so the next
-                        // foreground calls resume(), while preserving the fail-closed app-lock cover raised above.
+                        // Core timed out waiting for the 10 s suspend call while the actor continues its 30 s drain, or
+                        // reported StorageFailed (8) after rolling back parked files (AndroidCoreHost parked
+                        // HostState.Suspended and Core requires resume() on next foreground): keep phase OPEN and mark
+                        // suspended so the next foreground calls resume(), while preserving the fail-closed cover.
                         is ClientResult.Failed -> when {
-                            timedOut -> it.copy(suspended = true, problem = null)
+                            parkedOnFailure -> it.copy(suspended = true, problem = null)
                             abortedBusy -> it
                             // Still busy after every retry (an active call keeps core open): restore the prior appLock
                             // phase so the unknown cover is not left raised over the live call.
@@ -257,6 +260,7 @@ internal class DefaultClientSessionRepository(
                 }
                 val trace = when {
                     timedOut -> "timed_out_parked"
+                    storageFailed -> "storage_failed_parked"
                     abortedBusy -> "aborted_busy"
                     mutable.value.suspended -> "ok"
                     stillBusy -> "busy"
@@ -419,6 +423,9 @@ private val ACCOUNT_BUSY = SdkStatus.ACCOUNT_BUSY.code
 
 /** The SDK status of a lifecycle call that timed out while the actor continues draining. */
 private val TIMEOUT = SdkStatus.TIMEOUT.code
+
+/** The SDK status of a suspend release failure after rollback; Core requires resume on the next foreground. */
+private val STORAGE_FAILED = SdkStatus.STORAGE_FAILED.code
 private const val SESSION_NOTICES = 8
 
 /** Hosts without card sessions: nothing to suspend or resume. */

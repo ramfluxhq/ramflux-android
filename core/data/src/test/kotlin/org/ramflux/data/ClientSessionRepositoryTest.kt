@@ -864,19 +864,71 @@ class ClientSessionRepositoryTest {
         assertEquals(SdkStatus.TIMEOUT.code, timeoutRepo.status.value.problem?.code)
         assertTrue(timeoutRepo.status.value.appLockCovers())
 
-        // 3. Fatal suspend error (CLOSED = 26) STILL transitions to FAILED with cover held.
-        val fatalDriver = object : ClientLifecycleDriver {
-            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+        // 3. Fatal suspend errors (CLOSED = 26, PENDING = 24, INVALID_ARGUMENT = 1) STILL transition to FAILED with cover held.
+        for (fatalCode in listOf(SdkStatus.CLOSED.code, SdkStatus.PENDING.code, SdkStatus.INVALID_ARGUMENT.code)) {
+            val fatalDriver = object : ClientLifecycleDriver {
+                override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+                override suspend fun suspend(): ClientResult<Unit> =
+                    ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, fatalCode, ClientOutcome.NONE))
+                override suspend fun appLockRead(): AppLockReading =
+                    AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+            }
+            val fatalRepo = DefaultClientSessionRepository(fatalDriver, StandardTestDispatcher(testScheduler))
+            fatalRepo.foreground()
+            fatalRepo.background()
+            assertEquals("fatal code $fatalCode must enter FAILED", ClientPhase.FAILED, fatalRepo.status.value.phase)
+            assertEquals(fatalCode, fatalRepo.status.value.problem?.code)
+            assertTrue("fatal code $fatalCode must keep cover up", fatalRepo.status.value.appLockCovers())
+        }
+    }
+
+    @Test fun backgroundStorageFailedParksSessionSuspendedWithCoverAndRecoversOnForeground() = runTest(timeout = 5.seconds) {
+        val openNetworks = mutableListOf<NetworkChange?>()
+        var cancelFenceCalls = 0
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = open(null)
+            override suspend fun open(networkBeforeResume: NetworkChange?): ClientResult<Unit> {
+                openNetworks += networkBeforeResume
+                return ClientResult.Ready(Unit)
+            }
+            override fun cancelSuspendFence() { cancelFenceCalls++ }
             override suspend fun suspend(): ClientResult<Unit> =
-                ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, SdkStatus.CLOSED.code, ClientOutcome.NONE))
+                ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, SdkStatus.STORAGE_FAILED.code, ClientOutcome.UNKNOWN))
             override suspend fun appLockRead(): AppLockReading =
                 AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
         }
-        val fatalRepo = DefaultClientSessionRepository(fatalDriver, StandardTestDispatcher(testScheduler))
-        fatalRepo.foreground()
-        fatalRepo.background()
-        assertEquals(ClientPhase.FAILED, fatalRepo.status.value.phase)
-        assertTrue(fatalRepo.status.value.appLockCovers())
+        val cards = RecordingCards()
+        val repository = DefaultClientSessionRepository(
+            driver = driver,
+            io = StandardTestDispatcher(testScheduler),
+            cards = cards,
+        )
+
+        repository.foreground()
+        val generation = repository.status.value.generation
+        assertEquals(ClientPhase.OPEN, repository.status.value.phase)
+
+        // Core StorageFailed (8) after rollback parks AndroidCoreHost in HostState.Suspended and requires resume() on foreground.
+        repository.background()
+        assertEquals(ClientPhase.OPEN, repository.status.value.phase)
+        assertTrue(repository.status.value.suspended)
+        assertNull(repository.status.value.problem)
+        assertEquals(generation, repository.status.value.generation)
+        assertEquals(AppLockPhase.UNKNOWN, repository.status.value.appLock)
+        assertTrue("fail-closed cover must remain up while parked after StorageFailed", repository.status.value.appLockCovers())
+        assertEquals(0, cancelFenceCalls)
+
+        // Next foreground resumes the parked client cleanly without bumping generation and lowers the cover after appLockRead.
+        val hint = NetworkChange(NetworkChangeKind.AVAILABLE, "wifi")
+        repository.foreground(hint)
+        assertEquals(listOf(null, hint), openNetworks)
+        assertEquals(ClientPhase.OPEN, repository.status.value.phase)
+        assertFalse(repository.status.value.suspended)
+        assertNull(repository.status.value.problem)
+        assertEquals(generation, repository.status.value.generation)
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+        assertFalse(repository.status.value.appLockCovers())
+        assertEquals(listOf("background", "foreground"), cards.calls)
     }
 }
 

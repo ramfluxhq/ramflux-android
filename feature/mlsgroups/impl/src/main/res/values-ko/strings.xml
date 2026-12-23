@@ -242,6 +242,7 @@
         <item quantity="other">메시지 %d개를 이 기기에서 읽을 수 없어요.</item>
     </plurals>
     <string name="group_warning_admission_needs_online">멤버의 기기나 에이전트가 온라인일 때만 새 멤버가 가입할 수 있어요.</string>
+    <string name="group_warning_membership_unconfirmed">이 기기가 그룹 서버에서 멤버 자격을 확인하지 못했어요. 다시 확인될 때까지 새 메시지가 오지 않을 수 있어요.</string>
     <string name="group_warning_host_unusual">그룹 서버가 비정상적으로 동작하고 있어요. 메시지가 지연될 수 있어요.</string>
     <string name="group_warning_head_commit_rejected">멤버 기기들이 최근 그룹 변경을 거부했어요. 취소하기 전에는 그룹을 다시 변경할 수 없어요.</string>
     <string name="group_warning_generic">이 그룹에 문제가 생겼어요. 메시지가 오지 않으면 관리자에게 알려 주세요.</string>

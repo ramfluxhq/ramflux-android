@@ -299,6 +299,12 @@ class MlsGroupMetadataTest {
         assertEquals(MlsWarningCode.RejoinNeeded(MlsRejoinReason.UNKNOWN, null), warning("""{"code":"rejoin_needed"}""").code)
         assertEquals(MlsWarningCode.Undecryptable(12, 140), warning("""{"code":"undecryptable","params":{"count":12,"from_log_seq":140}}""").code)
         assertEquals(MlsWarningCode.AdmissionNeedsOnline, warning("""{"code":"admission_needs_online","params":{}}""").code)
+        assertEquals(
+            MlsWarningCode.MembershipUnconfirmed,
+            warning("""{"code":"membership_unconfirmed","params":{"refusals":3,"since_ms":1700000000000}}""").code
+        )
+        assertEquals(MlsWarningCode.MembershipUnconfirmed, warning("""{"code":"membership_unconfirmed"}""").code)
+        assertEquals("membership_unconfirmed", MlsWarningCode.MembershipUnconfirmed.key)
         assertEquals(MlsWarningCode.HostUnusual(MlsHostUnusualKind.LATE_ROLL), warning("""{"code":"host_unusual","params":{"kind":"late_roll"}}""").code)
         assertEquals(MlsWarningCode.HostUnusual(MlsHostUnusualKind.UNKNOWN), warning("""{"code":"host_unusual","params":{"kind":"x"}}""").code)
         assertEquals(MlsWarningCode.HeadCommitRejected(250), warning("""{"code":"head_commit_rejected","params":{"log_seq":250}}""").code)

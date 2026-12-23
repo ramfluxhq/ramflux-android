@@ -241,4 +241,42 @@ class TaskDirectoryDataTest {
             topics
         )
     }
+
+    @Test fun prxBridgeApprovalUnwrapsPendingToolThroughRepositoryAndPreservesOrdinaryServer() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi()
+        val native = object : NativeCore by abi {
+            override fun submit(core: Long, request: ByteArray, ownership: LongArray): NativeReply {
+                val frame = Json.parseToJsonElement(request.decodeToString()).jsonObject
+                val method = frame.getValue("method").jsonPrimitive.content
+                abi.completionBody = when (method) {
+                    "grant.list" -> Json.parseToJsonElement(
+                        """{"grants":[],"approvals":[""" +
+                            """{"approval_id":"appr-prx","server_id":"ramflux-prx-bridge","tool_name":"prx_pending_approval","tool_scope":"prx_pending_approval","capability":"external_tool_invoke","risk_level":"high","confirmation_mode":"remote_app","expires_at":1900000000,"status":"pending","details":{"arguments_hash":"h1","arguments":{"pending_tool":"shell"}}},""" +
+                            """{"approval_id":"appr-std","server_id":"qa-local-audit","tool_name":"conversation.list","tool_scope":"read","capability":"conversation.read","risk_level":"low","confirmation_mode":"attended_local","expires_at":1900000000,"status":"pending","details":{"arguments_hash":"h2"}}""" +
+                            """]}"""
+                    ).jsonObject
+                    "grant.deny" -> buildJsonObject { put("status", "denied") }
+                    else -> buildJsonObject {}
+                }
+                return abi.submit(core, request, ownership)
+            }
+        }
+        val client = (CoreClient.open(native, "/test/task-prx-unwrap", "a".repeat(64), StandardTestDispatcher(testScheduler)) as CoreResult.Success).value
+        try {
+            val repo = DefaultTaskDirectoryRepository(SdkRepositoryTransport { client })
+            val rows = (repo.permissionPage("account", null) as ClientResult.Ready).value.rows
+            val prx = rows.single { it.reference == "appr-prx" }
+            assertEquals("shell", prx.tool)
+            assertNull(prx.server)
+            assertNull(prx.scope)
+            assertTrue(repo.decideApproval("account", prx, approve = false) is ClientResult.Ready)
+
+            val std = rows.single { it.reference == "appr-std" }
+            assertEquals("qa-local-audit", std.server)
+            assertEquals("conversation.list", std.tool)
+            assertEquals("read", std.scope)
+        } finally {
+            client.close()
+        }
+    }
 }

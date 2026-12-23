@@ -22,8 +22,15 @@ object PermissionMetadataReader {
             val grants = f.rows("grants", MAX_ROWS).map { row ->
                 val state = requireNotNull(f.field(row, "state")); val ref = text(row, "grant_id")
                 val signing = f.field(row, "signing_body")?.takeIf { it.kind != 110 }
-                PermissionDisplay("grant:" + ref, ref, PermissionDisplayKind.GRANT, text(state, "server_id"), text(state, "tool_name"),
-                    null, expiry(state), f.text(state, "tool_scope"), f.boolean(state, "revoked"), f.boolean(state, "full_delegation"),
+                val (server, tool, scope) = projectToolIdentity(
+                    f = f,
+                    rawServer = text(state, "server_id"),
+                    rawTool = text(state, "tool_name"),
+                    rawScope = f.text(state, "tool_scope"),
+                    detailsContainer = signing,
+                )
+                PermissionDisplay("grant:" + ref, ref, PermissionDisplayKind.GRANT, server, tool,
+                    null, expiry(state), scope, f.boolean(state, "revoked"), f.boolean(state, "full_delegation"),
                     f.texts(state, "allowed_capabilities", 128, minimum = 0, maximum = 4096), text(state, "registry_hash"), text(state, "tool_manifest_set_hash"),
                     signing?.let { f.text(it, "arguments_hash") }, null, null, null, null, null, null, null, null, null, null, null)
             }
@@ -36,8 +43,15 @@ object PermissionMetadataReader {
                         f.unsigned(binding, "opening_revision"), text(binding, "requester"), text(binding, "assignee"), text(binding, "executor_device_id"), text(row, "delivery_state"), f.text(row, "reason_code"))
                 } else {
                     val details = f.field(row, "details")?.takeIf { it.kind != 110 }
-                    PermissionDisplay("approval:" + ref, ref, PermissionDisplayKind.APPROVAL, text(row, "server_id"), text(row, "tool_name"), text(row, "status"), expiry(row),
-                        f.text(row, "tool_scope"), null, null, listOf(text(row, "capability")), null, null, details?.let { f.text(it, "arguments_hash") },
+                    val (server, tool, scope) = projectToolIdentity(
+                        f = f,
+                        rawServer = text(row, "server_id"),
+                        rawTool = text(row, "tool_name"),
+                        rawScope = f.text(row, "tool_scope"),
+                        detailsContainer = details,
+                    )
+                    PermissionDisplay("approval:" + ref, ref, PermissionDisplayKind.APPROVAL, server, tool, text(row, "status"), expiry(row),
+                        scope, null, null, listOf(text(row, "capability")), null, null, details?.let { f.text(it, "arguments_hash") },
                         null, null, null, null, null, null, null, null, null, null, null, f.text(row, "confirmation_mode"))
                 }
             }
@@ -48,6 +62,72 @@ object PermissionMetadataReader {
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.close() }
 
+    /**
+     * Unwraps PRX bridge approval envelopes (`ramflux-prx-bridge` / `prx_pending_approval`) into a bounded,
+     * sanitized human-readable tool label from `details.arguments.pending_tool` (falling back to
+     * `details.arguments.arguments_summary.pending_tool`) without leaking raw bridge identifiers.
+     * Ordinary non-bridge MCP servers are preserved verbatim.
+     */
+    private fun projectToolIdentity(
+        f: DisplayFields,
+        rawServer: String,
+        rawTool: String,
+        rawScope: String?,
+        detailsContainer: ByteJson.Node?,
+    ): Triple<String?, String?, String?> {
+        if (rawServer != PRX_BRIDGE_SERVER_ID || rawTool != PRX_BRIDGE_TOOL_NAME) {
+            return Triple(rawServer, rawTool, rawScope)
+        }
+        val arguments = safeOptionalObject(f, detailsContainer, "arguments")
+        val summary = safeOptionalObject(f, arguments, "arguments_summary")
+        val pendingTool = sanitizePendingTool(safeOptionalString(f, arguments, "pending_tool"))
+            ?: sanitizePendingTool(safeOptionalString(f, summary, "pending_tool"))
+        val cleanScope = rawScope
+            ?.takeUnless { it == PRX_BRIDGE_TOOL_NAME || it == PRX_BRIDGE_SERVER_ID }
+            ?.takeIf { it.isNotBlank() }
+        return Triple(null, pendingTool, cleanScope)
+    }
+
+    private fun safeOptionalObject(f: DisplayFields, parent: ByteJson.Node?, key: String): ByteJson.Node? =
+        try {
+            parent?.takeIf { it.kind == JSON_OBJECT }?.let { f.field(it, key) }?.takeIf { it.kind == JSON_OBJECT }
+        } catch (_: Exception) {
+            null
+        }
+
+    private fun safeOptionalString(f: DisplayFields, parent: ByteJson.Node?, key: String): String? {
+        if (parent == null || parent.kind != JSON_OBJECT) return null
+        return try {
+            val node = f.field(parent, key) ?: return null
+            if (node.kind != JSON_STRING) return null
+            f.text(parent, key, required = false)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun sanitizePendingTool(raw: String?): String? {
+        if (raw == null) return null
+        val cleaned = buildString {
+            for (ch in raw) {
+                if (ch.isISOControl() || isBidiControl(ch)) continue
+                append(ch)
+            }
+        }.trim().take(PRX_TOOL_MAX_LEN).trim()
+        if (cleaned.isEmpty() || cleaned == PRX_BRIDGE_TOOL_NAME || cleaned == PRX_BRIDGE_SERVER_ID) return null
+        return cleaned
+    }
+
+    private fun isBidiControl(ch: Char): Boolean {
+        val code = ch.code
+        return code in 0x202A..0x202E || code in 0x2066..0x2069 || code == 0x200E || code == 0x200F || code == 0x061C
+    }
+
     /** Above what one 1 MiB frame can carry (a grant or approval row is at least about 300 bytes): no row cap below the frame. */
     private const val MAX_ROWS = 4096
+    private const val JSON_OBJECT = 123
+    private const val JSON_STRING = 34
+    private const val PRX_BRIDGE_SERVER_ID = "ramflux-prx-bridge"
+    private const val PRX_BRIDGE_TOOL_NAME = "prx_pending_approval"
+    private const val PRX_TOOL_MAX_LEN = 128
 }

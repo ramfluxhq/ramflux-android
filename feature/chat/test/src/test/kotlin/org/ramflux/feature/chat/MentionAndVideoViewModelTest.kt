@@ -41,6 +41,8 @@ import org.ramflux.data.MlsGroup
 import org.ramflux.data.MlsGroupAttachment
 import org.ramflux.data.MlsGroupAuthor
 import org.ramflux.data.MlsGroupCatchUp
+import org.ramflux.data.MlsGroupChange
+import org.ramflux.data.MlsGroupChangeKind
 import org.ramflux.data.MlsGroupHistory
 import org.ramflux.data.MlsGroupMember
 import org.ramflux.data.MlsGroupPage
@@ -48,6 +50,7 @@ import org.ramflux.data.MlsGroupPost
 import org.ramflux.data.MlsGroupPostKind
 import org.ramflux.data.MlsGroupPostState
 import org.ramflux.data.MlsGroupPush
+import org.ramflux.data.MlsGroupRead
 import org.ramflux.data.MlsGroupRepository
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSend
@@ -56,6 +59,8 @@ import org.ramflux.data.StageResult
 import org.ramflux.data.StagedMedia
 import org.ramflux.data.TransferState
 import org.ramflux.data.UnavailableMlsGroups
+import org.ramflux.designsystem.UiText
+import org.ramflux.feature.chat.impl.R
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MentionAndVideoViewModelTest {
@@ -522,5 +527,200 @@ class MentionAndVideoViewModelTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun mlsOpenAttachmentSurfacesDownloadAndHandoverErrorsAndClearsOnRecovery() = runTest(main, timeout = 5.seconds) {
+        val dir = Files.createTempDirectory("mls-open-err").toFile()
+        try {
+            val pdfFile = File(dir, "spec.pdf").apply { writeBytes("%PDF-1.7\n".toByteArray()) }
+            var mode = "fail"
+            val posts = listOf(
+                MlsGroupPost(
+                    1L,
+                    "p-file-1",
+                    MlsGroupAuthor("a-peer", "Peer", false, false),
+                    10_000L,
+                    MlsGroupPostKind.ATTACHMENT,
+                    null,
+                    null,
+                    emptyList(),
+                    MlsGroupPostState.Sent(1L),
+                    emptyList(),
+                    null,
+                    null,
+                    null,
+                    attachments = listOf(
+                        MlsGroupAttachment("att-1", "spec.pdf", "application/pdf", pdfFile.length(), expired = false)
+                    )
+                )
+            )
+            val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+                override suspend fun info(account: String, groupId: String) = ClientResult.Ready(sampleGroup(groupId))
+                override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                    ClientResult.Ready(MlsGroupHistory(if (afterLogSeq == null) posts else emptyList(), 1L, 1L, false))
+
+                override suspend fun importGroupAttachment(
+                    account: String,
+                    groupId: String,
+                    postId: String,
+                    index: Int,
+                    fileName: String?,
+                    mime: String?,
+                    expectedSize: Long?
+                ): ClientResult<String> = when (mode) {
+                    "fail" -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 14, ClientOutcome.NONE, statusName = "timeout"))
+                    "missing" -> ClientResult.Ready(File(dir, "does-not-exist.pdf").absolutePath)
+                    "throw" -> throw IllegalStateException("disk I/O interrupted")
+                    else -> ClientResult.Ready(pdfFile.absolutePath)
+                }
+            }
+            val session = MlsGroupSession(repo, backgroundScope)
+            val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+            val events = taking(vm.events)
+            taking(vm.state)
+            vm.onAction(ChatAction.Load("a", "g1", "g1", "Team"))
+            runCurrent()
+
+            suspend fun waitUntil(predicate: () -> Boolean) {
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (!predicate() && System.nanoTime() < deadline) {
+                    runCurrent()
+                    withContext(Dispatchers.Default) { delay(5) }
+                }
+                runCurrent()
+            }
+
+            fun att() = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id == "l1" }.attachments.single()
+
+            // 1. Failed download clears LOADING and surfaces user-visible problem banner.
+            vm.onAction(ChatAction.OpenAttachment("l1/0"))
+            waitUntil { vm.state.value.problem != null }
+            assertEquals(AttachmentStatus.AVAILABLE, att().status)
+            assertNotNull("failed download must surface localized error notice", vm.state.value.problem)
+            assertTrue(events.none { it is ChatEvent.File })
+
+            // 2. Ready with nonexistent path fails closed with localized read-failed notice.
+            mode = "missing"
+            vm.onAction(ChatAction.OpenAttachment("l1/0"))
+            waitUntil { vm.state.value.problem == UiText.Resource(R.string.group_chat_attachment_read_failed) }
+            assertEquals(AttachmentStatus.AVAILABLE, att().status)
+
+            // 3. Unexpected exception does not wedge LOADING and surfaces read-failed notice.
+            mode = "throw"
+            vm.onAction(ChatAction.OpenAttachment("l1/0"))
+            waitUntil { att().status == AttachmentStatus.AVAILABLE && vm.state.value.problem != null }
+            assertEquals(UiText.Resource(R.string.group_chat_attachment_read_failed), vm.state.value.problem)
+
+            // 4. Subsequent successful download clears error, marks READY, and second tap opens external file.
+            mode = "ok"
+            vm.onAction(ChatAction.OpenAttachment("l1/0"))
+            waitUntil { att().status == AttachmentStatus.READY }
+            assertNull("successful download must clear error notice", vm.state.value.problem)
+            vm.onAction(ChatAction.OpenAttachment("l1/0"))
+            waitUntil { events.any { it is ChatEvent.File } }
+            val opened = events.filterIsInstance<ChatEvent.File>().single()
+            assertEquals(pdfFile.absolutePath, opened.path)
+            assertEquals(FileUse.OPEN, opened.use)
+
+            // 5. Handover after local file disappeared from disk surfaces read-failed error instead of silent drop.
+            assertTrue(pdfFile.delete())
+            vm.onAction(ChatAction.ShareAttachment("l1/0"))
+            waitUntil { vm.state.value.problem == UiText.Resource(R.string.group_chat_attachment_read_failed) }
+            assertEquals(1, events.filterIsInstance<ChatEvent.File>().size)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mlsMarkReadAdvancesAcrossServiceAndTrailingNonPostEntriesWithoutPrematureAdvance() = runTest(main, timeout = 5.seconds) {
+        val marked = mutableListOf<Long>()
+        val posts = listOf(
+            MlsGroupPost(
+                5L,
+                "p-5",
+                MlsGroupAuthor("a-peer", "Peer", false, false),
+                10_000L,
+                MlsGroupPostKind.TEXT,
+                "older",
+                null,
+                emptyList(),
+                MlsGroupPostState.Sent(5L),
+                emptyList(),
+                null,
+                null,
+                null
+            ),
+            MlsGroupPost(
+                10L,
+                "p-10",
+                MlsGroupAuthor("a-peer", "Peer", false, false),
+                11_000L,
+                MlsGroupPostKind.MEMBERSHIP,
+                null,
+                null,
+                emptyList(),
+                MlsGroupPostState.Sent(10L),
+                listOf(MlsGroupChange(MlsGroupChangeKind.JOINED, "a-bob", "Bob", false, null, false)),
+                null,
+                null,
+                null
+            )
+        )
+        val groupWithTrailing = sampleGroup("g1").copy(lastLogSeq = 12L, unread = 2L, readLogSeq = 4L)
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(groupWithTrailing)
+            override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                ClientResult.Ready(MlsGroupHistory(if (afterLogSeq == null) posts else emptyList(), 1L, 10L, false))
+
+            override suspend fun markRead(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupRead> {
+                marked += logSeq
+                return ClientResult.Ready(MlsGroupRead(logSeq, unread = if (logSeq >= 12L) 0L else 1L, unreadMentions = 0L))
+            }
+        }
+        val session = MlsGroupSession(repo, backgroundScope)
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+        taking(vm.state)
+        vm.onAction(ChatAction.Load("a", "g1", "g1", "QA Group"))
+        runCurrent()
+
+        // Negative controls: local unsent, undecryptable placeholder, and floor rows never call markRead.
+        vm.onAction(ChatAction.Shown("u1"))
+        vm.onAction(ChatAction.Shown("x10"))
+        vm.onAction(ChatAction.Shown("floor"))
+        runCurrent()
+        assertTrue(marked.isEmpty())
+
+        // Negative control: showing older row l5 while newest is 10 marks only 5 (never jumps to group.lastLogSeq 12).
+        vm.onAction(ChatAction.Shown("l5"))
+        runCurrent()
+        assertEquals(listOf(5L), marked)
+
+        // Positive control: showing tail service row g10:JOINED advances markRead all the way to group.lastLogSeq (12).
+        vm.onAction(ChatAction.Shown("g10:JOINED"))
+        runCurrent()
+        assertEquals(listOf(5L, 12L), marked)
+
+        // Positive control 2: opening a group with unread > 0 and empty visible posts (only control commits) advances to lastLogSeq.
+        val emptyMarked = mutableListOf<Long>()
+        val emptyRepo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String) =
+                ClientResult.Ready(sampleGroup("g2").copy(lastLogSeq = 7L, unread = 1L, readLogSeq = 0L))
+
+            override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                ClientResult.Ready(MlsGroupHistory(emptyList(), 1L, 0L, false))
+
+            override suspend fun markRead(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupRead> {
+                emptyMarked += logSeq
+                return ClientResult.Ready(MlsGroupRead(logSeq, unread = 0L, unreadMentions = 0L))
+            }
+        }
+        val emptySession = MlsGroupSession(emptyRepo, backgroundScope)
+        val emptyVm = MlsGroupChatViewModel(emptySession, InMemoryMlsGroupNotices())
+        taking(emptyVm.state)
+        emptyVm.onAction(ChatAction.Load("a", "g2", "g2", "Control Only"))
+        runCurrent()
+        assertEquals(listOf(7L), emptyMarked)
     }
 }

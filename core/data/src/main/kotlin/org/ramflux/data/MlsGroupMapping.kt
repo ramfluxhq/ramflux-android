@@ -171,6 +171,7 @@ internal object MlsGroupMapping {
         )
         is MlsWarningCode.Undecryptable -> MlsGroupWarning.Undecryptable(code.count, code.fromLogSeq)
         MlsWarningCode.AdmissionNeedsOnline -> MlsGroupWarning.AdmissionNeedsOnline
+        MlsWarningCode.MembershipUnconfirmed -> MlsGroupWarning.MembershipUnconfirmed
         is MlsWarningCode.HostUnusual -> MlsGroupWarning.HostUnusual(
             when (code.kind) {
                 MlsHostUnusualKind.LATE_ROLL -> MlsGroupHostUnusual.LATE_ROLL

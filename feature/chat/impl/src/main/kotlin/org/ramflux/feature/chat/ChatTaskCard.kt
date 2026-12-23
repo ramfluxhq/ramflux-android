@@ -312,13 +312,13 @@ private fun TaskApprovalBlock(taskId: String, approval: TaskPermission, busy: Bo
                 )
             }
         }
-        approval.tool?.takeIf { it.isNotBlank() }?.let { tool ->
+        displayApprovalField(approval.tool)?.let { tool ->
             ApprovalFieldRow(stringResource(R.string.chat_task_approval_tool), tool, UntrustedKind.Name)
         }
-        approval.server?.takeIf { it.isNotBlank() }?.let { server ->
+        displayApprovalField(approval.server)?.let { server ->
             ApprovalFieldRow(stringResource(R.string.chat_task_approval_server), server, UntrustedKind.Name)
         }
-        approval.scope?.takeIf { it.isNotBlank() }?.let { scope ->
+        displayApprovalField(approval.scope)?.let { scope ->
             ApprovalFieldRow(stringResource(R.string.chat_task_approval_scope), scope, UntrustedKind.Excerpt)
         }
         approval.reason?.takeIf { it.isNotBlank() }?.let { reason ->
@@ -434,10 +434,10 @@ internal fun TaskConfirmDialog(confirm: TaskConfirm, onAction: (ChatAction) -> U
                         }
                     )
                 )
-                confirm.permission.tool?.takeIf { it.isNotBlank() }?.let { tool ->
+                displayApprovalField(confirm.permission.tool)?.let { tool ->
                     add(uiText(R.string.chat_task_approval_detail_line, uiText(R.string.chat_task_approval_tool), UiText.Untrusted(tool)))
                 }
-                confirm.permission.server?.takeIf { it.isNotBlank() }?.let { server ->
+                displayApprovalField(confirm.permission.server)?.let { server ->
                     add(
                         uiText(
                             R.string.chat_task_approval_detail_line,
@@ -446,7 +446,7 @@ internal fun TaskConfirmDialog(confirm: TaskConfirm, onAction: (ChatAction) -> U
                         )
                     )
                 }
-                confirm.permission.scope?.takeIf { it.isNotBlank() }?.let { scope ->
+                displayApprovalField(confirm.permission.scope)?.let { scope ->
                     add(
                         uiText(
                             R.string.chat_task_approval_detail_line,
@@ -529,6 +529,12 @@ private fun approvalStatusLabel(status: String?): String = stringResource(
     }
 )
 
+private fun displayApprovalField(value: String?): String? = value
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() && it != PRX_BRIDGE_SERVER_ID && it != PRX_BRIDGE_TOOL_NAME }
+
+private const val PRX_BRIDGE_SERVER_ID = "ramflux-prx-bridge"
+private const val PRX_BRIDGE_TOOL_NAME = "prx_pending_approval"
 private const val TASK_STATE_PROPOSED = "proposed"
 private val ACTIVE_STEP_STATES = setOf("running", "needs_me", "failed")
 private const val TASK_HALF = 0.5f

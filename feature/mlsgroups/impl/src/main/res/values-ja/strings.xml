@@ -242,6 +242,7 @@
         <item quantity="other">%d 件のメッセージはこのデバイスで読めません。</item>
     </plurals>
     <string name="group_warning_admission_needs_online">メンバーのデバイスまたはエージェントがオンラインのときのみ、新しいメンバーが参加できます。</string>
+    <string name="group_warning_membership_unconfirmed">このデバイスはグループサーバーでメンバーシップを確認できませんでした。再接続されるまで新しいメッセージが届かない場合があります。</string>
     <string name="group_warning_host_unusual">グループサーバーの動作が不安定です。メッセージが遅延する場合があります。</string>
     <string name="group_warning_head_commit_rejected">メンバーのデバイスが最新のグループ変更を拒否しました。取り消すまでグループを再び変更できません。</string>
     <string name="group_warning_generic">このグループで問題が発生しています。メッセージが届かない場合は管理者に連絡してください。</string>

@@ -246,6 +246,7 @@
         <item quantity="other">%d 条消息无法在此设备上阅读。</item>
     </plurals>
     <string name="group_warning_admission_needs_online">只有在某位成员的设备或智能体在线时，新成员才能加入。</string>
+    <string name="group_warning_membership_unconfirmed">此设备未能向群组服务器确认你的成员身份。重新确认前可能无法收到新消息。</string>
     <string name="group_warning_host_unusual">群组服务器行为异常。消息可能会延迟。</string>
     <string name="group_warning_head_commit_rejected">成员设备拒绝了最近一次群组更改。撤销之前，群组无法再进行更改。</string>
     <string name="group_warning_generic">此群组出现异常。如果收不到消息，请告知管理员。</string>

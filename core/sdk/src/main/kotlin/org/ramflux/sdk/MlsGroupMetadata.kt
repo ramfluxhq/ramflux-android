@@ -83,6 +83,10 @@ sealed interface MlsWarningCode {
         override val key get() = "host_unusual"
     }
 
+    data object MembershipUnconfirmed : MlsWarningCode {
+        override val key get() = "membership_unconfirmed"
+    }
+
     data class HeadCommitRejected(val logSeq: Long?) : MlsWarningCode {
         override val key get() = "head_commit_rejected"
     }
@@ -922,6 +926,7 @@ object MlsGroupMetadataReader {
                 params?.let { f.optionalUnsigned(it, "count") } ?: 0L, params?.let { f.optionalUnsigned(it, "from_log_seq") },
             )
             "admission_needs_online" -> MlsWarningCode.AdmissionNeedsOnline
+            "membership_unconfirmed" -> MlsWarningCode.MembershipUnconfirmed
             "host_unusual" -> MlsWarningCode.HostUnusual(
                 when (params?.let { token(text(f, it, "kind", 64)) }) {
                     "late_roll" -> MlsHostUnusualKind.LATE_ROLL

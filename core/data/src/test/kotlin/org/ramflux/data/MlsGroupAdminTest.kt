@@ -394,4 +394,28 @@ class MlsGroupAdminTest {
         assertFalse(ownerTransferIn(setOf("group.catch_up", "group.list")))
         assertTrue(ownerTransferInCore())
     }
+
+    @Test fun membershipUnconfirmedMapsAsHideableWhileUnknownRemainsNonHideable() = runTest {
+        val mapped = MlsGroupMapping.warning(org.ramflux.sdk.MlsWarningCode.MembershipUnconfirmed)
+        assertEquals(MlsGroupWarning.MembershipUnconfirmed, mapped)
+        assertEquals("membership_unconfirmed", mapped.key)
+        assertTrue("membership_unconfirmed must be dismissible", MlsAdminRules.hideable(mapped))
+
+        // Negative control: genuinely unknown warning codes stay Unknown and non-hideable.
+        val unknown = MlsGroupMapping.warning(org.ramflux.sdk.MlsWarningCode.Unknown("future_unrecognized_warning"))
+        assertEquals(MlsGroupWarning.Unknown("future_unrecognized_warning"), unknown)
+        assertFalse("unknown warnings must remain non-hideable", MlsAdminRules.hideable(unknown))
+        assertTrue(MlsAdminRules.severity(mapped) < MlsAdminRules.severity(unknown))
+
+        val fake = Fake()
+        fake.info = group(MlsGroupRole.MEMBER, warnings = listOf(mapped, unknown))
+        val s = ready(fake)
+        val visible = MlsAdminRules.visibleWarnings(s.adminNow().warnings, MlsGroupRole.MEMBER)
+        assertEquals(listOf(mapped, unknown), visible)
+        s.hideWarning(account, group, mapped.key)
+        s.hideWarning(account, group, unknown.key)
+        runCurrent()
+        assertTrue(mapped.key in s.adminNow().hidden)
+        assertFalse("unknown warning key must not be accepted by hideWarning", unknown.key in s.adminNow().hidden)
+    }
 }

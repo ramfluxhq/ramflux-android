@@ -56,6 +56,10 @@ sealed interface MlsGroupWarning {
         override val key get() = "host_unusual"
     }
 
+    data object MembershipUnconfirmed : MlsGroupWarning {
+        override val key get() = "membership_unconfirmed"
+    }
+
     data class HeadCommitRejected(val logSeq: Long?) : MlsGroupWarning {
         override val key get() = "head_commit_rejected"
     }

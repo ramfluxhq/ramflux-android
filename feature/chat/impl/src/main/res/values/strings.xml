@@ -381,6 +381,7 @@
     </plurals>
     <string name="group_warning_undecryptable_show">Show</string>
     <string name="group_chat_warning_admission_needs_online">New members can join only while a member\'s device or an agent is online.</string>
+    <string name="group_chat_warning_membership_unconfirmed">This device couldn\'t confirm your group membership with the group\'s server. New messages may not arrive until it reconnects.</string>
     <string name="group_chat_warning_host_unusual">The group\'s server is behaving unusually. Messages may be delayed.</string>
     <string name="group_chat_warning_head_commit_rejected">Members\' devices refused the latest group change. The group can\'t change again until it\'s undone.</string>
     <string name="group_warning_head_commit_rejected_action">Undo the change</string>

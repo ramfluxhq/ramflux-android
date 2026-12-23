@@ -423,7 +423,7 @@ fun MlsGroupSession.hideWarning(account: String, group: String, key: String) = l
     update(account, epoch) { a -> a.withGroup(group) { it.copy(admin = it.admin.copy(hidden = it.admin.hidden + key)) } }
 }
 
-private val HIDEABLE = setOf("undecryptable", "host_unusual", "admission_needs_online")
+private val HIDEABLE = setOf("undecryptable", "host_unusual", "membership_unconfirmed", "admission_needs_online")
 private const val MILLIS = 1000L
 
 // ---- hooks used by the session -----------------------------------------------------------------------------------------

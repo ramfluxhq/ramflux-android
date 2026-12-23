@@ -254,6 +254,7 @@
         <item quantity="other">%d mensajes no se pueden leer en este dispositivo.</item>
     </plurals>
     <string name="group_warning_admission_needs_online">Solo pueden unirse nuevos miembros mientras el dispositivo de un miembro o un agente esté en línea.</string>
+    <string name="group_warning_membership_unconfirmed">Este dispositivo no pudo confirmar tu membresía con el servidor del grupo. Es posible que no lleguen mensajes nuevos hasta que vuelva a conectarse.</string>
     <string name="group_warning_host_unusual">El servidor del grupo tiene un comportamiento inusual. Los mensajes pueden retrasarse.</string>
     <string name="group_warning_head_commit_rejected">Los dispositivos de los miembros rechazaron el último cambio del grupo. No se puede cambiar de nuevo hasta deshacerlo.</string>
     <string name="group_warning_generic">Algo va mal en este grupo. Si dejan de llegar mensajes, avisa a un administrador.</string>

@@ -168,6 +168,7 @@ internal fun warningText(warning: MlsGroupWarning): String = when (warning) {
         pluralStringResource(R.plurals.group_warning_undecryptable, count, count)
     }
     MlsGroupWarning.AdmissionNeedsOnline -> stringResource(R.string.group_warning_admission_needs_online)
+    MlsGroupWarning.MembershipUnconfirmed -> stringResource(R.string.group_warning_membership_unconfirmed)
     // One text for every kind of `host_unusual`.
     is MlsGroupWarning.HostUnusual -> stringResource(R.string.group_warning_host_unusual)
     is MlsGroupWarning.HeadCommitRejected -> stringResource(R.string.group_warning_head_commit_rejected)

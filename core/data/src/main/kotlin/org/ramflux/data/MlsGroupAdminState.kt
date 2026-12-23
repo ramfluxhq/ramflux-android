@@ -203,14 +203,15 @@ object MlsAdminRules {
         is MlsGroupWarning.HeadCommitRejected -> 2
         is MlsGroupWarning.Undecryptable -> 3
         is MlsGroupWarning.HostUnusual -> 4
-        MlsGroupWarning.AdmissionNeedsOnline -> 5
-        is MlsGroupWarning.HostIpVisible -> 6
-        is MlsGroupWarning.Unknown -> 7
+        MlsGroupWarning.MembershipUnconfirmed -> 5
+        MlsGroupWarning.AdmissionNeedsOnline -> 6
+        is MlsGroupWarning.HostIpVisible -> 7
+        is MlsGroupWarning.Unknown -> 8
     }
 
     /** `fork_alarm`, `rejoin_needed` and `head_commit_rejected` cannot be hidden; the others can, for the session. */
     fun hideable(warning: MlsGroupWarning) = warning is MlsGroupWarning.Undecryptable || warning is MlsGroupWarning.HostUnusual ||
-        warning === MlsGroupWarning.AdmissionNeedsOnline
+        warning === MlsGroupWarning.MembershipUnconfirmed || warning === MlsGroupWarning.AdmissionNeedsOnline
 
     /**
      * The warnings a person sees, most severe first: `head_commit_rejected` only for an owner or admin, `host_ip_visible` never

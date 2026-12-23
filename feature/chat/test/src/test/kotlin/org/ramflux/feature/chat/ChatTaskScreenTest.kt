@@ -210,4 +210,38 @@ class ChatTaskScreenTest {
         compose.onNodeWithTag("chat-task-confirm").assertDoesNotExist()
         compose.runOnIdle { assertTrue(ChatAction.TaskDismissConfirm in actions) }
     }
+
+    @Test fun prxBridgeApprovalShowsUnwrappedToolAndNeverLeaksBridgeIdentifiers() {
+        val unwrapped = approval("appr-prx", TaskPermission.REMOTE_APP).copy(
+            server = null,
+            tool = "shell",
+            scope = null,
+            reason = null
+        )
+        val rawFallback = approval("appr-prx-raw", TaskPermission.REMOTE_APP).copy(
+            server = "ramflux-prx-bridge",
+            tool = "prx_pending_approval",
+            scope = "prx_pending_approval",
+            reason = null
+        )
+        compose.setContent {
+            RamfluxTheme {
+                ChatScreen(
+                    state = ChatState(
+                        conversationId = "c",
+                        loaded = true,
+                        rows = persistentListOf(
+                            needsMeItem(TaskPermission.REMOTE_APP).copy(
+                                approvals = persistentListOf(unwrapped, rawFallback)
+                            )
+                        )
+                    ),
+                    onAction = {}
+                )
+            }
+        }
+        compose.onNodeWithText("shell", substring = true).assertExists()
+        compose.onNodeWithText("ramflux-prx-bridge", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("prx_pending_approval", substring = true).assertDoesNotExist()
+    }
 }

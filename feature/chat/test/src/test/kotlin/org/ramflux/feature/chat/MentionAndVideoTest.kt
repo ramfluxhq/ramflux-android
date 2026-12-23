@@ -57,6 +57,7 @@ import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupRepository
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSession
+import org.ramflux.data.MlsGroupWarning
 import org.ramflux.data.UnavailableMlsGroups
 import org.ramflux.designsystem.RamfluxTheme
 import org.ramflux.media.LocalVideoSource
@@ -288,5 +289,43 @@ class MentionAndVideoTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun membershipUnconfirmedBannerIsDismissibleWhileUnknownBannerStaysNonHideable() {
+        val actions = mutableListOf<ChatAction>()
+        val state = ChatState(
+            conversationId = "g1",
+            groupId = "g1",
+            loaded = true,
+            canSend = true,
+            mls = MlsChatUi(
+                banners = kotlinx.collections.immutable.persistentListOf(
+                    MlsBannerUi(MlsGroupWarning.MembershipUnconfirmed, hideable = true),
+                    MlsBannerUi(MlsGroupWarning.Unknown("unrecognized_future"), hideable = false)
+                )
+            )
+        )
+        compose.setContent {
+            RamfluxTheme {
+                Box(Modifier.size(393.dp, 852.dp)) {
+                    ChatScreen(state, { actions += it }, clock = clock, bottomInset = WindowInsets(bottom = 34.dp))
+                }
+            }
+        }
+        compose.waitForIdle()
+
+        // Positive control: membership_unconfirmed renders localized copy and an explicit Hide button.
+        compose.onNodeWithTag("mls-warning-membership_unconfirmed", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("confirm your group membership", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("mls-warning-hide-membership_unconfirmed", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performClick()
+        compose.waitForIdle()
+        assertTrue(ChatAction.MlsHideBanner("membership_unconfirmed") in actions)
+
+        // Negative control: unknown warning has no Hide button.
+        compose.onNodeWithTag("mls-warning-unrecognized_future", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("mls-warning-hide-unrecognized_future", useUnmergedTree = true).assertDoesNotExist()
     }
 }

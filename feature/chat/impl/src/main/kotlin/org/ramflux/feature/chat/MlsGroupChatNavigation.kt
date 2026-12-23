@@ -173,16 +173,19 @@ fun MlsGroupChatNavigation(
                     PickSource.FILE -> docPicker.launch(ANY_DOCUMENT)
                 }
                 is ChatEvent.File -> scope.launch {
+                    val resolvedMime = withContext(Dispatchers.IO) {
+                        ChatFileHandover.resolveMime(event.path, event.mime, event.name)
+                    }
                     val done = when (event.use) {
-                        FileUse.OPEN -> ChatFileHandover.open(context, event.path, event.mime, event.name)
-                        FileUse.SHARE -> ChatFileHandover.share(context, event.path, event.mime, event.name)
-                        FileUse.SAVE -> ChatFileHandover.save(context, event.path, event.mime, event.name)
+                        FileUse.OPEN -> ChatFileHandover.open(context, event.path, resolvedMime, event.name)
+                        FileUse.SHARE -> ChatFileHandover.share(context, event.path, resolvedMime, event.name)
+                        FileUse.SAVE -> ChatFileHandover.save(context, event.path, resolvedMime, event.name)
                     }
                     notice = when {
                         !done -> R.string.chat_media_no_app
                         event.use == FileUse.SAVE && (
-                            event.mime.startsWith("image/") ||
-                                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && event.mime.startsWith("video/"))
+                            resolvedMime.startsWith("image/") ||
+                                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && resolvedMime.startsWith("video/"))
                             ) -> R.string.chat_media_saved
                         else -> null
                     }
