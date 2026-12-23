@@ -94,11 +94,12 @@ class MlsGroupChatViewModel(
 
     private data class Local(
         val draft: String = "",
+        val draftCursor: Int = 0,
         val composer: ComposerMode = ComposerMode.SEND,
         val actionTarget: String? = null,
         val selectedId: String? = null,
         val deleteTarget: String? = null,
-        val mentionOpen: Boolean = false,
+        val mentionDismissedAt: Int? = null,
         /** anchor to the name put into the draft; only names still in the draft are sent as mentions. */
         val picked: Map<String, String> = emptyMap(),
         val noticePending: Boolean = false,
@@ -115,6 +116,7 @@ class MlsGroupChatViewModel(
         val downloads: Map<String, String> = emptyMap(),
         val downloading: Set<String> = emptySet(),
         val viewerKey: String? = null,
+        val pendingViewerKey: String? = null,
         val attachmentError: UiText? = null,
         val cardStale: Map<String, Pair<String, Long>> = emptyMap(),
         val cardNotice: UiText? = null
@@ -221,6 +223,25 @@ class MlsGroupChatViewModel(
             val pos = siblings.indexOfFirst { it.key == current.key }
             if (siblings.size > 1 && pos >= 0) ViewerPosition(pos + 1, siblings.size) else null
         }
+        val canSend = readOnly == null && limited == null
+        val activeMention = if (canSend) MlsMentionAutocomplete.activeQuery(local.draft, local.draftCursor) else null
+        val mentionSheet = if (activeMention != null && local.mentionDismissedAt != activeMention.atIndex) {
+            val candidates = remote.members.rows
+                .filter { !it.isMe }
+                .map { MentionRow(it.anchor, it.display, it.aiFlag) }
+            val filtered = MlsMentionAutocomplete.filterCandidates(candidates, activeMention.query)
+            if (filtered.isNotEmpty()) {
+                MentionSheet(
+                    filtered.toImmutableList(),
+                    remote.members.loading,
+                    remote.members.cursor != null && remote.members.failure == null
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         return ChatState(
             conversationId = ids.group,
             groupId = ids.group,
@@ -230,7 +251,8 @@ class MlsGroupChatViewModel(
             loading = t.loading,
             loaded = t.loaded,
             draft = local.draft,
-            canSend = readOnly == null && limited == null,
+            draftCursor = local.draftCursor.takeIf { it >= 0 },
+            canSend = canSend,
             problem = when {
                 failure != null && !failure.unavailable && !failure.isSyncingRefusal ->
                     UiText.Resource(R.string.group_chat_error_generic)
@@ -266,15 +288,7 @@ class MlsGroupChatViewModel(
                 refreshing = t.loading && t.loaded,
                 trimmed = t.window.trimmedNewest,
                 confirmDelete = local.deleteTarget != null,
-                mention = if (local.mentionOpen) {
-                    MentionSheet(
-                        remote.members.rows.filter { !it.isMe }.map { MentionRow(it.anchor, it.display, it.aiFlag) }.toImmutableList(),
-                        remote.members.loading,
-                        remote.members.cursor != null && remote.members.failure == null
-                    )
-                } else {
-                    null
-                },
+                mention = mentionSheet,
                 notice = listOfNotNull(
                     t.deleteFailure,
                     t.mutationNotice,
@@ -297,8 +311,7 @@ class MlsGroupChatViewModel(
                         )
                 }?.second,
                 scrollTo = local.scrollTo,
-                syncing = syncing,
-                hasMentionCandidates = remote.members.rows.any { !it.isMe } || (remote.info.group?.members ?: 0L) > 1L
+                syncing = syncing
             )
         )
     }
@@ -388,15 +401,25 @@ class MlsGroupChatViewModel(
             is ChatAction.Load -> load(action)
             is ChatAction.Draft -> {
                 val next = action.text.take(MAX_DRAFT)
-                val prev = local.value.draft
-                val typedAt = next.length > prev.length && next.endsWith(AT) &&
-                    (next.length == 1 || next[next.length - 2].isWhitespace())
-                if (typedAt && target != null && state.value.canSend) {
-                    if (!state.value.loaded || state.value.mls?.mention == null) session.loadMembers(target.account, target.group)
-                    local.value = local.value.copy(draft = next, mentionOpen = true, attachmentError = null, cardNotice = null)
+                val nextCursor = if (action.cursor < 0) -1 else action.cursor.coerceIn(0, next.length)
+                val cur = local.value
+                val active = if (canSendNow()) MlsMentionAutocomplete.activeQuery(next, nextCursor) else null
+                val nextDismissed = if (active != null && cur.mentionDismissedAt == active.atIndex) {
+                    cur.mentionDismissedAt
                 } else {
-                    local.value = local.value.copy(draft = next, attachmentError = null, cardNotice = null)
+                    null
                 }
+                if (active != null && target != null && (!membersRequested || (loadedMembers.isEmpty() && !latestMembersLoading))) {
+                    membersRequested = true
+                    session.loadMembers(target.account, target.group)
+                }
+                local.value = cur.copy(
+                    draft = next,
+                    draftCursor = nextCursor,
+                    mentionDismissedAt = nextDismissed,
+                    attachmentError = null,
+                    cardNotice = null
+                )
             }
             ChatAction.Send -> send(target)
             is ChatAction.SendSticker -> sendSticker(target, action.packId, action.stickerId)
@@ -412,17 +435,28 @@ class MlsGroupChatViewModel(
                 val item = rowOf(cur.selectedId)
                 val existing = (item?.content as? UiText.Data)?.value
                 if (item != null && item.own && !item.deleted && existing != null) {
-                    cur.copy(composer = ComposerMode.EDIT, actionTarget = cur.selectedId, draft = existing, selectedId = null)
+                    cur.copy(
+                        composer = ComposerMode.EDIT,
+                        actionTarget = cur.selectedId,
+                        draft = existing,
+                        draftCursor = existing.length,
+                        mentionDismissedAt = null,
+                        selectedId = null
+                    )
                 } else {
                     cur.copy(selectedId = null)
                 }
             }
             is ChatAction.React -> react(target, action.token)
             ChatAction.CancelComposer -> local.value = local.value.let { cur ->
+                val editing = cur.composer == ComposerMode.EDIT
                 cur.copy(
                     composer = ComposerMode.SEND,
                     actionTarget = null,
-                    draft = if (cur.composer == ComposerMode.EDIT) "" else cur.draft
+                    draft = if (editing) "" else cur.draft,
+                    draftCursor = if (editing) 0 else cur.draftCursor,
+                    picked = if (editing) emptyMap() else cur.picked,
+                    mentionDismissedAt = if (editing) null else cur.mentionDismissedAt
                 )
             }
             ChatAction.Copy -> {
@@ -499,16 +533,16 @@ class MlsGroupChatViewModel(
                     viewModelScope.launch { agents.stopTurn(target.account, anchor, target.group, action.turnId) }
                 }
             }
-            ChatAction.MentionOpen -> if (target != null) {
-                if (!state.value.loaded || state.value.mls?.mention == null) session.loadMembers(target.account, target.group)
-                local.value = local.value.copy(mentionOpen = true)
-            }
             ChatAction.MentionMore -> target?.let { session.loadMoreMembers(it.account, it.group) }
-            ChatAction.MentionClose -> local.value = local.value.copy(mentionOpen = false)
-            is ChatAction.MentionPick -> pick(action.anchor)
+            ChatAction.MentionClose -> {
+                val cur = local.value
+                val active = MlsMentionAutocomplete.activeQuery(cur.draft, cur.draftCursor)
+                local.value = cur.copy(mentionDismissedAt = active?.atIndex)
+            }
+            is ChatAction.MentionPick -> pick(action.anchor, action.fallbackDisplay)
             is ChatAction.Pick -> if (target != null && state.value.canSend) channel.send(ChatEvent.Pick(action.source))
             is ChatAction.OpenAttachment -> openAttachment(target, action.key)
-            ChatAction.CloseViewer -> local.value = local.value.copy(viewerKey = null)
+            ChatAction.CloseViewer -> local.value = local.value.copy(viewerKey = null, pendingViewerKey = null)
             is ChatAction.ViewerStep -> stepViewer(action.delta)
             is ChatAction.SaveAttachment -> handOverAttachment(action.key, FileUse.SAVE)
             is ChatAction.ShareAttachment -> handOverAttachment(action.key, FileUse.SHARE)
@@ -534,23 +568,31 @@ class MlsGroupChatViewModel(
     fun sendPickedAttachment(fileName: String, mime: String, bytes: ByteArray) {
         val target = ids.value ?: return
         if (!canSendNow()) return
-        val prevDraft = local.value.draft
+        val cur = local.value
+        val prevDraft = cur.draft
+        val prevCursor = cur.draftCursor
+        val prevPicked = cur.picked
         val caption = prevDraft.trim().takeIf { it.isNotEmpty() }
-        local.value = local.value.copy(draft = "", attachmentError = null)
+        val mentions = if (caption != null) MlsMentionAutocomplete.extractMentionedAnchors(caption, prevPicked) else emptyList()
+        local.value = cur.copy(draft = "", draftCursor = 0, picked = emptyMap(), mentionDismissedAt = null, attachmentError = null)
         viewModelScope.launch {
-            when (val res = session.sendAttachment(target.account, target.group, fileName, mime, bytes, caption)) {
+            when (val res = session.sendAttachment(target.account, target.group, fileName, mime, bytes, caption, mentions)) {
                 is ClientResult.Ready -> session.refreshGroup(target.account, target.group)
                 is ClientResult.Failed -> if (ids.value == target) {
-                    val cur = local.value
-                    local.value = cur.copy(
-                        draft = cur.draft.ifEmpty { prevDraft },
+                    val now = local.value
+                    local.value = now.copy(
+                        draft = now.draft.ifEmpty { prevDraft },
+                        draftCursor = if (now.draft.isEmpty()) prevCursor else now.draftCursor,
+                        picked = if (now.draft.isEmpty()) prevPicked else now.picked,
                         attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
                     )
                 }
                 is ClientResult.Unavailable -> if (ids.value == target) {
-                    val cur = local.value
-                    local.value = cur.copy(
-                        draft = cur.draft.ifEmpty { prevDraft },
+                    val now = local.value
+                    local.value = now.copy(
+                        draft = now.draft.ifEmpty { prevDraft },
+                        draftCursor = if (now.draft.isEmpty()) prevCursor else now.draftCursor,
+                        picked = if (now.draft.isEmpty()) prevPicked else now.picked,
                         attachmentError = UiText.Resource(R.string.group_chat_error_unavailable)
                     )
                 }
@@ -636,6 +678,7 @@ class MlsGroupChatViewModel(
             height = att.height,
             sizeBytes = att.size
         )
+        val visual = isVisualAttachment(att.mime, att.name)
         viewModelScope.launch {
             val existing = local.value.downloads[key]
             if (existing != null) {
@@ -643,8 +686,8 @@ class MlsGroupChatViewModel(
                 if (ids.value != target) return@launch
                 if (exists) {
                     if (!sticker) {
-                        if (isVisualAttachment(att.mime)) {
-                            local.value = local.value.copy(viewerKey = key)
+                        if (visual) {
+                            local.value = local.value.copy(viewerKey = key, pendingViewerKey = null)
                         } else {
                             channel.send(ChatEvent.File(existing, att.mime, att.name, FileUse.OPEN))
                         }
@@ -653,8 +696,16 @@ class MlsGroupChatViewModel(
                 }
                 local.value = local.value.copy(downloads = local.value.downloads - key)
             }
-            if (key in local.value.downloading || post.postId.isEmpty()) return@launch
-            local.value = local.value.copy(downloading = local.value.downloading + key, attachmentError = null)
+            if (post.postId.isEmpty()) return@launch
+            if (key in local.value.downloading) {
+                if (!sticker && visual) local.value = local.value.copy(pendingViewerKey = key)
+                return@launch
+            }
+            local.value = local.value.copy(
+                downloading = local.value.downloading + key,
+                pendingViewerKey = if (!sticker && visual) key else local.value.pendingViewerKey,
+                attachmentError = null
+            )
             val res = session.downloadAttachment(
                 account = target.account,
                 groupId = target.group,
@@ -671,13 +722,17 @@ class MlsGroupChatViewModel(
                     if (ids.value != target) return@launch
                     val cur = local.value
                     if (verified != null) {
+                        val autoOpen = !sticker && visual && cur.pendingViewerKey == key
                         local.value = cur.copy(
                             downloading = cur.downloading - key,
-                            downloads = cur.downloads + (key to verified)
+                            downloads = cur.downloads + (key to verified),
+                            viewerKey = if (autoOpen) key else cur.viewerKey,
+                            pendingViewerKey = if (cur.pendingViewerKey == key) null else cur.pendingViewerKey
                         )
                     } else {
                         local.value = cur.copy(
                             downloading = cur.downloading - key,
+                            pendingViewerKey = if (cur.pendingViewerKey == key) null else cur.pendingViewerKey,
                             attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed)
                         )
                     }
@@ -686,6 +741,7 @@ class MlsGroupChatViewModel(
                     val cur = local.value
                     local.value = cur.copy(
                         downloading = cur.downloading - key,
+                        pendingViewerKey = if (cur.pendingViewerKey == key) null else cur.pendingViewerKey,
                         attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
                     )
                 }
@@ -693,6 +749,7 @@ class MlsGroupChatViewModel(
                     val cur = local.value
                     local.value = cur.copy(
                         downloading = cur.downloading - key,
+                        pendingViewerKey = if (cur.pendingViewerKey == key) null else cur.pendingViewerKey,
                         attachmentError = UiText.Resource(R.string.group_chat_error_unavailable)
                     )
                 }
@@ -732,7 +789,10 @@ class MlsGroupChatViewModel(
         local.value = local.value.copy(viewerKey = siblings[next].key)
     }
 
-    private fun isVisualAttachment(mime: String): Boolean = mime.startsWith("image/") || mime.startsWith("video/")
+    private fun isVisualAttachment(mime: String, fileName: String): Boolean {
+        val kind = org.ramflux.data.MediaAttachment.kindOf(mime, fileName)
+        return kind != org.ramflux.data.MediaKind.FILE || mime.lowercase().startsWith("image/")
+    }
 
     /** "Undo this change": the head commit's row, or the log position `head_commit_rejected` names (`h<log_seq>`). */
     private fun askVoid(rowId: String) {
@@ -782,6 +842,8 @@ class MlsGroupChatViewModel(
         ownedAgentAnchors.value = emptySet()
         channel.reopened()
         local.value = Local()
+        membersRequested = false
+        latestMembersLoading = false
         autoDownloadAttempted.clear()
         cacheProbed.clear()
         cardOpenAttempted.clear()
@@ -798,6 +860,8 @@ class MlsGroupChatViewModel(
                 cardSyncJob = null
                 groupAvatarPath.value = null
                 ownedAgentAnchors.value = emptySet()
+                membersRequested = false
+                latestMembersLoading = false
                 autoDownloadAttempted.clear()
                 cacheProbed.clear()
                 cardOpenAttempted.clear()
@@ -855,25 +919,27 @@ class MlsGroupChatViewModel(
             }
             local.value = current.copy(
                 draft = "",
+                draftCursor = 0,
                 composer = ComposerMode.SEND,
                 actionTarget = null,
                 selectedId = null,
                 picked = emptyMap(),
-                mentionOpen = false,
+                mentionDismissedAt = null,
                 attachmentError = null
             )
             return
         }
         val replyTo = if (current.composer == ComposerMode.REPLY) postIdOf(current.actionTarget) else null
-        val mentions = current.picked.filter { (_, name) -> text.contains(AT + name) }.keys.toList()
+        val mentions = MlsMentionAutocomplete.extractMentionedAnchors(text, current.picked)
         session.send(target.account, target.group, text, replyTo, mentions)
         local.value = current.copy(
             draft = "",
+            draftCursor = 0,
             composer = ComposerMode.SEND,
             actionTarget = null,
             selectedId = null,
             picked = emptyMap(),
-            mentionOpen = false,
+            mentionDismissedAt = null,
             attachmentError = null,
             cardNotice = null
         )
@@ -919,24 +985,25 @@ class MlsGroupChatViewModel(
         }
     }
 
-    private fun pick(anchor: String) {
+    private fun pick(anchor: String, fallbackDisplay: String?) {
         val target = ids.value ?: return
         val member = membersNow(target)?.firstOrNull { it.anchor == anchor }
-        val name = member?.display
         val current = local.value
-        val tag = name ?: return run { local.value = current.copy(mentionOpen = false) }
-        val trailingAt = current.draft.endsWith(AT) &&
-            (current.draft.length == 1 || current.draft[current.draft.length - 2].isWhitespace())
-        val base = if (trailingAt) current.draft.dropLast(1) else current.draft
-        val draft = buildString {
-            append(base)
-            if (isNotEmpty() && !last().isWhitespace()) append(SPACE)
-            append(AT).append(tag).append(SPACE)
-        }
-        local.value = current.copy(draft = draft.take(MAX_DRAFT), picked = current.picked + (anchor to tag), mentionOpen = false)
+        val tag = member?.display?.takeIf { it.isNotBlank() } ?: fallbackDisplay?.takeIf { it.isNotBlank() } ?: return
+        val active = MlsMentionAutocomplete.activeQuery(current.draft, current.draftCursor) ?: return
+        val (updated, nextCursor) = MlsMentionAutocomplete.replace(current.draft, active, tag)
+        val bounded = updated.take(MAX_DRAFT)
+        local.value = current.copy(
+            draft = bounded,
+            draftCursor = nextCursor.coerceIn(0, bounded.length),
+            picked = current.picked + (anchor to tag),
+            mentionDismissedAt = null
+        )
     }
 
     private var loadedMembers: List<org.ramflux.data.MlsGroupMember> = emptyList()
+    private var membersRequested = false
+    private var latestMembersLoading = false
 
     private fun membersNow(target: Ids): List<org.ramflux.data.MlsGroupMember>? = loadedMembers.takeIf { ids.value == target }
 
@@ -1173,6 +1240,7 @@ class MlsGroupChatViewModel(
                 latestInfo = it.info
                 latestAdmin = it.admin
                 loadedMembers = it.members.rows
+                latestMembersLoading = it.members.loading
                 ids.value?.let { target ->
                     followShow(target)
                     hydrateCachedAttachments(target, it.timeline)
@@ -1190,7 +1258,5 @@ class MlsGroupChatViewModel(
         const val SHOW_PAGES = 12
         const val CARD_WINDOW = 24
         const val INPUT_NOTICE_INTERVAL_NANOS = 5_000_000_000L
-        const val SPACE = ' '
-        const val AT = '@'
     }
 }

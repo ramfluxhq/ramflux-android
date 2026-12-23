@@ -4,9 +4,11 @@
 package org.ramflux.feature.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -42,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -777,26 +781,60 @@ private fun BoxScope.ViewerContent(
 ) {
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.CloseViewer) }
-    BoxWithConstraints(Modifier.matchParentSize().background(theme.bg).testTag("media-viewer")) {
+    var dragOffsetY by remember(item.key) { mutableFloatStateOf(0f) }
+    var dragging by remember(item.key) { mutableStateOf(false) }
+    var imageZoomed by remember(item.key) { mutableStateOf(false) }
+    val dismissThresholdPx = with(LocalDensity.current) { VIEWER_DISMISS_DRAG.dp.toPx() }
+    val dismissFadeRangePx = with(LocalDensity.current) { VIEWER_DISMISS_FADE_RANGE.dp.toPx() }
+    val animatedOffsetY by animateFloatAsState(
+        targetValue = if (dragging) dragOffsetY else 0f,
+        label = "viewer-dismiss-offset"
+    )
+    val effectiveOffsetY = if (dragging) dragOffsetY else animatedOffsetY
+    val bgAlpha = (1f - (effectiveOffsetY / dismissFadeRangePx).coerceIn(0f, VIEWER_DISMISS_MAX_FADE))
+    val swipeDismissModifier = Modifier.pointerInput(item.key, imageZoomed) {
+        if (imageZoomed) return@pointerInput
+        detectVerticalDragGestures(
+            onDragStart = { dragging = true },
+            onDragCancel = {
+                dragging = false
+                dragOffsetY = 0f
+            },
+            onDragEnd = {
+                val shouldClose = dragOffsetY >= dismissThresholdPx
+                dragging = false
+                dragOffsetY = 0f
+                if (shouldClose) onAction(ChatAction.CloseViewer)
+            },
+            onVerticalDrag = { _, dragAmount ->
+                dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
+            }
+        )
+    }
+    BoxWithConstraints(Modifier.matchParentSize().background(theme.bg.copy(alpha = bgAlpha)).testTag("media-viewer")) {
         val target = with(LocalDensity.current) { (maxOf(maxWidth, maxHeight) * 2).roundToPx() }
         val path = item.localPath
         // Where a stream stopped, so the finished file continues from there when the download completes.
         val resumeAt = remember(item.key) { longArrayOf(0L) }
+        val mediaModifier = Modifier
+            .fillMaxSize()
+            .then(swipeDismissModifier)
+            .graphicsLayer { translationY = effectiveOffsetY }
         when {
             stream != null && item.kind == AttachmentKind.VIDEO -> StreamPane(
                 item.key,
                 stream,
                 resumeAt,
                 bottomInset,
-                Modifier.fillMaxSize()
+                mediaModifier
             )
             path == null -> Unit
-            item.kind == AttachmentKind.VIDEO -> VideoPane(path, resumeAt, bottomInset, Modifier.fillMaxSize()) {
+            item.kind == AttachmentKind.VIDEO -> VideoPane(path, item.mime, resumeAt, bottomInset, mediaModifier) {
                 onAction(ChatAction.OpenElsewhere(item.key))
             }
             item.animated -> {
                 var paused by remember(item.key) { mutableStateOf(false) }
-                MediaAnimatedImage(path, "viewer:" + item.key, target, !paused, Modifier.fillMaxSize())
+                MediaAnimatedImage(path, "viewer:" + item.key, target, !paused, mediaModifier)
                 KitIconButton(
                     if (paused) "play" else "pause",
                     stringResource(if (paused) R.string.chat_viewer_play else R.string.chat_viewer_pause),
@@ -808,7 +846,9 @@ private fun BoxScope.ViewerContent(
                     tag = "viewer-pause"
                 )
             }
-            else -> rememberMediaImage(path, target)?.let { KitZoomableImage(it, description(item)) }
+            else -> rememberMediaImage(path, target)?.let {
+                KitZoomableImage(it, description(item), mediaModifier, onZoomChanged = { zoomed -> imageZoomed = zoomed })
+            }
         }
         Row(
             Modifier.align(Alignment.TopEnd).padding(theme.gap.dp),
@@ -844,13 +884,20 @@ private fun MediaActions(item: AttachmentItem, onAction: (ChatAction) -> Unit) {
 }
 
 @Composable
-private fun VideoPane(path: String, resumeAt: LongArray, bottomInset: WindowInsets, modifier: Modifier, openElsewhere: () -> Unit) {
-    val player = rememberLocalVideoPlayer(path)
+private fun VideoPane(
+    path: String,
+    mime: String,
+    resumeAt: LongArray,
+    bottomInset: WindowInsets,
+    modifier: Modifier,
+    openElsewhere: () -> Unit
+) {
+    val player = rememberLocalVideoPlayer(path, autoPlay = true, declaredMime = mime)
     LaunchedEffect(player, player.durationMs) {
         if (resumeAt[0] > 0 && player.durationMs > 0) {
             player.seekTo(resumeAt[0])
             resumeAt[0] = 0
-            player.toggle()
+            player.play()
         }
     }
     PlayerPane(player, bottomInset, modifier, openElsewhere)
@@ -901,8 +948,8 @@ private fun PlayerPane(
             return@Box
         }
         MediaVideoSurface(player, Modifier.fillMaxSize().testTag("viewer-video"))
-        // Before the first frame the length is unknown: the viewer says it is loading and the scrubber waits.
-        val loading = player.durationMs <= 0
+        // Before the first ready frame the length is unknown: the viewer says it is loading and the scrubber waits.
+        val loading = !player.ready && player.durationMs <= 0
         if (player.buffering || loading) {
             KitTipBar(
                 stringResource(R.string.chat_viewer_buffering),
@@ -1130,3 +1177,6 @@ private fun PreviewRow(item: PreviewItem, index: Int, editable: Boolean, onActio
 
 /** The media scrim over an own picture that is being deleted or did not go (60 % black, as the kit's media scrim). */
 private val MEDIA_DIM = androidx.compose.ui.graphics.Color.Black.copy(alpha = .6f)
+private const val VIEWER_DISMISS_DRAG = 120f
+private const val VIEWER_DISMISS_FADE_RANGE = 320f
+private const val VIEWER_DISMISS_MAX_FADE = 0.7f

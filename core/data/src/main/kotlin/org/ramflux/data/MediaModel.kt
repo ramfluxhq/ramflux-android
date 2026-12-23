@@ -59,16 +59,27 @@ data class MediaAttachment(
         const val MAX_RATIO = 2f
         const val MAX_PER_MESSAGE = 16
 
-        fun kindOf(mime: String): MediaKind {
-            val lower = mime.lowercase()
+        fun kindOf(mime: String, fileName: String = ""): MediaKind {
+            val lower = mime.substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
             return when {
                 lower == "image/gif" -> MediaKind.ANIMATED
                 lower in INLINE_IMAGES -> MediaKind.IMAGE
                 lower.startsWith("video/") -> MediaKind.VIDEO
+                (lower.isEmpty() || lower == OCTET_STREAM) && isVideoFileName(fileName) -> MediaKind.VIDEO
                 else -> MediaKind.FILE
             }
         }
 
+        fun isVideoFileName(fileName: String): Boolean {
+            val leaf = fileName.substringAfterLast('/').substringAfterLast('\\').trim()
+            val dot = leaf.lastIndexOf('.')
+            if (dot <= 0 || dot == leaf.lastIndex) return false
+            val ext = leaf.substring(dot + 1).lowercase(java.util.Locale.ROOT)
+            return ext in VIDEO_EXTENSIONS
+        }
+
+        private const val OCTET_STREAM = "application/octet-stream"
+        val VIDEO_EXTENSIONS = setOf("mp4", "mov", "m4v", "webm", "mkv", "3gp")
         private val INLINE_IMAGES = setOf("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif")
     }
 }

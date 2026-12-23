@@ -640,12 +640,22 @@ const val ALBUM_TILES = 4
  * secure flag; this composable opens no separate window.
  */
 @Composable
-fun KitZoomableImage(image: ImageBitmap, description: String?, modifier: Modifier = Modifier, tag: String? = null) {
+fun KitZoomableImage(
+    image: ImageBitmap,
+    description: String?,
+    modifier: Modifier = Modifier,
+    tag: String? = null,
+    onZoomChanged: ((Boolean) -> Unit)? = null
+) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val state = rememberTransformableState { zoom, pan, _ ->
-        scale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
+        val nextScale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
+        val wasZoomed = scale > ZOOM_EPSILON
+        scale = nextScale
         offset = if (scale == 1f) Offset.Zero else offset + pan
+        val isZoomed = scale > ZOOM_EPSILON
+        if (wasZoomed != isZoomed) onZoomChanged?.invoke(isZoomed)
     }
     Box(modifier.fillMaxSize().transformable(state).kitTag(tag), contentAlignment = Alignment.Center) {
         Image(
@@ -665,6 +675,7 @@ fun KitZoomableImage(image: ImageBitmap, description: String?, modifier: Modifie
 private const val MIN_RATIO = .5f
 private const val MAX_RATIO = 2f
 private const val MAX_ZOOM = 5f
+private const val ZOOM_EPSILON = 1.01f
 
 /**
  * A two-button confirmation in a host dialog window. The dialog inherits the activity's secure flag

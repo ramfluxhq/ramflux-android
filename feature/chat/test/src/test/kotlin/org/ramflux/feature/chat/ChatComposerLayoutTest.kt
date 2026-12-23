@@ -105,7 +105,7 @@ class ChatComposerLayoutTest {
         assertNewestClearAboveComposer("expression-tray")
     }
 
-    @Test fun mlsGroupChatComposerAndMentionPillStayClearOfNewestMessageWithIme() {
+    @Test fun mlsGroupChatInlineMentionOverlayFloatsAboveComposerWithoutRedundantPill() {
         var bottomInset by mutableStateOf(WindowInsets(bottom = 34.dp))
         val state = ChatState(
             conversationId = "g1",
@@ -113,8 +113,17 @@ class ChatComposerLayoutTest {
             title = UiText.Data("Team"),
             loaded = true,
             canSend = true,
+            draft = "@",
+            draftCursor = 1,
             rows = sampleRows(),
-            mls = MlsChatUi(hasMentionCandidates = true)
+            mls = MlsChatUi(
+                mention = MentionSheet(
+                    rows = persistentListOf(
+                        MentionRow("a-alice", "Alice", ai = false),
+                        MentionRow("a-prx", "PRX Bot", ai = true)
+                    )
+                )
+            )
         )
         compose.setContent {
             RamfluxTheme {
@@ -125,11 +134,12 @@ class ChatComposerLayoutTest {
         }
         bottomInset = WindowInsets(bottom = 300.dp)
         compose.waitForIdle()
-        val newest = compose.onNodeWithTag("m-12", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val mention = compose.onNodeWithTag("mls-mention", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("mls-mention", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("mls-mention-picker", useUnmergedTree = true).assertDoesNotExist()
+        val overlay = compose.onNodeWithTag("mls-mention-overlay", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val composer = compose.onNodeWithTag("composer", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        assertTrue("newest (${newest.bottom}) above mention pill (${mention.top})", newest.bottom <= mention.top)
-        assertTrue("mention pill (${mention.bottom}) above composer (${composer.top})", mention.bottom <= composer.top)
+        assertTrue("inline mention overlay (${overlay.bottom}) sits above composer (${composer.top})", overlay.bottom <= composer.top + 1f)
+        assertTrue("inline mention overlay height (${overlay.height}) is bounded", overlay.height <= 230f)
     }
 
     @Test fun nonImeBottomInsetsExcludesKeyboardAndKeepsStableNavBarInset() {

@@ -125,6 +125,7 @@ class ChatViewModel @Inject constructor(
     private val located = HashMap<String, String>()
     private val transfers = HashMap<String, TransferState>()
     private var transferWatch: Job? = null
+    private var pendingViewerKey: String? = null
 
     /** `attachment.limits` of the open account: the device cap named in the refusal text. */
     private var mediaLimits = MediaLimits.DEFAULT
@@ -489,7 +490,10 @@ class ChatViewModel @Inject constructor(
             ChatAction.AcceptIdentity -> review.accept()
             ChatAction.LaterIdentity -> review.later()
             is ChatAction.OpenAttachment -> openAttachment(action.key)
-            ChatAction.CloseViewer -> local.update { it.copy(viewer = null, viewerPosition = null, viewerStream = null) }
+            ChatAction.CloseViewer -> {
+                pendingViewerKey = null
+                local.update { it.copy(viewer = null, viewerPosition = null, viewerStream = null) }
+            }
             is ChatAction.PauseTransfer -> pauseTransfer(action.key)
             is ChatAction.ResumeTransfer -> resumeTransfer(action.key)
             is ChatAction.CancelTransfer -> cancelTransfer(action.key)
@@ -518,7 +522,7 @@ class ChatViewModel @Inject constructor(
             ChatAction.CloseGallery -> closeGallery()
             ChatAction.Storage -> if (target != null) viewModelScope.launch { channel.send(ChatEvent.Storage) }
             // The MLS group chat's actions: a direct chat has no confirmation or mention picker of this kind.
-            ChatAction.JumpToNewest, ChatAction.CancelDelete, ChatAction.MentionOpen, ChatAction.MentionMore,
+            ChatAction.JumpToNewest, ChatAction.CancelDelete, ChatAction.MentionMore,
             ChatAction.MentionClose, ChatAction.MlsSkip, ChatAction.MlsConfirmSkip, ChatAction.MlsCancelSkip,
             ChatAction.MlsShowUndecryptable, ChatAction.MlsConfirmUndo, ChatAction.MlsCancelUndo, ChatAction.MlsOpenInvite,
             ChatAction.MlsOpenAlerts, ChatAction.MlsConfirmResetAgent, ChatAction.MlsCancelResetAgent,
@@ -1747,7 +1751,7 @@ class ChatViewModel @Inject constructor(
             }
             val attachments = outgoing.staged.mapIndexed { index, staged ->
                 AttachmentItem(
-                    id, index, kindOf(staged.mime), staged.fileName, staged.size,
+                    id, index, kindOf(staged.mime, staged.fileName), staged.fileName, staged.size,
                     stagedAspect(staged), status, staged.file.path, staged.mime,
                     progress = progress, durationMs = staged.durationMs, note = note, issued = outgoing.issued,
                     width = staged.width, height = staged.height, animatedFlag = staged.animated, thumbnail = staged.thumbnail
@@ -1986,6 +1990,7 @@ class ChatViewModel @Inject constructor(
         transfers.clear()
         transferWatch?.cancel()
         transferWatch = null
+        pendingViewerKey = null
         window.clear()
         windowHlcMs.clear()
         older = null
@@ -2612,8 +2617,15 @@ class ChatViewModel @Inject constructor(
         }
         val note = (transfer as? TransferState.Failed)?.reason?.let(::downloadFailure)
         return AttachmentItem(
-            attachment.messageId, attachment.index, kindOf(attachment.declaredMime), attachment.fileName, attachment.size,
-            attachment.aspectRatio, status, path, attachment.declaredMime,
+            attachment.messageId,
+            attachment.index,
+            kindOf(attachment.declaredMime, attachment.fileName),
+            attachment.fileName,
+            attachment.size,
+            attachment.aspectRatio,
+            status,
+            path,
+            attachment.declaredMime,
             progress = transfer.fraction,
             durationMs = attachment.durationMs,
             note = note,
@@ -2650,17 +2662,67 @@ class ChatViewModel @Inject constructor(
                 }
             }
         }
+        val pendingKey = pendingViewerKey
+        if (pendingKey != null && local.value.viewer == null) {
+            val reference = refOf(pendingKey)
+            if (reference != null) {
+                val item = attachmentItem(reference, false)
+                when {
+                    item.status == AttachmentStatus.READY && item.localPath != null && item.kind != AttachmentKind.FILE -> {
+                        pendingViewerKey = null
+                        local.update { it.copy(viewer = item, viewerPosition = viewerPosition(item), viewerStream = null) }
+                    }
+                    item.status in TERMINAL_PENDING_VIEWER_STATUS -> pendingViewerKey = null
+                }
+            }
+        }
         publish()
     }
 
     private fun refOf(key: String): MediaAttachment? = references[key] ?: galleryRefs[key]
 
+    private fun outboxAttachment(key: String): AttachmentItem? {
+        val messageId = key.substringBeforeLast('/', "")
+        val index = key.substringAfterLast('/', "").toIntOrNull() ?: return null
+        val outgoing = outbox[messageId] ?: return null
+        val staged = outgoing.staged.getOrNull(index) ?: return null
+        if (!staged.file.isFile) return null
+        return AttachmentItem(
+            messageId = messageId,
+            index = index,
+            kind = kindOf(staged.mime, staged.fileName),
+            fileName = staged.fileName,
+            size = staged.size,
+            aspect = stagedAspect(staged),
+            status = AttachmentStatus.READY,
+            localPath = staged.file.path,
+            mime = staged.mime,
+            durationMs = staged.durationMs,
+            width = staged.width,
+            height = staged.height,
+            animatedFlag = staged.animated,
+            thumbnail = staged.thumbnail
+        )
+    }
+
     private fun openAttachment(key: String) {
         val currentTarget = target ?: return
-        val attachment = refOf(key) ?: return
+        val attachment = refOf(key)
+        if (attachment == null) {
+            val localItem = outboxAttachment(key) ?: return
+            val path = localItem.localPath ?: return
+            pendingViewerKey = null
+            if (localItem.kind != AttachmentKind.FILE) {
+                local.update { it.copy(viewer = localItem, viewerPosition = null, viewerStream = null) }
+            } else {
+                viewModelScope.launch { channel.send(ChatEvent.File(path, localItem.mime, localItem.fileName, FileUse.OPEN)) }
+            }
+            return
+        }
         val item = attachmentItem(attachment, false)
         when (item.status) {
             AttachmentStatus.READY -> {
+                pendingViewerKey = null
                 val path = item.localPath ?: return
                 if (item.kind != AttachmentKind.FILE) {
                     local.update { it.copy(viewer = item, viewerPosition = viewerPosition(item)) }
@@ -2668,14 +2730,26 @@ class ChatViewModel @Inject constructor(
                     viewModelScope.launch { channel.send(ChatEvent.File(path, item.mime, item.fileName, FileUse.OPEN)) }
                 }
             }
-            AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED, AttachmentStatus.HIDDEN -> download(currentTarget, attachment)
+            AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED, AttachmentStatus.HIDDEN -> {
+                if (item.kind != AttachmentKind.FILE) pendingViewerKey = key
+                download(currentTarget, attachment)
+            }
             // A video plays while it downloads: the viewer reads the verified part through the SDK.
             AttachmentStatus.LOADING -> if (item.playable) {
-                media.reader(currentTarget.account, attachment)?.let { reader ->
+                val reader = media.reader(currentTarget.account, attachment)
+                if (reader != null) {
+                    pendingViewerKey = null
                     local.update { it.copy(viewer = item, viewerPosition = null, viewerStream = reader) }
+                } else if (item.kind != AttachmentKind.FILE) {
+                    pendingViewerKey = key
                 }
+            } else if (item.kind != AttachmentKind.FILE) {
+                pendingViewerKey = key
             }
-            AttachmentStatus.PAUSED -> resumeTransfer(key)
+            AttachmentStatus.PAUSED -> {
+                if (item.kind != AttachmentKind.FILE) pendingViewerKey = key
+                resumeTransfer(key)
+            }
             else -> Unit
         }
     }
@@ -2750,6 +2824,7 @@ class ChatViewModel @Inject constructor(
             }
             return
         }
+        if (pendingViewerKey == key) pendingViewerKey = null
         refOf(key)?.let { queue.cancel(currentTarget.account, it) }
     }
 
@@ -2871,7 +2946,7 @@ class ChatViewModel @Inject constructor(
                         )
                     // The person's own staged copy, kept until the delete ends or they remove it: the row shows what it is about.
                     AttachmentItem(
-                        job.id, index, kindOf(item.mime), item.fileName, item.size ?: 0L,
+                        job.id, index, kindOf(item.mime, item.fileName), item.fileName, item.size ?: 0L,
                         stagedAspect(staged), status, item.path, item.mime, durationMs = item.durationMs,
                         width = item.width, height = item.height, animatedFlag = item.animated, thumbnail = item.thumbnail
                     )
@@ -2950,7 +3025,7 @@ class ChatViewModel @Inject constructor(
     }
 
     private fun handOver(key: String, use: FileUse) {
-        val item = refOf(key)?.let { attachmentItem(it, false) } ?: return
+        val item = refOf(key)?.let { attachmentItem(it, false) } ?: outboxAttachment(key) ?: return
         val path = item.localPath ?: return
         if (item.status != AttachmentStatus.READY) return
         viewModelScope.launch { channel.send(ChatEvent.File(path, item.mime, item.fileName, use)) }
@@ -3001,7 +3076,7 @@ class ChatViewModel @Inject constructor(
 
     private fun publishPreview(preparing: Boolean, progress: Float?, refusals: Set<StageRefusal> = emptySet()) {
         val rows = previewItems.mapIndexed { index, staged ->
-            PreviewItem(index, kindOf(staged.mime), staged.file.path, staged.fileName, staged.size)
+            PreviewItem(index, kindOf(staged.mime, staged.fileName), staged.file.path, staged.fileName, staged.size)
         }.toPersistentList()
         local.update { state ->
             state.copy(
@@ -3385,6 +3460,7 @@ class ChatViewModel @Inject constructor(
         if (!forwardable(row) || session.status.value.phase != ClientPhase.OPEN) return
         forwardJob?.cancel()
         forwarding = Forwarding(currentTarget, row.id, index, null)
+        pendingViewerKey = null
         local.update { it.copy(selectedId = null, viewer = null, forward = ForwardSheet()) }
         loadForwardTargets(more = false)
     }
@@ -3617,6 +3693,12 @@ private data class Outgoing(
 
 /** Statuses during which a streaming viewer stays open. */
 private val STREAMING = setOf(AttachmentStatus.LOADING, AttachmentStatus.PAUSED)
+private val TERMINAL_PENDING_VIEWER_STATUS = setOf(
+    AttachmentStatus.FAILED,
+    AttachmentStatus.EXPIRED,
+    AttachmentStatus.REVOKED,
+    AttachmentStatus.NOT_ON_DEVICE
+)
 private const val UPLOAD_PREFIX = "upload:"
 
 /** Send refusals that mean "waiting for a connection": the send waits in the queue and goes on reconnect. */
@@ -3679,7 +3761,7 @@ internal const val IDENTITY_LINE = "identity-line:"
 
 private fun keyOf(attachment: MediaAttachment) = attachment.messageId + "/" + attachment.index
 
-private fun kindOf(mime: String) = when (MediaAttachment.kindOf(mime)) {
+private fun kindOf(mime: String, fileName: String = "") = when (MediaAttachment.kindOf(mime, fileName)) {
     MediaKind.IMAGE -> AttachmentKind.IMAGE
     MediaKind.ANIMATED -> AttachmentKind.ANIMATED
     MediaKind.VIDEO -> AttachmentKind.VIDEO

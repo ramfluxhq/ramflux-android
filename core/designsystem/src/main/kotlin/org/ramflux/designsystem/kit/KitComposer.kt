@@ -72,7 +72,9 @@ fun KitComposer(
     expressionActive: Boolean = false,
     expressionEnabled: Boolean = attachEnabled,
     expressionLabel: String = "smile-plus",
-    onInputFocused: (() -> Unit)? = null
+    onInputFocused: (() -> Unit)? = null,
+    cursor: Int? = null,
+    onDraftChange: ((String, Int) -> Unit)? = null
 ) {
     val theme = LocalRFTheme.current
     val dark = theme.bg.luminance() < COMPOSER_DARK_LUMINANCE
@@ -195,14 +197,16 @@ fun KitComposer(
             }
         }
         // Keep the local TextFieldValue intact during typing and CJK IME composition; when `value` changes
-        // externally (emoji/mention insertion, edit prefill, draft restore, send clear), place cursor at end.
+        // externally (emoji/mention insertion, edit prefill, draft restore, send clear), place cursor at `cursor` or end.
         var textFieldValueState by remember {
-            mutableStateOf(TextFieldValue(text = value, selection = TextRange(value.length)))
+            val initialCursor = (cursor ?: value.length).coerceIn(0, value.length)
+            mutableStateOf(TextFieldValue(text = value, selection = TextRange(initialCursor)))
         }
         val textFieldValue = if (textFieldValueState.text == value) {
             textFieldValueState
         } else {
-            TextFieldValue(text = value, selection = TextRange(value.length))
+            val targetCursor = (cursor ?: value.length).coerceIn(0, value.length)
+            TextFieldValue(text = value, selection = TextRange(targetCursor))
         }
         SideEffect {
             if (textFieldValue.selection != textFieldValueState.selection ||
@@ -213,6 +217,7 @@ fun KitComposer(
             }
         }
         var lastTextValue by remember(value) { mutableStateOf(value) }
+        var lastSelection by remember(value) { mutableStateOf(textFieldValue.selection) }
         Row(
             Modifier.fillMaxWidth().heightIn(min = dp(RfMetrics.composerRow)),
             verticalAlignment = Alignment.Bottom,
@@ -247,9 +252,18 @@ fun KitComposer(
                     value = textFieldValue,
                     onValueChange = { next ->
                         textFieldValueState = next
-                        val changed = lastTextValue != next.text
+                        val textChanged = lastTextValue != next.text
+                        val selectionChanged = lastSelection != next.selection
                         lastTextValue = next.text
-                        if (changed) onValue(next.text)
+                        lastSelection = next.selection
+                        if (onDraftChange != null) {
+                            if (textChanged || selectionChanged) {
+                                val nextCursor = if (next.selection.collapsed) next.selection.end else -1
+                                onDraftChange(next.text, nextCursor)
+                            }
+                        } else if (textChanged) {
+                            onValue(next.text)
+                        }
                     },
                     enabled = enabled,
                     singleLine = maxLines == 1,

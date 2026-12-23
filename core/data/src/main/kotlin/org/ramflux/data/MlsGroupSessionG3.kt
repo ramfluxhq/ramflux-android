@@ -152,6 +152,7 @@ suspend fun MlsGroupSession.sendAttachment(
     mime: String,
     bytes: ByteArray,
     caption: String? = null,
+    mentions: List<String> = emptyList(),
     width: Int? = null,
     height: Int? = null,
     animated: Boolean? = null,
@@ -174,7 +175,7 @@ suspend fun MlsGroupSession.sendAttachment(
         is ClientResult.Failed -> return res
         is ClientResult.Unavailable -> return res
     }
-    val sent = repository.sendWithPrepares(account, groupId, listOf(prepared), text = caption)
+    val sent = repository.sendWithPrepares(account, groupId, listOf(prepared), text = caption, mentions = mentions)
     val sendState = (sent as? ClientResult.Ready)?.value?.state
     if ((sendState is MlsGroupPostState.Sent && sendState.logSeq != null) || sendState is MlsGroupPostState.RateLimited) {
         scheduleInfo(account, epochOf(account), groupId)

@@ -147,7 +147,7 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
 
     /** The SDK reader's attachment reference as the media layer's model; key material never reaches either. */
     private fun attachment(row: MessageHistoryEntry, item: TimelineAttachment) = MediaAttachment(
-        row.id, item.index, MediaAttachment.kindOf(item.mimeType), item.mimeType, item.fileName, item.size,
+        row.id, item.index, MediaAttachment.kindOf(item.mimeType, item.fileName), item.mimeType, item.fileName, item.size,
         item.thumbnail?.let { MediaThumbnail(it.mimeType, it.width, it.height, it.bytes) }, item.expiresAt,
         conversation = row.conversationId,
         width = item.width,

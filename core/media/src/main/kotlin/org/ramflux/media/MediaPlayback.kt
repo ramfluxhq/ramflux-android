@@ -34,15 +34,25 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.ui.compose.ContentFrame
+import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import java.io.File
+import java.io.FileInputStream
+import java.util.Locale
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -173,6 +183,174 @@ internal object MediaAnimations {
     }
 }
 
+/**
+ * Sniffs recognized video container headers from raw bytes so extensionless cache files (hashed paths in
+ * app-private storage) and generic `application/octet-stream` attachments resolve a concrete container MIME
+ * without ever trusting an absent or misleading filename extension.
+ */
+object VideoContainerSniffer {
+    private const val HEADER_READ_BYTES = 64
+    private val FTYP = byteArrayOf(0x66, 0x74, 0x79, 0x70)
+    private val EBML = byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte())
+    private val RIFF = byteArrayOf(0x52, 0x49, 0x46, 0x46)
+    private val AVI = byteArrayOf(0x41, 0x56, 0x49, 0x20)
+
+    private val NON_VIDEO_FTYP_BRANDS = setOf(
+        "heic", "heix", "hevc", "hevx", "mif1", "msf1", "avif", "avis", "M4A ", "M4B ", "M4P "
+    )
+
+    private val MP4_VIDEO_BRANDS = setOf(
+        "isom", "iso2", "iso3", "iso4", "iso5", "iso6",
+        "mp41", "mp42", "mp71", "mp4 ",
+        "avc1", "hvc1", "hev1", "f4v ", "dash", "msdh", "msix"
+    )
+
+    private val M4V_BRANDS = setOf("M4V ", "M4VH", "M4VP", "m4v ")
+
+    /** Returns a video MIME type when [head] begins with a recognized video container signature, else null. */
+    fun sniffMime(head: ByteArray, length: Int = head.size): String? {
+        val len = length.coerceIn(0, head.size)
+        if (len >= 12 && matchesAt(head, 4, FTYP)) {
+            val boxSize = uint32Be(head, 0)
+            if (boxSize in 2L..15L) return null
+            val major = String(head, 8, 4, Charsets.ISO_8859_1)
+            if (major in NON_VIDEO_FTYP_BRANDS) return null
+            mimeForFtypBrand(major)?.let { return it }
+            val limit = if (boxSize >= 16L) minOf(len.toLong(), boxSize).toInt() else len
+            var offset = 16
+            while (offset + 4 <= limit) {
+                val compat = String(head, offset, 4, Charsets.ISO_8859_1)
+                mimeForFtypBrand(compat)?.let { return it }
+                offset += 4
+            }
+            return null
+        }
+        if (len >= 4 && matchesAt(head, 0, EBML)) {
+            val header = String(head, 0, minOf(len, HEADER_READ_BYTES), Charsets.ISO_8859_1)
+            return if (header.contains("webm", ignoreCase = true)) "video/webm" else "video/x-matroska"
+        }
+        if (len >= 12 && matchesAt(head, 0, RIFF) && matchesAt(head, 8, AVI)) {
+            return "video/x-msvideo"
+        }
+        return null
+    }
+
+    /** Reads the leading bytes of [file] and returns its sniffed video container MIME, or null if invalid/unrecognized. */
+    fun sniffFile(file: File): String? {
+        if (!file.isFile || !file.canRead() || file.length() <= 0L) return null
+        return try {
+            val buf = ByteArray(HEADER_READ_BYTES)
+            val read = FileInputStream(file).use { it.read(buf) }
+            if (read <= 0) null else sniffMime(buf, read)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Maps common video/image MIME types to a safe lowercase filename extension (including leading dot), or null. */
+    fun extensionForMime(mime: String?): String? = when (mime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)) {
+        "video/mp4" -> ".mp4"
+        "video/quicktime" -> ".mov"
+        "video/x-m4v" -> ".m4v"
+        "video/webm" -> ".webm"
+        "video/x-matroska" -> ".mkv"
+        "video/3gpp", "video/3gpp2" -> ".3gp"
+        "video/x-msvideo" -> ".avi"
+        "image/jpeg", "image/jpg" -> ".jpg"
+        "image/png" -> ".png"
+        "image/webp" -> ".webp"
+        "image/gif" -> ".gif"
+        "image/heic" -> ".heic"
+        "image/heif" -> ".heif"
+        "image/avif" -> ".avif"
+        else -> null
+    }
+
+    private fun mimeForFtypBrand(brand: String): String? = when {
+        brand == "qt  " -> "video/quicktime"
+        brand.startsWith("3gp") || brand.startsWith("3g2") -> "video/3gpp"
+        brand in M4V_BRANDS -> "video/x-m4v"
+        brand in MP4_VIDEO_BRANDS -> "video/mp4"
+        else -> null
+    }
+
+    private fun matchesAt(data: ByteArray, offset: Int, expected: ByteArray): Boolean {
+        if (offset + expected.size > data.size) return false
+        for (i in expected.indices) {
+            if (data[offset + i] != expected[i]) return false
+        }
+        return true
+    }
+
+    private fun uint32Be(data: ByteArray, offset: Int): Long = ((data[offset].toLong() and 0xFF) shl 24) or
+        ((data[offset + 1].toLong() and 0xFF) shl 16) or
+        ((data[offset + 2].toLong() and 0xFF) shl 8) or
+        (data[offset + 3].toLong() and 0xFF)
+}
+
+/** Prepared local progressive playback descriptor using [FileDataSource] and content-sniffing extractors. */
+@OptIn(UnstableApi::class)
+data class PreparedLocalVideo(
+    val uri: Uri,
+    val mimeType: String?,
+    val source: ProgressiveMediaSource
+)
+
+/**
+ * Builds local-only [ProgressiveMediaSource] instances backed by [FileDataSource] and [DefaultExtractorsFactory]
+ * so extensionless cache files and `.bin` copies sniff their container directly from file bytes.
+ */
+@OptIn(UnstableApi::class)
+object LocalVideoSource {
+    /**
+     * Prepares [file] for local progressive playback. Returns null (fail-closed) when [file] does not exist,
+     * cannot be read, or is empty.
+     */
+    fun prepare(file: File, declaredMime: String? = null): PreparedLocalVideo? {
+        if (!file.isFile || !file.canRead() || file.length() <= 0L) return null
+        val sniffed = VideoContainerSniffer.sniffFile(file)
+        val declared = declaredMime?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.startsWith("video/") }
+        val resolvedMime = sniffed ?: declared
+        val uri = Uri.fromFile(file)
+        val item = MediaItem.Builder()
+            .setUri(uri)
+            .apply { resolvedMime?.let { setMimeType(it) } }
+            .build()
+        val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+        val source = ProgressiveMediaSource.Factory(FileDataSource.Factory(), extractors).createMediaSource(item)
+        return PreparedLocalVideo(uri = uri, mimeType = resolvedMime, source = source)
+    }
+
+    /**
+     * Runs Media3's [FileDataSource] and [DefaultExtractorsFactory] sniffers over [file] to verify whether an
+     * extractor recognizes its container bytes regardless of filename extension.
+     */
+    fun canExtract(file: File): Boolean {
+        if (!file.isFile || !file.canRead() || file.length() <= 0L) return false
+        val uri = Uri.fromFile(file)
+        val dataSource = FileDataSource()
+        return try {
+            val length = dataSource.open(DataSpec(uri))
+            val input = DefaultExtractorInput(dataSource, 0L, length)
+            val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true).createExtractors(uri, emptyMap())
+            for (extractor in extractors) {
+                try {
+                    if (extractor.sniff(input)) return true
+                } catch (_: Exception) {
+                    // Try the remaining extractors on malformed/mismatched headers.
+                } finally {
+                    input.resetPeekPosition()
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { dataSource.close() }
+        }
+    }
+}
+
 /** One local video player; the app shows at most one, in the viewer (media design 5.8). */
 @Stable
 class LocalVideoPlayer internal constructor(internal val player: ExoPlayer) {
@@ -183,6 +361,8 @@ class LocalVideoPlayer internal constructor(internal val player: ExoPlayer) {
     var positionMs by mutableLongStateOf(0L)
         internal set
     var durationMs by mutableLongStateOf(0L)
+        internal set
+    var ready by mutableStateOf(false)
         internal set
     var failed by mutableStateOf(false)
         internal set
@@ -195,12 +375,19 @@ class LocalVideoPlayer internal constructor(internal val player: ExoPlayer) {
     var buffered by mutableFloatStateOf(1f)
         internal set
 
+    fun play() {
+        if (failed) return
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        player.playWhenReady = true
+        player.play()
+    }
+
     fun toggle() {
+        if (failed) return
         if (player.isPlaying) {
             player.pause()
         } else {
-            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-            player.play()
+            play()
         }
     }
 
@@ -216,26 +403,40 @@ class LocalVideoPlayer internal constructor(internal val player: ExoPlayer) {
     }
 
     fun seekTo(positionMs: Long) {
+        if (failed) return
         player.seekTo(positionMs.coerceIn(0L, max(0L, durationMs)))
         this.positionMs = player.currentPosition
     }
 }
 
 /**
- * A player for a decrypted app-private file, complete before it plays. It never starts by itself and is released when
- * it leaves the composition.
+ * A player for a decrypted app-private file, complete before it plays. Uses [FileDataSource] and content-sniffing
+ * extractors so extensionless cache files play reliably, auto-plays when [autoPlay] is true (respecting ON_STOP pause),
+ * and fails closed cleanly on missing/empty/corrupt files.
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun rememberLocalVideoPlayer(path: String, muted: Boolean = false): LocalVideoPlayer {
+fun rememberLocalVideoPlayer(
+    path: String,
+    muted: Boolean = false,
+    autoPlay: Boolean = true,
+    declaredMime: String? = null
+): LocalVideoPlayer {
     val context = LocalContext.current
-    val holder = remember(path) {
+    val holder = remember(path, declaredMime) {
         val player = ExoPlayer.Builder(context.applicationContext).build()
-        player.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
-        player.playWhenReady = false
-        player.volume = if (muted) 0f else 1f
-        player.prepare()
-        LocalVideoPlayer(player).also { it.muted = muted }
+        val prepared = LocalVideoSource.prepare(File(path), declaredMime)
+        LocalVideoPlayer(player).also {
+            it.muted = muted
+            player.volume = if (muted) 0f else 1f
+            if (prepared == null) {
+                it.failed = true
+                player.playWhenReady = false
+            } else {
+                player.setMediaSource(prepared.source)
+                player.playWhenReady = autoPlay
+            }
+        }
     }
     BindPlayer(holder)
     return holder
@@ -252,13 +453,13 @@ fun rememberRangeVideoPlayer(key: String, reader: ImportReader, muted: Boolean =
     val context = LocalContext.current
     val holder = remember(key, reader) {
         val source = ProgressiveMediaSource.Factory(
-            ImportDataSource.Factory(reader)
+            ImportDataSource.Factory(reader),
+            DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
         ).createMediaSource(MediaItem.fromUri(ImportDataSource.URI))
         val player = ExoPlayer.Builder(context.applicationContext).build()
         player.setMediaSource(source)
         player.playWhenReady = true
         player.volume = if (muted) 0f else 1f
-        player.prepare()
         LocalVideoPlayer(player).also {
             it.muted = muted
             it.buffered = 0f
@@ -281,21 +482,47 @@ private const val VERIFIED_POLL_MS = 1_000L
 @Composable
 private fun BindPlayer(holder: LocalVideoPlayer) {
     DisposableEffect(holder) {
+        fun syncFromPlayer() {
+            val p = holder.player
+            holder.playing = p.isPlaying
+            holder.buffering = p.playbackState == Player.STATE_BUFFERING
+            if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) {
+                holder.ready = true
+                val d = p.duration
+                if (d != C.TIME_UNSET && d > 0L) holder.durationMs = d
+            }
+            if (p.playerError != null) holder.failed = true
+        }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 holder.playing = isPlaying
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) holder.durationMs = holder.player.duration.coerceAtLeast(0L)
+                if (state == Player.STATE_READY || state == Player.STATE_ENDED) {
+                    holder.ready = true
+                    val d = holder.player.duration
+                    if (d != C.TIME_UNSET && d > 0L) holder.durationMs = d
+                }
                 holder.buffering = state == Player.STATE_BUFFERING
             }
 
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                val d = holder.player.duration
+                if (d != C.TIME_UNSET && d > 0L) holder.durationMs = d
+            }
+
             override fun onPlayerError(error: PlaybackException) {
+                holder.buffering = false
+                holder.playing = false
                 holder.failed = true
             }
         }
         holder.player.addListener(listener)
+        if (!holder.failed && holder.player.playbackState == Player.STATE_IDLE) {
+            holder.player.prepare()
+        }
+        syncFromPlayer()
         onDispose {
             holder.player.removeListener(listener)
             holder.player.release()
@@ -312,9 +539,14 @@ private fun BindPlayer(holder: LocalVideoPlayer) {
 
 private const val POSITION_MS = 500L
 
-/** The picture of [player]; a SurfaceView inherits the window's secure flag. */
+/** The picture of [player]; a SurfaceView inherits the window's secure flag and fits the video aspect ratio. */
 @OptIn(UnstableApi::class)
 @Composable
 fun MediaVideoSurface(player: LocalVideoPlayer, modifier: Modifier = Modifier) {
-    PlayerSurface(player.player, modifier)
+    ContentFrame(
+        player = player.player,
+        modifier = modifier,
+        surfaceType = SURFACE_TYPE_SURFACE_VIEW,
+        contentScale = ContentScale.Fit
+    )
 }

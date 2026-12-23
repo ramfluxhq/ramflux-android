@@ -26,10 +26,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -175,7 +175,6 @@ fun ChatScreen(
         state.mls?.confirmDelete == true ||
         state.mls?.confirmSkip == true ||
         state.mls?.confirmVoid == true ||
-        state.mls?.mention != null ||
         state.gallery != null ||
         state.forward != null
     LaunchedEffect(overlayBlocksInput) {
@@ -220,15 +219,30 @@ fun ChatScreen(
                     mls.catchUp?.let { MlsCatchUpBanner(it, onAction) }
                     MlsWarningBanners(mls, onAction)
                 }
+                val inlineMention = mls?.mention?.takeIf {
+                    it.rows.isNotEmpty() && mls.readOnly == null && mls.limitedUntil == null && state.canSend
+                }
                 if (mls == null) {
                     Box(Modifier.weight(1f).fillMaxWidth()) { TimelineBody(state, stamps, anchors, focusSnapToken, onAction) }
                 } else {
                     // An MLS group chat: pull to refresh calls `group.refresh`.
-                    PullToRefreshBox(
-                        isRefreshing = mls.refreshing,
-                        onRefresh = { onAction(ChatAction.Refresh) },
-                        modifier = Modifier.weight(1f).fillMaxWidth()
-                    ) { Box(Modifier.fillMaxSize()) { TimelineBody(state, stamps, anchors, focusSnapToken, onAction) } }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        PullToRefreshBox(
+                            isRefreshing = mls.refreshing,
+                            onRefresh = { onAction(ChatAction.Refresh) },
+                            modifier = Modifier.fillMaxSize()
+                        ) { Box(Modifier.fillMaxSize()) { TimelineBody(state, stamps, anchors, focusSnapToken, onAction) } }
+                        if (inlineMention != null) {
+                            MlsInlineMentionOverlay(
+                                sheet = inlineMention,
+                                onAction = onAction,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = (gap * HALF).dp, vertical = (gap * QUARTER).dp)
+                            )
+                        }
+                    }
                 }
                 if (mls?.trimmed == true) {
                     KitButton(
@@ -273,9 +287,6 @@ fun ChatScreen(
                     )
                     else -> {
                         val showExpressionTray = expressionTrayOpen && state.canSend
-                        if (mls != null && mls.hasMentionCandidates && state.canSend) {
-                            MlsMentionTriggerPill(onAction)
-                        }
                         Composer(
                             state = state,
                             onAction = onAction,
@@ -386,7 +397,6 @@ fun ChatScreen(
                     destructive = true
                 )
             }
-            state.mls?.mention?.let { MentionPicker(it, bottomInset, onAction) }
             state.gallery?.let { Gallery(it, bottomInset, onAction) }
             state.preview?.let { SendPreviewSheet(it, bottomInset, onAction) }
             state.forward?.let { ForwardChooser(it, bottomInset, onAction) }
@@ -1238,7 +1248,9 @@ private fun Composer(
         expressionActive = expressionOpen,
         expressionEnabled = state.canSend && !state.sending,
         expressionLabel = stringResource(if (expressionOpen) R.string.chat_expression_close else R.string.chat_expression_open),
-        onInputFocused = onInputFocused
+        onInputFocused = onInputFocused,
+        cursor = state.draftCursor,
+        onDraftChange = if (state.mls != null) ({ text, cursor -> onAction(ChatAction.Draft(text, cursor)) }) else null
     )
 }
 
@@ -1279,36 +1291,6 @@ private fun AttachMenu(showCamera: Boolean, onAction: (ChatAction) -> Unit, onCl
             kind = KitButtonKind.Secondary,
             tag = "attach-menu-cancel"
         )
-    }
-}
-
-/** Compact `@` mention pill shown above the composer in MLS groups with other members. */
-@Composable
-private fun MlsMentionTriggerPill(onAction: (ChatAction) -> Unit) {
-    val theme = LocalRFTheme.current
-    val mentionLabel = stringResource(R.string.group_chat_mention)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = theme.gap.dp, vertical = (theme.gap * QUARTER).dp),
-        horizontalArrangement = Arrangement.Start
-    ) {
-        Box(
-            Modifier
-                .sizeIn(minWidth = MENTION_PILL_HIT.dp, minHeight = MENTION_PILL_HIT.dp)
-                .clip(CircleShape)
-                .background(theme.surface)
-                .border(Dp.Hairline, theme.line, CircleShape)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = mentionLabel
-                }
-                .clickable { onAction(ChatAction.MentionOpen) }
-                .testTag("mls-mention"),
-            contentAlignment = Alignment.Center
-        ) {
-            KitIcon("at-sign", MENTION_PILL_ICON, theme.text)
-        }
     }
 }
 
@@ -1358,7 +1340,6 @@ private fun androidx.compose.foundation.layout.BoxScope.ChatMenu(
     )
     val actions = listOfNotNull(
         ChatAction.OpenGallery.takeIf { !group },
-        ChatAction.MentionOpen.takeIf { group },
         ChatAction.Refresh.takeIf { group },
         ChatAction.Storage.takeIf { showStorage && !group },
         ChatAction.Details.takeIf { showDetails }
@@ -1368,7 +1349,6 @@ private fun androidx.compose.foundation.layout.BoxScope.ChatMenu(
             when (action) {
                 ChatAction.Storage -> KitMenuEntry(stringResource(R.string.storage_title), "hard-drive")
                 ChatAction.Details -> KitMenuEntry(stringResource(R.string.chat_conversation_details), "info")
-                ChatAction.MentionOpen -> KitMenuEntry(stringResource(R.string.group_chat_mention), "at-sign")
                 ChatAction.Refresh -> KitMenuEntry(stringResource(R.string.group_chat_refresh), "refresh-cw")
                 else -> KitMenuEntry(stringResource(R.string.gallery_title), "layout-grid")
             }
@@ -1742,8 +1722,9 @@ private const val HEADER_HEIGHT = 60f
 private const val HALF = 0.5f
 private const val QUARTER = 0.25f
 private const val CARD_QUOTE_ICON = 14f
-private const val MENTION_PILL_HIT = 48f
-private const val MENTION_PILL_ICON = 20f
+private const val MENTION_OVERLAY_MAX_HEIGHT = 224f
+private const val MENTION_OVERLAY_ELEVATION_SCALE = 0.25f
+private const val MENTION_AVATAR = 32f
 private const val SELECT_TEXT_LINE = 1.45f
 private const val COMPOSER_LINES = 4
 private const val TRAY_MAX_FRACTION = 0.48f
@@ -1797,14 +1778,14 @@ private fun androidx.compose.foundation.layout.BoxScope.GroupDeleteConfirm(botto
     }
 }
 
-/** The mention picker: the loaded members of the group, paged lazily; a pick puts the name in the draft. */
+/** Telegram-style floating inline `@` mention autocomplete anchored directly above the composer. */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.MentionPicker(
-    sheet: MentionSheet,
-    bottomInset: WindowInsets,
-    onAction: (ChatAction) -> Unit
-) {
+private fun MlsInlineMentionOverlay(sheet: MentionSheet, onAction: (ChatAction) -> Unit, modifier: Modifier = Modifier) {
+    if (LocalAppLockCovered.current || sheet.rows.isEmpty()) return
     val theme = LocalRFTheme.current
+    val locale = LocalConfiguration.current.locales[0]
+    val mentionLabel = stringResource(R.string.group_chat_mention)
+    val unnamedFallback = stringResource(R.string.chat_member_fallback)
     BackHandler { onAction(ChatAction.MentionClose) }
     val listState = rememberLazyListState()
     val nearEnd by remember {
@@ -1816,27 +1797,40 @@ private fun androidx.compose.foundation.layout.BoxScope.MentionPicker(
     LaunchedEffect(nearEnd, sheet.hasMore, sheet.rows.size) {
         if (nearEnd && sheet.hasMore && !sheet.loading) onAction(ChatAction.MentionMore)
     }
+    val shape = RoundedCornerShape(theme.radius_menu.dp)
     Column(
-        Modifier
-            .matchParentSize()
-            .background(theme.bg)
-            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
-            .testTag("mls-mention-picker")
+        modifier
+            .heightIn(max = MENTION_OVERLAY_MAX_HEIGHT.dp)
+            .shadow((theme.gap * MENTION_OVERLAY_ELEVATION_SCALE).dp, shape, clip = false)
+            .clip(shape)
+            .background(theme.overlay)
+            .border(Dp.Hairline, theme.overlay_border, shape)
+            .semantics { contentDescription = mentionLabel }
+            .testTag("mls-mention-overlay")
     ) {
-        KitPageHeader(
-            stringResource(R.string.group_chat_mention),
-            actionLabel = stringResource(R.string.group_chat_mention_close),
-            onAction = { onAction(ChatAction.MentionClose) },
-            tag = "mls-mention-header"
-        )
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
-            items(sheet.rows, key = { it.anchor }, contentType = { "member" }) { row ->
+        LazyColumn(Modifier.fillMaxWidth(), state = listState) {
+            items(sheet.rows.size, key = { index -> sheet.rows[index].anchor }, contentType = { "member" }) { index ->
+                val row = sheet.rows[index]
+                val cleanDisplay = row.display?.let { Bidi.sanitize(it, UntrustedKind.Name) }?.takeIf { it.isNotBlank() }
+                val label = cleanDisplay ?: unnamedFallback
+                val initial = cleanDisplay?.let { String(Character.toChars(it.codePointAt(0))).uppercase(locale) }.orEmpty()
+                val handle = row.handle?.let { Bidi.sanitize(it, UntrustedKind.Name) }?.takeIf { it.isNotBlank() }
                 KitRow(
-                    row.display ?: stringResource(R.string.chat_member_fallback),
-                    { onAction(ChatAction.MentionPick(row.anchor)) },
+                    label = label,
+                    onClick = { onAction(ChatAction.MentionPick(row.anchor, unnamedFallback)) },
+                    leading = {
+                        KitAvatar(
+                            label = initial,
+                            size = MENTION_AVATAR,
+                            kind = if (row.ai) KitAvatarKind.Agent else KitAvatarKind.Person
+                        )
+                    },
+                    value = handle,
                     trailing = KitRowTrailing.None,
-                    peer = row.display != null,
+                    divider = index < sheet.rows.lastIndex,
+                    peer = cleanDisplay != null,
                     ai = row.ai,
+                    singleLineLabel = true,
                     testTag = "mls-mention-row"
                 )
             }

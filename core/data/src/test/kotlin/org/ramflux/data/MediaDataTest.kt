@@ -397,6 +397,17 @@ class MediaDataTest {
         assertFalse(MediaPolicy.autoDownload(image, MediaTrust.CONTACT, calm.copy(roaming = true)))
         assertEquals(MediaKind.ANIMATED, MediaAttachment.kindOf("image/gif"))
         assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("video/mp4"))
+        assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("application/octet-stream", "clip.mp4"))
+        assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("application/octet-stream", "CLIP.MOV"))
+        assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("application/octet-stream", "clip.m4v"))
+        assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("application/octet-stream", "clip.webm"))
+        assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("application/octet-stream", "clip.mkv"))
+        assertEquals(MediaKind.VIDEO, MediaAttachment.kindOf("", "camera.3gp"))
+        // Negative controls: non-video extensions and explicit non-generic MIMEs stay FILE.
+        assertEquals(MediaKind.FILE, MediaAttachment.kindOf("application/octet-stream", "report.pdf"))
+        assertEquals(MediaKind.FILE, MediaAttachment.kindOf("application/octet-stream", "mp4"))
+        assertEquals(MediaKind.FILE, MediaAttachment.kindOf("application/octet-stream", ".mp4"))
+        assertEquals(MediaKind.FILE, MediaAttachment.kindOf("text/plain", "clip.mp4"))
     }
 
     @Test fun anUploadTheSdkStartedPausedIsResumedButNeverForAPersonsPauseOrALockedAccount() = runTest(timeout = 10.seconds) {

@@ -66,6 +66,9 @@ class MlsPickedAttachmentTest {
             "empty" -> MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
                 addRow(arrayOf<Any>("empty.jpg", 0L))
             }
+            "generic-mp4" -> MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply {
+                addRow(arrayOf<Any>("clip_no_ext", payloadFor(uri).size.toLong()))
+            }
             else -> null
         }
 
@@ -73,6 +76,7 @@ class MlsPickedAttachmentTest {
             "blank-mime" -> "   "
             "typed-only" -> null
             "empty" -> "image/jpeg"
+            "generic-mp4" -> "application/octet-stream"
             else -> null
         }
 
@@ -105,10 +109,17 @@ class MlsPickedAttachmentTest {
             val PNG_BYTES = byteArrayOf(
                 0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00
             )
+            val MP4_BYTES = byteArrayOf(
+                0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70,
+                0x69, 0x73, 0x6F, 0x6D, 0x00, 0x00, 0x02, 0x00,
+                0x69, 0x73, 0x6F, 0x6D, 0x00, 0x00, 0x00, 0x08,
+                0x6D, 0x6F, 0x6F, 0x76
+            )
 
             private fun payloadFor(uri: Uri): ByteArray = when (uri.lastPathSegment) {
                 "blank-mime" -> JPEG_BYTES
                 "typed-only" -> PNG_BYTES
+                "generic-mp4" -> MP4_BYTES
                 "empty" -> ByteArray(0)
                 else -> ByteArray(0)
             }
@@ -135,6 +146,14 @@ class MlsPickedAttachmentTest {
         assertEquals("typed-only", typedOnly.name)
         assertEquals("image/png", typedOnly.mime)
         assertArrayEquals(QuirkyMediaProvider.PNG_BYTES, typedOnly.bytes)
+
+        // Provider returning application/octet-stream for an extensionless MP4 sniffs video/mp4 from container bytes.
+        val genericMp4 = readPickedUri(context, Uri.parse("content://${QuirkyMediaProvider.AUTHORITY}/generic-mp4"))
+        assertTrue(genericMp4 is PickedRead.Ok)
+        genericMp4 as PickedRead.Ok
+        assertEquals("clip_no_ext", genericMp4.name)
+        assertEquals("video/mp4", genericMp4.mime)
+        assertArrayEquals(QuirkyMediaProvider.MP4_BYTES, genericMp4.bytes)
 
         // Negative control: zero-byte files fail cleanly rather than passing empty bytes to Core.
         val empty = readPickedUri(context, Uri.parse("content://${QuirkyMediaProvider.AUTHORITY}/empty"))

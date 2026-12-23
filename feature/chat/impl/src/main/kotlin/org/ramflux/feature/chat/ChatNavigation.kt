@@ -144,7 +144,10 @@ fun ChatNavigation(
             }
             notice = when {
                 !done -> R.string.chat_media_no_app
-                file.use == FileUse.SAVE && file.mime.startsWith("image/") -> R.string.chat_media_saved
+                file.use == FileUse.SAVE && (
+                    file.mime.startsWith("image/") ||
+                        (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && file.mime.startsWith("video/"))
+                    ) -> R.string.chat_media_saved
                 else -> null
             }
         }

@@ -987,6 +987,9 @@ internal class DefaultMlsGroupRepository(
             "video/mp4" to ".mp4",
             "video/webm" to ".webm",
             "video/quicktime" to ".mov",
+            "video/x-m4v" to ".m4v",
+            "video/x-matroska" to ".mkv",
+            "video/3gpp" to ".3gp",
             "audio/mp4" to ".m4a",
             "audio/m4a" to ".m4a",
             "audio/x-m4a" to ".m4a",
@@ -1010,7 +1013,7 @@ internal class DefaultMlsGroupRepository(
 
         private val SAFE_EXTENSIONS = setOf(
             "png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "avif",
-            "mp4", "webm", "mov",
+            "mp4", "webm", "mov", "m4v", "mkv", "3gp",
             "m4a", "mp3", "ogg", "opus", "wav", "aac",
             "pdf", "txt", "csv", "md", "json", "zip", "gz", "tar",
             "docx", "xlsx", "pptx", "doc", "xls", "ppt",

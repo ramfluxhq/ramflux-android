@@ -180,7 +180,10 @@ fun MlsGroupChatNavigation(
                     }
                     notice = when {
                         !done -> R.string.chat_media_no_app
-                        event.use == FileUse.SAVE && event.mime.startsWith("image/") -> R.string.chat_media_saved
+                        event.use == FileUse.SAVE && (
+                            event.mime.startsWith("image/") ||
+                                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q && event.mime.startsWith("video/"))
+                            ) -> R.string.chat_media_saved
                         else -> null
                     }
                 }
@@ -286,16 +289,22 @@ private fun openPickedStream(resolver: ContentResolver, uri: Uri): InputStream? 
 
 private fun resolvePickedMime(resolver: ContentResolver, uri: Uri, name: String, bytes: ByteArray): String {
     val providerMime = runCatching { resolver.getType(uri) }.getOrNull()
+        ?.substringBefore(';')
         ?.trim()
-        ?.takeIf { it.isNotEmpty() && it != ANY_MIME }
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotEmpty() && it != ANY_MIME && it != OCTET_STREAM }
     if (providerMime != null) return providerMime
     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it.isNotEmpty() && it != name }
     val byExt = ext?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
         ?.trim()
-        ?.takeIf { it.isNotEmpty() }
+        ?.takeIf { it.isNotEmpty() && it != OCTET_STREAM }
     if (byExt != null) return byExt
-    return sniffImageMime(bytes) ?: "application/octet-stream"
+    return org.ramflux.media.VideoContainerSniffer.sniffMime(bytes)
+        ?: sniffImageMime(bytes)
+        ?: OCTET_STREAM
 }
+
+private const val OCTET_STREAM = "application/octet-stream"
 
 private fun sniffImageMime(bytes: ByteArray): String? = when {
     bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte() -> "image/jpeg"

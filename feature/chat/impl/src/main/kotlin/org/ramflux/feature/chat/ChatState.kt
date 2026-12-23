@@ -188,6 +188,8 @@ enum class GroupReason {
     val loaded: Boolean = false,
     val sending: Boolean = false,
     val draft: String = "",
+    /** Cursor offset applied on programmatic draft updates (e.g. inline mention replacement); null defaults to end. */
+    val draftCursor: Int? = null,
     val canSend: Boolean = false,
     val problem: UiText? = null,
     val unavailable: UiText? = null,
@@ -240,8 +242,8 @@ enum class GroupReason {
     override fun toString() = "ChatState(<redacted>)"
 }
 
-/** One member the mention picker offers. [display] is null for a non-contact (the screen shows "Member"). */
-@Immutable data class MentionRow(val anchor: String, val display: String?, val ai: Boolean) {
+/** One member the inline mention overlay offers. [display] is null for a non-contact (the screen shows "Member"). */
+@Immutable data class MentionRow(val anchor: String, val display: String?, val ai: Boolean, val handle: String? = null) {
     override fun toString() = "MentionRow(<redacted>)"
 }
 
@@ -310,8 +312,7 @@ enum class GroupReadOnly { LEFT, REMOVED, BANNED, NOT_MEMBER, DISSOLVED }
     /** When non-null, names the hosted agent whose shared group history reset (`/new`) is awaiting confirmation. */
     val confirmResetAgent: String? = null,
     val scrollTo: MlsScrollTarget? = null,
-    val syncing: Boolean = false,
-    val hasMentionCandidates: Boolean = false
+    val syncing: Boolean = false
 ) {
     override fun toString() = "MlsChatUi(<redacted>)"
 }

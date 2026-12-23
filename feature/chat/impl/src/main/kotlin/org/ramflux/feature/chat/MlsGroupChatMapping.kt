@@ -265,10 +265,15 @@ internal object MlsGroupChatMapping {
             post.attachments.mapIndexed { index, att ->
                 val key = "$id/$index"
                 val localPath = downloads[key]
-                val kind = when {
-                    att.mime.startsWith("image/") -> AttachmentKind.IMAGE
-                    att.mime.startsWith("video/") -> AttachmentKind.VIDEO
-                    else -> AttachmentKind.FILE
+                val kind = when (org.ramflux.data.MediaAttachment.kindOf(att.mime, att.name)) {
+                    org.ramflux.data.MediaKind.IMAGE -> AttachmentKind.IMAGE
+                    org.ramflux.data.MediaKind.ANIMATED -> AttachmentKind.ANIMATED
+                    org.ramflux.data.MediaKind.VIDEO -> AttachmentKind.VIDEO
+                    org.ramflux.data.MediaKind.FILE -> if (att.mime.lowercase().startsWith("image/")) {
+                        AttachmentKind.IMAGE
+                    } else {
+                        AttachmentKind.FILE
+                    }
                 }
                 val status = when {
                     att.expired -> AttachmentStatus.EXPIRED

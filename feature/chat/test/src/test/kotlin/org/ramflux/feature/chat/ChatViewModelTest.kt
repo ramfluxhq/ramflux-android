@@ -3805,16 +3805,20 @@ class ChatViewModelTest {
                 runCurrent()
             }
 
-            // 1. First tap on AVAILABLE image downloads it and transitions to READY with real localPath (no external File event).
+            // 1. First tap on AVAILABLE image downloads it, transitions to READY, and auto-opens the in-app full-screen Viewer.
             assertEquals(AttachmentStatus.AVAILABLE, attachment("l1").status)
             vm.onAction(ChatAction.OpenAttachment("l1/0"))
-            waitUntil { attachment("l1").status == AttachmentStatus.READY }
+            waitUntil { attachment("l1").status == AttachmentStatus.READY && vm.state.value.viewer != null }
             assertEquals(AttachmentStatus.READY, attachment("l1").status)
             assertEquals(realImage.absolutePath, attachment("l1").localPath)
-            assertNull(vm.state.value.viewer)
+            assertEquals("l1/0", vm.state.value.viewer?.key)
+            assertEquals(realImage.absolutePath, vm.state.value.viewer?.localPath)
             assertTrue("downloading an image must not emit external File open", events.none { it is ChatEvent.File })
+            vm.onAction(ChatAction.CloseViewer)
+            runCurrent()
+            assertNull(vm.state.value.viewer)
 
-            // 2. Tapping the already-downloaded image opens the in-app full-screen Viewer; CloseViewer closes it.
+            // 2. Tapping the already-downloaded image re-opens the in-app full-screen Viewer; CloseViewer closes it.
             vm.onAction(ChatAction.OpenAttachment("l1/0"))
             waitUntil { vm.state.value.viewer != null }
             assertEquals("l1/0", vm.state.value.viewer?.key)

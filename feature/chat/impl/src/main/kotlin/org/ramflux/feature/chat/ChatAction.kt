@@ -40,7 +40,7 @@ sealed interface ChatAction {
 
     /** An MLS group window that lost its newest rows loads the newest page again. */
     data object JumpToNewest : ChatAction
-    data class Draft(val text: String) : ChatAction
+    data class Draft(val text: String, val cursor: Int = text.length) : ChatAction
     data object Send : ChatAction
 
     /** Sends a curated bundled sticker immediately without opening a caption preview sheet. */
@@ -198,11 +198,10 @@ sealed interface ChatAction {
     /** Asks the agent host to stop a running reply turn (`agent.turn.stop`) in this DM or group. */
     data class StopAgentTurn(val agentAnchor: String? = null, val turnId: String? = null) : ChatAction
 
-    /** MLS group chat: the mention picker over the loaded members. */
-    data object MentionOpen : ChatAction
+    /** MLS group chat: inline `@` mention autocomplete over loaded members. */
     data object MentionMore : ChatAction
     data object MentionClose : ChatAction
-    data class MentionPick(val anchor: String) : ChatAction {
+    data class MentionPick(val anchor: String, val fallbackDisplay: String? = null) : ChatAction {
         override fun toString() = "MentionPick(<redacted>)"
     }
 }

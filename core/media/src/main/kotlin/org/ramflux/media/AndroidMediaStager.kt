@@ -22,8 +22,12 @@ class AndroidMediaStager(context: Context, private val media: MediaRepository) :
         val outbox = media.outbox(account) ?: return StageResult.Refused(StageRefusal.UNREADABLE)
         val parsed = uri.toUri()
         val mime = withContext(Dispatchers.IO) { resolver.getType(parsed) }.orEmpty()
+        val isVideo = mime.startsWith("video/") || (
+            (mime.isBlank() || mime == "application/octet-stream") &&
+                withContext(Dispatchers.IO) { MediaVideo.probe(app, parsed) != null }
+            )
         val staged = when {
-            mime.startsWith("video/") -> return when (val outcome = MediaVideo.transcode(app, parsed, outbox, progress)) {
+            isVideo -> return when (val outcome = MediaVideo.transcode(app, parsed, outbox, progress)) {
                 is VideoOutcome.Staged -> StageResult.Staged(outcome.media)
                 VideoOutcome.TooLong -> StageResult.Refused(StageRefusal.VIDEO_TOO_LONG)
                 VideoOutcome.TooLarge -> StageResult.Refused(StageRefusal.VIDEO_TOO_LARGE)

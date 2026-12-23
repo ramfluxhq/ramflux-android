@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 Sylvode LLC
+
+package org.ramflux.feature.chat
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.ramflux.data.ClientResult
+import org.ramflux.data.InMemoryMlsGroupNotices
+import org.ramflux.data.MediaAttachment
+import org.ramflux.data.MediaKind
+import org.ramflux.data.MediaThumbnail
+import org.ramflux.data.MediaTransfers
+import org.ramflux.data.MessageSummary
+import org.ramflux.data.MlsGroup
+import org.ramflux.data.MlsGroupAttachment
+import org.ramflux.data.MlsGroupAuthor
+import org.ramflux.data.MlsGroupCatchUp
+import org.ramflux.data.MlsGroupHistory
+import org.ramflux.data.MlsGroupMember
+import org.ramflux.data.MlsGroupPage
+import org.ramflux.data.MlsGroupPost
+import org.ramflux.data.MlsGroupPostKind
+import org.ramflux.data.MlsGroupPostState
+import org.ramflux.data.MlsGroupPush
+import org.ramflux.data.MlsGroupRepository
+import org.ramflux.data.MlsGroupRole
+import org.ramflux.data.MlsGroupSend
+import org.ramflux.data.MlsGroupSession
+import org.ramflux.data.StageResult
+import org.ramflux.data.StagedMedia
+import org.ramflux.data.TransferState
+import org.ramflux.data.UnavailableMlsGroups
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MentionAndVideoViewModelTest {
+    private val main = StandardTestDispatcher()
+    private val stamp = 1_700_000_000L
+
+    @Before fun setUp() {
+        Dispatchers.setMain(main)
+    }
+
+    @After fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun <T> TestScope.taking(flow: Flow<T>): MutableList<T> {
+        val got = mutableListOf<T>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { flow.collect { got += it } }
+        return got
+    }
+
+    private fun sampleMembers(): List<MlsGroupMember> = listOf(
+        MlsGroupMember("a-me", "Self User", MlsGroupRole.OWNER, aiFlag = false, devices = 1L, isMe = true),
+        MlsGroupMember("a-alice", "Alice", MlsGroupRole.MEMBER, aiFlag = false, devices = 1L, isMe = false),
+        MlsGroupMember("a-prx", "PRX Bot", MlsGroupRole.MEMBER, aiFlag = true, devices = 1L, isMe = false),
+        MlsGroupMember("a-bob", "Bob", MlsGroupRole.ADMIN, aiFlag = false, devices = 2L, isMe = false)
+    )
+
+    private fun sampleGroup(id: String = "g1") = MlsGroup(
+        groupId = id,
+        name = "QA Group",
+        members = 4L,
+        agents = 1L,
+        approval = false,
+        myRole = MlsGroupRole.OWNER,
+        hostNode = null,
+        hostIpVisible = false,
+        push = MlsGroupPush.ALL,
+        catchUp = MlsGroupCatchUp.IDLE,
+        catchUpDone = 0L,
+        catchUpTotal = 0L,
+        privacyDelayArmed = false,
+        privacySendAfter = null,
+        quotaPost = null,
+        quotaCommit = null,
+        lastLogSeq = 1L,
+        lastActivityAt = stamp * 1_000L,
+        unread = 0L,
+        unreadMentions = 0L,
+        readLogSeq = 1L,
+        lastPost = null
+    )
+
+    private fun minimalMp4Bytes(): ByteArray = byteArrayOf(
+        0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70,
+        0x69, 0x73, 0x6F, 0x6D, 0x00, 0x00, 0x02, 0x00,
+        0x69, 0x73, 0x6F, 0x6D,
+        0x00, 0x00, 0x00, 0x08, 0x6D, 0x6F, 0x6F, 0x76
+    )
+
+    @Test
+    fun mlsInlineMentionTriggersFiltersReplacesMidStringAndTransmitsStructuredMentions() = runTest(main, timeout = 5.seconds) {
+        val sentTexts = mutableListOf<Pair<String, List<String>>>()
+        val sentAttachments = mutableListOf<Pair<String?, List<String>>>()
+        var memberLoads = 0
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(sampleGroup(groupId))
+            override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                ClientResult.Ready(MlsGroupHistory(emptyList(), 1L, 1L, false))
+
+            override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> {
+                memberLoads++
+                return ClientResult.Ready(MlsGroupPage(sampleMembers(), null))
+            }
+
+            override suspend fun send(
+                account: String,
+                groupId: String,
+                text: String,
+                replyTo: String?,
+                mentions: List<String>
+            ): ClientResult<MlsGroupSend> {
+                sentTexts += text to mentions
+                return ClientResult.Ready(MlsGroupSend("p-${sentTexts.size}", MlsGroupPostState.Sent(sentTexts.size.toLong())))
+            }
+
+            override suspend fun prepareGroupFile(
+                account: String,
+                groupId: String,
+                fileName: String,
+                mime: String,
+                bytes: ByteArray,
+                width: Int?,
+                height: Int?,
+                animated: Boolean?,
+                thumbnail: MediaThumbnail?
+            ) = ClientResult.Ready("prep-1")
+
+            override suspend fun sendWithPrepares(
+                account: String,
+                groupId: String,
+                prepareIds: List<String>,
+                text: String?,
+                replyTo: String?,
+                mentions: List<String>
+            ): ClientResult<MlsGroupSend> {
+                sentAttachments += text to mentions
+                return ClientResult.Ready(MlsGroupSend("p-att", MlsGroupPostState.Sent(99L)))
+            }
+        }
+        val session = MlsGroupSession(repo, backgroundScope)
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+        taking(vm.state)
+        vm.onAction(ChatAction.Load("a", "g1", "g1", "QA Group"))
+        runCurrent()
+
+        // Negative control: email address MUST NOT trigger mention autocomplete or load members.
+        vm.onAction(ChatAction.Draft("user@example.com"))
+        runCurrent()
+        assertNull(vm.state.value.mls?.mention)
+        assertEquals(0, memberLoads)
+
+        // Positive control: "@" at index 0 loads members and shows all non-self members (Alice, PRX Bot, Bob).
+        vm.onAction(ChatAction.Draft("@"))
+        runCurrent()
+        assertEquals(1, memberLoads)
+        val allRows = vm.state.value.mls?.mention?.rows.orEmpty()
+        assertEquals(listOf("a-alice", "a-prx", "a-bob"), allRows.map { it.anchor })
+        assertTrue(allRows.none { it.anchor == "a-me" })
+
+        // Live case-insensitive query filtering.
+        vm.onAction(ChatAction.Draft("@prx"))
+        runCurrent()
+        assertEquals(listOf("a-prx"), vm.state.value.mls?.mention?.rows?.map { it.anchor })
+
+        // Negative control: unmatched query hides the overlay cleanly (no empty box).
+        vm.onAction(ChatAction.Draft("@zzz"))
+        runCurrent()
+        assertNull(vm.state.value.mls?.mention)
+
+        // Negative control: deleting "@" or typing whitespace hides overlay cleanly.
+        vm.onAction(ChatAction.Draft("@al"))
+        runCurrent()
+        assertEquals(listOf("a-alice"), vm.state.value.mls?.mention?.rows?.map { it.anchor })
+        vm.onAction(ChatAction.Draft("@al "))
+        runCurrent()
+        assertNull(vm.state.value.mls?.mention)
+        vm.onAction(ChatAction.Draft(""))
+        runCurrent()
+        assertNull(vm.state.value.mls?.mention)
+
+        // Mid-string cursor replacement: replaces ONLY "@al" and keeps surrounding text intact.
+        vm.onAction(ChatAction.Draft("Hello @al world", cursor = 9))
+        runCurrent()
+        assertEquals(listOf("a-alice"), vm.state.value.mls?.mention?.rows?.map { it.anchor })
+        vm.onAction(ChatAction.MentionPick("a-alice"))
+        runCurrent()
+        assertEquals("Hello @Alice  world", vm.state.value.draft)
+        assertEquals(13, vm.state.value.draftCursor)
+        assertNull(vm.state.value.mls?.mention)
+
+        // Sending transmits structured mentions=[a-alice] and clears draft/mentions.
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        assertEquals(listOf("Hello @Alice  world" to listOf("a-alice")), sentTexts)
+        assertEquals("", vm.state.value.draft)
+
+        // Negative control: if user deletes the inserted @PRX Bot text before sending, mentions is empty.
+        vm.onAction(ChatAction.Draft("ping @prx"))
+        runCurrent()
+        vm.onAction(ChatAction.MentionPick("a-prx"))
+        runCurrent()
+        assertEquals("ping @PRX Bot ", vm.state.value.draft)
+        vm.onAction(ChatAction.Draft("ping everyone instead"))
+        vm.onAction(ChatAction.Send)
+        runCurrent()
+        assertEquals("ping everyone instead" to emptyList<String>(), sentTexts.last())
+
+        // MentionClose dismisses active "@" token without clearing draft.
+        vm.onAction(ChatAction.Draft("hey @"))
+        runCurrent()
+        assertNotNull(vm.state.value.mls?.mention)
+        vm.onAction(ChatAction.MentionClose)
+        runCurrent()
+        assertNull(vm.state.value.mls?.mention)
+        assertEquals("hey @", vm.state.value.draft)
+
+        // Media attachment post with @PRX Bot caption also emits mentions=[a-prx].
+        vm.onAction(ChatAction.Draft("look @prx"))
+        runCurrent()
+        vm.onAction(ChatAction.MentionPick("a-prx"))
+        runCurrent()
+        vm.sendPickedAttachment("clip.mp4", "video/mp4", minimalMp4Bytes())
+        runCurrent()
+        assertEquals(listOf("look @PRX Bot" to listOf("a-prx")), sentAttachments)
+    }
+
+    @Test
+    fun mlsGroupUndownloadedGenericMimeVideoDownloadsAndAutoOpensAndCancelClearsPendingOpen() = runTest(main, timeout = 5.seconds) {
+        val dir = Files.createTempDirectory("mls-vid-auto").toFile()
+        try {
+            val mp4File = File(dir, "hashed-no-ext-0").apply { writeBytes(minimalMp4Bytes()) }
+            val gate1 = CompletableDeferred<String>()
+            val gate2 = CompletableDeferred<String>()
+            val posts = listOf(
+                MlsGroupPost(
+                    1L,
+                    "p-vid-1",
+                    MlsGroupAuthor("a-peer", "Peer", false, false),
+                    10_000L,
+                    MlsGroupPostKind.ATTACHMENT,
+                    null,
+                    null,
+                    emptyList(),
+                    MlsGroupPostState.Sent(1L),
+                    emptyList(),
+                    null,
+                    null,
+                    null,
+                    attachments = listOf(
+                        MlsGroupAttachment("att-v1", "clip.mp4", "application/octet-stream", mp4File.length(), expired = false)
+                    )
+                ),
+                MlsGroupPost(
+                    2L,
+                    "p-vid-2",
+                    MlsGroupAuthor("a-peer", "Peer", false, false),
+                    11_000L,
+                    MlsGroupPostKind.ATTACHMENT,
+                    null,
+                    null,
+                    emptyList(),
+                    MlsGroupPostState.Sent(2L),
+                    emptyList(),
+                    null,
+                    null,
+                    null,
+                    attachments = listOf(
+                        MlsGroupAttachment("att-v2", "second.mov", "application/octet-stream", mp4File.length(), expired = false)
+                    )
+                )
+            )
+            val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+                override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                    ClientResult.Ready(MlsGroupHistory(if (afterLogSeq == null) posts else emptyList(), 1L, 2L, false))
+
+                override suspend fun importGroupAttachment(
+                    account: String,
+                    groupId: String,
+                    postId: String,
+                    index: Int,
+                    fileName: String?,
+                    mime: String?,
+                    expectedSize: Long?
+                ): ClientResult<String> = ClientResult.Ready(if (postId == "p-vid-1") gate1.await() else gate2.await())
+            }
+            val session = MlsGroupSession(repo, backgroundScope)
+            val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+            taking(vm.state)
+            vm.onAction(ChatAction.Load("a", "g1", "g1", "Team"))
+            runCurrent()
+
+            fun att(rowId: String) = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id == rowId }.attachments.single()
+
+            suspend fun waitUntil(predicate: () -> Boolean) {
+                val deadline = System.nanoTime() + 3_000_000_000L
+                while (!predicate() && System.nanoTime() < deadline) {
+                    runCurrent()
+                    withContext(Dispatchers.Default) { delay(5) }
+                }
+                runCurrent()
+            }
+
+            // Generic octet-stream + .mp4/.mov must classify as VIDEO.
+            assertEquals(AttachmentKind.VIDEO, att("l1").kind)
+            assertEquals(AttachmentKind.VIDEO, att("l2").kind)
+
+            // Tap undownloaded MLS video -> starts download, then auto-opens Viewer once ready!
+            vm.onAction(ChatAction.OpenAttachment("l1/0"))
+            runCurrent()
+            assertEquals(AttachmentStatus.LOADING, att("l1").status)
+            assertNull(vm.state.value.viewer)
+            gate1.complete(mp4File.absolutePath)
+            waitUntil { vm.state.value.viewer != null }
+            assertEquals("l1/0", vm.state.value.viewer?.key)
+            assertEquals(AttachmentKind.VIDEO, vm.state.value.viewer?.kind)
+            assertEquals(mp4File.absolutePath, vm.state.value.viewer?.localPath)
+
+            // Negative control: manual CloseViewer while second download is in-flight cancels auto-open.
+            vm.onAction(ChatAction.CloseViewer)
+            vm.onAction(ChatAction.OpenAttachment("l2/0"))
+            runCurrent()
+            assertEquals(AttachmentStatus.LOADING, att("l2").status)
+            vm.onAction(ChatAction.CloseViewer)
+            gate2.complete(mp4File.absolutePath)
+            waitUntil { att("l2").status == AttachmentStatus.READY }
+            assertNull("manual close must prevent unexpected auto-open", vm.state.value.viewer)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun dmUndownloadedInboundVideoAutoOpensAndOutboundStagedVideoOpensDirectly() = runTest(main, timeout = 5.seconds) {
+        val dir = Files.createTempDirectory("dm-vid-auto").toFile()
+        try {
+            val inboundFile = File(dir, "sha256-0").apply { writeBytes(minimalMp4Bytes()) }
+            val outboundFile = File(dir, "staged-video").apply { writeBytes(minimalMp4Bytes()) }
+            val video = MediaAttachment(
+                "m-vid",
+                0,
+                MediaAttachment.kindOf("application/octet-stream", "phone.mov"),
+                "application/octet-stream",
+                "phone.mov",
+                inboundFile.length()
+            )
+            assertEquals(MediaKind.VIDEO, video.kind)
+            val history = FakeChatHistory().apply {
+                capability = ClientResult.Ready(Unit)
+                reading = {
+                    ClientResult.Ready(listOf(MessageSummary("m-vid", "peer", false, false, "", 10, attachments = listOf(video))))
+                }
+            }
+            val downloadGate = CompletableDeferred<Unit>()
+            val media = FakeChatMedia().apply {
+                this.downloadGate = downloadGate
+                downloadResult = { TransferState.Ready(inboundFile) }
+                sendGate = CompletableDeferred()
+            }
+            val stager = FakeChatStager().apply {
+                visualResult = { StageResult.Staged(StagedMedia(outboundFile, "VID_1.mp4", "video/mp4", 1280, 720, 5_000L)) }
+            }
+            val session = FakeChatSession()
+            val vm = ChatViewModel(
+                history,
+                FakeChatAccounts(),
+                session,
+                FakeChatDrafts(),
+                media,
+                stager,
+                MediaTransfers(media, session, backgroundScope),
+                FakeChatCards(),
+                FakeChatOutbox()
+            )
+            val events = taking(vm.events)
+            taking(vm.state)
+            runCurrent()
+            vm.onAction(ChatAction.Load("a", "c"))
+            runCurrent()
+
+            // Inbound undownloaded generic-MIME .mov video classifies as VIDEO and auto-opens Viewer once Ready!
+            val inboundRow = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id == "m-vid" }
+            assertEquals(AttachmentKind.VIDEO, inboundRow.attachments.single().kind)
+            vm.onAction(ChatAction.OpenAttachment("m-vid/0"))
+            runCurrent()
+            assertNull(vm.state.value.viewer)
+            downloadGate.complete(Unit)
+            runCurrent()
+            assertEquals("m-vid/0", vm.state.value.viewer?.key)
+            assertEquals(inboundFile.path, vm.state.value.viewer?.localPath)
+            vm.onAction(ChatAction.CloseViewer)
+            runCurrent()
+            assertNull(vm.state.value.viewer)
+
+            // Outbound staged video in outbox can be opened immediately AND handed to OpenElsewhere!
+            vm.onAction(ChatAction.Picked(listOf("content://picked-video"), PickSource.PHOTO))
+            runCurrent()
+            vm.onAction(ChatAction.PreviewSend)
+            runCurrent()
+            val localRow = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id.startsWith("local:") }
+            val localKey = localRow.attachments.single().key
+            vm.onAction(ChatAction.OpenAttachment(localKey))
+            runCurrent()
+            assertEquals(localKey, vm.state.value.viewer?.key)
+            assertEquals(outboundFile.path, vm.state.value.viewer?.localPath)
+            vm.onAction(ChatAction.OpenElsewhere(localKey))
+            runCurrent()
+            val fileEvent = events.filterIsInstance<ChatEvent.File>().single()
+            assertEquals(outboundFile.path, fileEvent.path)
+            assertEquals("video/mp4", fileEvent.mime)
+            assertEquals(FileUse.OPEN, fileEvent.use)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}
