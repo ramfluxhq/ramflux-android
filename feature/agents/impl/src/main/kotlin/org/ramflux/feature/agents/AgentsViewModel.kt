@@ -40,6 +40,7 @@ class AgentsViewModel @Inject constructor(
     private var ownerLabel: String? = null
     private var journal: String? = null
     private var request: Job? = null
+    private var reopening: Job? = null
     private var pendingJob: Job? = null
     private var pageJob: Job? = null
     private var filterJob: Job? = null
@@ -102,7 +103,15 @@ class AgentsViewModel @Inject constructor(
                     pauseJobs()
                 }
             }
-            AgentsAction.Refresh -> if (request?.isActive != true) refresh()
+            AgentsAction.Refresh -> {
+                if (session.status.value.phase != ClientPhase.OPEN) {
+                    if (session.status.value.phase != ClientPhase.OPENING && reopening?.isActive != true) {
+                        reopening = viewModelScope.launch { session.foreground() }
+                    }
+                } else if (request?.isActive != true) {
+                    refresh()
+                }
+            }
             AgentsAction.Back -> when (local.value.page) {
                 AgentsPage.LIST -> {
                     reset()

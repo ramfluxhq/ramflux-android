@@ -485,6 +485,29 @@ class AgentsViewModelTest {
         assertTrue(vm.state.value.rows.isEmpty())
     }
 
+    @Test fun refreshReopensFailedSessionAndRecoversAgentList() = runTest(timeout = 5.seconds) {
+        val session = FakeAgentSession()
+        val vm = open(session = session)
+        assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
+
+        session.status.value = ClientSnapshot(ClientPhase.OPENING, generation = 1)
+        settle()
+        vm.onAction(AgentsAction.Refresh)
+        settle()
+        assertEquals(0, session.foregroundCalls)
+
+        session.status.value = ClientSnapshot(ClientPhase.FAILED, generation = 1)
+        session.onForeground = { session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 2) }
+        settle()
+        assertNotNull(vm.state.value.problem)
+
+        vm.onAction(AgentsAction.Refresh)
+        settle()
+        assertEquals(1, session.foregroundCalls)
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
+    }
+
     private companion object {
         const val SETTLE_MS = 30L
     }

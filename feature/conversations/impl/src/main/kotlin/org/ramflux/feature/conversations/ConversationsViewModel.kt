@@ -55,6 +55,7 @@ class ConversationsViewModel private constructor(
         if (status.phase == ClientPhase.OPEN) value else ConversationsState(problem = uiText(R.string.ui_private_data_is_closed))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), ConversationsState())
     private var request: Job? = null
+    private var reopening: Job? = null
     private var opening: Job? = null
     private var avatarJob: Job? = null
     private var cursor: String? = null
@@ -114,7 +115,15 @@ class ConversationsViewModel private constructor(
                     channel.send(if (action == ConversationsAction.Back) ConversationsEvent.Back else ConversationsEvent.SetupAccount)
                 }
             }
-            ConversationsAction.Refresh -> if (request?.isActive != true) read(more = false, userRefresh = true)
+            ConversationsAction.Refresh -> {
+                if (session.status.value.phase != ClientPhase.OPEN) {
+                    if (session.status.value.phase != ClientPhase.OPENING && reopening?.isActive != true) {
+                        reopening = viewModelScope.launch { session.foreground() }
+                    }
+                } else if (request?.isActive != true) {
+                    read(more = false, userRefresh = true)
+                }
+            }
             ConversationsAction.Resume -> {
                 // Skip redundant full-page reload when the live event subscription is already synced and not returning from suspension.
                 if (request?.isActive != true && (!local.value.loaded || watch?.isActive != true || needsResumeRefresh)) {

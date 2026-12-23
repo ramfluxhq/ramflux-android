@@ -118,7 +118,12 @@ class FakeAgentAccounts : AccountAccessRepository {
 }
 class FakeAgentSession : ClientSessionRepository {
     override val status = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, 1))
-    override suspend fun foreground() {}
+    var foregroundCalls = 0
+    var onForeground: suspend () -> Unit = {}
+    override suspend fun foreground() {
+        foregroundCalls++
+        onForeground()
+    }
     override suspend fun background() {
         status.value = status.value.copy(phase = ClientPhase.CLOSED)
     }

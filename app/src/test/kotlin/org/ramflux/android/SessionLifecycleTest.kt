@@ -10,6 +10,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -17,6 +18,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -353,6 +355,62 @@ class SessionLifecycleTest {
             runCurrent()
             assertEquals(1, session.backgrounds)
             assertTrue(session.status.value.suspended)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun onStartDuringInFlightBackgroundFlipsShouldProceedToFalseSoNativeSuspendAborts() = runTest(timeout = 5.seconds) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val enteredBackground = CompletableDeferred<Unit>()
+            val finishCardSuspend = CompletableDeferred<Unit>()
+            var shouldProceedAfterCards: Boolean? = null
+            val session = object : ClientSessionRepository {
+                override val status = MutableStateFlow(
+                    ClientSnapshot(phase = ClientPhase.OPEN, suspended = false, appLock = AppLockPhase.OPEN, shownAccount = "acct-1")
+                )
+                var foregrounds = 0
+                var nativeSuspends = 0
+
+                override suspend fun foreground() = foreground(null)
+
+                override suspend fun foreground(networkBeforeResume: NetworkChange?) {
+                    foregrounds++
+                    status.value = status.value.copy(phase = ClientPhase.OPEN, suspended = false)
+                }
+
+                override suspend fun background() = background { true }
+
+                override suspend fun background(shouldProceed: () -> Boolean) = withContext(NonCancellable) {
+                    enteredBackground.complete(Unit)
+                    finishCardSuspend.await()
+                    val proceed = shouldProceed()
+                    shouldProceedAfterCards = proceed
+                    if (proceed) {
+                        nativeSuspends++
+                        status.value = status.value.copy(suspended = true)
+                    }
+                }
+
+                override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
+            }
+            val lifecycle = SessionLifecycle(session = session, isProcessForeground = { false })
+            val owner = DummyOwner()
+
+            lifecycle.onStop(owner)
+            runCurrent()
+            assertTrue(enteredBackground.isCompleted)
+
+            // User bounces back to foreground while card suspension is still finishing.
+            lifecycle.onStart(owner)
+            finishCardSuspend.complete(Unit)
+            runCurrent()
+
+            assertEquals(false, shouldProceedAfterCards)
+            assertEquals(0, session.nativeSuspends)
+            assertEquals(1, session.foregrounds)
+            assertFalse(session.status.value.suspended)
         } finally {
             Dispatchers.resetMain()
         }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.ramflux.data.cards.CardLifecycleHooks
+import org.ramflux.sdk.SdkStatus
 import org.ramflux.sdk.SessionChangedEvent
 
 internal class DefaultClientSessionRepository(
@@ -26,6 +27,8 @@ internal class DefaultClientSessionRepository(
     private val busyWaits: List<Long> = listOf(250L, 500L, 1_000L, 2_000L),
     private val wait: suspend (Long) -> Unit = { delay(it) },
     private val onAccountSessionTerminated: suspend (String) -> Unit = {},
+    /** Waits before retrying `open`/`resume` on transient `Timeout` (10) or `AccountBusy` (18) during Core drain. */
+    private val resumeRetryWaits: List<Long> = listOf(500L, 1_500L),
 ) : ClientSessionRepository {
     private val transitions = Mutex()
     private val mutable = MutableStateFlow(ClientSnapshot())
@@ -150,7 +153,7 @@ internal class DefaultClientSessionRepository(
                         mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
                     }
                     val held = holdsLock(current)
-                    mutable.value = when (val result = driver.open(networkBeforeResume)) {
+                    mutable.value = when (val result = openWithTransientRetry(networkBeforeResume)) {
                         is ClientResult.Ready -> current.copy(appLock = AppLockPhase.UNKNOWN, suspended = false, problem = null)
                         is ClientResult.Failed -> current.copy(phase = ClientPhase.FAILED, problem = result.problem, suspended = false, lockHeld = held)
                         is ClientResult.Unavailable -> current.copy(phase = ClientPhase.FAILED, suspended = false, lockHeld = held,
@@ -162,7 +165,7 @@ internal class DefaultClientSessionRepository(
                     return@withContext
                 }
                 mutable.value = current.copy(phase = ClientPhase.OPENING, problem = null, suspended = false)
-                when (val result = driver.open(networkBeforeResume = null)) {
+                when (val result = openWithTransientRetry(networkBeforeResume = null)) {
                     is ClientResult.Ready -> {
                         mutable.value = ClientSnapshot(ClientPhase.OPEN, mutable.value.generation + 1)
                         clientDebugEvent("session.open")
@@ -176,46 +179,90 @@ internal class DefaultClientSessionRepository(
             }
         }
     }
+
+    private suspend fun openWithTransientRetry(networkBeforeResume: NetworkChange?): ClientResult<Unit> {
+        var result = driver.open(networkBeforeResume)
+        for (pause in resumeRetryWaits) {
+            val code = (result as? ClientResult.Failed)?.problem?.code
+            if (code != TIMEOUT && code != ACCOUNT_BUSY) break
+            clientDebugEvent("session.resume:retry.$code.wait.$pause")
+            wait(pause)
+            result = driver.open(networkBeforeResume)
+        }
+        return result
+    }
+
     /**
      * Background: the cover rises first and stays until the next foreground read. The open client then suspends
      * (files and network released, accounts kept unlocked); nothing else changes.
      */
-    override suspend fun background() {
+    override suspend fun background() = background(shouldProceed = { true })
+
+    override suspend fun background(shouldProceed: () -> Boolean) {
         transitions.withLock {
             withContext(io + NonCancellable) {
                 val current = mutable.value
                 if (current.phase != ClientPhase.OPEN || current.suspended) return@withContext
                 // Keep live calls uninterrupted in the background without raising the app-lock cover.
                 if (ActiveCallGuard.isActive) return@withContext
+                if (!shouldProceed()) return@withContext
                 val held = holdsLock(current)
                 // Only raise the unknown cover when an account or lock exists; fresh-install onboarding has nothing to cover.
                 if (held || current.shownAccount != null) {
                     mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
                 }
+                driver.prepareSuspend()
                 suspendCards()
+                if (!shouldProceed()) {
+                    driver.cancelSuspendFence()
+                    readAppLock()
+                    clientDebugEvent("session.suspend:aborted_foreground")
+                    return@withContext
+                }
                 // Best effort: the SDK arms the deadline on suspend as well.
                 driver.appLockLifecycle(APP_LOCK_BACKGROUND)
                 var suspended = driver.suspend()
                 // `AccountBusy`: a call is still unfinished, or the suspend raced a resume. Asked again, never shown.
                 for (pause in busyWaits) {
                     if ((suspended as? ClientResult.Failed)?.problem?.code != ACCOUNT_BUSY) break
+                    if (!shouldProceed()) break
                     wait(pause)
+                    if (!shouldProceed()) break
                     suspended = driver.suspend()
                 }
                 val stillBusy = (suspended as? ClientResult.Failed)?.problem?.code == ACCOUNT_BUSY
+                val timedOut = (suspended as? ClientResult.Failed)?.problem?.code == TIMEOUT
+                val abortedBusy = stillBusy && !shouldProceed()
                 mutable.update {
                     when (suspended) {
-                        is ClientResult.Ready -> it.copy(suspended = true)
-                        // Still busy after every retry (an active call keeps core open): restore the prior appLock
-                        // phase so the unknown cover is not left raised over the live call.
-                        is ClientResult.Failed -> if (stillBusy) it.copy(appLock = current.appLock)
-                            else it.copy(phase = ClientPhase.FAILED, problem = suspended.problem, lockHeld = held)
+                        is ClientResult.Ready -> it.copy(suspended = true, problem = null)
+                        // Core timed out waiting for the 10 s suspend call while the actor continues its 30 s drain
+                        // (AndroidCoreHost parked HostState.Suspended): keep phase OPEN and mark suspended so the next
+                        // foreground calls resume(), while preserving the fail-closed app-lock cover raised above.
+                        is ClientResult.Failed -> when {
+                            timedOut -> it.copy(suspended = true, problem = null)
+                            abortedBusy -> it
+                            // Still busy after every retry (an active call keeps core open): restore the prior appLock
+                            // phase so the unknown cover is not left raised over the live call.
+                            stillBusy -> it.copy(appLock = current.appLock)
+                            else -> it.copy(phase = ClientPhase.FAILED, problem = suspended.problem, lockHeld = held)
+                        }
                         is ClientResult.Unavailable -> it.copy(phase = ClientPhase.FAILED, lockHeld = held,
                             problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
                     }
                 }
-                if (stillBusy) resumeCards()
-                clientDebugEvent("session.suspend:" + (if (mutable.value.suspended) "ok" else "failed." + mutable.value.problem?.code))
+                if (stillBusy) {
+                    driver.cancelSuspendFence()
+                    if (abortedBusy) readAppLock() else resumeCards()
+                }
+                val trace = when {
+                    timedOut -> "timed_out_parked"
+                    abortedBusy -> "aborted_busy"
+                    mutable.value.suspended -> "ok"
+                    stillBusy -> "busy"
+                    else -> "failed." + mutable.value.problem?.code
+                }
+                clientDebugEvent("session.suspend:$trace")
             }
         }
     }
@@ -368,7 +415,10 @@ internal class DefaultClientSessionRepository(
 }
 
 /** The SDK status of a suspend refused while a call of the account is unfinished. */
-private const val ACCOUNT_BUSY = 18
+private val ACCOUNT_BUSY = SdkStatus.ACCOUNT_BUSY.code
+
+/** The SDK status of a lifecycle call that timed out while the actor continues draining. */
+private val TIMEOUT = SdkStatus.TIMEOUT.code
 private const val SESSION_NOTICES = 8
 
 /** Hosts without card sessions: nothing to suspend or resume. */

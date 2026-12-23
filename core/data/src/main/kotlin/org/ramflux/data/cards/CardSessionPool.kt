@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -39,11 +40,14 @@ import org.ramflux.data.DefaultSurfacesRepository
 import org.ramflux.data.RepositoryContext
 import org.ramflux.data.RepositoryTransport
 import org.ramflux.data.SurfacesRepository
+import org.ramflux.data.ThrottledRepositoryTransport
 import org.ramflux.data.UnavailableReason
 import org.ramflux.data.appProblem
 import org.ramflux.data.isAppLocked
+import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.CoreUpdate
+import org.ramflux.sdk.SdkStatus
 import org.ramflux.sdk.SecretReply
 import org.ramflux.sdk.SubscriptionFilter
 
@@ -175,6 +179,8 @@ internal class CardSessionPool(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     /** Test seam: called by a card queue's consumer at each [DrainStage]; may suspend or throw. A no-op in production. */
     private val probe: suspend (DrainStage, String) -> Unit = { _, _ -> },
+    /** Total time budget for `card.session.suspend` calls during [background] before forgetting remaining handles locally. */
+    private val backgroundSuspendTimeoutMs: Long = DEFAULT_BACKGROUND_SUSPEND_TIMEOUT_MS,
 ) : CardSessionRepository, CardLifecycleHooks {
     /** Where a card queue's consumer calls [probe]. */
     internal enum class DrainStage {
@@ -247,7 +253,7 @@ internal class CardSessionPool(
 
     private class Slot(val ref: String, var locale: String, var dark: Boolean, state: CardState) {
         @Volatile var state: CardState = state
-        var session: Long? = null
+        @Volatile var session: Long? = null
         var resumeOnForeground = false
 
         /** Use order across every account (guarded by the pool guard): the lowest resumed value is suspended first. */
@@ -672,18 +678,59 @@ internal class CardSessionPool(
         }
     }
 
-    /** Background: stop the surface feed, then suspend every resumed card. Foreground resumes the most recent ones again. */
+    /** Background: stop the surface feed, then suspend every resumed card within a bounded budget. Foreground resumes the most recent ones again. */
     override suspend fun background() {
         val held = synchronized(guard) { accounts.entries.map { it.key to it.value } }
-        for ((name, acc) in held) acc.exclusive(name, Unit) {
-            synchronized(guard) {
+        val targets = ArrayList<Triple<String, Account, List<Slot>>>()
+        for ((name, acc) in held) {
+            val resumed = synchronized(guard) {
                 acc.watch?.cancel()
                 acc.watch = null
+                acc.slots.values.filter { it.state.resumed }.onEach { it.resumeOnForeground = true }
             }
-            val resumed = synchronized(guard) { acc.slots.values.filter { it.state.resumed } }
-            for (slot in resumed) {
-                slot.resumeOnForeground = true
-                suspendSlot(acc, name, slot)
+            if (resumed.isNotEmpty()) targets.add(Triple(name, acc, resumed))
+        }
+        if (targets.isEmpty()) return
+
+        var stopBusCalls = false
+        val completed = withTimeoutOrNull(backgroundSuspendTimeoutMs) {
+            for ((name, acc, resumed) in targets) {
+                if (stopBusCalls) break
+                acc.exclusive(name, Unit) {
+                    for (slot in resumed) {
+                        if (!slot.state.resumed) continue
+                        if (stopBusCalls) {
+                            forgetHandle(slot)
+                            continue
+                        }
+                        if (suspendSlot(acc, name, slot, allowDispose = false) == SuspendOutcome.ABORT_REMAINING) {
+                            stopBusCalls = true
+                        }
+                    }
+                }
+            }
+        }
+        if (completed == null || stopBusCalls) {
+            for ((name, acc, resumed) in targets) {
+                if (acc.lock.tryLock()) {
+                    try {
+                        if (!acc.retired && synchronized(guard) { accounts[name] } === acc) {
+                            synchronized(guard) {
+                                for (slot in resumed) {
+                                    if (slot.state.resumed) forgetHandle(slot)
+                                }
+                            }
+                        }
+                    } finally {
+                        acc.lock.unlock()
+                    }
+                } else {
+                    synchronized(guard) {
+                        for (slot in resumed) {
+                            if (slot.state.resumed) forgetStateWithoutChain(slot)
+                        }
+                    }
+                }
             }
         }
     }
@@ -835,6 +882,10 @@ internal class CardSessionPool(
      */
     private fun forgetHandle(slot: Slot) {
         slot.resetChain()
+        forgetStateWithoutChain(slot)
+    }
+
+    private fun forgetStateWithoutChain(slot: Slot) {
         slot.session = null
         val state = slot.state
         val kept = state.lifecycle in setOf(CardLifecycle.CONSUMED, CardLifecycle.CLOSED, CardLifecycle.SUPERSEDED, CardLifecycle.OUT_OF_SYNC)
@@ -865,32 +916,49 @@ internal class CardSessionPool(
         }
     }
 
+    private enum class SuspendOutcome { NONE, SUSPENDED, FORGOTTEN, ABORT_REMAINING }
+
     /**
-     * Suspends the card and keeps its last tree (and the draft shown with it) on screen. A failed suspend, such as the
-     * account closed behind the app lock, releases the runtime handle best effort and keeps the tree: the next show or
-     * the lock release re-opens the card. The tree is not dropped, so the host does not lose the user's input.
+     * Suspends the card and keeps its last tree (and the draft shown with it) on screen. A failed suspend during
+     * [background], or on backpressure/timeout/closed/suspended, forgets the handle locally without blocking on a
+     * synchronous `dispose`; foreground eviction on other failures still disposes best effort.
      */
-    private suspend fun suspendSlot(acc: Account, account: String, slot: Slot): Boolean {
-        val session = slot.session ?: return false
+    private suspend fun suspendSlot(
+        acc: Account,
+        account: String,
+        slot: Slot,
+        allowDispose: Boolean = true,
+    ): SuspendOutcome {
+        val session = slot.session ?: return SuspendOutcome.NONE
         slot.resetChain()
         return when (val call = client.suspendSession(account, session)) {
             is CardCall.Replied -> {
                 publish(slot, slot.state.copy(resumed = false, lifecycle = CardLifecycle.SUSPENDED, hostRequest = null, awaitingDecision = false))
-                true
+                SuspendOutcome.SUSPENDED
             }
             is CardCall.Failed -> {
-                if (isGone(call)) {
-                    // Core already dropped the session: nothing to dispose; the tree stays and the next tap opens the card.
+                val abortBus = isSuspendBusUnavailable(call.problem)
+                if (!allowDispose || isGone(call) || abortBus) {
+                    // Core already dropped the session, we are backgrounding, or the bus is saturated/closed:
+                    // never issue a blocking synchronous dispose; forget the handle and keep the tree.
                     forgetHandle(slot)
                 } else {
                     client.dispose(account, session)
                     slot.session = null
                     publish(slot, slot.state.copy(resumed = false, lifecycle = CardLifecycle.SUSPENDED, hostRequest = null, awaitingDecision = false))
                 }
-                true
+                if (abortBus) SuspendOutcome.ABORT_REMAINING else SuspendOutcome.FORGOTTEN
             }
         }
     }
+
+    private fun isSuspendBusUnavailable(problem: ClientProblem): Boolean =
+        problem.check == ThrottledRepositoryTransport.ACCOUNT_COMMAND_BACKPRESSURE ||
+            problem.statusName == ThrottledRepositoryTransport.ACCOUNT_COMMAND_BACKPRESSURE ||
+            problem.code == SdkStatus.TIMEOUT.code ||
+            problem.code == SdkStatus.CLOSED.code ||
+            problem.code == SdkStatus.SUSPENDED.code ||
+            problem.code == CoreError.Closed().code
 
     /**
      * Suspends the resumed card used least recently, of any account (core's VM cap is per process). The calling account's lock is
@@ -906,10 +974,10 @@ internal class CardSessionPool(
                 .sortedBy { it.third.used }
         }
         for ((name, other, slot) in candidates) {
-            if (other === acc) return suspendSlot(acc, account, slot)
+            if (other === acc) return suspendSlot(acc, account, slot) != SuspendOutcome.NONE
             if (!other.lock.tryLock()) continue
             try {
-                if (!other.retired && slot.state.resumed) return suspendSlot(other, name, slot)
+                if (!other.retired && slot.state.resumed) return suspendSlot(other, name, slot) != SuspendOutcome.NONE
             } finally {
                 other.lock.unlock()
             }
@@ -1115,6 +1183,7 @@ internal class CardSessionPool(
     companion object {
         const val MAX_RESUMED = 2
         const val MAX_OPEN = 24
+        const val DEFAULT_BACKGROUND_SUSPEND_TIMEOUT_MS = 1_500L
         private const val MAX_CHAIN = 64
         private const val MAX_QUEUED = 64
         private const val PAGE = 50

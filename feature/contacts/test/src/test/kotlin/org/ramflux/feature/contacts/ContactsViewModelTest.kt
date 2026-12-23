@@ -451,4 +451,32 @@ class ContactsViewModelTest {
         runCurrent()
         assertEquals(listOf(ContactsEvent.OpenCall("a", "dm:peer")), events)
     }
+
+    @Test fun refreshReopensFailedSessionAndRecoversContactList() = runTest(timeout = 5.seconds) {
+        val repo = FakeContactDirectory().apply {
+            reading = { ClientResult.Ready(listOf(ContactSummary("link", "peer", "Name", false, "root"))) }
+        }
+        val session = FakeContactsSession()
+        val vm = ContactsViewModel(repo, FakeContactsAccounts(), session)
+        observe(vm)
+        runCurrent()
+        assertEquals(listOf("link"), vm.state.value.rows.map { it.id })
+
+        session.status.value = ClientSnapshot(ClientPhase.OPENING, generation = 1)
+        runCurrent()
+        vm.onAction(ContactsAction.Refresh)
+        runCurrent()
+        assertEquals(0, session.foregroundCalls)
+
+        session.status.value = ClientSnapshot(ClientPhase.FAILED, generation = 1)
+        session.onForeground = { session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 2) }
+        runCurrent()
+        assertNotNull(vm.state.value.problem)
+
+        vm.onAction(ContactsAction.Refresh)
+        runCurrent()
+        assertEquals(1, session.foregroundCalls)
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("link"), vm.state.value.rows.map { it.id })
+    }
 }

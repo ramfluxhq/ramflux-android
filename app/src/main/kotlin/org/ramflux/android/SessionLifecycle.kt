@@ -134,7 +134,7 @@ class SessionLifecycle internal constructor(
                     return@withLock
                 }
                 deferredBackgroundAfterWake = false
-                session.background()
+                session.background { !uiForeground && !isProcessForeground() && !ActiveCallGuard.isActive }
             }
         }
     }
@@ -172,7 +172,7 @@ class SessionLifecycle internal constructor(
                         deferredBackgroundAfterWake = false
                     }
                     if (shouldBackground) {
-                        runCatching { session.background() }
+                        runCatching { session.background { !uiForeground && !isProcessForeground() && !ActiveCallGuard.isActive } }
                     }
                 }
             }

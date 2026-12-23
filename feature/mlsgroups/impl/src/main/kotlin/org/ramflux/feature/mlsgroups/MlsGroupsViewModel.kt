@@ -58,6 +58,7 @@ class MlsGroupsViewModel(
     private val avatarPaths = MutableStateFlow<Map<String, String>>(emptyMap())
     private val loadedAvatarIds = mutableMapOf<String, String>()
     private var lockWatch: Job? = null
+    private var reopening: Job? = null
     private val channel = MlsScreenEvents<MlsGroupsEvent>()
     val events = channel.flow
 
@@ -182,7 +183,21 @@ class MlsGroupsViewModel(
                 session.watch(action.account)
                 session.loadGroups(action.account)
             }
-            MlsGroupsAction.Refresh -> id?.let(session::loadGroups)
+            MlsGroupsAction.Refresh -> {
+                val cs = clientSession
+                if (cs != null && cs.status.value.phase != ClientPhase.OPEN) {
+                    if (cs.status.value.phase != ClientPhase.OPENING && reopening?.isActive != true) {
+                        reopening = viewModelScope.launch {
+                            cs.foreground()
+                            if (cs.status.value.phase == ClientPhase.OPEN) {
+                                account.value?.let(session::loadGroups)
+                            }
+                        }
+                    }
+                } else {
+                    id?.let(session::loadGroups)
+                }
+            }
             MlsGroupsAction.LoadMore -> id?.let(session::loadMoreGroups)
             is MlsGroupsAction.OpenGroup -> id?.let {
                 val resolvedName = action.name ?: state.value.rows.firstOrNull { r -> r.id == action.groupId }?.name

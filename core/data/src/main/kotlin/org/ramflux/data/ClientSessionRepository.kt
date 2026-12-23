@@ -107,6 +107,14 @@ interface ClientSessionRepository {
         foreground()
     }
     suspend fun background()
+
+    /**
+     * Suspends the client for the background, aborting before native `suspend()` if [shouldProceed] returns false
+     * (for example, when UI returns to foreground while cards are suspending).
+     */
+    suspend fun background(shouldProceed: () -> Boolean) {
+        background()
+    }
     suspend fun availability(feature: ClientFeature): ClientResult<Unit>
 
     /** Reads the app lock again, for example after the account code opened it. Serialized with foreground and background. */

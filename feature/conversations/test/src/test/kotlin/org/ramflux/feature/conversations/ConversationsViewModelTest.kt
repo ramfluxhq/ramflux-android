@@ -392,4 +392,53 @@ class ConversationsViewModelTest {
         assertFalse(vm.state.value.accountRequired)
         assertEquals(listOf("c1"), vm.state.value.rows.map { it.id })
     }
+
+    @Test fun refreshReopensFailedSessionAndDoesNotDuplicateWhileOpeningOrOpen() = runTest(timeout = 5.seconds) {
+        val session = FakeConversationSession()
+        val directory = FakeConversationDirectory().apply {
+            response = {
+                ClientResult.Ready(
+                    ConversationPage(listOf(ConversationSummary("c1", "Peer", 0u, false, false)), null)
+                )
+            }
+        }
+        val vm = ConversationsViewModel(
+            directory,
+            FakeConversationAccounts(),
+            session
+        ).also { it.work = UnconfinedTestDispatcher(testScheduler) }
+        observe(vm)
+        runCurrent()
+        assertEquals(listOf("c1"), vm.state.value.rows.map { it.id })
+
+        // Negative control 1: Refresh while already OPEN reloads directory without calling session.foreground().
+        vm.onAction(ConversationsAction.Refresh)
+        runCurrent()
+        assertEquals(0, session.foregroundCalls)
+
+        // Transition session to FAILED -> state shows closed problem, tapping Refresh triggers session.foreground() and recovers.
+        session.status.value = ClientSnapshot(ClientPhase.FAILED, generation = 1)
+        runCurrent()
+        assertNotNull(vm.state.value.problem)
+        assertTrue(vm.state.value.rows.isEmpty())
+
+        // Negative control 2: while OPENING, Refresh must not queue a duplicate foreground().
+        session.status.value = ClientSnapshot(ClientPhase.OPENING, generation = 1)
+        runCurrent()
+        vm.onAction(ConversationsAction.Refresh)
+        runCurrent()
+        assertEquals(0, session.foregroundCalls)
+
+        // Back to FAILED: Refresh calls session.foreground() and reloads once OPEN.
+        session.status.value = ClientSnapshot(ClientPhase.FAILED, generation = 1)
+        session.onForeground = {
+            session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 2)
+        }
+        runCurrent()
+        vm.onAction(ConversationsAction.Refresh)
+        runCurrent()
+        assertEquals(1, session.foregroundCalls)
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("c1"), vm.state.value.rows.map { it.id })
+    }
 }

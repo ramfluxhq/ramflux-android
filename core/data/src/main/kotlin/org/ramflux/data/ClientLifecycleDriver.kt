@@ -20,6 +20,12 @@ internal interface ClientLifecycleDriver {
     /** Suspends the open client for the background (files and network released, accounts kept unlocked). */
     suspend fun suspend(): ClientResult<Unit>
 
+    /** Arms the transport suspend fence before card suspension and native suspend begin. */
+    fun prepareSuspend() = Unit
+
+    /** Clears the transport suspend fence when a suspend attempt aborts or stays running (`AccountBusy`). */
+    fun cancelSuspendFence() = Unit
+
     /** The app lock of the open account. The default is an unreadable state, so nothing is shown until a driver says otherwise. */
     suspend fun appLockRead(): AppLockReading = UNKNOWN_APP_LOCK
 
@@ -64,17 +70,28 @@ internal class AndroidClientLifecycleDriver(
     override suspend fun open(): ClientResult<Unit> = open(networkBeforeResume = null)
 
     override suspend fun open(networkBeforeResume: NetworkChange?): ClientResult<Unit> {
-        throttled.endSuspend()
         if (host == null) when (val created = AndroidCoreHost.create(context, descriptor, openConfig)) {
             is CoreResult.Failure -> return ClientResult.Failed(created.error.appProblem())
             is CoreResult.Success -> host = created.value
         }
         val sdkNetwork = networkBeforeResume?.let { it.kind.toSdk() to it.label }
         return when (val opened = host?.foreground(sdkNetwork)) {
-            is CoreResult.Success -> ClientResult.Ready(Unit).also { watchTerminations() }
+            is CoreResult.Success -> {
+                throttled.endSuspend()
+                watchTerminations()
+                ClientResult.Ready(Unit)
+            }
             is CoreResult.Failure -> ClientResult.Failed(opened.error.appProblem())
             null -> ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, -1, ClientOutcome.NONE))
         }
+    }
+
+    override fun prepareSuspend() {
+        throttled.beginSuspend()
+    }
+
+    override fun cancelSuspendFence() {
+        throttled.endSuspend()
     }
     override suspend fun suspend(): ClientResult<Unit> {
         val current = host ?: return ClientResult.Ready(Unit)

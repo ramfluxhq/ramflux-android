@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.ramflux.data.cards.CardLifecycleHooks
+import org.ramflux.sdk.SdkStatus
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -606,6 +607,276 @@ class ClientSessionRepositoryTest {
             opens
         )
         assertFalse(repository.status.value.suspended)
+    }
+
+    @Test fun backgroundArmsSuspendFenceBeforeSuspendCardsAndCancelsOnAccountBusy() = runTest(timeout = 5.seconds) {
+        val events = mutableListOf<String>()
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override fun prepareSuspend() { events += "prepareSuspend" }
+            override fun cancelSuspendFence() { events += "cancelSuspendFence" }
+            override suspend fun appLockLifecycle(state: String): AppLockState? {
+                events += "lifecycle:$state"
+                return AppLockState.UNLOCKED
+            }
+            override suspend fun suspend(): ClientResult<Unit> {
+                events += "suspend"
+                return ClientResult.Failed(ClientProblem(ClientFailureKind.SHUTDOWN_PENDING, SdkStatus.ACCOUNT_BUSY.code, ClientOutcome.REFUSED))
+            }
+            override suspend fun appLockRead(): AppLockReading =
+                AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+        }
+        val cards = object : CardLifecycleHooks {
+            override suspend fun background() { events += "cards.background" }
+            override suspend fun foreground() { events += "cards.foreground" }
+            override suspend fun locked(account: String?) { events += "cards.locked" }
+        }
+        val repository = DefaultClientSessionRepository(
+            driver,
+            StandardTestDispatcher(testScheduler),
+            cards,
+            busyWaits = listOf(10L),
+            wait = {}
+        )
+        repository.foreground()
+        events.clear()
+
+        repository.background()
+
+        assertEquals(
+            listOf(
+                "prepareSuspend",
+                "cards.background",
+                "lifecycle:background",
+                "suspend",
+                "suspend",
+                "cancelSuspendFence",
+                "cards.foreground",
+            ),
+            events
+        )
+        assertFalse(repository.status.value.suspended)
+        assertEquals(ClientPhase.OPEN, repository.status.value.phase)
+    }
+
+    @Test fun backgroundAbortsBeforeNativeSuspendOnFastForegroundReturnAndChecksAppLockFailClosed() = runTest(timeout = 5.seconds) {
+        // Part 1: AppLock reads OPEN after fast foreground bounce -> native suspend skipped, fence cancelled, cover lowered, cards resumed.
+        val events = mutableListOf<String>()
+        var proceed = true
+        val openDriver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override fun prepareSuspend() { events += "prepareSuspend" }
+            override fun cancelSuspendFence() { events += "cancelSuspendFence" }
+            override suspend fun suspend(): ClientResult<Unit> {
+                events += "suspend"
+                return ClientResult.Ready(Unit)
+            }
+            override suspend fun appLockRead(): AppLockReading {
+                events += "appLockRead"
+                return AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+            }
+        }
+        val cards = object : CardLifecycleHooks {
+            override suspend fun background() {
+                events += "cards.background"
+                proceed = false
+            }
+            override suspend fun foreground() { events += "cards.foreground" }
+            override suspend fun locked(account: String?) { events += "cards.locked" }
+        }
+        val openRepo = DefaultClientSessionRepository(openDriver, StandardTestDispatcher(testScheduler), cards)
+        openRepo.foreground()
+        events.clear()
+
+        openRepo.background { proceed }
+
+        assertEquals(listOf("prepareSuspend", "cards.background", "cancelSuspendFence", "appLockRead", "cards.foreground"), events)
+        assertFalse(openRepo.status.value.suspended)
+        assertEquals(ClientPhase.OPEN, openRepo.status.value.phase)
+        assertEquals(AppLockPhase.OPEN, openRepo.status.value.appLock)
+        assertFalse(openRepo.status.value.appLockCovers())
+
+        // Part 2 (Adversarial fail-closed negative control): AppLock reads LOCKED on fast bounce -> cover MUST stay up,
+        // stores MUST be held, and cards MUST NOT resume.
+        val lockedReads = ArrayDeque(
+            listOf(
+                AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false),
+                AppLockReading(AppLockPhase.LOCKED, enabled = true, account = "acct"),
+            )
+        )
+        var lockedSuspends = 0
+        var lockedCancels = 0
+        var lockedProceed = true
+        val lockedDriver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override fun cancelSuspendFence() { lockedCancels++ }
+            override suspend fun suspend(): ClientResult<Unit> {
+                lockedSuspends++
+                return ClientResult.Ready(Unit)
+            }
+            override suspend fun appLockRead(): AppLockReading = lockedReads.removeFirst()
+        }
+        val lockedCards = RecordingCards()
+        val stores = AccountScopedStores()
+        val mls = attachedMls(stores)
+        val bounceCards = object : CardLifecycleHooks {
+            override suspend fun background() {
+                lockedCards.background()
+                lockedProceed = false
+            }
+            override suspend fun foreground() = lockedCards.foreground()
+            override suspend fun locked(account: String?) = lockedCards.locked(account)
+        }
+        val lockedRepo = DefaultClientSessionRepository(lockedDriver, StandardTestDispatcher(testScheduler), bounceCards, stores)
+        lockedRepo.foreground()
+
+        lockedRepo.background { lockedProceed }
+
+        assertEquals(0, lockedSuspends)
+        assertEquals(1, lockedCancels)
+        assertFalse(lockedRepo.status.value.suspended)
+        assertEquals(AppLockPhase.LOCKED, lockedRepo.status.value.appLock)
+        assertTrue("aborting background must never lower cover when appLock reads LOCKED", lockedRepo.status.value.appLockCovers())
+        assertEquals(setOf("acct"), mls.data.value.purged)
+        assertFalse("cards must not resume behind LOCKED cover", "foreground" in lockedCards.calls)
+    }
+
+    @Test fun backgroundTimeoutParksSessionSuspendedWithCoverAndForegroundRetriesTransientDrainErrors() = runTest(timeout = 5.seconds) {
+        val waits = mutableListOf<Long>()
+        val openNetworks = mutableListOf<NetworkChange?>()
+        var resumeAttempt = 0
+        var cancelFenceCalls = 0
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = open(null)
+            override suspend fun open(networkBeforeResume: NetworkChange?): ClientResult<Unit> {
+                openNetworks += networkBeforeResume
+                if (openNetworks.size == 1) return ClientResult.Ready(Unit)
+                resumeAttempt++
+                return when (resumeAttempt) {
+                    1 -> ClientResult.Failed(ClientProblem(ClientFailureKind.SHUTDOWN_PENDING, SdkStatus.TIMEOUT.code, ClientOutcome.UNKNOWN))
+                    2 -> ClientResult.Failed(ClientProblem(ClientFailureKind.SHUTDOWN_PENDING, SdkStatus.ACCOUNT_BUSY.code, ClientOutcome.REFUSED))
+                    else -> ClientResult.Ready(Unit)
+                }
+            }
+            override fun cancelSuspendFence() { cancelFenceCalls++ }
+            override suspend fun suspend(): ClientResult<Unit> =
+                ClientResult.Failed(ClientProblem(ClientFailureKind.SHUTDOWN_PENDING, SdkStatus.TIMEOUT.code, ClientOutcome.UNKNOWN))
+            override suspend fun appLockRead(): AppLockReading =
+                AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+        }
+        val cards = RecordingCards()
+        val repository = DefaultClientSessionRepository(
+            driver = driver,
+            io = StandardTestDispatcher(testScheduler),
+            cards = cards,
+            wait = { waits += it },
+            resumeRetryWaits = listOf(500L, 1_500L),
+        )
+
+        repository.foreground()
+        val generation = repository.status.value.generation
+        assertEquals(ClientPhase.OPEN, repository.status.value.phase)
+
+        // Core's 10 s suspend call timed out while actor finishes 30 s drain -> park suspended, stay OPEN, keep cover UP.
+        repository.background()
+        assertEquals(ClientPhase.OPEN, repository.status.value.phase)
+        assertTrue(repository.status.value.suspended)
+        assertNull(repository.status.value.problem)
+        assertEquals(generation, repository.status.value.generation)
+        assertEquals(AppLockPhase.UNKNOWN, repository.status.value.appLock)
+        assertTrue("fail-closed cover must remain up while suspended after timeout", repository.status.value.appLockCovers())
+        assertEquals(0, cancelFenceCalls)
+
+        // Foreground hits TIMEOUT (10), then ACCOUNT_BUSY (18), then succeeds on attempt 3 without bumping generation.
+        val hint = NetworkChange(NetworkChangeKind.AVAILABLE, "wifi")
+        repository.foreground(hint)
+        assertEquals(listOf(500L, 1_500L), waits)
+        assertEquals(3, resumeAttempt)
+        assertEquals(listOf(null, hint, hint, hint), openNetworks)
+        assertEquals(ClientPhase.OPEN, repository.status.value.phase)
+        assertFalse(repository.status.value.suspended)
+        assertNull(repository.status.value.problem)
+        assertEquals(generation, repository.status.value.generation)
+        assertEquals(AppLockPhase.OPEN, repository.status.value.appLock)
+        assertFalse(repository.status.value.appLockCovers())
+        assertEquals(listOf("background", "foreground"), cards.calls)
+    }
+
+    @Test fun negativeControlNonTransientResumeFailuresNeverRetryAndExhaustedTimeoutFailsClosedWithCover() = runTest(timeout = 5.seconds) {
+        // 1. Non-transient failure (code=24 / PENDING) on resume MUST NOT retry and MUST fail closed with cover held.
+        val nonTransientWaits = mutableListOf<Long>()
+        var nonTransientOpens = 0
+        val nonTransientDriver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> {
+                nonTransientOpens++
+                return if (nonTransientOpens == 1) {
+                    ClientResult.Ready(Unit)
+                } else {
+                    ClientResult.Failed(ClientProblem(ClientFailureKind.SHUTDOWN_PENDING, SdkStatus.PENDING.code, ClientOutcome.UNKNOWN))
+                }
+            }
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading =
+                AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+        }
+        val nonTransientRepo = DefaultClientSessionRepository(
+            driver = nonTransientDriver,
+            io = StandardTestDispatcher(testScheduler),
+            wait = { nonTransientWaits += it },
+            resumeRetryWaits = listOf(500L, 1_500L),
+        )
+        nonTransientRepo.foreground()
+        nonTransientRepo.background()
+        nonTransientRepo.foreground()
+        assertEquals(2, nonTransientOpens)
+        assertTrue("non-transient failure must not retry", nonTransientWaits.isEmpty())
+        assertEquals(ClientPhase.FAILED, nonTransientRepo.status.value.phase)
+        assertTrue(nonTransientRepo.status.value.appLockCovers())
+
+        // 2. Persistent TIMEOUT on every resume attempt exhausts bounded retries and fails closed with cover held.
+        val timeoutWaits = mutableListOf<Long>()
+        var timeoutOpens = 0
+        val timeoutDriver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> {
+                timeoutOpens++
+                return if (timeoutOpens == 1) {
+                    ClientResult.Ready(Unit)
+                } else {
+                    ClientResult.Failed(ClientProblem(ClientFailureKind.SHUTDOWN_PENDING, SdkStatus.TIMEOUT.code, ClientOutcome.UNKNOWN))
+                }
+            }
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading =
+                AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+        }
+        val timeoutRepo = DefaultClientSessionRepository(
+            driver = timeoutDriver,
+            io = StandardTestDispatcher(testScheduler),
+            wait = { timeoutWaits += it },
+            resumeRetryWaits = listOf(500L, 1_500L),
+        )
+        timeoutRepo.foreground()
+        timeoutRepo.background()
+        timeoutRepo.foreground()
+        assertEquals(4, timeoutOpens)
+        assertEquals(listOf(500L, 1_500L), timeoutWaits)
+        assertEquals(ClientPhase.FAILED, timeoutRepo.status.value.phase)
+        assertEquals(SdkStatus.TIMEOUT.code, timeoutRepo.status.value.problem?.code)
+        assertTrue(timeoutRepo.status.value.appLockCovers())
+
+        // 3. Fatal suspend error (CLOSED = 26) STILL transitions to FAILED with cover held.
+        val fatalDriver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun suspend(): ClientResult<Unit> =
+                ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, SdkStatus.CLOSED.code, ClientOutcome.NONE))
+            override suspend fun appLockRead(): AppLockReading =
+                AppLockReading(AppLockPhase.OPEN, enabled = true, account = "acct", foreground = false)
+        }
+        val fatalRepo = DefaultClientSessionRepository(fatalDriver, StandardTestDispatcher(testScheduler))
+        fatalRepo.foreground()
+        fatalRepo.background()
+        assertEquals(ClientPhase.FAILED, fatalRepo.status.value.phase)
+        assertTrue(fatalRepo.status.value.appLockCovers())
     }
 }
 

@@ -47,6 +47,7 @@ class ContactsViewModel @Inject constructor(
         if (status.phase == ClientPhase.OPEN) screen.copy(review = sheet) else ContactsState(problem = uiText(R.string.contacts_closed))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), ContactsState())
     private var request: Job? = null
+    private var reopening: Job? = null
     private var lookupJob: Job? = null
     private var queryJob: Job? = null
     private var watch: Job? = null
@@ -104,7 +105,15 @@ class ContactsViewModel @Inject constructor(
                 commands = emptyList()
                 local.update { it.copy(approval = null, loading = false) }
             }
-            ContactsAction.Refresh -> if (request?.isActive != true && local.value.page == ContactsPage.LIST) read()
+            ContactsAction.Refresh -> {
+                if (session.status.value.phase != ClientPhase.OPEN) {
+                    if (session.status.value.phase != ClientPhase.OPENING && reopening?.isActive != true) {
+                        reopening = viewModelScope.launch { session.foreground() }
+                    }
+                } else if (request?.isActive != true && local.value.page == ContactsPage.LIST) {
+                    read()
+                }
+            }
             ContactsAction.LoadMore -> if (request?.isActive != true && window.next != null) readPage(forward = true)
             ContactsAction.LoadPrevious -> if (request?.isActive != true && window.previous != null) readPage(forward = false)
             ContactsAction.SetupAccount -> event(ContactsEvent.SetupAccount)

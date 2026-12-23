@@ -736,4 +736,104 @@ class ThrottledRepositoryTransportTest {
         releaseResumed.complete(Unit)
         assertTrue(threeConcurrent.awaitAll().all { it is CoreResult.Success })
     }
+
+    @Test fun cardSessionSuspendBypassesSuspendFenceWithoutRetryingWhileDisposeAndReadsStayFenced() = runBlocking {
+        val activeActors = AtomicInteger(0)
+        val threeHeld = CompletableDeferred<Unit>()
+        val releaseHeld = CompletableDeferred<Unit>()
+        val invokedMethods = ConcurrentHashMap<String, AtomicInteger>()
+        val retryDelays = mutableListOf<Long>()
+
+        val inner = object : RepositoryTransport {
+            override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> {
+                invokedMethods.computeIfAbsent(request.method) { AtomicInteger(0) }.incrementAndGet()
+                return CoreResult.Success(JsonObject(emptyMap()))
+            }
+
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> = try {
+                invokedMethods.computeIfAbsent(request.method) { AtomicInteger(0) }.incrementAndGet()
+                readBody(request.body)
+                when (request.method) {
+                    "group.refresh" -> {
+                        if (activeActors.incrementAndGet() == 3) threeHeld.complete(Unit)
+                        try {
+                            releaseHeld.await()
+                        } finally {
+                            activeActors.decrementAndGet()
+                        }
+                        CoreResult.Success(secretReply())
+                    }
+                    "card.session.suspend" -> CoreResult.Failure(backpressureError(), request.operationId)
+                    else -> CoreResult.Success(secretReply())
+                }
+            } finally {
+                request.body.close()
+            }
+
+            override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = emptyFlow()
+        }
+
+        val transport = ThrottledRepositoryTransport(inner, maxConcurrentPerAccount = 3, delayFn = { retryDelays += it })
+        val held = List(3) {
+            async(Dispatchers.Default) {
+                transport.executeSecret(
+                    SecretRequest(
+                        "group.refresh",
+                        "group",
+                        "acct-a",
+                        null,
+                        SecretBody.publicJson("group.refresh", buildJsonObject { put("group_id", "g1") })
+                    )
+                )
+            }
+        }
+        withTimeout(3_000L) { threeHeld.await() }
+
+        // Arm suspend fence while all 3 Actor permits are held.
+        transport.beginSuspend()
+
+        // Positive control: card.session.suspend bypasses both the fence and the saturated semaphore,
+        // and executes exactly once with ZERO backpressure retries.
+        val suspendRes = withTimeout(2_000L) {
+            transport.executeSecret(
+                SecretRequest(
+                    "card.session.suspend",
+                    "card",
+                    "acct-a",
+                    null,
+                    SecretBody.publicJson("card.session.suspend", buildJsonObject { put("session", 7L) })
+                )
+            )
+        }
+        assertTrue(suspendRes is CoreResult.Failure)
+        assertEquals(1, invokedMethods["card.session.suspend"]?.get())
+        assertTrue("card.session.suspend must never retry on backpressure", retryDelays.isEmpty())
+
+        // Negative control: card.session.dispose and group.history remain fenced with ZERO inner calls.
+        val disposeRes = transport.executeSecret(
+            SecretRequest(
+                "card.session.dispose",
+                "card",
+                "acct-a",
+                null,
+                SecretBody.publicJson("card.session.dispose", buildJsonObject { put("session", 7L) })
+            )
+        )
+        val historyRes = transport.executeSecret(
+            SecretRequest(
+                "group.history",
+                "group",
+                "acct-a",
+                null,
+                SecretBody.publicJson("group.history", buildJsonObject { put("group_id", "g1") })
+            )
+        )
+        assertTrue(disposeRes is CoreResult.Failure && disposeRes.error is CoreError.Closed)
+        assertTrue(historyRes is CoreResult.Failure && historyRes.error is CoreError.Closed)
+        assertEquals(null, invokedMethods["card.session.dispose"])
+        assertEquals(null, invokedMethods["group.history"])
+
+        releaseHeld.complete(Unit)
+        assertTrue(held.awaitAll().all { it is CoreResult.Success })
+    }
 }

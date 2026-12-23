@@ -120,6 +120,7 @@ internal class ThrottledRepositoryTransport(
         block: () -> CoreResult<T>
     ): CoreResult<T> {
         if (isPriorityBypass(accountId, method)) return block()
+        if (method == CARD_SESSION_SUSPEND_METHOD) return block()
         if (suspending) return CoreResult.Failure(CoreError.Closed(), operationId)
         if (isNonActorBypass(method)) return block()
         val semaphore = accountPermits.computeIfAbsent(requireNotNull(accountId)) { Semaphore(maxConcurrentPerAccount) }
@@ -277,6 +278,7 @@ internal class ThrottledRepositoryTransport(
     internal companion object {
         const val DEFAULT_MAX_CONCURRENT_PER_ACCOUNT = 3
         const val ACCOUNT_COMMAND_BACKPRESSURE = "account_command_backpressure"
+        private const val CARD_SESSION_SUSPEND_METHOD = "card.session.suspend"
         val DEFAULT_RETRY_DELAYS_MS = longArrayOf(150L, 400L)
 
         val PRIORITY_BYPASS_METHODS: Set<String> = setOf(
