@@ -1159,6 +1159,31 @@ class ChatViewModelTest {
         assertEquals(listOf("m1", "c2", "c2"), history.marked)
     }
 
+    @Test fun shownWhileSuspendedDefersMarkReadAndResumeRetriesWhenLive() = runTest(timeout = 5.seconds) {
+        val session = FakeChatSession()
+        val history = FakeChatHistory().apply {
+            reading = {
+                ClientResult.Ready(listOf(MessageSummary("m1", "peer", false, false, "hello", 10)))
+            }
+        }
+        val vm = ChatViewModel(history, FakeChatAccounts(), session)
+        observe(vm)
+        runCurrent()
+        load(vm)
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
+        runCurrent()
+
+        // Negative control: Shown while suspended must not call markRead against a suspended native client.
+        vm.onAction(ChatAction.Shown("m1"))
+        runCurrent()
+        assertTrue(history.marked.isEmpty())
+
+        // Positive control: returning live automatically retries markRead for the last shown row.
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
+        runCurrent()
+        assertEquals(listOf("m1"), history.marked)
+    }
+
     @Test fun draftsAreSealedOnPauseRestoredOnLoadAndErasedOnSend() = runTest(timeout = 5.seconds) {
         val drafts = FakeChatDrafts()
         val history = FakeChatHistory().apply { capability = ClientResult.Ready(Unit) }

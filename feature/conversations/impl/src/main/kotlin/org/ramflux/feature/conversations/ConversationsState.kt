@@ -27,7 +27,11 @@ import org.ramflux.designsystem.UiText
     /** The direct peer is an SDK-verified AI agent: shown with the AI marker, otherwise like a person. */
     val ai: Boolean = false,
     /** The direct peer's contact identifier, to match identity changes against; null for a group. */
-    val peer: String? = null
+    val peer: String? = null,
+    /** Unread `@`-mentions count for MLS group rows (`0` for direct chats). */
+    val unreadMentions: Long = 0L,
+    /** Confirmed read position for MLS group rows when known from live session state. */
+    val readLogSeq: Long? = null
 ) {
     /** The title as drawn: identifiers through the left-to-right identifier primitive. */
     val shownTitle: String get() = if (identifier) Bidi.ltr(title) else title

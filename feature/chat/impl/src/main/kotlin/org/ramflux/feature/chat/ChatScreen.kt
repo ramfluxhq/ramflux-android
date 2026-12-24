@@ -697,7 +697,15 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, f
         snapshotFlow { listState.firstVisibleItemIndex }.collect { firstVisible ->
             val shown = (firstVisible until list.size).firstNotNullOfOrNull { index ->
                 when (val item = (list[index].entry as? Entry.Row)?.item) {
-                    is MessageItem -> item.takeIf { it.delivery == null && !it.id.startsWith(IDENTITY_LINE) }
+                    is MessageItem -> item.takeIf {
+                        it.delivery == null &&
+                            it.groupDelivery?.kind != GroupDeliveryKind.QUEUED &&
+                            it.groupDelivery?.kind != GroupDeliveryKind.DELAYED &&
+                            !it.id.startsWith(IDENTITY_LINE) &&
+                            !it.id.startsWith(MlsGroupChatMapping.LOCAL) &&
+                            !it.id.startsWith(MlsGroupChatMapping.PLACEHOLDER) &&
+                            it.id != "floor"
+                    }
                     is CallItem -> item
                     else -> null
                 }

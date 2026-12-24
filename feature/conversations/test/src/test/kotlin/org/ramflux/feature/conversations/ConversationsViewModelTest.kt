@@ -543,4 +543,231 @@ class ConversationsViewModelTest {
         assertTrue(vm.state.value.loaded)
         assertEquals(listOf("c1", "c2"), vm.state.value.rows.map { it.id })
     }
+
+    @Test fun returnFromChatAfterHiddenWatchStopRefreshesUnreadWithoutDuplicateReloadOrSkeletonFlash() = runTest(timeout = 5.seconds) {
+        var rows = listOf(
+            ConversationSummary("dm-1", "Alice", 1u, false, true, 1_700_000_100L),
+            ConversationSummary("g-1", "QA-Group", 1u, false, true, 1_700_000_200L, group = true, groupId = "g-1")
+        )
+        val reloadGate = CompletableDeferred<Unit>()
+        var blockReload = false
+        val directory = FakeConversationDirectory().apply {
+            response = {
+                if (blockReload) reloadGate.await()
+                ClientResult.Ready(ConversationPage(rows, null))
+            }
+        }
+        val vm = ConversationsViewModel(directory, FakeConversationAccounts(), FakeConversationSession()).also {
+            it.work = UnconfinedTestDispatcher(testScheduler)
+        }
+        observe(vm)
+        vm.onAction(ConversationsAction.Visible(true))
+        runCurrent()
+        assertTrue(vm.state.value.loaded)
+        assertEquals(1, directory.watchers)
+        assertEquals(listOf("1", "1"), vm.state.value.rows.map { it.unread })
+        assertEquals(listOf(true, true), vm.state.value.rows.map { it.hasUnread })
+        val readsBeforeChat = directory.requests.size
+
+        // Opening a chat unmounts ConversationsNavigation -> Visible(false) stops the live watch.
+        vm.onAction(ConversationsAction.Visible(false))
+        runCurrent()
+        assertEquals(0, directory.watchers)
+
+        // Inside chat, markRead clears the MLS group while DM stays unread (negative control for DM), and
+        // ConversationsViewModel misses all live events because its watch was stopped.
+        rows = listOf(
+            ConversationSummary("dm-1", "Alice", 1u, false, true, 1_700_000_100L),
+            ConversationSummary("g-1", "QA-Group", 0u, false, false, 1_700_000_200L, group = true, groupId = "g-1")
+        )
+
+        // Pressing Back remounts ConversationsNavigation: LifecycleStartEffect fires Visible(true) BEFORE ON_RESUME.
+        blockReload = true
+        vm.onAction(ConversationsAction.Visible(true))
+        runCurrent()
+        assertEquals("watch must restart on Visible(true)", 1, directory.watchers)
+        assertEquals("return from chat must trigger one silent refresh on Visible(true)", readsBeforeChat + 1, directory.requests.size)
+        assertFalse("silent return refresh must not trigger pull-to-refresh spinner", vm.state.value.refreshing)
+        assertTrue("existing loaded rows must stay visible during silent return refresh", vm.state.value.loaded)
+        assertEquals(2, vm.state.value.rows.size)
+
+        // Immediate ON_RESUME must not duplicate the in-flight return refresh.
+        vm.onAction(ConversationsAction.Resume)
+        runCurrent()
+        assertEquals(readsBeforeChat + 1, directory.requests.size)
+
+        reloadGate.complete(Unit)
+        runCurrent()
+        val byId = vm.state.value.rows.associateBy { it.id }
+        assertEquals("0", byId.getValue("g-1").unread)
+        assertFalse(byId.getValue("g-1").hasUnread)
+        // Negative control: unread DM whose repository did NOT mark it read keeps unread = 1.
+        assertEquals("1", byId.getValue("dm-1").unread)
+        assertTrue(byId.getValue("dm-1").hasUnread)
+
+        // Subsequent ON_RESUME while already visible and synced skips redundant reload.
+        vm.onAction(ConversationsAction.Resume)
+        runCurrent()
+        assertEquals(readsBeforeChat + 1, directory.requests.size)
+    }
+
+    @Test fun liveMlsGroupOverlayUpdatesMatchingGroupWithoutReloadAndPreservesDm() = runTest(timeout = 5.seconds) {
+        fun mlsRow(
+            id: String,
+            unread: Long,
+            unreadMentions: Long,
+            readLogSeq: Long,
+            lastLogSeq: Long = 10L,
+            lastActivityAt: Long = 1_700_000_200_000L
+        ) = MlsGroup(
+            groupId = id,
+            name = "Group $id",
+            members = 3L,
+            agents = 0L,
+            approval = false,
+            myRole = MlsGroupRole.MEMBER,
+            hostNode = null,
+            hostIpVisible = false,
+            push = MlsGroupPush.ALL,
+            catchUp = MlsGroupCatchUp.IDLE,
+            catchUpDone = 0L,
+            catchUpTotal = 0L,
+            privacyDelayArmed = false,
+            privacySendAfter = null,
+            quotaPost = null,
+            quotaCommit = null,
+            lastLogSeq = lastLogSeq,
+            lastActivityAt = lastActivityAt,
+            unread = unread,
+            unreadMentions = unreadMentions,
+            readLogSeq = readLogSeq,
+            lastPost = null
+        )
+
+        var failG2MarkRead = true
+        var listRows = listOf(
+            mlsRow("g-1", unread = 1L, unreadMentions = 1L, readLogSeq = 9L),
+            mlsRow("g-2", unread = 2L, unreadMentions = 1L, readLogSeq = 8L)
+        )
+        val mlsRepo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun list(account: String, cursor: String?) = ClientResult.Ready(MlsGroupPage(listRows, null))
+            override suspend fun pendingJoins(account: String) = ClientResult.Ready(emptyList<MlsGroupPending>())
+            override suspend fun markRead(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupRead> =
+                if (groupId == "g-2" && failG2MarkRead) {
+                    ClientResult.Failed(
+                        ClientProblem(
+                            ClientFailureKind.FAILED,
+                            15,
+                            ClientOutcome.NONE,
+                            statusName = "RateLimited",
+                            check = ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE
+                        )
+                    )
+                } else {
+                    ClientResult.Ready(MlsGroupRead(logSeq, unread = 0L, unreadMentions = 0L))
+                }
+        }
+        val mlsSession = MlsGroupSession(mlsRepo, backgroundScope)
+        var directoryRows = listOf(
+            ConversationSummary("dm-1", "Alice", 1u, false, true, 1_700_000_100L),
+            ConversationSummary(
+                "g-1",
+                "Group g-1",
+                1u,
+                false,
+                true,
+                1_700_000_200L,
+                group = true,
+                groupId = "g-1",
+                unreadMentions = 1L
+            ),
+            ConversationSummary(
+                "g-2",
+                "Group g-2",
+                2u,
+                false,
+                true,
+                1_700_000_150L,
+                group = true,
+                groupId = "g-2",
+                unreadMentions = 1L
+            )
+        )
+        val directory = FakeConversationDirectory().apply {
+            response = { ClientResult.Ready(ConversationPage(directoryRows, null)) }
+        }
+        val vm = ConversationsViewModel(
+            directory = directory,
+            accounts = FakeConversationAccounts(),
+            session = FakeConversationSession(),
+            identity = UnavailableContactIdentity,
+            avatars = NoOpAvatarRepository,
+            mlsGroups = mlsSession
+        ).also { it.work = UnconfinedTestDispatcher(testScheduler) }
+        observe(vm)
+        runCurrent()
+        val requestsAfterInitialLoad = directory.requests.size
+        assertEquals("1", vm.state.value.rows.first { it.id == "g-1" }.unread)
+        assertEquals(1L, vm.state.value.rows.first { it.id == "g-1" }.unreadMentions)
+
+        // Positive control: MlsGroupSession.markRead confirms unread=0, unreadMentions=0 WITHOUT any directory.page()
+        // reload (and even before MlsGroupSession.loadGroups() has ever been called).
+        mlsSession.markRead("a", "g-1", 10L)
+        runCurrent()
+        assertEquals("live MLS overlay must not require directory reload", requestsAfterInitialLoad, directory.requests.size)
+        val g1 = vm.state.value.rows.first { it.id == "g-1" }
+        assertEquals("0", g1.unread)
+        assertFalse(g1.hasUnread)
+        assertEquals(0L, g1.unreadMentions)
+        assertEquals(10L, g1.readLogSeq)
+
+        // Negative control 1: 1:1 DM row is never overwritten by MLS group state.
+        val dm1 = vm.state.value.rows.first { it.id == "dm-1" }
+        assertEquals("1", dm1.unread)
+        assertTrue(dm1.hasUnread)
+
+        // Negative control 2: failed Core group.mark_read on g-2 MUST NOT fake-zero g-2.
+        mlsSession.markRead("a", "g-2", 10L)
+        runCurrent()
+        val g2AfterFail = vm.state.value.rows.first { it.id == "g-2" }
+        assertEquals("2", g2AfterFail.unread)
+        assertTrue(g2AfterFail.hasUnread)
+        assertEquals(1L, g2AfterFail.unreadMentions)
+
+        // Positive control 2: loadGroups() emitting a fresh summary updates g-2 when unread changes, and preserves unread > 0 when still unread.
+        mlsSession.loadGroups("a")
+        runCurrent()
+        assertEquals("2", vm.state.value.rows.first { it.id == "g-2" }.unread)
+        assertEquals(1L, vm.state.value.rows.first { it.id == "g-2" }.unreadMentions)
+
+        failG2MarkRead = false
+        mlsSession.markRead("a", "g-2", 10L)
+        runCurrent()
+        assertEquals("0", vm.state.value.rows.first { it.id == "g-2" }.unread)
+        assertFalse(vm.state.value.rows.first { it.id == "g-2" }.hasUnread)
+        assertEquals(0L, vm.state.value.rows.first { it.id == "g-2" }.unreadMentions)
+
+        // Negative control 3: a fresh directory reload reporting a brand-new unread message MUST NOT be clobbered
+        // by an older MlsGroupSession snapshot (revision <= directoryMlsRevision).
+        directoryRows = listOf(
+            ConversationSummary("dm-1", "Alice", 1u, false, true, 1_700_000_100L),
+            ConversationSummary(
+                "g-1",
+                "Group g-1",
+                3u,
+                false,
+                true,
+                1_700_000_500L,
+                group = true,
+                groupId = "g-1",
+                unreadMentions = 2L
+            )
+        )
+        vm.onAction(ConversationsAction.Refresh)
+        runCurrent()
+        val g1Fresh = vm.state.value.rows.first { it.id == "g-1" }
+        assertEquals("3", g1Fresh.unread)
+        assertTrue(g1Fresh.hasUnread)
+        assertEquals(2L, g1Fresh.unreadMentions)
+    }
 }

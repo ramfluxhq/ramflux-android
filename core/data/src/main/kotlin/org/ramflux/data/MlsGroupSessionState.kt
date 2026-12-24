@@ -39,6 +39,24 @@ data class MlsFailure(
     }
 }
 
+/**
+ * Live per-group unread and activity snapshot maintained in memory by [MlsGroupSession], unifying
+ * `group.list`, `group.info`, and confirmed `group.mark_read` / `group.event{read}` outcomes.
+ */
+data class MlsGroupLiveState(
+    val groupId: String,
+    val unread: Long,
+    val unreadMentions: Long,
+    val readLogSeq: Long,
+    val lastLogSeq: Long,
+    val lastActivityAt: Long?,
+    val muted: Boolean?,
+    val dissolved: Boolean,
+    val revision: Long
+) {
+    override fun toString() = "MlsGroupLiveState(unread=$unread, unreadMentions=$unreadMentions, rev=$revision)"
+}
+
 data class MlsGroupListState(
     val rows: List<MlsGroup> = emptyList(),
     val cursor: String? = null,
@@ -173,6 +191,11 @@ internal data class MlsGroupData(
     val lastRefreshAt: Long = 0,
     val lastMarkedRead: Long = 0,
     val markingRead: Boolean = false,
+    val pendingMarkRead: Long? = null,
+    /** Last confirmed read outcome (`group.mark_read` Ready or `group.event{read}`), preserved before `list`/`info` load. */
+    val confirmedRead: MlsGroupRead? = null,
+    /** Account [MlsAccountData.stateRevision] when this group's unread/read/activity summary last changed. */
+    val summaryRevision: Long = 0L,
     val infoRefreshAt: Long = 0,
     val infoRefreshQueued: Boolean = false,
     /** The M3 admin owner of this group: the slot, the requests, the catch-up record and the warning set. */
@@ -194,6 +217,8 @@ internal data class MlsAccountData(
     val groups: Map<String, MlsGroupData> = emptyMap(),
     /** Most recently opened first. */
     val opened: List<String> = emptyList(),
+    /** Monotonic revision bumped whenever group read or summary state changes for this account. */
+    val stateRevision: Long = 0L,
 )
 
 internal data class MlsSessionData(

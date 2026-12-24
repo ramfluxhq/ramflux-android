@@ -74,6 +74,83 @@ class MlsGroupSession(
     fun members(account: String, group: String): Flow<MlsMembersState> = view(account) { it.groups[group]?.members ?: MlsMembersState() }
     fun timeline(account: String, group: String): Flow<MlsTimelineState> = view(account) { it.groups[group]?.timeline ?: MlsTimelineState() }
 
+    /** Current monotonic summary revision for [account] (0 when no MLS group summary state is recorded). */
+    fun revision(account: String): Long = data.value.accounts[account]?.stateRevision ?: 0L
+
+    /**
+     * Live per-group unread/activity snapshots for [account], combining `group.list`, `group.info`, and confirmed
+     * `group.mark_read` / `group.event{read}` outcomes even before the Groups tab has loaded `group.list`.
+     */
+    fun liveStates(account: String): Flow<Map<String, MlsGroupLiveState>> = view(account) { a ->
+        if (a.list.rows.isEmpty() && a.groups.isEmpty()) {
+            emptyMap()
+        } else {
+            buildMap {
+                val listById = a.list.rows.associateBy { it.groupId }
+                val ids = LinkedHashSet<String>(listById.size + a.groups.size)
+                ids.addAll(listById.keys)
+                ids.addAll(a.groups.keys)
+                for (id in ids) {
+                    val listRow = listById[id]
+                    val groupData = a.groups[id]
+                    val infoRow = groupData?.info?.group
+                    val confirmedRead = groupData?.confirmedRead
+                    val rev = groupData?.summaryRevision ?: 0L
+                    val base = when {
+                        listRow != null && infoRow != null ->
+                            if ((infoRow.lastActivityAt ?: 0L) >= (listRow.lastActivityAt ?: 0L) && infoRow.lastLogSeq >= listRow.lastLogSeq) {
+                                infoRow
+                            } else {
+                                listRow
+                            }
+                        infoRow != null -> infoRow
+                        listRow != null -> listRow
+                        else -> null
+                    }
+                    if (base != null) {
+                        val appliedRead = confirmedRead?.takeIf {
+                            it.readLogSeq >= base.readLogSeq && base.lastLogSeq <= it.readLogSeq
+                        }
+                        val maxActivity = when {
+                            listRow?.lastActivityAt == null -> infoRow?.lastActivityAt
+                            infoRow?.lastActivityAt == null -> listRow.lastActivityAt
+                            else -> maxOf(listRow.lastActivityAt, infoRow.lastActivityAt)
+                        }
+                        put(
+                            id,
+                            MlsGroupLiveState(
+                                groupId = id,
+                                unread = appliedRead?.unread ?: base.unread,
+                                unreadMentions = appliedRead?.unreadMentions ?: base.unreadMentions,
+                                readLogSeq = appliedRead?.readLogSeq ?: base.readLogSeq,
+                                lastLogSeq = maxOf(base.lastLogSeq, appliedRead?.readLogSeq ?: 0L),
+                                lastActivityAt = maxActivity,
+                                muted = base.push == MlsGroupPush.NONE,
+                                dissolved = base.dissolved,
+                                revision = rev,
+                            ),
+                        )
+                    } else if (confirmedRead != null) {
+                        put(
+                            id,
+                            MlsGroupLiveState(
+                                groupId = id,
+                                unread = confirmedRead.unread,
+                                unreadMentions = confirmedRead.unreadMentions,
+                                readLogSeq = confirmedRead.readLogSeq,
+                                lastLogSeq = confirmedRead.readLogSeq,
+                                lastActivityAt = null,
+                                muted = null,
+                                dissolved = false,
+                                revision = rev,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     internal fun <T> view(account: String, read: (MlsAccountData) -> T): Flow<T> {
         seen.add(account)
         return data.map { read(it.accounts[account] ?: MlsAccountData()) }.distinctUntilChanged()
@@ -262,14 +339,26 @@ class MlsGroupSession(
         update(account, epoch) { a ->
             if (a.list.ticket != ticket) return@update a
             when (result) {
-                is ClientResult.Ready -> a.listed(result.value.items, moves).copy(
-                    list = a.list.copy(
-                        rows = mergeRows(a.list.rows, result.value.items, replace = true),
-                        cursor = result.value.cursor,
-                        loading = false,
-                        loaded = true,
+                is ClientResult.Ready -> {
+                    val rev = a.stateRevision + 1L
+                    var updated = a.listed(result.value.items, moves)
+                    val reconciled = result.value.items.map { item ->
+                        val (row, nextConfirmed) = reconcileRead(item, updated.groups[item.groupId]?.confirmedRead)
+                        updated = updated.withGroup(item.groupId) { g ->
+                            g.copy(confirmedRead = nextConfirmed, summaryRevision = rev)
+                        }
+                        row
+                    }
+                    updated.copy(
+                        list = updated.list.copy(
+                            rows = mergeRows(updated.list.rows, reconciled, replace = true),
+                            cursor = result.value.cursor,
+                            loading = false,
+                            loaded = true,
+                        ),
+                        stateRevision = rev,
                     )
-                )
+                }
                 else -> a.copy(list = a.list.copy(loading = false, loaded = true, failure = failure(result)))
             }
         }
@@ -293,13 +382,25 @@ class MlsGroupSession(
         update(account, epoch) { a ->
             if (a.list.ticket != ticket) return@update a
             when (result) {
-                is ClientResult.Ready -> a.listed(result.value.items, moves).copy(
-                    list = a.list.copy(
-                        rows = mergeRows(a.list.rows, result.value.items, replace = false),
-                        cursor = result.value.cursor,
-                        loadingMore = false,
+                is ClientResult.Ready -> {
+                    val rev = a.stateRevision + 1L
+                    var updated = a.listed(result.value.items, moves)
+                    val reconciled = result.value.items.map { item ->
+                        val (row, nextConfirmed) = reconcileRead(item, updated.groups[item.groupId]?.confirmedRead)
+                        updated = updated.withGroup(item.groupId) { g ->
+                            g.copy(confirmedRead = nextConfirmed, summaryRevision = rev)
+                        }
+                        row
+                    }
+                    updated.copy(
+                        list = updated.list.copy(
+                            rows = mergeRows(updated.list.rows, reconciled, replace = false),
+                            cursor = result.value.cursor,
+                            loadingMore = false,
+                        ),
+                        stateRevision = rev,
                     )
-                )
+                }
                 else -> a.copy(list = a.list.copy(loadingMore = false, failure = failure(result)))
             }
         }
@@ -473,16 +574,24 @@ class MlsGroupSession(
                     if (promoted.groups[group]?.membership != MlsMembership.MEMBER) {
                         return@update promoted.withGroup(group) { it.copy(info = it.info.copy(loading = false)) }
                     }
+                    val rev = promoted.stateRevision + 1L
+                    var reconciledInfo = result.value
                     promoted.withGroup(group) {
-                        val base = if (result.value.dissolved) {
+                        val (adjusted, nextConfirmed) = reconcileRead(result.value, it.confirmedRead)
+                        reconciledInfo = adjusted
+                        val base = if (adjusted.dissolved) {
                             it.copy(timeline = it.timeline.copy(readOnly = MlsReadOnly.DISSOLVED))
                         } else {
                             it
                         }
-                        val read = adminReadInfo(base, result.value, issued.first, issued.second)
+                        val read = adminReadInfo(base, adjusted, issued.first, issued.second)
                         rejoined = read.second
-                        read.first.copy(info = it.info.copy(group = result.value, loading = false, failure = null))
-                    }.withListRow(result.value)
+                        read.first.copy(
+                            info = it.info.copy(group = adjusted, loading = false, failure = null),
+                            confirmedRead = nextConfirmed,
+                            summaryRevision = rev,
+                        )
+                    }.withListRow(reconciledInfo).copy(stateRevision = rev)
                 }
                 // A refusal as a non-member is not an error line: the not-member notice replaces it.
                 result.isNotMember() -> a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued.third)
@@ -888,25 +997,79 @@ class MlsGroupSession(
         if (go) repository.refresh(account, group)
     }
 
-    /** Reading position: [logSeq] is the newest posted row on screen. Moves forward only, one call at a time. */
-    fun markRead(account: String, group: String, logSeq: Long) = launchFor(account) { epoch ->
+    /** Reading position: [logSeq] is the newest visible row (or group tail) on screen. Moves forward only, coalescing newer positions while one call is in flight. */
+    fun markRead(account: String, group: String, logSeq: Long): Unit = launchFor(account) { epoch ->
+        if (logSeq <= 0L) return@launchFor
         // The newest row of a trimmed window is on screen: posts of others were held out below it, so the window reloads.
         reloadIfTrimmed(account, epoch, group, minNewest = logSeq)
         val issued = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
-            if (logSeq <= g.lastMarkedRead || g.markingRead || a.gate(group, MlsGroupCall.MARK_READ) != MlsGate.ALLOW) a to null
-            else a.withGroup(group) { it.copy(markingRead = true) } to g.membershipVersion
-        } ?: return@launchFor
-        val result = repository.markRead(account, group, logSeq)
-        val moves = mutableListOf<MlsMembershipMove>()
-        update(account, epoch) { a ->
-            val moved = if (result.isNotMember()) a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued) else a
-            val next = moved.withGroup(group) {
-                it.copy(markingRead = false, lastMarkedRead = if (result is ClientResult.Ready) maxOf(logSeq, result.value.readLogSeq) else it.lastMarkedRead)
+            when {
+                a.gate(group, MlsGroupCall.MARK_READ) != MlsGate.ALLOW -> a to null
+                logSeq <= g.lastMarkedRead -> a to null
+                g.markingRead -> {
+                    val pending = maxOf(g.pendingMarkRead ?: 0L, logSeq)
+                    a.withGroup(group) { it.copy(pendingMarkRead = pending) } to null
+                }
+                else -> a.withGroup(group) { it.copy(markingRead = true, pendingMarkRead = null) } to g.membershipVersion
             }
-            if (result is ClientResult.Ready) next.withRead(group, result.value) else next
+        } ?: return@launchFor
+        val result = try {
+            repository.markRead(account, group, logSeq)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            withContext(NonCancellable) {
+                update(account, epoch) { a ->
+                    a.withGroup(group) { it.copy(markingRead = false, pendingMarkRead = null) }
+                }
+            }
+            throw cancelled
+        } catch (error: Exception) {
+            clientDebugEvent("mls.mark_read.failed:exception:${error.javaClass.simpleName}")
+            withContext(NonCancellable) {
+                update(account, epoch) { a ->
+                    a.withGroup(group) { it.copy(markingRead = false, pendingMarkRead = null) }
+                }
+            }
+            return@launchFor
+        }
+        if (result !is ClientResult.Ready) {
+            val code = when (result) {
+                is ClientResult.Failed -> if (result.problem.isAccountCommandBackpressure) {
+                    MlsFailure.ACCOUNT_COMMAND_BACKPRESSURE
+                } else {
+                    result.problem.statusName ?: result.problem.check ?: "code_${result.problem.code}"
+                }
+                is ClientResult.Unavailable -> "unavailable_${result.reason.name}"
+                is ClientResult.Ready -> "ok"
+            }
+            clientDebugEvent("mls.mark_read.failed:$code")
+        }
+        val moves = mutableListOf<MlsMembershipMove>()
+        var followUp: Long? = null
+        withContext(NonCancellable) {
+            update(account, epoch) { a ->
+                val moved = if (result.isNotMember()) a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued) else a
+                val next = moved.withGroup(group) { g ->
+                    val confirmed = if (result is ClientResult.Ready) {
+                        if (result.value.unread == 0L) {
+                            maxOf(g.lastMarkedRead, logSeq, result.value.readLogSeq)
+                        } else {
+                            maxOf(g.lastMarkedRead, result.value.readLogSeq)
+                        }
+                    } else {
+                        g.lastMarkedRead
+                    }
+                    val queued = g.pendingMarkRead
+                    if (queued != null && queued > confirmed && (result is ClientResult.Ready || queued > logSeq) && !result.isNotMember()) {
+                        followUp = queued
+                    }
+                    g.copy(markingRead = false, pendingMarkRead = null, lastMarkedRead = confirmed)
+                }
+                if (result is ClientResult.Ready) next.withRead(group, result.value) else next
+            }
         }
         afterMembership(account, epoch, moves)
+        followUp?.let { markRead(account, group, it) }
     }
 
     /**
@@ -1634,13 +1797,24 @@ class MlsGroupSession(
 
     /** An event is newer than any list row: it moves the row to the top with the post's time and preview. */
     private fun MlsAccountData.bumpList(id: String, post: MlsGroupPost): MlsAccountData {
-        val at = post.appendedAt ?: return this
+        val postSeq = post.logSeq
+        val clearedConfirmed = if (postSeq != null) {
+            val existing = groups[id]?.confirmedRead
+            if (existing != null && postSeq > existing.readLogSeq) {
+                withGroup(id) { it.copy(confirmedRead = null) }
+            } else {
+                this
+            }
+        } else {
+            this
+        }
+        val at = post.appendedAt ?: return clearedConfirmed
         val preview = if (post.kind == MlsGroupPostKind.TEXT || post.kind == MlsGroupPostKind.ATTACHMENT) {
             MlsGroupLastPost(post.logSeq, post.kind, post.author, post.text?.take(LAST_POST_SNIPPET_MAX), at)
         } else {
             null
         }
-        val rows = list.rows.map {
+        val rows = clearedConfirmed.list.rows.map {
             if (it.groupId == id && at >= (it.lastActivityAt ?: 0L)) {
                 it.copy(
                     lastActivityAt = at,
@@ -1651,13 +1825,38 @@ class MlsGroupSession(
                 it
             }
         }
-        return copy(list = list.copy(rows = sortRows(rows)))
+        return clearedConfirmed.copy(list = clearedConfirmed.list.copy(rows = sortRows(rows)))
     }
 
     private fun MlsAccountData.withRead(id: String, read: MlsGroupRead): MlsAccountData {
-        val rows = list.rows.map { if (it.groupId == id) it.copy(unread = read.unread, unreadMentions = read.unreadMentions, readLogSeq = read.readLogSeq) else it }
-        return withGroup(id) { g -> g.copy(info = g.info.copy(group = g.info.group?.copy(unread = read.unread, unreadMentions = read.unreadMentions, readLogSeq = read.readLogSeq))) }
-            .copy(list = list.copy(rows = rows))
+        val rev = stateRevision + 1L
+        val rows = list.rows.map {
+            if (it.groupId == id) it.copy(unread = read.unread, unreadMentions = read.unreadMentions, readLogSeq = read.readLogSeq) else it
+        }
+        return withGroup(id) { g ->
+            val nextConfirmed = if (read.readLogSeq >= (g.confirmedRead?.readLogSeq ?: -1L)) read else g.confirmedRead
+            g.copy(
+                info = g.info.copy(
+                    group = g.info.group?.copy(unread = read.unread, unreadMentions = read.unreadMentions, readLogSeq = read.readLogSeq)
+                ),
+                confirmedRead = nextConfirmed,
+                summaryRevision = rev,
+            )
+        }.copy(list = list.copy(rows = rows), stateRevision = rev)
+    }
+
+    /** Preserves a confirmed read receipt when an older `group.list` / `group.info` snapshot lags behind it; drops it once newer posts arrive. */
+    private fun reconcileRead(row: MlsGroup, confirmed: MlsGroupRead?): Pair<MlsGroup, MlsGroupRead?> {
+        if (confirmed == null) return row to null
+        return when {
+            row.lastLogSeq > confirmed.readLogSeq -> row to null
+            confirmed.readLogSeq > row.readLogSeq -> row.copy(
+                unread = confirmed.unread,
+                unreadMentions = confirmed.unreadMentions,
+                readLogSeq = confirmed.readLogSeq,
+            ) to confirmed
+            else -> row to confirmed
+        }
     }
 
     internal fun ClientResult<*>.isNotMember(): Boolean =

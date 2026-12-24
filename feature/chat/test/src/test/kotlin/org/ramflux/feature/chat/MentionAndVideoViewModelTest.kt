@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -787,5 +788,84 @@ class MentionAndVideoViewModelTest {
         runCurrent()
         val unknownRow = unknownVm.state.value.rows.filterIsInstance<MessageItem>().single()
         assertEquals(GroupReason.GENERIC, unknownRow.groupDelivery?.reason)
+    }
+
+    @Test fun mlsGroupHiddenDeviceTailAndBackpressureRollbackRetryMarkReadCleanly() = runTest(main, timeout = 5.seconds) {
+        val backpressure = ClientProblem(
+            ClientFailureKind.FAILED,
+            15,
+            ClientOutcome.NONE,
+            statusName = "RateLimited",
+            check = ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE
+        )
+        val posts = listOf(
+            MlsGroupPost(
+                8L,
+                "p-8",
+                MlsGroupAuthor("a-peer", "Peer", false, false),
+                10_000L,
+                MlsGroupPostKind.TEXT,
+                "latest text",
+                null,
+                emptyList(),
+                MlsGroupPostState.Sent(8L),
+                emptyList(),
+                null,
+                null,
+                null
+            ),
+            // Hidden device-only membership commit at log_seq 10: does not render a visible row in MlsLines.collapse.
+            MlsGroupPost(
+                10L,
+                "p-10",
+                MlsGroupAuthor("a-peer", "Peer", false, false),
+                11_000L,
+                MlsGroupPostKind.MEMBERSHIP,
+                null,
+                null,
+                emptyList(),
+                MlsGroupPostState.Sent(10L),
+                listOf(MlsGroupChange(MlsGroupChangeKind.DEVICE_ADDED, "a-peer", "Peer", false, null, false)),
+                null,
+                null,
+                null
+            )
+        )
+        var failFirst = true
+        val marked = mutableListOf<Long>()
+        val groupState = sampleGroup("g-tail").copy(lastLogSeq = 10L, unread = 2L, readLogSeq = 7L)
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(groupState)
+            override suspend fun history(account: String, groupId: String, afterLogSeq: Long?, beforeLogSeq: Long?, limit: Int) =
+                ClientResult.Ready(MlsGroupHistory(if (afterLogSeq == null) posts else emptyList(), 1L, 10L, false))
+
+            override suspend fun markRead(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupRead> {
+                marked += logSeq
+                return if (failFirst) {
+                    failFirst = false
+                    ClientResult.Failed(backpressure)
+                } else {
+                    ClientResult.Ready(MlsGroupRead(logSeq, unread = 0L, unreadMentions = 0L))
+                }
+            }
+        }
+        val session = MlsGroupSession(repo, backgroundScope)
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices())
+        taking(vm.state)
+        vm.onAction(ChatAction.Load("a", "g-tail", "g-tail", "Device Tail"))
+        runCurrent()
+
+        // Showing newest visible row l8 covers hidden trailing device commit (10) -> invokes markRead(10).
+        // First attempt fails with backpressure -> unread must NOT fake-zero!
+        vm.onAction(ChatAction.Shown("l8"))
+        runCurrent()
+        assertEquals(listOf(10L), marked)
+        assertEquals(2L, session.info("a", "g-tail").first().group?.unread)
+
+        // Retry on Resume succeeds cleanly and clears unread to 0.
+        vm.onAction(ChatAction.Resume)
+        runCurrent()
+        assertEquals(listOf(10L, 10L), marked)
+        assertEquals(0L, session.info("a", "g-tail").first().group?.unread)
     }
 }

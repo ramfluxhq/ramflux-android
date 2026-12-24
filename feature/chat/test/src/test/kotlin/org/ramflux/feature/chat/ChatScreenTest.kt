@@ -679,4 +679,58 @@ class ChatScreenTest {
             assertTrue("$label must remain on-screen: $bounds in $frame", bounds.left >= frame.left && bounds.right <= frame.right)
         }
     }
+
+    @Test fun shownSkipsQueuedLocalSendAndDispatchesNewestConfirmedServiceRow() {
+        val actions = mutableListOf<ChatAction>()
+        val rows = persistentListOf(
+            MessageItem(
+                id = "l8",
+                sender = "Peer",
+                own = false,
+                deleted = false,
+                content = UiText.Data("Hello group"),
+                sentAt = stamp
+            ),
+            MessageItem(
+                id = "g10:JOINED",
+                sender = "",
+                own = false,
+                deleted = false,
+                content = UiText.Empty,
+                sentAt = null,
+                service = true,
+                line = GroupLine.Joined(GroupName("Bob", false), 0)
+            ),
+            MessageItem(
+                id = "u-queued-1",
+                sender = "",
+                own = true,
+                deleted = false,
+                content = UiText.Data("Waiting to send"),
+                sentAt = stamp + 5L,
+                delivery = null,
+                groupDelivery = GroupDelivery(GroupDeliveryKind.QUEUED, GroupReason.WAITING)
+            )
+        )
+        compose.setContent {
+            RamfluxTheme {
+                ChatScreen(
+                    ChatState(
+                        conversationId = "g-1",
+                        groupId = "g-1",
+                        loaded = true,
+                        rows = rows,
+                        mls = MlsChatUi()
+                    ),
+                    actions::add,
+                    clock = clock
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertTrue("Expected Shown(g10:JOINED), got $actions", actions.any { it == ChatAction.Shown("g10:JOINED") })
+            assertFalse("Queued local send must not shadow confirmed row in Shown", actions.any { it == ChatAction.Shown("u-queued-1") })
+        }
+    }
 }

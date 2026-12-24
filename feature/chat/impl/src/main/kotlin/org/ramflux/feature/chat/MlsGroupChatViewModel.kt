@@ -40,10 +40,13 @@ import org.ramflux.data.MlsGroupPostState
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsGroupWarning
 import org.ramflux.data.MlsInfoState
+import org.ramflux.data.MlsLine
+import org.ramflux.data.MlsLines
 import org.ramflux.data.MlsMembersState
 import org.ramflux.data.MlsReadOnly
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.MlsTimelineState
+import org.ramflux.data.MlsTimelineWindow
 import org.ramflux.data.NoMediaStager
 import org.ramflux.data.StickerGuard
 import org.ramflux.data.UnavailableAgentDirectory
@@ -397,6 +400,7 @@ class MlsGroupChatViewModel(
     fun onForeground() {
         ids.value?.let {
             if (!latest.loading) session.onForeground(it.account, it.group)
+            advanceReadIfAtTail(it, latest, latestInfo)
             retryUnopenedCards(it)
         }
     }
@@ -498,15 +502,18 @@ class MlsGroupChatViewModel(
             ChatAction.Resume -> target?.let {
                 if ((!latest.loaded && !latest.loading) || latest.failure != null) {
                     session.reloadGroup(it.account, it.group)
+                } else {
+                    advanceReadIfAtTail(it, latest, latestInfo)
                 }
             }
             is ChatAction.Shown -> if (target != null) {
                 shownLogSeq(action.id)?.let { slot ->
                     if (slot > lastShownLogSeq) lastShownLogSeq = slot
+                    val newestVisible = newestVisibleLogSeq(latest.window)
                     val atNewest = !latest.window.trimmedNewest &&
                         latest.window.gapAfter == null &&
-                        slot >= latest.window.newest
-                    val markSeq = if (atNewest) maxOf(slot, latestInfo.group?.lastLogSeq ?: 0L) else slot
+                        (newestVisible == 0L || slot >= newestVisible)
+                    val markSeq = if (atNewest) maxOf(slot, latest.window.newest, latestInfo.group?.lastLogSeq ?: 0L) else slot
                     session.markRead(target.account, target.group, markSeq)
                 }
             }
@@ -1017,13 +1024,26 @@ class MlsGroupChatViewModel(
         return MlsGroupChatMapping.slotOf(rowId)
     }
 
+    /** Highest `log_seq` among rows that actually render in the timeline (excludes hidden device-only commits). */
+    private fun newestVisibleLogSeq(window: MlsTimelineWindow): Long = MlsLines.collapse(window.posts).mapNotNull { line ->
+        when (line) {
+            is MlsLine.Row -> line.post.logSeq
+            is MlsLine.Group -> line.logSeq
+            is MlsLine.Change -> line.logSeq
+            is MlsLine.Settings -> line.logSeq
+        }
+    }.maxOrNull() ?: 0L
+
     private fun advanceReadIfAtTail(target: Ids, timeline: MlsTimelineState, info: MlsInfoState) {
         if (!timeline.loaded || timeline.window.trimmedNewest || timeline.window.gapAfter != null || timeline.readOnly != null) return
         val group = info.group ?: return
-        if (group.unread <= 0L || group.lastLogSeq <= group.readLogSeq) return
-        val atTail = timeline.window.posts.isEmpty() || (lastShownLogSeq > 0L && lastShownLogSeq >= timeline.window.newest)
+        val targetSeq = maxOf(timeline.window.newest, group.lastLogSeq)
+        if (targetSeq <= 0L) return
+        if (group.unread <= 0L && group.readLogSeq >= targetSeq) return
+        val newestVisible = newestVisibleLogSeq(timeline.window)
+        val atTail = newestVisible == 0L || (lastShownLogSeq > 0L && lastShownLogSeq >= newestVisible)
         if (atTail) {
-            session.markRead(target.account, target.group, group.lastLogSeq)
+            session.markRead(target.account, target.group, targetSeq)
         }
     }
     private fun canResetAgent(anchor: String): Boolean =

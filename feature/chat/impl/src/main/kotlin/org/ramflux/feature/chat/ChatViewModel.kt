@@ -107,6 +107,7 @@ class ChatViewModel @Inject constructor(
 
     /** The SDK reported sending available for the open conversation (queued sends may go). */
     private var sendReady = false
+    private var lastShownId: String? = null
     private var lastMarked: String? = null
     private var lastConfirmedMarked: String? = null
     private var markRefused = false
@@ -309,6 +310,7 @@ class ChatViewModel @Inject constructor(
                         needsResumeRefresh = false
                         read()
                     }
+                    lastShownId?.let(::shown)
                 }
             }
             val now = workable()
@@ -417,6 +419,7 @@ class ChatViewModel @Inject constructor(
                         needsResumeRefresh = false
                         read()
                     }
+                    lastShownId?.let(::shown)
                 }
             }
             is ChatAction.Draft -> if (!local.value.sending && target != null && session.status.value.phase == ClientPhase.OPEN) {
@@ -1718,7 +1721,8 @@ class ChatViewModel @Inject constructor(
             read()
             return
         }
-        if (markRefused || session.status.value.phase != ClientPhase.OPEN) return
+        lastShownId = id
+        if (markRefused || !session.status.value.isLive()) return
         val incomingIndex = (index downTo 0).firstOrNull { window[it].isIncomingReadable() } ?: return
         val incoming = window[incomingIndex]
         val marked = lastMarked?.let { last -> window.indexOfFirst { it.id == last } } ?: -1
@@ -1732,20 +1736,34 @@ class ChatViewModel @Inject constructor(
             when (result) {
                 is ClientResult.Ready -> confirmMarked(incoming.id)
                 is ClientResult.Unavailable -> {
+                    clientDebugEvent("chat.mark_read.unavailable:" + result.reason.name)
                     if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
                     markRefused = true
                 }
                 is ClientResult.Failed -> {
+                    val code = if (result.problem.isAccountCommandBackpressure) {
+                        ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE
+                    } else {
+                        result.problem.statusName ?: result.problem.check ?: ("code_" + result.problem.code)
+                    }
+                    clientDebugEvent("chat.mark_read.failed:" + code)
                     if (fallback != null && shouldFallbackCallRead(result.problem)) {
                         val fallbackResult = history.markRead(currentTarget.account, currentTarget.conversation, fallback.id)
                         if (target != currentTarget || generation != session.status.value.generation) return@launch
                         when (fallbackResult) {
                             is ClientResult.Ready -> confirmMarked(fallback.id)
                             is ClientResult.Unavailable -> {
+                                clientDebugEvent("chat.mark_read.fallback_unavailable:" + fallbackResult.reason.name)
                                 if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
                                 markRefused = true
                             }
-                            is ClientResult.Failed -> if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
+                            is ClientResult.Failed -> {
+                                val fallbackCode = fallbackResult.problem.statusName
+                                    ?: fallbackResult.problem.check
+                                    ?: ("code_" + fallbackResult.problem.code)
+                                clientDebugEvent("chat.mark_read.fallback_failed:" + fallbackCode)
+                                if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
+                            }
                         }
                     } else if (lastMarked == incoming.id) {
                         lastMarked = lastConfirmedMarked
@@ -2074,6 +2092,7 @@ class ChatViewModel @Inject constructor(
         persistedOutbox = null
         writingOutbox = null
         sendReady = false
+        lastShownId = null
         lastMarked = null
         lastConfirmedMarked = null
         markRefused = false

@@ -49,10 +49,22 @@ class ConversationsViewModel private constructor(
         avatars: AvatarRepository = NoOpAvatarRepository
     ) : this(directory, accounts, session, identity, avatars, null, Unit)
     private val local = MutableStateFlow(ConversationsState())
+    private val directoryMlsRevision = MutableStateFlow(0L)
     private val channel = Channel<ConversationsEvent>(Channel.BUFFERED)
     val events = channel.receiveAsFlow()
-    val state = combine(local, session.status) { value, status ->
-        if (status.phase == ClientPhase.OPEN) value else ConversationsState(problem = uiText(R.string.ui_private_data_is_closed))
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val mlsSnapshots: Flow<Map<String, MlsGroupLiveState>> =
+        local.map { it.accountId }.distinctUntilChanged().flatMapLatest { accountId ->
+            if (accountId == null || mlsGroups == null) flowOf(emptyMap()) else mlsGroups.liveStates(accountId)
+        }
+
+    val state = combine(local, session.status, mlsSnapshots, directoryMlsRevision) { value, status, snapshots, baseRev ->
+        if (status.phase != ClientPhase.OPEN) {
+            ConversationsState(problem = uiText(R.string.ui_private_data_is_closed))
+        } else {
+            overlayMlsGroups(value, snapshots, baseRev)
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), ConversationsState())
     private var request: Job? = null
     private var reopening: Job? = null
@@ -77,6 +89,7 @@ class ConversationsViewModel private constructor(
             ticket++
             cursor = null
             needsResumeRefresh = false
+            directoryMlsRevision.value = 0L
             windowLock.withLock { window.clear() }
             local.value = ConversationsState()
             if (phase == ClientPhase.OPEN && session.status.value.isLive()) read(more = false, userRefresh = false)
@@ -97,9 +110,13 @@ class ConversationsViewModel private constructor(
                 }
             } else if (wasPausedWhileOpen) {
                 wasPausedWhileOpen = false
-                needsResumeRefresh = false
-                if (request?.isActive != true) {
-                    read(more = false, userRefresh = false)
+                if (visible) {
+                    needsResumeRefresh = false
+                    if (request?.isActive != true) {
+                        read(more = false, userRefresh = false)
+                    }
+                } else {
+                    needsResumeRefresh = true
                 }
             }
         }
@@ -118,6 +135,7 @@ class ConversationsViewModel private constructor(
             avatarJob?.cancel()
             stopWatch()
             cursor = null
+            directoryMlsRevision.value = 0L
             windowLock.withLock { window.clear() }
             read(more = false, userRefresh = false)
         }
@@ -160,12 +178,20 @@ class ConversationsViewModel private constructor(
             ConversationsAction.Compose -> viewModelScope.launch { channel.send(ConversationsEvent.Compose) }
             ConversationsAction.OpenRequests -> viewModelScope.launch { channel.send(ConversationsEvent.Requests) }
             is ConversationsAction.Visible -> {
+                val wasVisible = visible
                 visible = action.visible
                 if (visible) {
                     if (session.status.value.isLive()) {
                         local.value.accountId?.takeIf { local.value.loaded }?.let(::startWatch)
+                        if (needsResumeRefresh && request?.isActive != true) {
+                            needsResumeRefresh = false
+                            read(more = false, userRefresh = false)
+                        }
                     }
                 } else {
+                    if (wasVisible || local.value.loaded || watch != null) {
+                        needsResumeRefresh = true
+                    }
                     stopWatch()
                 }
             }
@@ -243,6 +269,7 @@ class ConversationsViewModel private constructor(
             try {
                 val selected = account(expected, generation, if (more) previous.accountId else null) ?: return@launch
                 local.update { it.copy(accountId = selected.id, accountLabel = selected.label ?: selected.id) }
+                val mlsRevAtRead = if (!more) mlsGroups?.revision(selected.id) ?: 0L else directoryMlsRevision.value
                 val result = directory.page(selected.id, if (more) cursor else null)
                 current(expected, generation)
                 account(expected, generation, selected.id) ?: return@launch
@@ -274,6 +301,7 @@ class ConversationsViewModel private constructor(
                             unavailable = if (more) previous.unavailable else null,
                             unavailableReason = if (more) previous.unavailableReason else null
                         )
+                        if (!more) directoryMlsRevision.value = mlsRevAtRead
                         local.value = fresh
                         loadAvatars(selected.id, rows)
                         if (visible) startWatch(selected.id)
@@ -341,6 +369,61 @@ class ConversationsViewModel private constructor(
 
     private companion object {
         const val AVATAR_CONCURRENCY = 4
+        const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
+        const val MILLIS_PER_SECOND = 1_000L
+
+        fun normalizeEpochSeconds(value: Long): Long =
+            if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value
+
+        fun overlayMlsGroups(state: ConversationsState, snapshots: Map<String, MlsGroupLiveState>, baseRev: Long): ConversationsState {
+            if (snapshots.isEmpty() || state.rows.isEmpty()) return state
+            var changed = false
+            val updated = state.rows.map { item ->
+                if (!item.group || item.groupId == null) return@map item
+                val snap = snapshots[item.groupId] ?: return@map item
+                val snapActivitySec = snap.lastActivityAt?.let(::normalizeEpochSeconds)
+                val itemActivitySec = (item.timestamp as? UiText.RelativeTime)?.epochSeconds
+                val isNewer = snap.revision > baseRev ||
+                    (snapActivitySec != null && (itemActivitySec == null || snapActivitySec > itemActivitySec))
+                if (!isNewer) return@map item
+                val unreadCount = snap.unread.coerceAtLeast(0L).toULong()
+                val nextUnread = unreadCount.toString()
+                val nextHasUnread = unreadCount > 0uL
+                val nextMentions = snap.unreadMentions.coerceAtLeast(0L)
+                val nextActivitySec = when {
+                    snapActivitySec == null -> itemActivitySec
+                    itemActivitySec == null -> snapActivitySec
+                    else -> maxOf(itemActivitySec, snapActivitySec)
+                }
+                val nextTimestamp = if (nextActivitySec != null && nextActivitySec != itemActivitySec) {
+                    UiText.RelativeTime(nextActivitySec)
+                } else {
+                    item.timestamp
+                }
+                val nextMuted = snap.muted ?: item.muted
+                if (
+                    item.unread == nextUnread &&
+                    item.hasUnread == nextHasUnread &&
+                    item.unreadMentions == nextMentions &&
+                    item.readLogSeq == snap.readLogSeq &&
+                    item.timestamp == nextTimestamp &&
+                    item.muted == nextMuted
+                ) {
+                    item
+                } else {
+                    changed = true
+                    item.copy(
+                        unread = nextUnread,
+                        hasUnread = nextHasUnread,
+                        unreadMentions = nextMentions,
+                        readLogSeq = snap.readLogSeq,
+                        timestamp = nextTimestamp,
+                        muted = nextMuted
+                    )
+                }
+            }
+            return if (changed) state.copy(rows = updated.toPersistentList()) else state
+        }
     }
 
     private fun open(id: String) {
@@ -442,7 +525,8 @@ class ConversationsViewModel private constructor(
             groupId = row.groupId,
             identifier = row.titleIsIdentifier,
             ai = row.ai,
-            peer = row.peer
+            peer = row.peer,
+            unreadMentions = row.unreadMentions
         )
     }.toPersistentList()
 

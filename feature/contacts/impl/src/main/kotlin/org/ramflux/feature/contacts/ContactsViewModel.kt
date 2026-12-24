@@ -56,6 +56,7 @@ class ContactsViewModel @Inject constructor(
     private var myCardQr: InvitationQr? = null
     private var watchedAccount: String? = null
     private var visible = false
+    private var needsResumeRefresh = false
     private var ticket = 0L
     private var activeAccount: String? = null
     private var commands: List<ContactCommand> = emptyList()
@@ -69,6 +70,7 @@ class ContactsViewModel @Inject constructor(
             commands = emptyList()
             ticket++
             activeAccount = null
+            needsResumeRefresh = false
             local.value = ContactsState(tab = local.value.tab)
             if (phase == ClientPhase.OPEN && session.status.value.isLive()) read()
         }
@@ -77,6 +79,7 @@ class ContactsViewModel @Inject constructor(
         var wasPausedWhileOpen = false
         session.status.map { it.phase to it.isLive() }.distinctUntilChanged().collect { (phase, live) ->
             if (!live) {
+                needsResumeRefresh = true
                 if (phase == ClientPhase.OPEN) {
                     request?.cancel()
                     avatarJob?.cancel()
@@ -90,7 +93,12 @@ class ContactsViewModel @Inject constructor(
             } else if (wasPausedWhileOpen) {
                 wasPausedWhileOpen = false
                 if (local.value.page == ContactsPage.LIST && local.value.approval == null) {
-                    read()
+                    if (visible) {
+                        needsResumeRefresh = false
+                        read()
+                    } else {
+                        needsResumeRefresh = true
+                    }
                 } else if (local.value.page == ContactsPage.MY_CARD && local.value.myCard.failed) {
                     loadMyCard()
                 } else if (visible) {
@@ -138,6 +146,7 @@ class ContactsViewModel @Inject constructor(
                         reopening = viewModelScope.launch { session.foreground() }
                     }
                 } else if (status.isLive() && request?.isActive != true && local.value.page == ContactsPage.LIST) {
+                    needsResumeRefresh = false
                     read()
                 }
             }
@@ -145,10 +154,24 @@ class ContactsViewModel @Inject constructor(
             ContactsAction.LoadPrevious -> if (request?.isActive != true && window.previous != null) readPage(forward = false)
             ContactsAction.SetupAccount -> event(ContactsEvent.SetupAccount)
             is ContactsAction.Visible -> {
+                val wasVisible = visible
                 visible = action.visible
                 if (visible) {
-                    if (session.status.value.isLive()) activeAccount?.let(::startWatch)
+                    if (session.status.value.isLive()) {
+                        activeAccount?.let(::startWatch)
+                        val canRefresh = needsResumeRefresh &&
+                            local.value.page == ContactsPage.LIST &&
+                            local.value.approval == null &&
+                            request?.isActive != true
+                        if (canRefresh) {
+                            needsResumeRefresh = false
+                            read()
+                        }
+                    }
                 } else {
+                    if (wasVisible || local.value.loaded || watch != null) {
+                        needsResumeRefresh = true
+                    }
                     stopWatch()
                 }
             }

@@ -540,4 +540,32 @@ class ContactsViewModelTest {
         assertNull(vm.state.value.problem)
         assertEquals(listOf("link", "link2"), vm.state.value.rows.map { it.id })
     }
+
+    @Test fun hiddenWatchStopRefreshesContactsWhenReturningVisible() = runTest(timeout = 5.seconds) {
+        var contacts = listOf(ContactSummary("link", "peer", "Name", false, "root"))
+        val repo = FakeContactDirectory().apply {
+            reading = { ClientResult.Ready(contacts) }
+        }
+        val vm = ContactsViewModel(repo, FakeContactsAccounts(), FakeContactsSession())
+        observe(vm)
+        vm.onAction(ContactsAction.Visible(true))
+        runCurrent()
+        assertEquals(listOf("link"), vm.state.value.rows.map { it.id })
+        assertEquals(1, repo.watchers)
+        val readsBeforeHide = repo.reads
+
+        vm.onAction(ContactsAction.Visible(false))
+        runCurrent()
+        assertEquals(0, repo.watchers)
+        contacts = listOf(
+            ContactSummary("link", "peer", "Name", false, "root"),
+            ContactSummary("link2", "peer2", "Added While Hidden", false, "root2")
+        )
+
+        vm.onAction(ContactsAction.Visible(true))
+        runCurrent()
+        assertEquals(1, repo.watchers)
+        assertEquals(readsBeforeHide + 1, repo.reads)
+        assertEquals(listOf("link", "link2"), vm.state.value.rows.map { it.id })
+    }
 }

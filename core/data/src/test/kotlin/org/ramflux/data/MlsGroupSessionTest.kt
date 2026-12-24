@@ -2204,6 +2204,75 @@ class MlsGroupSessionTest {
         assertEquals(MlsMembership.MEMBER, s2.membershipNow(account, group))
         assertEquals(listOf("a-me", "a-bob"), s2.members(account, group).first().rows.map { it.anchor })
     }
+
+    @Test fun markReadFailureRollsBackWithoutFakeZeroingAndCoalescesInFlightHigherLogSeq() = runTest {
+        val backpressure = ClientProblem(
+            ClientFailureKind.FAILED,
+            15,
+            ClientOutcome.NONE,
+            statusName = "RateLimited",
+            check = ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE,
+        )
+        var failFirst = true
+        val calls = mutableListOf<Long>()
+        val inFlightGate = CompletableDeferred<ClientResult<MlsGroupRead>>()
+        var blockNext = false
+        val unreadGroup = testGroup(group).copy(lastLogSeq = 10L, unread = 2L, unreadMentions = 1L, readLogSeq = 8L)
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun list(account: String, cursor: String?) = ClientResult.Ready(MlsGroupPage(listOf(unreadGroup), null))
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(unreadGroup)
+            override suspend fun pendingJoins(account: String) = ClientResult.Ready(emptyList<MlsGroupPending>())
+            override suspend fun markRead(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupRead> {
+                calls += logSeq
+                if (failFirst) {
+                    failFirst = false
+                    return ClientResult.Failed(backpressure)
+                }
+                if (blockNext) {
+                    blockNext = false
+                    return inFlightGate.await()
+                }
+                return ClientResult.Ready(MlsGroupRead(logSeq, unread = if (logSeq >= 10L) 0L else 1L, unreadMentions = 0L))
+            }
+        }
+        val s = MlsGroupSession(repo, scope(this))
+        s.loadGroups(account)
+        s.loadInfo(account, group)
+        runCurrent()
+        assertEquals(2L, s.groups(account).first().rows.single().unread)
+        assertEquals(2L, s.liveStates(account).first().getValue(group).unread)
+
+        // Negative control: first markRead fails with account_command_backpressure -> unread stays 2 (zero fake clear)
+        // and markingRead/lastMarkedRead roll back cleanly so retry succeeds.
+        s.markRead(account, group, 10L)
+        runCurrent()
+        assertEquals(listOf(10L), calls)
+        assertEquals(2L, s.groups(account).first().rows.single().unread)
+        assertEquals(1L, s.groups(account).first().rows.single().unreadMentions)
+        assertEquals(2L, s.info(account, group).first().group?.unread)
+        assertEquals(2L, s.liveStates(account).first().getValue(group).unread)
+
+        // Positive control 1: in-flight markRead(9) coalesces concurrent markRead(10) and drains follow-up markRead(10).
+        blockNext = true
+        s.markRead(account, group, 9L)
+        runCurrent()
+        s.markRead(account, group, 10L)
+        runCurrent()
+        assertEquals(listOf(10L, 9L), calls)
+        inFlightGate.complete(ClientResult.Ready(MlsGroupRead(9L, unread = 1L, unreadMentions = 0L)))
+        runCurrent()
+        assertEquals(listOf(10L, 9L, 10L), calls)
+        assertEquals(0L, s.groups(account).first().rows.single().unread)
+        assertEquals(0L, s.groups(account).first().rows.single().unreadMentions)
+        assertEquals(0L, s.info(account, group).first().group?.unread)
+        assertEquals(0L, s.liveStates(account).first().getValue(group).unread)
+        assertEquals(10L, s.liveStates(account).first().getValue(group).readLogSeq)
+
+        // Duplicate markRead(10) after confirmation is a no-op.
+        s.markRead(account, group, 10L)
+        runCurrent()
+        assertEquals(listOf(10L, 9L, 10L), calls)
+    }
 }
 
 /** A group row of [id]: an owner of an approval group unless told otherwise. */

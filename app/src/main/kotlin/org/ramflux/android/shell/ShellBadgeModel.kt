@@ -22,14 +22,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import org.ramflux.data.AccountAccessRepository
-import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.ConversationChange
 import org.ramflux.data.ConversationDirectoryRepository
 import org.ramflux.data.ConversationSummary
 import org.ramflux.data.MlsGroupListState
+import org.ramflux.data.MlsGroupLiveState
+import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.appLockCovers
+import org.ramflux.data.isLive
 
 /** Unread counts rendered on the top-level shell navigation tabs. */
 data class ShellBadges(
@@ -45,17 +48,50 @@ internal fun formatTabBadge(count: ULong, overflowLabel: String): String? = when
 }
 
 /**
- * Computes shell tab unread counts from the first directory page and live MLS group list state.
- * When [mlsGroups] is loaded, its live group counts supersede the directory snapshot's group rows so
- * reading a group updates both tabs immediately.
+ * Computes shell tab unread counts from the first directory page, live MLS group list state, and live
+ * per-group MLS snapshots. When [mlsGroups] is loaded, its live group counts supersede the directory snapshot's
+ * group rows; even before [mlsGroups] has loaded `group.list` (e.g., when a group is opened directly from Chats),
+ * newer per-group entries in [mlsLiveStates] supersede stale directory group unread counts immediately.
  */
-internal fun computeShellBadges(directoryRows: List<ConversationSummary>, mlsGroups: MlsGroupListState?): ShellBadges {
+internal fun computeShellBadges(
+    directoryRows: List<ConversationSummary>,
+    mlsGroups: MlsGroupListState?,
+    mlsLiveStates: Map<String, MlsGroupLiveState> = emptyMap(),
+    directoryMlsRevision: Long = 0L
+): ShellBadges {
     val groupsUnread = if (mlsGroups != null && mlsGroups.loaded) {
-        mlsGroups.rows.fold(0uL) { acc, row -> saturatingAdd(acc, row.unread.coerceAtLeast(0L).toULong()) }
+        mlsGroups.rows.asSequence()
+            .fold(0uL) { acc, row ->
+                val live = mlsLiveStates[row.groupId]
+                val useLive = live != null && live.readLogSeq > row.readLogSeq && live.lastLogSeq >= row.lastLogSeq
+                val muted = live?.muted ?: (row.push == MlsGroupPush.NONE)
+                if (muted) {
+                    acc
+                } else {
+                    val unread = if (useLive) live.unread else row.unread
+                    saturatingAdd(acc, unread.coerceAtLeast(0L).toULong())
+                }
+            }
     } else {
         directoryRows.asSequence()
-            .filter { it.group && !it.archived && !it.muted }
-            .fold(0uL) { acc, row -> saturatingAdd(acc, unreadContribution(row)) }
+            .filter { it.group && !it.archived }
+            .fold(0uL) { acc, row ->
+                val live = row.groupId?.let { mlsLiveStates[it] }
+                val liveActivitySec = live?.lastActivityAt?.let(::normalizeEpochSeconds)
+                val rowActivity = row.lastActivity
+                val useLive = live != null && (
+                    live.revision > directoryMlsRevision ||
+                        (liveActivitySec != null && (rowActivity == null || liveActivitySec > rowActivity))
+                    )
+                if (useLive) {
+                    val muted = live.muted ?: row.muted
+                    if (muted) acc else saturatingAdd(acc, live.unread.coerceAtLeast(0L).toULong())
+                } else if (!row.muted) {
+                    saturatingAdd(acc, unreadContribution(row))
+                } else {
+                    acc
+                }
+            }
     }
     val directUnread = directoryRows.asSequence()
         .filter { !it.group && !it.archived && !it.muted }
@@ -65,6 +101,9 @@ internal fun computeShellBadges(directoryRows: List<ConversationSummary>, mlsGro
         groups = groupsUnread
     )
 }
+
+private fun normalizeEpochSeconds(value: Long): Long =
+    if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value
 
 private fun unreadContribution(row: ConversationSummary): ULong = when {
     row.unread > 0uL -> row.unread
@@ -86,9 +125,14 @@ class ShellBadgeModel @Inject constructor(
     private val mlsGroups: MlsGroupSession
 ) : ViewModel() {
 
+    private data class DirectorySnapshot(
+        val rows: List<ConversationSummary> = emptyList(),
+        val mlsRevision: Long = 0L
+    )
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val badges: StateFlow<ShellBadges> = session.status
-        .map { (it.phase == ClientPhase.OPEN && !it.suspended && !it.appLockCovers()) to it.generation }
+        .map { (it.isLive() && !it.appLockCovers()) to it.generation }
         .distinctUntilChanged()
         .flatMapLatest { (live, _) ->
             if (!live) {
@@ -102,8 +146,8 @@ class ShellBadgeModel @Inject constructor(
             if (account == null) {
                 flowOf(ShellBadges())
             } else {
-                combine(directoryRows(account), mlsGroups.groups(account)) { rows, groups ->
-                    computeShellBadges(rows, groups)
+                combine(directorySnapshots(account), mlsGroups.groups(account), mlsGroups.liveStates(account)) { snapshot, groups, live ->
+                    computeShellBadges(snapshot.rows, groups, live, snapshot.mlsRevision)
                 }
             }
         }
@@ -115,20 +159,45 @@ class ShellBadgeModel @Inject constructor(
         return catalog.accounts.singleOrNull { it.id == catalog.activeId && it.unlocked }?.id
     }
 
-    private fun directoryRows(account: String): Flow<List<ConversationSummary>> = flow {
-        emit(emptyList())
+    private fun directorySnapshots(account: String): Flow<DirectorySnapshot> = flow {
+        var cached = emptyList<ConversationSummary>()
+        var lastPageMlsRevision = 0L
+        emit(DirectorySnapshot())
         while (true) {
-            merge(flowOf(Unit), conversations.changes(account).map { })
+            merge(
+                flowOf<ConversationChange?>(null),
+                conversations.changes(account).map { (it as? ClientResult.Ready)?.value }
+            )
                 .conflate()
-                .collect {
+                .collect { change ->
+                    val revBeforePage = mlsGroups.revision(account)
                     val page = (conversations.page(account, null) as? ClientResult.Ready)?.value
-                    if (page != null) emit(page.rows)
+                    if (page != null) {
+                        cached = page.rows
+                        lastPageMlsRevision = revBeforePage
+                        emit(DirectorySnapshot(cached, lastPageMlsRevision))
+                    } else if (change != null) {
+                        val updated = applyDirectoryChange(cached, change)
+                        if (updated != null) {
+                            cached = updated
+                            emit(DirectorySnapshot(cached, lastPageMlsRevision))
+                        }
+                    }
                 }
             delay(RESUBSCRIBE_MS)
         }
     }
+
+    private fun applyDirectoryChange(rows: List<ConversationSummary>, change: ConversationChange): List<ConversationSummary>? =
+        when (change) {
+            is ConversationChange.Upsert -> rows.filterNot { it.id == change.row.id } + change.row
+            is ConversationChange.Remove -> rows.filterNot { it.id == change.id }
+            ConversationChange.Requests, ConversationChange.Reload -> null
+        }
 }
 
 private const val MAX_TAB_BADGE = 99uL
 private const val RESUBSCRIBE_MS = 2_000L
 private const val STOP_MS = 5_000L
+private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
+private const val MILLIS_PER_SECOND = 1_000L
