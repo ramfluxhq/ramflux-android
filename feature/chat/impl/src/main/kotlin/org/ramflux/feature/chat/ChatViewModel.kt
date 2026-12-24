@@ -253,6 +253,17 @@ class ChatViewModel @Inject constructor(
     /** The PRX history erase steps of the open conversation, by PRX target (null: PRX named none). */
     private val eraseSteps = LinkedHashMap<String?, HistoryEraseState>()
 
+    /** Short optimistic DM reaction holds keyed by `(messageId, token)` across immediate pre-commit `read()`. */
+    private data class PendingDmReaction(
+        val messageId: String,
+        val token: String,
+        val remove: Boolean,
+        val baselineCount: Int,
+        val baselineMine: Boolean,
+        val expiresAtMs: Long
+    )
+    private val pendingDmReactions = LinkedHashMap<Pair<String, String>, PendingDmReaction>()
+
     /** The last message this chat deleted for everyone, which a PRX history erase retry deletes again. */
     private var lastErased: Pair<Target, String>? = null
     private var needsRefresh = false
@@ -355,6 +366,7 @@ class ChatViewModel @Inject constructor(
         outbox.clear()
         settledSendEvents.clear()
         recentlySent.clear()
+        pendingDmReactions.clear()
         outboxRestored = null
         persistedOutbox = null
         writingOutbox = null
@@ -508,8 +520,25 @@ class ChatViewModel @Inject constructor(
                 if (row != null && row.delivery == null && isConfirmedWireId(row.id) &&
                     !row.deleted && !row.placeholder && !row.service && ChatReaction.accepts(action.token)
                 ) {
-                    mutate(row.id) { account, conversation, id, operation ->
-                        history.react(account, conversation, id, action.token, false, operation)
+                    val existing = row.reactions.firstOrNull { it.token == action.token }
+                    val remove = existing?.mine == true
+                    val baselineCount = existing?.count ?: 0
+                    val baselineMine = existing?.mine == true
+                    val targetId = row.id
+                    val token = action.token
+                    mutate(targetId) { account, conversation, id, operation ->
+                        history.react(account, conversation, id, token, remove, operation).also { res ->
+                            if (res is ClientResult.Ready) {
+                                pendingDmReactions[id to token] = PendingDmReaction(
+                                    messageId = id,
+                                    token = token,
+                                    remove = remove,
+                                    baselineCount = baselineCount,
+                                    baselineMine = baselineMine,
+                                    expiresAtMs = clockMs() + 15_000L
+                                )
+                            }
+                        }
                     }
                 } else {
                     local.update { it.copy(selectedId = null) }
@@ -2323,6 +2352,7 @@ class ChatViewModel @Inject constructor(
         outbox.clear()
         settledSendEvents.clear()
         recentlySent.clear()
+        pendingDmReactions.clear()
         outboxRestored = null
         draftKnown = null
         persistedOutbox = null
@@ -2925,10 +2955,60 @@ class ChatViewModel @Inject constructor(
             row.placeholder,
             centred,
             receiptLabel(row.receipts),
-            row.reactions.map { ReactionCount(it.token, it.count) }.toPersistentList(),
+            reconcileDmReactions(
+                row.id,
+                row.reactions.map { ReactionCount(it.token, it.count, it.mine) }
+            ).toPersistentList(),
             attachments = if (row.deleted) persistentListOf() else row.attachments.map { attachmentItem(it, row.own) }.toPersistentList(),
             senderAi = row.senderAi
         )
+    }
+
+    private fun reconcileDmReactions(messageId: String, authoritative: List<ReactionCount>): List<ReactionCount> {
+        if (pendingDmReactions.isEmpty()) return authoritative
+        val now = clockMs()
+        pendingDmReactions.entries.removeAll { it.value.expiresAtMs <= now }
+        val matching = pendingDmReactions.entries
+            .filter { it.value.messageId == messageId }
+            .map { it.key to it.value }
+        if (matching.isEmpty()) return authoritative
+        val merged = authoritative.toMutableList()
+        for ((key, pending) in matching) {
+            val idx = merged.indexOfFirst { it.token == pending.token }
+            if (pending.remove) {
+                if (idx >= 0) {
+                    val cur = merged[idx]
+                    val caughtUp = !cur.mine && (!pending.baselineMine || cur.count < pending.baselineCount)
+                    if (caughtUp) {
+                        pendingDmReactions.remove(key)
+                    } else {
+                        val nextCount = if (cur.mine || cur.count >= pending.baselineCount) {
+                            (cur.count - 1).coerceAtLeast(0)
+                        } else {
+                            cur.count
+                        }
+                        if (nextCount == 0) {
+                            merged.removeAt(idx)
+                        } else {
+                            merged[idx] = ReactionCount(cur.token, nextCount, mine = false)
+                        }
+                    }
+                } else {
+                    pendingDmReactions.remove(key)
+                }
+            } else if (idx >= 0) {
+                val cur = merged[idx]
+                if (cur.mine) {
+                    pendingDmReactions.remove(key)
+                } else {
+                    val nextCount = if (pending.baselineMine) cur.count else maxOf(cur.count, pending.baselineCount + 1)
+                    merged[idx] = ReactionCount(cur.token, nextCount, mine = true)
+                }
+            } else {
+                merged += ReactionCount(pending.token, maxOf(1, pending.baselineCount + 1), mine = true)
+            }
+        }
+        return merged
     }
 
     /** Records the attachment references of new rows, purges erased ones and looks up held files. */
@@ -4565,7 +4645,7 @@ private fun isDeterministicSendRefusal(problem: ClientProblem): Boolean =
 private val ONLINE_RETRY_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L)
 
 /** Bounded status reconciliation delays (ms) for async `pending` sends in case `conversation.send.changed` is missed. */
-private val ASYNC_STATUS_POLL_DELAYS_MS = listOf(0L, 120L, 400L, 1_200L)
+private val ASYNC_STATUS_POLL_DELAYS_MS = listOf(0L, 120L, 400L, 1_200L, 3_000L, 7_000L, 12_000L, 25_000L)
 
 /** Clock skew tolerance (seconds) when reconciling a local text outbox entry against server history. */
 private const val RECONCILE_CLOCK_SKEW_SECS = 30L

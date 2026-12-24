@@ -11,7 +11,7 @@ sealed interface TimelineMetadata {
     val createdAt: Long?
     val hlcMs: Long? get() = null
 }
-data class TimelineReaction(val token: String, val count: Int) {
+data class TimelineReaction(val token: String, val count: Int, val mine: Boolean = false) {
     override fun toString() = "TimelineReaction(<redacted>)"
 }
 data class TimelineReceipt(val deviceId: String, val state: String) {
@@ -664,7 +664,13 @@ object MessageHistoryMetadataReader {
             val token = fields.text(entry, "token") ?: return@mapNotNull null
             val count = fields.optionalUnsigned(entry, "count") ?: return@mapNotNull null
             if (!reactionToken(token) || count !in 1..10_000 || !seen.add(token)) null
-            else TimelineReaction(token, count.toInt())
+            else {
+                val mine = fields.optionalBoolean(entry, "mine") == true ||
+                    fields.optionalBoolean(entry, "is_me") == true ||
+                    fields.optionalBoolean(entry, "me") == true ||
+                    fields.optionalBoolean(entry, "reacted_by_me") == true
+                TimelineReaction(token, count.toInt(), mine)
+            }
         }
     }
 

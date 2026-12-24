@@ -141,7 +141,7 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
             val author = row.senderRoot?.takeIf { !row.own }?.let { peers[it] }
             MessageSummary(
                 row.id, row.sender, row.own, row.deleted, row.text, row.createdAt, row.revision, row.edited,
-                row.reactions.map { MessageReaction(it.token, it.count) },
+                row.reactions.map { MessageReaction(it.token, it.count, it.mine) },
                 row.receipts.map { MessageReceipt(it.deviceId, it.state) },
                 row.replyPreview, row.placeholder, row.service,
                 if (row.deleted) emptyList() else row.attachments.map { attachment(row, it) },

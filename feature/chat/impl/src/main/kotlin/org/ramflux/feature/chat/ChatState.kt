@@ -110,8 +110,8 @@ enum class LocalDelivery {
     FAILED
 }
 
-/** One reaction token with its count; the token is peer-controlled text. */
-@Immutable data class ReactionCount(val token: String, val count: Int)
+/** One reaction token with its count and own-reaction marker; the token is peer-controlled text. */
+@Immutable data class ReactionCount(val token: String, val count: Int, val mine: Boolean = false)
 
 /** What an MLS group row shows besides its text: a send state (the SDK owns queued and delayed posts) or "Deleting…". */
 enum class GroupDeliveryKind { QUEUED, DELAYED, NOT_SENT, DELETING }

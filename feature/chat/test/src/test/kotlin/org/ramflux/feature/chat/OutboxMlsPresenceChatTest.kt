@@ -595,4 +595,147 @@ class OutboxMlsPresenceChatTest {
             sessionScope.cancel()
         }
     }
+
+    @Test
+    fun extendedAsyncStatusPollCatchesDelayedMultiDeviceBurstFailureAndDmReactionTogglesOptimistically() = runTest(timeout = 10.seconds) {
+        // 1) Delayed multi-device send failure arriving after 10s (past the old 1.72s poll window):
+        //    verify poll at 12s transitions the tail send to FAILED deterministically!
+        var statusPolls = 0
+        val reactCalls = mutableListOf<Triple<String, String, Boolean>>()
+        val baseRow = MessageSummary(
+            id = "wire-msg-rx-1",
+            sender = "peer-dev",
+            own = false,
+            deleted = false,
+            text = "React to this message",
+            createdAt = 1_710_000_000L,
+            reactions = listOf(org.ramflux.data.MessageReaction("❤️", 1, mine = false))
+        )
+        var currentRows = listOf(baseRow)
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            heading = ClientResult.Ready(ConversationHeader("Peer", peer = "root-peer"))
+            reading = { ClientResult.Ready(currentRows) }
+            paging = { ClientResult.Ready(TimelinePage(rows = currentRows, older = null)) }
+            sendStatusFor = {
+                statusPolls += 1
+                // First 6 polls (0ms, 120ms, 400ms, 1.2s, 3s, 7s) stay "pending"; 7th poll (12s) reports "failed"!
+                if (statusPolls < 7) {
+                    ClientResult.Ready(
+                        SendStatusSummary(
+                            phase = "pending",
+                            delivered = false,
+                            effects = null,
+                            cancelled = false,
+                            messageId = null
+                        )
+                    )
+                } else {
+                    ClientResult.Ready(
+                        SendStatusSummary(
+                            phase = "failed",
+                            delivered = false,
+                            effects = null,
+                            cancelled = false,
+                            messageId = null,
+                            errorCode = "ContactRequestPending"
+                        )
+                    )
+                }
+            }
+        }
+        val wrappedHistory = object : org.ramflux.data.MessageHistoryRepository by history {
+            override suspend fun send(account: String, conversation: String, text: String, operationId: String): ClientResult<SendReceipt> =
+                ClientResult.Ready(
+                    SendReceipt(
+                        messageId = null,
+                        pending = true,
+                        clientMessageId = "cmi-$operationId"
+                    )
+                )
+
+            override suspend fun react(
+                account: String,
+                conversation: String,
+                message: String,
+                token: String,
+                remove: Boolean,
+                operationId: String
+            ): ClientResult<Unit> {
+                reactCalls += Triple(message, token, remove)
+                return ClientResult.Ready(Unit)
+            }
+        }
+        val session = FakeChatSession().apply {
+            status.value = status.value.copy(appLock = AppLockPhase.OPEN)
+        }
+        val vm = ChatViewModel(
+            history = wrappedHistory,
+            accounts = FakeChatAccounts(),
+            session = session,
+            drafts = FakeChatDrafts(),
+            media = UnavailableMediaRepository(),
+            stager = NoMediaStager,
+            queue = MediaTransfers(UnavailableMediaRepository(), session, backgroundScope),
+            cards = UnavailableCardSessionRepository(),
+            network = NetworkConnectivity { true }
+        ).apply {
+            clockMs = { testScheduler.currentTime + 1_710_000_000_000L }
+        }
+        observe(vm)
+        vm.onAction(ChatAction.Load("a", "dm:peer", null, "Peer"))
+        advanceUntilIdle()
+
+        // Positive + Negative control on DM reactions:
+        // Peer-only reaction `❤️` starts with `mine = false`.
+        val initialItem = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id == "wire-msg-rx-1" }
+        assertEquals(listOf(ReactionCount("❤️", 1, mine = false)), initialItem.reactions)
+
+        // First tap on `👍` sends `remove = false` and holds `ReactionCount("👍", 1, mine = true)` even while
+        // `currentRows` still returns stale pre-commit reactions without `👍`!
+        vm.onAction(ChatAction.Select("wire-msg-rx-1"))
+        vm.onAction(ChatAction.React("👍"))
+        advanceUntilIdle()
+        assertEquals(listOf(Triple("wire-msg-rx-1", "👍", false)), reactCalls)
+        val afterAdd = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id == "wire-msg-rx-1" }
+        assertTrue(afterAdd.reactions.contains(ReactionCount("👍", 1, mine = true)))
+        assertTrue(afterAdd.reactions.contains(ReactionCount("❤️", 1, mine = false)))
+
+        // Second tap on `👍` (where `mine == true`) sends `remove = true` and drops `👍` even if
+        // `currentRows` transiently still returns `👍` with `mine = true`!
+        currentRows = listOf(
+            baseRow.copy(
+                reactions = listOf(
+                    org.ramflux.data.MessageReaction("❤️", 1, mine = false),
+                    org.ramflux.data.MessageReaction("👍", 1, mine = true)
+                )
+            )
+        )
+        vm.onAction(ChatAction.Select("wire-msg-rx-1"))
+        vm.onAction(ChatAction.React("👍"))
+        advanceUntilIdle()
+        assertEquals(
+            listOf(
+                Triple("wire-msg-rx-1", "👍", false),
+                Triple("wire-msg-rx-1", "👍", true)
+            ),
+            reactCalls
+        )
+        val afterRemove = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id == "wire-msg-rx-1" }
+        assertFalse(afterRemove.reactions.any { it.token == "👍" })
+
+        // Now send an async message whose failure only surfaces on the 12s poll (>= 7th poll):
+        // at t < 7s it is still SENDING (negative control), and after advancing through 12s it transitions to FAILED!
+        vm.onAction(ChatAction.Draft("Delayed burst tail"))
+        vm.onAction(ChatAction.Send)
+        testScheduler.advanceTimeBy(4_500L)
+        testScheduler.runCurrent()
+        val midFlight = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id != "wire-msg-rx-1" }
+        assertEquals(LocalDelivery.SENDING, midFlight.delivery)
+
+        advanceUntilIdle()
+        val settledTail = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id != "wire-msg-rx-1" }
+        assertEquals(LocalDelivery.FAILED, settledTail.delivery)
+        assertTrue("extended status poll schedule must reach >= 7th poll (12s)", statusPolls >= 7)
+    }
 }

@@ -74,11 +74,32 @@ class MessageHistoryMetadataTest {
         assertEquals("edited", edited.text)
         assertTrue(edited.edited)
         assertEquals("+", edited.reactions.single().token)
+        assertFalse(edited.reactions.single().mine)
         assertEquals("read", edited.receipts.single().state)
         val reply = rows[1] as MessageHistoryEntry
         assertEquals("edited", reply.replyPreview)
         assertEquals("member joined", (rows[2] as MessageHistoryEntry).text)
         assertTrue((rows[2] as MessageHistoryEntry).service)
+    }
+
+    @Test fun reactionsParseMineFlagsAndKeepPeerOnlyFalse() {
+        val raw = page(
+            message(
+                "rx-row",
+                15_000,
+                """"text":"hi","author":{"device_id":"peer"},""" +
+                    """"reactions":[{"token":"👍","count":2,"mine":true},{"token":"🔥","count":1,"is_me":true},{"token":"❤️","count":1,"mine":false}]""",
+            ),
+        )
+        val entry = read(raw).single() as MessageHistoryEntry
+        assertEquals(
+            listOf(
+                TimelineReaction("👍", 2, mine = true),
+                TimelineReaction("🔥", 1, mine = true),
+                TimelineReaction("❤️", 1, mine = false),
+            ),
+            entry.reactions,
+        )
     }
 
     @Test fun erasureAndBadSequencePlaceholderDoNotFailAValidSibling() {

@@ -240,7 +240,10 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
     private fun parseRunApproval(row: JsonObject): AgentRunApproval = AgentRunApproval(
         approvalId = requireNotNull(nonBlankText(row, "approvalId")),
         conversationId = requireNotNull(nonBlankText(row, "conversationId")),
-        agent = text(row, "agent").orEmpty(),
+        agent = nonBlankText(row, "agent")
+            ?: nonBlankText(row, "agentAnchor")
+            ?: nonBlankText(row, "agentAccountId")
+            ?: "",
         status = requireNotNull(nonBlankText(row, "status")),
         tool = text(row, "tool").orEmpty(),
         preview = text(row, "preview").orEmpty(),

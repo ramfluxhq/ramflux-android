@@ -290,7 +290,10 @@ internal object MlsGroupChatMapping {
                     content = UiText.Empty,
                     sentAt = sentAt,
                     replyPreview = replyPreviewOf(post, byPost, cardStates),
-                    reactions = post.reactions.filter { it.count > 0L }.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
+                    reactions = post.reactions
+                        .filter { it.count > 0L }
+                        .map { ReactionCount(it.token, it.count.toInt(), it.mine) }
+                        .toImmutableList(),
                     senderAi = author?.aiFlag == true,
                     groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
                     deletable = (own || isAdmin) && !deleting && post.logSeq != null,
@@ -373,7 +376,10 @@ internal object MlsGroupChatMapping {
             revision = post.revision,
             edited = !deleted && (post.editedAt != null || post.revision > 1L),
             replyPreview = replyPreviewOf(post, byPost, cardStates),
-            reactions = post.reactions.filter { it.count > 0L }.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
+            reactions = post.reactions
+                .filter { it.count > 0L }
+                .map { ReactionCount(it.token, it.count.toInt(), it.mine) }
+                .toImmutableList(),
             attachments = attachments.toImmutableList(),
             senderAi = author?.aiFlag == true,
             groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,

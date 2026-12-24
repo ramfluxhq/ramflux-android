@@ -12,7 +12,7 @@ sealed interface TimelineSummary {
     val createdAt: Long?
     val hlcMs: Long? get() = null
 }
-data class MessageReaction(val token: String, val count: Int) {
+data class MessageReaction(val token: String, val count: Int, val mine: Boolean = false) {
     override fun toString() = "MessageReaction(<redacted>)"
 }
 data class MessageReceipt(val deviceId: String, val state: String) {
