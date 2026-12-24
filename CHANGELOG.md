@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Gate the `"Link a new device"` (`link-device`) entry on `Settings -> Devices` and `SettingsViewModel` pairing actions to primary devices, showing localized primary-device guidance (`settings_pairing_primary_required`) and keeping the row disabled on secondary devices (`:feature:settings`).
+
 - Bump core SDK pin to 446ad2948251 (cas-pin/446ad2948251) and sync card trust fixtures.
 
 - Fix stale unread badges when returning from DM or MLS group chats to the Chats list (`:core:data`, `:feature:conversations`, `:feature:contacts`, `:feature:chat`, `:app`):

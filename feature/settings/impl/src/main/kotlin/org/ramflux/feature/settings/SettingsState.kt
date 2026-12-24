@@ -243,3 +243,15 @@ val APP_LOCK_TIMEOUTS: List<Long> = listOf(0L, 60_000L, 300_000L, 900_000L, 3_60
 
 /** How the active account leaves this phone: signed out, removed locally, or unlinked (secondary device). */
 enum class SettingsAccountExit { SIGN_OUT, REMOVE, UNLINK_SELF }
+
+/**
+ * True when the active account's local device is known to be a secondary (non-primary) device from
+ * either account capability metadata (`account.list` / `account.status`) or the loaded device directory (`device.list`).
+ */
+val SettingsState.isLocalDeviceSecondary: Boolean
+    get() = (accountDelete.capabilityLoaded && !accountDelete.localDeviceIsPrimary) ||
+        (devicesLoaded && devices.any { it.local } && devices.none { it.local && it.isPrimary })
+
+/** True when an unlocked account is open and this device is eligible to initiate device pairing. */
+val SettingsState.canLinkNewDevice: Boolean
+    get() = accountLabel != null && !isLocalDeviceSecondary

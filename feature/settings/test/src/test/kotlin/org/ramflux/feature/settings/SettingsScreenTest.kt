@@ -509,4 +509,101 @@ class SettingsScreenTest {
         }
         compose.onNodeWithTag("pairing-error").assertIsDisplayed()
     }
+
+    @Test fun linkDeviceRowIsEnabledOnPrimaryAndDisabledWithLocalizedGuidanceOnSecondaryDevice() {
+        var locale by mutableStateOf("en")
+        val actions = mutableListOf<SettingsAction>()
+        var state by mutableStateOf(
+            SettingsState(
+                page = SettingsPage.DEVICES,
+                accountLabel = "Alice",
+                devicesLoaded = true,
+                devices = kotlinx.collections.immutable.persistentListOf(
+                    SettingsDevice("dev-local-primary", local = true, label = "Primary Phone", isPrimary = true)
+                ),
+                accountDelete = SettingsAccountDelete(capabilityLoaded = true, localDeviceIsPrimary = true)
+            )
+        )
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.Locales(LocaleList(locale))) {
+                RamfluxTheme { SettingsScreen(state, actions::add) }
+            }
+        }
+
+        // Positive control: primary local device enables link-device with inviter guidance and navigates to PAIRING on tap.
+        compose.onNodeWithTag("link-device")
+            .assertExists()
+            .assertIsEnabled()
+            .assertTextContains("Link a new device")
+            .assertTextContains("This phone invites and approves it")
+            .performClick()
+        compose.runOnIdle {
+            assertEquals(listOf<SettingsAction>(SettingsAction.Page(SettingsPage.PAIRING)), actions)
+            actions.clear()
+            locale = "zh-CN"
+        }
+        compose.onNodeWithTag("link-device")
+            .assertIsEnabled()
+            .assertTextContains("关联新设备")
+            .assertTextContains("由此手机邀请并批准")
+
+        // Negative control 1: secondary local device (from device directory) keeps row visible, disabled, localized, and inert.
+        compose.runOnIdle {
+            locale = "en"
+            state = SettingsState(
+                page = SettingsPage.DEVICES,
+                accountLabel = "Alice",
+                devicesLoaded = true,
+                devices = kotlinx.collections.immutable.persistentListOf(
+                    SettingsDevice("dev-local-secondary", local = true, label = "OPPO", isPrimary = false),
+                    SettingsDevice("dev-remote-primary", local = false, label = "iPhone", isPrimary = true)
+                )
+            )
+        }
+        compose.onNodeWithTag("link-device")
+            .assertExists()
+            .assertIsNotEnabled()
+            .assertTextContains("Link a new device")
+            .assertTextContains("New devices are linked from your primary device.")
+            .performClick()
+        compose.onNodeWithText("This phone invites and approves it").assertDoesNotExist()
+        compose.runOnIdle {
+            assertTrue(actions.isEmpty())
+            locale = "zh-CN"
+        }
+        compose.onNodeWithTag("link-device")
+            .assertExists()
+            .assertIsNotEnabled()
+            .assertTextContains("关联新设备")
+            .assertTextContains("新设备需要从主设备发起关联。")
+            .performClick()
+        compose.onNodeWithText("由此手机邀请并批准").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
+
+        // Negative control 2: secondary local device known from account capability even before/without device rows.
+        compose.runOnIdle {
+            locale = "en"
+            state = SettingsState(
+                page = SettingsPage.DEVICES,
+                accountLabel = "Alice",
+                devicesLoaded = false,
+                accountDelete = SettingsAccountDelete(capabilityLoaded = true, localDeviceIsPrimary = false)
+            )
+        }
+        compose.onNodeWithTag("link-device")
+            .assertExists()
+            .assertIsNotEnabled()
+            .assertTextContains("New devices are linked from your primary device.")
+            .performClick()
+        compose.runOnIdle {
+            assertTrue(actions.isEmpty())
+            locale = "zh-CN"
+        }
+        compose.onNodeWithTag("link-device")
+            .assertExists()
+            .assertIsNotEnabled()
+            .assertTextContains("新设备需要从主设备发起关联。")
+            .performClick()
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
+    }
 }

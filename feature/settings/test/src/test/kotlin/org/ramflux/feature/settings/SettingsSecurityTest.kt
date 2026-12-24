@@ -587,4 +587,202 @@ class SettingsSecurityTest {
         assertEquals(PairingStep.INVITED, vm.state.value.pairing.step)
         assertNull("successful status poll must clear transient poll error", vm.state.value.pairing.problem)
     }
+
+    @Test fun primaryDeviceAllowsEnteringPairingAndMapsPrimaryRequiredWireRefusal() = runTest(timeout = 5.seconds) {
+        val accounts = FakeSettingsAccounts().apply {
+            result = ClientResult.Ready(
+                AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked", localDeviceIsPrimary = true)), "a")
+            )
+            deleteCapabilityResult = ClientResult.Ready(
+                AccountDeleteCapability(localDeviceIsPrimary = true, canDeleteAccount = true, mode = AccountDeleteMode.PRIMARY_REAUTH)
+            )
+        }
+        val devices = FakeDeviceDirectory().apply {
+            listing = { ClientResult.Ready(listOf(DeviceSummary("local-primary", local = true, epoch = 1u, isPrimary = true))) }
+        }
+        val security = FakeAccountSecurity().apply {
+            begin = ClientResult.Failed(
+                ClientProblem(ClientFailureKind.FAILED, 5, ClientOutcome.REFUSED, statusName = PairingWireResult.PRIMARY_REQUIRED)
+            )
+        }
+        val vm = SettingsViewModel(
+            accounts,
+            devices,
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            security
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        runCurrent()
+
+        assertTrue(vm.state.value.canLinkNewDevice)
+        assertFalse(vm.state.value.isLocalDeviceSecondary)
+        vm.onAction(SettingsAction.Page(SettingsPage.DEVICES))
+        vm.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        runCurrent()
+        assertEquals(SettingsPage.PAIRING, vm.state.value.page)
+
+        vm.onAction(SettingsAction.StartPairing)
+        runCurrent()
+        assertEquals(listOf("begin"), security.calls.filter { it.startsWith("begin") })
+        assertEquals(PairingStep.ENDED, vm.state.value.pairing.step)
+        assertEquals(PairingEnd.FAILED, vm.state.value.pairing.ended)
+        assertEquals(PairingWireResult.PRIMARY_REQUIRED, vm.state.value.pairing.result)
+        assertEquals(
+            org.ramflux.designsystem.uiText(org.ramflux.feature.settings.impl.R.string.settings_pairing_primary_required),
+            vm.state.value.pairing.problem
+        )
+    }
+
+    @Test fun secondaryDeviceRefusesEnteringPairingStartingInvitationScanningQrAndColdLoadRace() = runTest(timeout = 5.seconds) {
+        val qr = validDesktopRendezvousQr()
+
+        // Negative control 1: secondary account capability (even when device.list fails or has not returned rows).
+        val secondaryAccounts = FakeSettingsAccounts().apply {
+            result = ClientResult.Ready(
+                AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked", localDeviceIsPrimary = false)), "a")
+            )
+            deleteCapabilityResult = ClientResult.Ready(
+                AccountDeleteCapability(
+                    localDeviceIsPrimary = false,
+                    canDeleteAccount = true,
+                    mode = AccountDeleteMode.RECOVERY_PHRASE_ONLY
+                )
+            )
+        }
+        val failedDevices = FakeDeviceDirectory().apply {
+            listing = { ClientResult.Failed(ClientProblem(ClientFailureKind.STORAGE, 8, ClientOutcome.NONE)) }
+        }
+        val security1 = FakeAccountSecurity().apply {
+            begin = ClientResult.Ready(PairingInvitation("op-sec", 1u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+        }
+        val vm1 = SettingsViewModel(
+            secondaryAccounts,
+            failedDevices,
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            security1
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm1.state.collect() }
+        runCurrent()
+
+        assertTrue(vm1.state.value.isLocalDeviceSecondary)
+        assertFalse(vm1.state.value.canLinkNewDevice)
+        vm1.onAction(SettingsAction.Page(SettingsPage.DEVICES))
+        vm1.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm1.onAction(SettingsAction.StartPairing)
+        vm1.onAction(SettingsAction.ScanPairingQr(qr))
+        runCurrent()
+        assertEquals(SettingsPage.DEVICES, vm1.state.value.page)
+        assertEquals(PairingStep.IDLE, vm1.state.value.pairing.step)
+        assertEquals(0, security1.calls.count { it.startsWith("begin") })
+
+        // Negative control 2: secondary local device in device directory also blocks pairing even if deleteCapability was unavailable.
+        val secondaryDevices = FakeDeviceDirectory().apply {
+            listing = {
+                ClientResult.Ready(
+                    listOf(
+                        DeviceSummary("local-sec", local = true, epoch = 2u, label = "OPPO", isPrimary = false),
+                        DeviceSummary("remote-prim", local = false, epoch = 1u, label = "Primary", isPrimary = true)
+                    )
+                )
+            }
+        }
+        val security2 = FakeAccountSecurity().apply {
+            begin = ClientResult.Ready(PairingInvitation("op-sec2", 1u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+        }
+        val vm2 = SettingsViewModel(
+            FakeSettingsAccounts(),
+            secondaryDevices,
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            security2
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm2.state.collect() }
+        runCurrent()
+
+        assertTrue(vm2.state.value.isLocalDeviceSecondary)
+        assertFalse(vm2.state.value.canLinkNewDevice)
+        vm2.onAction(SettingsAction.Page(SettingsPage.DEVICES))
+        vm2.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm2.onAction(SettingsAction.StartPairing)
+        vm2.onAction(SettingsAction.ScanPairingQr(qr))
+        runCurrent()
+        assertEquals(SettingsPage.DEVICES, vm2.state.value.page)
+        assertEquals(0, security2.calls.count { it.startsWith("begin") })
+
+        // Negative control 3: cold-load window before read() completes + idle PAIRING demotion bounce.
+        val coldGate = CompletableDeferred<ClientResult<AccountCatalog>>()
+        var allowPrimary = false
+        val gatedAccounts = object : AccountAccessRepository by FakeSettingsAccounts() {
+            override suspend fun list(): ClientResult<AccountCatalog> = if (allowPrimary) {
+                ClientResult.Ready(
+                    AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked", localDeviceIsPrimary = true)), "a")
+                )
+            } else {
+                coldGate.await()
+            }
+        }
+        var currentDevices = listOf(DeviceSummary("local-sec", local = true, epoch = 2u, isPrimary = false))
+        val gatedDevices = FakeDeviceDirectory().apply { listing = { ClientResult.Ready(currentDevices) } }
+        val security3 = FakeAccountSecurity().apply {
+            begin = ClientResult.Ready(PairingInvitation("op-cold", 1u, 2_000_000_000, SecretBytes.take("{}".toByteArray())))
+        }
+        val vm3 = SettingsViewModel(
+            gatedAccounts,
+            gatedDevices,
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            security3
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm3.state.collect() }
+        runCurrent()
+
+        // While initial read() is still in flight, link-device is disabled and pairing actions are refused.
+        assertFalse(vm3.state.value.canLinkNewDevice)
+        vm3.onAction(SettingsAction.Page(SettingsPage.DEVICES))
+        vm3.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        vm3.onAction(SettingsAction.StartPairing)
+        vm3.onAction(SettingsAction.ScanPairingQr(qr))
+        runCurrent()
+        assertEquals(SettingsPage.DEVICES, vm3.state.value.page)
+        assertEquals(0, security3.calls.count { it.startsWith("begin") })
+
+        coldGate.complete(
+            ClientResult.Ready(
+                AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked", localDeviceIsPrimary = false)), "a")
+            )
+        )
+        runCurrent()
+        assertTrue(vm3.state.value.isLocalDeviceSecondary)
+        assertFalse(vm3.state.value.canLinkNewDevice)
+        assertEquals(SettingsPage.DEVICES, vm3.state.value.page)
+
+        // Promote to primary -> enters PAIRING; then demote while idle on PAIRING -> bounces back to DEVICES and refuses StartPairing.
+        allowPrimary = true
+        currentDevices = listOf(DeviceSummary("local-prim", local = true, epoch = 3u, isPrimary = true))
+        vm3.onAction(SettingsAction.Refresh)
+        runCurrent()
+        assertTrue(vm3.state.value.canLinkNewDevice)
+        vm3.onAction(SettingsAction.Page(SettingsPage.PAIRING))
+        runCurrent()
+        assertEquals(SettingsPage.PAIRING, vm3.state.value.page)
+
+        currentDevices = listOf(DeviceSummary("local-sec", local = true, epoch = 4u, isPrimary = false))
+        vm3.onAction(SettingsAction.Refresh)
+        runCurrent()
+        assertEquals(SettingsPage.DEVICES, vm3.state.value.page)
+        assertTrue(vm3.state.value.isLocalDeviceSecondary)
+        vm3.onAction(SettingsAction.StartPairing)
+        runCurrent()
+        assertEquals(0, security3.calls.count { it.startsWith("begin") })
+    }
 }

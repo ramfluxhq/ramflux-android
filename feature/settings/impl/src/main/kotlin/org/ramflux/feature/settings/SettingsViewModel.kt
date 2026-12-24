@@ -118,6 +118,7 @@ class SettingsViewModel @Inject constructor(
             pendingDiagnosticsExport = null
             avatarRevision = null
             avatarGeneration++
+            activeAccount = null
             endPairing()
             ticket++
             local.update {
@@ -267,6 +268,7 @@ class SettingsViewModel @Inject constructor(
             }
             is SettingsAction.ClaimUsername -> submitUsername(action.phrase)
             is SettingsAction.Page -> {
+                if (action.page == SettingsPage.PAIRING && !canLinkFromThisDevice()) return
                 capability?.cancel()
                 local.update {
                     it.copy(
@@ -373,12 +375,14 @@ class SettingsViewModel @Inject constructor(
             }
             SettingsAction.StartPairing -> startPairing()
             is SettingsAction.ScanPairingQr -> scanPairingQr(action.payload)
-            SettingsAction.InvalidPairingQr -> if (local.value.pairing.step == PairingStep.IDLE && pairingJob?.isActive != true) {
-                pairing { it.copy(problem = uiText(R.string.settings_pairing_scan_invalid_qr), result = null) }
-            }
-            SettingsAction.RestartPairingScan -> if (local.value.pairing.step == PairingStep.ENDED && pairingJob?.isActive != true) {
-                pairing { SettingsPairing(step = PairingStep.IDLE, scanAttempt = it.scanAttempt + 1) }
-            }
+            SettingsAction.InvalidPairingQr ->
+                if (canLinkFromThisDevice() && local.value.pairing.step == PairingStep.IDLE && pairingJob?.isActive != true) {
+                    pairing { it.copy(problem = uiText(R.string.settings_pairing_scan_invalid_qr), result = null) }
+                }
+            SettingsAction.RestartPairingScan ->
+                if (canLinkFromThisDevice() && local.value.pairing.step == PairingStep.ENDED && pairingJob?.isActive != true) {
+                    pairing { SettingsPairing(step = PairingStep.IDLE, scanAttempt = it.scanAttempt + 1) }
+                }
             is SettingsAction.InvitationAsText -> pairing { it.copy(invitationAsText = action.text) }
             is SettingsAction.ComparePairing -> pairingStep(
                 PairingStep.COMPARE
@@ -599,8 +603,11 @@ class SettingsViewModel @Inject constructor(
         return first
     }
 
+    private fun canLinkFromThisDevice(current: SettingsState = local.value) = activeAccount != null && current.canLinkNewDevice
+
     private fun startPairing() {
         val account = activeAccount ?: return
+        if (!canLinkFromThisDevice()) return
         if (pairingJob?.isActive == true || local.value.pairing.step !in setOf(PairingStep.IDLE, PairingStep.ENDED)) return
         eraseInvitation()
         pairingState = null
@@ -667,6 +674,7 @@ class SettingsViewModel @Inject constructor(
     /** Starts pairing by delivering a sealed invitation to a scanned desktop rendezvous QR code. */
     private fun scanPairingQr(rawPayload: String) {
         val account = activeAccount ?: return
+        if (!canLinkFromThisDevice()) return
         if (pairingJob?.isActive == true || local.value.pairing.step !in setOf(PairingStep.IDLE, PairingStep.ENDED)) return
         val parsed = PairingRendezvousQr.parse(rawPayload)
         if (parsed == null) {
@@ -766,6 +774,7 @@ class SettingsViewModel @Inject constructor(
     /** Resumes any non-terminal pairing operation persisted for the active account when reopening Pairing. */
     private fun resumePersistedPairingIfAny() {
         val account = activeAccount ?: return
+        if (!canLinkFromThisDevice()) return
         if (pairingJob?.isActive == true || local.value.pairing.step != PairingStep.IDLE) return
         val saved = pairingStore.load(account) ?: return
         pairingAccount = account
@@ -1805,11 +1814,17 @@ class SettingsViewModel @Inject constructor(
     }
     private fun clear(problem: UiText? = null, unavailable: UiText? = null, required: Boolean = false) {
         activeAccount = null
+        if (local.value.page == SettingsPage.PAIRING || local.value.pairing.step != PairingStep.IDLE) {
+            endPairing()
+        }
         local.update {
             it.copy(
-                accountLabel = null, accountShortId = null, devices = persistentListOf(), devicesLoaded = false, status = null,
-                statusProblem = null, deviceProblem = null, problem = problem, unavailable = unavailable, accountRequired = required,
-                networkingRecovery = false, confirmNetworkingRecovery = false
+                page = if (it.page == SettingsPage.PAIRING) SettingsPage.DEVICES else it.page,
+                accountId = null, accountLabel = null, accountShortId = null, devices = persistentListOf(),
+                devicesLoaded = false, status = null, statusProblem = null, deviceProblem = null,
+                problem = problem, unavailable = unavailable, accountRequired = required,
+                networkingRecovery = false, confirmNetworkingRecovery = false,
+                accountDelete = SettingsAccountDelete()
             )
         }
     }
@@ -1830,6 +1845,9 @@ class SettingsViewModel @Inject constructor(
         request = viewModelScope.launch {
             try {
                 val selected = account(expected, generation) ?: return@launch
+                if (activeAccount != null && activeAccount != selected.id) {
+                    clear()
+                }
                 val avatarGenBefore = avatarGeneration
                 val avatarBusyBefore = avatarJob?.isActive == true || local.value.avatar.working
                 val (status, rows, name, recovery, deleteCap, ownAvatar) = coroutineScope {
@@ -1866,7 +1884,19 @@ class SettingsViewModel @Inject constructor(
                 if (local.value.page == SettingsPage.APP_LOCK || local.value.page == SettingsPage.PRIVACY) readAppLock()
                 local.update { current ->
                     val withUsername = applyUsernameStatus(current, name)
-                    withUsername.copy(
+                    val resolvedDevices = when (rows) {
+                        is ClientResult.Ready ->
+                            rows.value.map { row -> SettingsDevice(row.id, row.local, row.label, row.isPrimary) }.toPersistentList()
+                        else -> persistentListOf()
+                    }
+                    val devicesKnowLocal = rows is ClientResult.Ready && resolvedDevices.any { it.local }
+                    val devicesSayPrimary = devicesKnowLocal && resolvedDevices.any { it.local && it.isPrimary }
+                    val resolvedIsPrimary = when {
+                        devicesKnowLocal && !devicesSayPrimary -> false
+                        deleteCap is ClientResult.Ready -> deleteCap.value.localDeviceIsPrimary
+                        else -> confirmed.localDeviceIsPrimary
+                    }
+                    val next = withUsername.copy(
                         // An account without a display name shows the neutral "Account" and its short id; an id is never a
                         // user-facing name.
                         accountId = confirmed.id,
@@ -1881,15 +1911,10 @@ class SettingsViewModel @Inject constructor(
                         } else {
                             current.avatar
                         },
-                        devices = when (rows) {
-                            is ClientResult.Ready ->
-                                rows.value.map { row -> SettingsDevice(row.id, row.local, row.label, row.isPrimary) }.toPersistentList()
-                            else -> persistentListOf()
-                        },
+                        devices = resolvedDevices,
                         accountDelete = current.accountDelete.copy(
                             capabilityLoaded = true,
-                            localDeviceIsPrimary = (deleteCap as? ClientResult.Ready)?.value?.localDeviceIsPrimary
-                                ?: confirmed.localDeviceIsPrimary,
+                            localDeviceIsPrimary = resolvedIsPrimary,
                             canDeleteAccount = (deleteCap as? ClientResult.Ready)?.value?.canDeleteAccount
                                 ?: confirmed.canDeleteAccount,
                             mode = (deleteCap as? ClientResult.Ready)?.value?.mode
@@ -1914,6 +1939,11 @@ class SettingsViewModel @Inject constructor(
                             is ClientResult.Unavailable -> status.reason.message()
                         }
                     )
+                    if (next.page == SettingsPage.PAIRING && next.isLocalDeviceSecondary && next.pairing.step == PairingStep.IDLE) {
+                        next.copy(page = SettingsPage.DEVICES, pairing = SettingsPairing())
+                    } else {
+                        next
+                    }
                 }
             } finally {
                 if (expected == ticket && serial == reads) local.update { it.copy(loading = false) }

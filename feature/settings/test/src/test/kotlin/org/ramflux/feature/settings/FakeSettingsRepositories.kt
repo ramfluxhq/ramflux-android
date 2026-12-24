@@ -11,8 +11,9 @@ class FakeSettingsAccounts : AccountAccessRepository {
     override val revisions: Flow<Int> = revisionsFlow
     var reads = 0
     var result: ClientResult<AccountCatalog> = ClientResult.Ready(
-        AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a")
+        AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked", localDeviceIsPrimary = true)), "a")
     )
+    var deleteCapabilityResult: ClientResult<AccountDeleteCapability>? = null
     override suspend fun list(): ClientResult<AccountCatalog> {
         reads++
         return result
@@ -41,6 +42,9 @@ class FakeSettingsAccounts : AccountAccessRepository {
         recoveryReads += id
         return recovery
     }
+
+    override suspend fun deleteCapability(id: String): ClientResult<AccountDeleteCapability> =
+        deleteCapabilityResult ?: super.deleteCapability(id)
 }
 class FakeDeviceDirectory : DeviceDirectoryRepository {
     var reads = 0

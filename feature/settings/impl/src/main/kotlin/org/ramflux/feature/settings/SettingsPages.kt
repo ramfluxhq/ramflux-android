@@ -1236,7 +1236,7 @@ internal fun LazyListScope.pairingPage(
         PairingStep.IDLE -> {
             item("pairing-scanner") {
                 PairingQrScannerCard(
-                    enabled = state.accountLabel != null,
+                    enabled = state.canLinkNewDevice,
                     scanAttempt = pairing.scanAttempt,
                     onValidQr = { onAction(SettingsAction.ScanPairingQr(it)) },
                     onInvalidQr = { onAction(SettingsAction.InvalidPairingQr) }
@@ -1247,7 +1247,7 @@ internal fun LazyListScope.pairingPage(
                     stringResource(R.string.settings_pairing_show_qr_instead),
                     { onAction(SettingsAction.StartPairing) },
                     kind = KitButtonKind.Secondary,
-                    enabled = state.accountLabel != null,
+                    enabled = state.canLinkNewDevice,
                     tag = "pairing-start"
                 )
             }
@@ -1258,7 +1258,7 @@ internal fun LazyListScope.pairingPage(
                 KitButton(
                     stringResource(R.string.settings_pairing_scan_again),
                     { onAction(SettingsAction.RestartPairingScan) },
-                    enabled = state.accountLabel != null,
+                    enabled = state.canLinkNewDevice,
                     tag = "pairing-scan-again"
                 )
             }
@@ -1267,7 +1267,7 @@ internal fun LazyListScope.pairingPage(
                     stringResource(R.string.settings_pairing_show_qr_instead),
                     { onAction(SettingsAction.StartPairing) },
                     kind = KitButtonKind.Secondary,
-                    enabled = state.accountLabel != null,
+                    enabled = state.canLinkNewDevice,
                     tag = "pairing-start"
                 )
             }

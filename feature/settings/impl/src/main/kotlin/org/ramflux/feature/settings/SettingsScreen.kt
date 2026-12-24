@@ -186,13 +186,20 @@ fun SettingsScreen(
                                 }
                                 SettingsPage.DEVICES -> {
                                     item("link-device") {
+                                        val canLink = state.canLinkNewDevice
                                         KitSectionCard {
                                             KitRow(
                                                 stringResource(R.string.settings_pairing_title),
-                                                { onAction(SettingsAction.Page(SettingsPage.PAIRING)) },
+                                                { if (canLink) onAction(SettingsAction.Page(SettingsPage.PAIRING)) },
                                                 icon = "link",
-                                                value = stringResource(R.string.settings_pairing_row_help),
-                                                enabled = state.accountLabel != null,
+                                                value = stringResource(
+                                                    if (state.isLocalDeviceSecondary) {
+                                                        R.string.settings_pairing_primary_required
+                                                    } else {
+                                                        R.string.settings_pairing_row_help
+                                                    }
+                                                ),
+                                                enabled = canLink,
                                                 divider = false,
                                                 testTag = "link-device"
                                             )
