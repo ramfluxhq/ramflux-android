@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Bump core SDK pin to e85e408d8060 (cas-pin/e85e408d8060) and sync card trust fixtures.
+
 - Harden optimistic DM/MLS timeline reconciliation, PRX supervised approval metadata decoding, `agent.progress` activity tracking, and zero-epoch timestamp guards (`:core:sdk`, `:core:data`, `:feature:conversations`, `:feature:chat`, `:feature:settings`):
   - **PRX Supervised & Remote Task Approval Metadata (`PermissionMetadataReader`, `ChatViewModel`)**: Populate `decision`, `grant`, `conversation`, `task`, `step`, `openingRevision`, `requester`, `assignee`, `executor`, and `reason` on `PermissionDisplayKind.APPROVAL` rows from `grant.list` (`task_binding` / `details.task_binding` / PRX bridge arguments), deduplicate host `mcp_pending_approvals` rows superseded by `task_approval_*` courier rows (`decision_id`), prevent task-bound approvals whose task is retired or terminal from rendering as orphan or decidable cards, filter expired pending approvals, and reload task snapshots on stale approval/task refusals.
   - **Live `agent.progress` Subscriptions & Ghost-Spinner Elimination (`MessageHistoryMetadataReader`, `MessageHistoryRepository`, `DefaultMessageHistoryRepository`, `ChatViewModel`)**: Subscribe to `agent.progress` journal events (`typing`, `delta`, `tool`, `gap`, `final`, `attachment`), track active `turn_id` for `StopAgentTurn` forwarding, and clear `peerTyping` immediately on terminal `agent.progress` (`final`, `cancelled`, `interrupted`) or incoming peer message arrival.
