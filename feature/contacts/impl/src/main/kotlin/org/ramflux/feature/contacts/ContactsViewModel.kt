@@ -297,7 +297,7 @@ class ContactsViewModel @Inject constructor(
     private fun openConversation(call: Boolean) {
         val row = local.value.selected ?: return
         val root = row.root ?: return
-        if (row.request || row.blocked) return
+        if (row.request || row.blocked || row.requestPending) return
         val owner = activeAccount ?: return
         request?.cancel()
         val expected = ++ticket
@@ -498,9 +498,11 @@ class ContactsViewModel @Inject constructor(
                         window.reset(result.value)
                         val rows = window.rows().toPersistentList()
                         local.update {
+                            val updatedSelected = it.selected?.let { sel -> rows.find { row -> row.id == sel.id } ?: sel }
                             it.copy(
                                 loaded = true, accountLabel = selected.label, uncertain = uncertain,
                                 rows = rows,
+                                selected = updatedSelected,
                                 hasMore = window.next != null, hasBefore = window.previous != null
                             )
                         }
@@ -590,7 +592,9 @@ class ContactsViewModel @Inject constructor(
                     ContactChange.REQUESTS -> state.tab != ContactsTab.BLOCKED
                 }
                 if (!affects || request?.isActive == true || state.approval != null) return@collect
-                if (state.page == ContactsPage.LIST) read()
+                if (state.page == ContactsPage.LIST || (state.page == ContactsPage.DETAIL && state.selected?.requestPending == true)) {
+                    read()
+                }
             }
         }
     }
@@ -938,16 +942,26 @@ private inline fun <T, R> ClientResult<WindowedPage<T>>.map(transform: (T) -> R)
     is ClientResult.Unavailable -> this
 }
 
-private fun ContactSummary.person(blocked: Boolean) = PersonItem(
-    id,
-    principal,
-    name?.takeIf { it.isNotBlank() } ?: principal,
-    uiText(if (blocked) R.string.contacts_blocked else R.string.contacts_accepted),
-    false,
-    root = root,
-    blocked = blocked,
-    ai = ai
-)
+private fun ContactSummary.person(blocked: Boolean): PersonItem {
+    val pending = !blocked && requestPending
+    return PersonItem(
+        id,
+        principal,
+        name?.takeIf { it.isNotBlank() } ?: principal,
+        uiText(
+            when {
+                blocked -> R.string.contacts_blocked
+                pending -> R.string.contacts_request_sent_pending
+                else -> R.string.contacts_accepted
+            }
+        ),
+        false,
+        root = root,
+        blocked = blocked,
+        ai = ai,
+        requestPending = pending
+    )
+}
 
 private fun ContactRequestSummary.person() = PersonItem(
     id, principal, name?.takeIf { it.isNotBlank() } ?: principal, status.message(), true,

@@ -24,6 +24,7 @@
     <string name="failure_credential_input_refused">La entrada se canceló o se rechazó. Inténtalo de nuevo.</string>
     <string name="failure_home_profile_missing">Esta cuenta aún no tiene un nodo conectado. Abre Ajustes → Nodos para conectar un nodo.</string>
     <string name="failure_home_profile_stale">La conexión con tu nodo requiere atención. Abre Ajustes → Nodos para revisarla.</string>
+    <string name="failure_contact_request_pending">La solicitud de contacto sigue pendiente. Podrás enviar mensajes cuando la acepten.</string>
     <string name="failure_sync_busy_title">Sincronización ocupada</string>
     <string name="failure_sync_busy">La sincronización está ocupada en este momento. Inténtalo de nuevo en un momento.</string>
     <string name="identity_sheet_title">Nueva identidad de %1$s</string>

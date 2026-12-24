@@ -874,6 +874,10 @@ object MlsGroupMetadataReader {
                 }
             "paced" -> MlsRefusalMetadata(name, number("retry_at"), retryable, retryAfterSecs)
             "void_not_head" -> MlsRefusalMetadata(name, number("head_log_seq"), retryable, retryAfterSecs)
+            "edit_conflict" -> {
+                val currentRev = number("current_revision") ?: number("expected")?.let { (it - 1L).coerceAtLeast(1L) }
+                MlsRefusalMetadata(name, currentRev, retryable, retryAfterSecs)
+            }
             "not_ready", "policy_not_ready", "catch_up_running" ->
                 MlsRefusalMetadata(name, retryAfterSecs, retryable, retryAfterSecs)
             "host_unreachable", "rate_limited" ->
@@ -965,7 +969,7 @@ object MlsGroupMetadataReader {
 
     internal fun event(f: DisplayFields): MlsEventMetadata? {
         val method = f.field(f.root, "method")?.takeIf { it.kind == 34 }?.let { f.text(f.root, "method") }
-        if (method != null && method != "group.event") return null
+        if (method != null && method != "group.event" && method != "group.post.appended") return null
         val rootKind = f.field(f.root, "kind")?.takeIf { it.kind == 34 }?.let { f.text(f.root, "kind") }
         val isBusEnvelope = method != null ||
             rootKind == "event" ||
@@ -973,7 +977,12 @@ object MlsGroupMetadataReader {
         val body = if (isBusEnvelope) f.field(f.root, "body")?.takeIf { it.kind == 123 } ?: f.root else f.root
         val group = text(f, body, "group_id", BOUND)
         val seq = f.optionalUnsigned(body, "seq") ?: f.optionalUnsigned(f.root, "seq")
-        val kind = token(text(f, body, "kind", 64))
+        val rawKind = token(text(f, body, "kind", 64))
+        if (method == "group.post.appended") {
+            val postNode = obj(f, body, "post") ?: body
+            return MlsEventMetadata.Post(group, seq, post(f, postNode, f.optionalUnsigned(body, "log_seq")))
+        }
+        val kind = rawKind
         return when (kind) {
             "post" -> MlsEventMetadata.Post(group, seq, post(f, obj(f, body, "post") ?: return null, f.optionalUnsigned(body, "log_seq")))
             "post_state" -> MlsEventMetadata.PostState(
@@ -1208,7 +1217,7 @@ object MlsGroupMetadataReader {
                     changes = emptyList(),
                     settings = null,
                     by = bodyObject?.let { by(f, it) },
-                    revision = f.optionalUnsigned(row, "revision") ?: 1L,
+                    revision = f.optionalUnsigned(row, "revision")?.takeIf { it >= 1L } ?: 1L,
                     editedAt = f.optionalUnsigned(row, "edited_at"),
                     reactions = reactions(f, row),
                     attachments = attachments(f, row),

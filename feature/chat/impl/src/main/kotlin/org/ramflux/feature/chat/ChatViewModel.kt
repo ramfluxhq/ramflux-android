@@ -91,6 +91,7 @@ class ChatViewModel @Inject constructor(
     private var olderJob: Job? = null
     private val outbox = LinkedHashMap<String, Outgoing>()
     private val onlineRetryJobs = HashMap<String, Job>()
+    private val statusPollJobs = HashMap<String, Job>()
 
     /** Confirmed own server row ids already consumed by reconciled outbox entries in the current conversation. */
     private val consumedOwnRowIds = HashSet<String>()
@@ -117,6 +118,8 @@ class ChatViewModel @Inject constructor(
     private var lastShownId: String? = null
     private var lastMarked: String? = null
     private var lastConfirmedMarked: String? = null
+    private var trailingPeerReadId: String? = null
+    private var lastMarkedTrailingId: String? = null
     private var markRefused = false
     private var unreadAtOpen = 0L
     private var dividerPlaced = false
@@ -426,6 +429,12 @@ class ChatViewModel @Inject constructor(
                     ) {
                         needsResumeRefresh = false
                         read()
+                    }
+                    if (currentTarget != null) {
+                        reconcileInFlightSends(currentTarget)
+                        if (!detached && window.none { it.isIncomingReadable() }) {
+                            markTrailingPeerReadIfNeeded(currentTarget)
+                        }
                     }
                     lastShownId?.let(::shown)
                 }
@@ -784,8 +793,12 @@ class ChatViewModel @Inject constructor(
                             )
                         }
                         publish()
+                        if (!detached && window.none { it.isIncomingReadable() }) {
+                            markTrailingPeerReadIfNeeded(currentTarget)
+                        }
                         loadCards(currentTarget)
                         loadTasks(currentTarget)
+                        reconcileInFlightSends(currentTarget)
                         sendReady = capability is ClientResult.Ready
                         if (sendReady) resendQueued()
                     }
@@ -947,9 +960,10 @@ class ChatViewModel @Inject constructor(
                         if (early != null) {
                             applySendChanged(currentTarget, early)
                         } else {
-                            // Accepted asynchronously; stay cleanly in SENDING until conversation.send.changed.
+                            // Accepted asynchronously; stay cleanly in SENDING until conversation.send.changed or send.status.
                             outgoing.delivery = LocalDelivery.SENDING
                             publish()
+                            scheduleAsyncStatusReconcile(currentTarget, id, outgoing.operation)
                         }
                     } else {
                         cancelOnlineRetry(id)
@@ -1043,7 +1057,8 @@ class ChatViewModel @Inject constructor(
                     if (busy) outgoing.busyWaits++ else outgoing.busyWaits = 0
                     val busyWait = if (busy) RECONCILE_WAITS_MS.getOrNull(outgoing.busyWaits - 1) else null
                     val online = network.isOnline()
-                    val transientText = block == null && staged.isEmpty() && (
+                    val deterministic = isDeterministicSendRefusal(sent.problem)
+                    val transientText = !deterministic && block == null && staged.isEmpty() && (
                         sent.problem.outcome == ClientOutcome.UNKNOWN ||
                             sent.problem.kind == ClientFailureKind.UNAVAILABLE ||
                             sent.problem.statusName in TRANSIENT_TEXT_RETRY ||
@@ -1055,13 +1070,13 @@ class ChatViewModel @Inject constructor(
                         null
                     }
                     if (onlineTextRetryWait != null) outgoing.onlineRetries++
-                    val mediaOffline = staged.isNotEmpty() && (
+                    val mediaOffline = !deterministic && staged.isNotEmpty() && (
                         sent.problem.kind == ClientFailureKind.UNAVAILABLE ||
                             sent.problem.statusName in OFFLINE ||
                             code in MEDIA_WAITING ||
                             SendRefusals.noAnswer(sent.problem)
                         )
-                    val offline = block == null && !needsCard && (
+                    val offline = !deterministic && block == null && !needsCard && (
                         busyWait != null ||
                             onlineTextRetryWait != null ||
                             (!online && (sent.problem.kind == ClientFailureKind.UNAVAILABLE || sent.problem.statusName in OFFLINE)) ||
@@ -1084,7 +1099,7 @@ class ChatViewModel @Inject constructor(
                     // A media send is "Not sent" for certain only on a refusal raised before any delivery; every other
                     // failure keeps its key, so a retry lets the SDK reconcile it instead of sending it twice.
                     val certain = if (staged.isEmpty()) {
-                        sent.problem.outcome != ClientOutcome.UNKNOWN
+                        deterministic || sent.problem.outcome != ClientOutcome.UNKNOWN
                     } else {
                         code in SendRefusals.DEFINITE && !busy
                     }
@@ -1277,11 +1292,89 @@ class ChatViewModel @Inject constructor(
 
     private fun cancelOnlineRetry(id: String) {
         onlineRetryJobs.remove(id)?.cancel()
+        statusPollJobs.remove(id)?.cancel()
     }
 
     private fun cancelAllOnlineRetries() {
         onlineRetryJobs.values.forEach { it.cancel() }
         onlineRetryJobs.clear()
+        statusPollJobs.values.forEach { it.cancel() }
+        statusPollJobs.clear()
+    }
+
+    private fun reconcileInFlightSends(currentTarget: Target) {
+        for ((id, row) in outbox) {
+            if (!row.delivered && !row.asyncSettled && !row.deleting && !row.cancelled && row.delivery == LocalDelivery.SENDING) {
+                if (statusPollJobs[id]?.isActive != true) {
+                    scheduleAsyncStatusReconcile(currentTarget, id, row.operation)
+                }
+            }
+        }
+    }
+
+    private fun scheduleAsyncStatusReconcile(currentTarget: Target, id: String, operation: String) {
+        statusPollJobs.remove(id)?.cancel()
+        val generation = session.status.value.generation
+        statusPollJobs[id] = viewModelScope.launch {
+            try {
+                for (waitMs in ASYNC_STATUS_POLL_DELAYS_MS) {
+                    if (waitMs > 0L) delay(waitMs)
+                    val row = outbox[id]
+                    if (row == null || row.operation != operation || row.delivered || row.asyncSettled ||
+                        row.deleting || row.cancelled || target != currentTarget ||
+                        generation != session.status.value.generation
+                    ) {
+                        return@launch
+                    }
+                    val status = history.sendStatus(currentTarget.account, operation)
+                    if (target != currentTarget || generation != session.status.value.generation) return@launch
+                    val info = (status as? ClientResult.Ready)?.value ?: return@launch
+                    val currentRow = outbox[id]
+                    if (currentRow == null || currentRow.operation != operation || currentRow.delivered || currentRow.asyncSettled) {
+                        return@launch
+                    }
+                    when {
+                        info.phase == "failed" -> {
+                            applySendChanged(
+                                currentTarget,
+                                SendChangedSignal(
+                                    operationId = operation,
+                                    clientMessageId = currentRow.clientMessageId,
+                                    conversationId = currentTarget.conversation,
+                                    deliveryState = SendDeliveryState.FAILED,
+                                    messageId = info.messageId,
+                                    errorCode = info.errorCode
+                                )
+                            )
+                            return@launch
+                        }
+                        info.delivered == true || info.phase == "completed" -> {
+                            if (!info.messageId.isNullOrEmpty()) {
+                                applySendChanged(
+                                    currentTarget,
+                                    SendChangedSignal(
+                                        operationId = operation,
+                                        clientMessageId = currentRow.clientMessageId,
+                                        conversationId = currentTarget.conversation,
+                                        deliveryState = SendDeliveryState.SUBMITTED,
+                                        messageId = info.messageId
+                                    )
+                                )
+                            } else if (request?.isActive == true) {
+                                needsRefresh = true
+                            } else {
+                                read()
+                            }
+                            return@launch
+                        }
+                    }
+                }
+            } finally {
+                if (statusPollJobs[id] == coroutineContext[Job]) {
+                    statusPollJobs.remove(id)
+                }
+            }
+        }
     }
 
     /**
@@ -1616,10 +1709,12 @@ class ChatViewModel @Inject constructor(
         if (window.isEmpty()) {
             window.addAll(mapped)
             older = page.older
+            trailingPeerReadId = page.trailingPeerReadId
             reconcileTextOutbox(readTicket)
             return
         }
         if (detached) return
+        trailingPeerReadId = page.trailingPeerReadId
         val ids = mapped.mapTo(HashSet(mapped.size)) { it.id }
         val overlap = window.indexOfFirst { it.id in ids }
         if (overlap < 0) {
@@ -1775,12 +1870,14 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** Marks the newest incoming message or call summary at or before [id] as read, once, through the SDK. */
+    /** Marks the newest incoming message, call summary, or trailing hidden peer row (`task`/`surface`) as read. */
     private fun shown(id: String) {
         val currentTarget = target ?: return
+        val isTrailingSurfaceOrTask = id.startsWith(TASK_PREFIX) ||
+            local.value.rows.any { (it is CardItem || it is TaskItem) && it.id == id }
         val index = window.indexOfFirst { it.id == id }
-        if (index < 0) return
-        if (detached && index == window.lastIndex) {
+        if (index < 0 && !isTrailingSurfaceOrTask) return
+        if (detached && index == window.lastIndex && index >= 0) {
             // Back at the newest loaded row of a trimmed window: start again from the newest page.
             detached = false
             window.clear()
@@ -1790,11 +1887,25 @@ class ChatViewModel @Inject constructor(
         }
         lastShownId = id
         if (markRefused || !session.status.value.isLive()) return
-        val incomingIndex = (index downTo 0).firstOrNull { window[it].isIncomingReadable() } ?: return
-        val incoming = window[incomingIndex]
+        val searchFrom = if (index >= 0) index else window.lastIndex
+        val atIncomingTail = !detached && (
+            isTrailingSurfaceOrTask ||
+                ((index + 1)..window.lastIndex).none { window[it].isIncomingReadable() }
+            )
+        val incomingIndex = if (searchFrom >= 0) {
+            (searchFrom downTo 0).firstOrNull { window[it].isIncomingReadable() }
+        } else {
+            null
+        }
+        if (atIncomingTail && trailingPeerReadId != null) {
+            markTrailingPeerReadIfNeeded(currentTarget, incomingIndex?.let { window[it].id })
+            return
+        }
+        val validIncomingIndex = incomingIndex ?: return
+        val incoming = window[validIncomingIndex]
         val marked = lastMarked?.let { last -> window.indexOfFirst { it.id == last } } ?: -1
-        if (marked >= incomingIndex) return
-        val fallback = if (incoming is CallItem) fallbackReadAnchor(incomingIndex) else null
+        if (marked >= validIncomingIndex) return
+        val fallback = if (incoming is CallItem) fallbackReadAnchor(validIncomingIndex) else null
         val generation = session.status.value.generation
         lastMarked = incoming.id
         viewModelScope.launch {
@@ -1849,6 +1960,48 @@ class ChatViewModel @Inject constructor(
         .map { window[it] }
         .takeWhile { !it.isIncomingReadable() }
         .firstOrNull { it is MessageItem && it.own && !it.deleted } as? MessageItem
+
+    private fun markTrailingPeerReadIfNeeded(currentTarget: Target, latestIncomingVisibleId: String? = null) {
+        if (markRefused || !session.status.value.isLive() || detached) return
+        val trailingId = trailingPeerReadId ?: return
+        if (lastMarkedTrailingId == trailingId || lastMarked == trailingId || lastConfirmedMarked == trailingId) return
+        val generation = session.status.value.generation
+        lastMarkedTrailingId = trailingId
+        latestIncomingVisibleId?.let { visibleId ->
+            val next = window.indexOfFirst { it.id == visibleId }
+            val current = lastMarked?.let { last -> window.indexOfFirst { it.id == last } } ?: -1
+            if (next > current) lastMarked = visibleId
+        }
+        viewModelScope.launch {
+            val result = history.markRead(currentTarget.account, currentTarget.conversation, trailingId)
+            if (target != currentTarget || generation != session.status.value.generation) return@launch
+            when (result) {
+                is ClientResult.Ready -> {
+                    latestIncomingVisibleId?.let(::confirmMarked)
+                }
+                is ClientResult.Unavailable -> {
+                    clientDebugEvent("chat.mark_read.unavailable:" + result.reason.name)
+                    if (lastMarkedTrailingId == trailingId) lastMarkedTrailingId = null
+                    if (latestIncomingVisibleId != null && lastMarked == latestIncomingVisibleId) {
+                        lastMarked = lastConfirmedMarked
+                    }
+                    markRefused = true
+                }
+                is ClientResult.Failed -> {
+                    val code = if (result.problem.isAccountCommandBackpressure) {
+                        ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE
+                    } else {
+                        result.problem.statusName ?: result.problem.check ?: ("code_" + result.problem.code)
+                    }
+                    clientDebugEvent("chat.mark_read.failed:" + code)
+                    if (lastMarkedTrailingId == trailingId) lastMarkedTrailingId = null
+                    if (latestIncomingVisibleId != null && lastMarked == latestIncomingVisibleId) {
+                        lastMarked = lastConfirmedMarked
+                    }
+                }
+            }
+        }
+    }
 
     private fun confirmMarked(id: String) {
         val next = window.indexOfFirst { it.id == id }
@@ -2178,6 +2331,8 @@ class ChatViewModel @Inject constructor(
         lastShownId = null
         lastMarked = null
         lastConfirmedMarked = null
+        trailingPeerReadId = null
+        lastMarkedTrailingId = null
         markRefused = false
         unreadAtOpen = 0
         dividerPlaced = false
@@ -4392,8 +4547,25 @@ private val OFFLINE = setOf("unavailable", "offline", "closed")
 /** Status/check names for transient text send failures eligible for bounded online backoff retry. */
 private val TRANSIENT_TEXT_RETRY = setOf("busy", "account_busy", "unavailable", "offline", "closed", "timeout")
 
+/** Deterministic send refusals that must immediately settle to failed and never enter automatic online retry. */
+private val DETERMINISTIC_SEND_REFUSALS = setOf(
+    "contact_request_pending",
+    "contactrequestpending",
+    "reach_closed",
+    "recipient_blocked",
+    "conversation_absent",
+    "peer_upgrade_required",
+    "not_a_contact"
+)
+
+private fun isDeterministicSendRefusal(problem: ClientProblem): Boolean =
+    listOfNotNull(problem.statusName, problem.check).any { it.lowercase() in DETERMINISTIC_SEND_REFUSALS }
+
 /** Bounded automatic online retry schedule (2s, 5s, 10s) before settling a transient text failure. */
 private val ONLINE_RETRY_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L)
+
+/** Bounded status reconciliation delays (ms) for async `pending` sends in case `conversation.send.changed` is missed. */
+private val ASYNC_STATUS_POLL_DELAYS_MS = listOf(0L, 120L, 400L, 1_200L)
 
 /** Clock skew tolerance (seconds) when reconciling a local text outbox entry against server history. */
 private const val RECONCILE_CLOCK_SKEW_SECS = 30L

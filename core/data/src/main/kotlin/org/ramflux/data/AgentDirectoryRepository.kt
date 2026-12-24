@@ -76,6 +76,24 @@ data class PendingAgentCreation(
     override fun toString() = "PendingAgentCreation(<redacted>)"
 }
 
+/** One owner-visible PRX agent run approval record (`agent.approval.list` / `agent.approval.decide`). */
+data class AgentRunApproval(
+    val approvalId: String,
+    val conversationId: String,
+    val agent: String,
+    val status: String,
+    val tool: String,
+    val preview: String,
+    val expiresAt: String,
+    val runId: String? = null,
+    val decision: String? = null,
+) {
+    val pending: Boolean
+        get() = status == "pending"
+
+    override fun toString() = "AgentRunApproval(<redacted>)"
+}
+
 interface AgentDirectoryRepository {
     /** A window page of `agent.list`; a null cursor starts a new read. */
     suspend fun agentPage(account: String, cursor: String? = null): ClientResult<AgentPage>
@@ -112,6 +130,21 @@ interface AgentDirectoryRepository {
         conversationId: String,
         turnId: String? = null
     ): ClientResult<Boolean> = ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Lists pending (or all when [includeDecided] is true) agent run approvals (`agent.approval.list`). */
+    suspend fun listApprovals(
+        account: String,
+        includeDecided: Boolean = false,
+    ): ClientResult<List<AgentRunApproval>> =
+        ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Approves or denies a pending agent run approval (`agent.approval.decide`), minting `presence_proof` when required. */
+    suspend fun decideApproval(
+        account: String,
+        approvalId: String,
+        approved: Boolean,
+    ): ClientResult<AgentRunApproval> =
+        ClientResult.Unavailable(ClientFeature.AGENTS, UnavailableReason.UNSUPPORTED_BY_CORE)
 }
 
 /** Fallback repository for tests and previews that do not wire an agent directory. */

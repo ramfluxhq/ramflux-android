@@ -370,6 +370,7 @@ internal object MlsGroupChatMapping {
                 UiText.Data(post.text.orEmpty())
             },
             sentAt = post.appendedAt?.let { it / MILLIS }?.takeIf { it > 0L },
+            revision = post.revision,
             edited = !deleted && (post.editedAt != null || post.revision > 1L),
             replyPreview = replyPreviewOf(post, byPost, cardStates),
             reactions = post.reactions.filter { it.count > 0L }.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),

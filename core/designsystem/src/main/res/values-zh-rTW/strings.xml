@@ -23,6 +23,7 @@
     <string name="failure_credential_input_refused">輸入已取消或遭拒絕。請再試一次。</string>
     <string name="failure_home_profile_missing">此帳號尚未連線至節點，請前往「設定 → 節點」連線節點。</string>
     <string name="failure_home_profile_stale">節點連線需要更新，請前往「設定 → 節點」檢視。</string>
+    <string name="failure_contact_request_pending">聯絡人邀請仍在等待接受，對方接受後即可傳送訊息。</string>
     <string name="failure_sync_busy_title">同步忙碌中</string>
     <string name="failure_sync_busy">同步忙碌中，請稍後再試。</string>
     <string name="identity_sheet_title">%1$s 的新身分</string>

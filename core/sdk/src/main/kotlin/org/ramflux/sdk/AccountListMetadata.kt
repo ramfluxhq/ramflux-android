@@ -128,6 +128,15 @@ object AccountListMetadataReader {
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.close() }
+
+    /** The account's home `node_id` reported by `account.status`, or null when unattached. */
+    fun homeNodeId(reply: SecretReply): CoreResult<String?> = try {
+        reply.useOnce { raw ->
+            val fields = DisplayFields(raw)
+            CoreResult.Success(fields.text(fields.root, "node_id")?.takeIf { it.isNotEmpty() })
+        }
+    } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
+    finally { reply.close() }
 }
 
 private const val NETWORKING_PENDING = "networking_pending"

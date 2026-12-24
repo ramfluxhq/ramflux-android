@@ -270,7 +270,7 @@ internal object MlsGroupMapping {
         settingsApproval = value.settings?.approval,
         by = value.by?.let(::author),
         voidedLogSeq = value.voidedLogSeq,
-        revision = value.revision,
+        revision = value.revision.coerceAtLeast(1L),
         editedAt = value.editedAt,
         reactions = value.reactions.map(::reaction),
         attachments = value.attachments.map(::attachment),

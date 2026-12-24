@@ -1293,6 +1293,7 @@ class MlsGroupSession(
         val row = MlsGroupPost(
             slot, postId, MlsGroupAuthor("", null, aiFlag = false, isMe = true), clock(), MlsGroupPostKind.TEXT, local.text, local.replyTo,
             local.mentions, MlsGroupPostState.Sent(slot), emptyList(), null, null, null,
+            revision = 1L,
         )
         // A trimmed window restarts at the own post, which is the newest row the person knows; newer rows load by the gap fill.
         return if (window.trimmedNewest) window.restartAt(row) else window.merge(listOf(row))
@@ -1908,7 +1909,9 @@ class MlsGroupSession(
                 it.copy(timeline = it.timeline.copy(pendingMutations = it.timeline.pendingMutations + postId, mutationNotice = null))
             }
         }
-        val result = repository.editPost(account, groupId, postId, text, expectedRevision)
+        val effectiveExpected = expectedRevision.coerceAtLeast(1L)
+        val result = repository.editPost(account, groupId, postId, text, effectiveExpected)
+        var reconcileHistory = false
         update(account, epoch) { a ->
             val live = groupId in a.opened
             a.withGroup(groupId) { g ->
@@ -1916,14 +1919,46 @@ class MlsGroupSession(
                     is ClientResult.Ready -> if (result.value.queued) {
                         g
                     } else {
+                        val existingRev = g.timeline.window.posts.firstOrNull { it.postId == postId }?.revision ?: effectiveExpected
+                        val nextRev = result.value.revision?.takeIf { it >= 2L }
+                            ?: maxOf(existingRev + 1L, effectiveExpected + 1L)
+                        val nextEditedAt = result.value.editedAt ?: clock()
                         val window = if (live) {
-                            g.timeline.window.applyEdit(postId, text, result.value.revision, result.value.editedAt, result.value.logSeq)
+                            g.timeline.window.applyEdit(postId, text, nextRev, nextEditedAt, result.value.logSeq)
                         } else {
                             g.timeline.window
                         }
+                        if (live && (window.gapAfter != null || result.value.logSeq == null)) {
+                            reconcileHistory = true
+                        }
                         g.copy(timeline = g.timeline.copy(window = window, pendingMutations = g.timeline.pendingMutations - postId))
                     }
-                    else -> g.copy(
+                    is ClientResult.Failed -> {
+                        val isConflict = result.problem.statusName == "edit_conflict" || result.problem.check == "edit_conflict"
+                        val currentRev = result.problem.detail?.takeIf { isConflict && it >= 1L }
+                        val window = if (live && currentRev != null) {
+                            g.timeline.window.copy(
+                                posts = g.timeline.window.posts.map { post ->
+                                    if (post.postId == postId && post.state != MlsGroupPostState.Deleted) {
+                                        post.copy(revision = maxOf(post.revision, currentRev))
+                                    } else {
+                                        post
+                                    }
+                                },
+                            )
+                        } else {
+                            g.timeline.window
+                        }
+                        if (live && isConflict) reconcileHistory = true
+                        g.copy(
+                            timeline = g.timeline.copy(
+                                window = window,
+                                pendingMutations = g.timeline.pendingMutations - postId,
+                                mutationNotice = failure(result),
+                            ),
+                        )
+                    }
+                    is ClientResult.Unavailable -> g.copy(
                         timeline = g.timeline.copy(
                             pendingMutations = g.timeline.pendingMutations - postId,
                             mutationNotice = failure(result),
@@ -1931,6 +1966,9 @@ class MlsGroupSession(
                     )
                 }
             }
+        }
+        if (reconcileHistory) {
+            fillGap(account, groupId, force = true)
         }
         return result
     }

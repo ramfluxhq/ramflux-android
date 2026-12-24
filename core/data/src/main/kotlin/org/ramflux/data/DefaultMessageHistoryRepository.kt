@@ -86,7 +86,13 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                     // Authors of other people's messages are named from the contact list (one read per page).
                     val roots = page.rows.mapNotNullTo(HashSet()) { (it as? MessageHistoryEntry)?.takeIf { row -> !row.own }?.senderRoot }
                     val peers = directory.peers(account, roots)
-                    ClientResult.Ready(TimelinePage(page.rows.asReversed().map { summary(it, peers) }, page.nextBefore))
+                    ClientResult.Ready(
+                        TimelinePage(
+                            page.rows.asReversed().map { summary(it, peers) },
+                            page.nextBefore,
+                            page.trailingPeerReadId,
+                        ),
+                    )
                 }
             }
         }

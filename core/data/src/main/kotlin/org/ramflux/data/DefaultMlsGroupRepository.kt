@@ -516,13 +516,14 @@ internal class DefaultMlsGroupRepository(
         animated: Boolean?,
         thumbnail: MediaThumbnail?,
     ): ClientResult<String> {
-        if (!valid(account) || !valid(groupId) || fileName.isBlank() || mime.isBlank() || bytes.isEmpty()) return invalid()
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup) || fileName.isBlank() || mime.isBlank() || bytes.isEmpty()) return invalid()
         ensureAttachmentsEnabled(account)?.let { return it }
         val opId = newOpId()
         val beginBody = SecretBody.fields {
             publicText("operation_id", opId)
             publicText("kind", "group")
-            publicText("group_id", groupId)
+            publicText("group_id", cleanGroup)
             chars("file_name", fileName.toCharArray())
             publicText("mime", mime)
         }
@@ -615,11 +616,12 @@ internal class DefaultMlsGroupRepository(
         replyTo: String?,
         mentions: List<String>,
     ): ClientResult<MlsGroupSend> {
-        if (!valid(account) || !valid(groupId) || prepareIds.isEmpty() || prepareIds.size > MAX_ATTACHMENTS || mentions.size > MAX_MENTIONS) {
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup) || prepareIds.isEmpty() || prepareIds.size > MAX_ATTACHMENTS || mentions.size > MAX_MENTIONS) {
             return invalid()
         }
         val json = buildJsonObject {
-            put("group_id", groupId)
+            put("group_id", cleanGroup)
             text?.takeIf { it.isNotEmpty() }?.let { put("text", it) }
             put("prepares", buildJsonArray { prepareIds.forEach { id -> add(buildJsonObject { put("prepare_id", id) }) } })
             replyTo?.takeIf { it.isNotEmpty() }?.let { put("reply_to", it) }
@@ -646,8 +648,9 @@ internal class DefaultMlsGroupRepository(
         mime: String?,
         expectedSize: Long?,
     ): String? {
-        if (!valid(account) || !valid(groupId) || !valid(postId) || index < 0) return null
-        return findCachedFile(account, groupId, postId, index, fileName, mime, expectedSize)?.absolutePath
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup) || !valid(postId) || index < 0) return null
+        return findCachedFile(account, cleanGroup, postId, index, fileName, mime, expectedSize)?.absolutePath
     }
 
     override suspend fun importGroupAttachment(
@@ -659,9 +662,10 @@ internal class DefaultMlsGroupRepository(
         mime: String?,
         expectedSize: Long?,
     ): ClientResult<String> {
-        if (!valid(account) || !valid(groupId) || !valid(postId) || index < 0) return invalid()
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup) || !valid(postId) || index < 0) return invalid()
         val cached = withContext(Dispatchers.IO) {
-            findCachedFile(account, groupId, postId, index, fileName, mime, expectedSize)
+            findCachedFile(account, cleanGroup, postId, index, fileName, mime, expectedSize)
         }
         if (cached != null) return ClientResult.Ready(cached.absolutePath)
 
@@ -669,7 +673,7 @@ internal class DefaultMlsGroupRepository(
         val opId = newOpId()
         val beginBody = SecretBody.fields {
             publicText("operation_id", opId)
-            publicText("group_id", groupId)
+            publicText("group_id", cleanGroup)
             publicText("post_id", postId)
             publicUnsigned("index", index.toULong())
         }
@@ -707,7 +711,7 @@ internal class DefaultMlsGroupRepository(
         val ext = safeExtension(fileName ?: begun.fileName, mime ?: begun.mime)
         val written = streamImportToCache(
             account = account,
-            groupId = groupId,
+            groupId = cleanGroup,
             postId = postId,
             index = index,
             importId = importId,
@@ -953,6 +957,8 @@ internal class DefaultMlsGroupRepository(
             put("cursor", cursor)
         }
     }
+
+    private fun normalizeGroupId(groupId: String): String = groupId.removePrefix("mls:")
 
     private fun valid(value: String) = value.isNotBlank() && value.length <= 4096
 

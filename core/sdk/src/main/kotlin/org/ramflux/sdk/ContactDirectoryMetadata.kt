@@ -7,7 +7,18 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 
 /** [ai] is the SDK-verified AI marker (`verified_classification` = `ai_agent`); a person and an unknown class read false. */
-data class ContactDisplayEntry(val id: String, val principal: String, val name: String?, val relation: String, val blocked: Boolean, val verified: Boolean, val root: String? = null, val ai: Boolean = false) {
+data class ContactDisplayEntry(
+    val id: String,
+    val principal: String,
+    val name: String?,
+    val relation: String,
+    val blocked: Boolean,
+    val verified: Boolean,
+    val root: String? = null,
+    val ai: Boolean = false,
+    val requestState: String? = null,
+    val requestId: String? = null,
+) {
     override fun toString() = "ContactDisplayEntry(<redacted>)"
 }
 data class ContactRequestDisplayEntry(val id: String, val principal: String, val name: String?, val direction: String, val state: String, val note: String?, val count: ULong, val expiresAt: Long, val root: String? = null, val ai: Boolean = false) {
@@ -22,9 +33,18 @@ object ContactDirectoryMetadataReader {
 
     suspend fun contacts(reply: SecretReply, dispatcher: CoroutineDispatcher = Dispatchers.Default): CoreResult<List<ContactDisplayEntry>> = ListReplyDecoder.decode(reply, dispatcher) { fields, chunks ->
         chunks.map(fields.rows("contacts", MAX_ROWS)) { row ->
-            ContactDisplayEntry(requireNotNull(fields.text(row, "link_id", true)), requireNotNull(fields.text(row, "principal_id", true)),
-                fields.text(row, "display_name"), requireNotNull(fields.text(row, "state", true)),
-                fields.boolean(row, "blocked"), fields.boolean(row, "verified"), fields.text(row, "root_commitment"), aiMarker(fields, row))
+            ContactDisplayEntry(
+                id = requireNotNull(fields.text(row, "link_id", true)),
+                principal = requireNotNull(fields.text(row, "principal_id", true)),
+                name = fields.text(row, "display_name"),
+                relation = requireNotNull(fields.text(row, "state", true)),
+                blocked = fields.boolean(row, "blocked"),
+                verified = fields.boolean(row, "verified"),
+                root = fields.text(row, "root_commitment"),
+                ai = aiMarker(fields, row),
+                requestState = fields.text(row, "request_state"),
+                requestId = fields.text(row, "request_id"),
+            )
         }.also { rows -> require(rows.map { it.id }.distinct().size == rows.size) }
     }
     suspend fun requests(reply: SecretReply, dispatcher: CoroutineDispatcher = Dispatchers.Default): CoreResult<List<ContactRequestDisplayEntry>> = ListReplyDecoder.decode(reply, dispatcher) { fields, chunks ->

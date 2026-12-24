@@ -11,6 +11,7 @@ internal class DefaultTaskDirectoryRepository(transport: RepositoryTransport) : 
     private val tasks = DefaultTasksRepository(transport)
     private val access = DefaultPermissionsRepository(transport)
     private val events = DefaultConversationsRepository(transport)
+    private val presence = PresenceProofMinter(transport)
     private data class Entry(val attempt: TaskAttempt, var result: ClientResult<TaskOutcome>?, var running: Boolean)
     private val journal = mutableMapOf<String, Entry>()
     override fun pending(account: String): TaskAttempt? = synchronized(journal) { journal[account]?.takeIf { unresolved(it.result) }?.attempt }
@@ -71,7 +72,22 @@ internal class DefaultTaskDirectoryRepository(transport: RepositoryTransport) : 
         }
         val body = SecretBody.fields { publicText("approval_id", expected.reference) }
         val context = RepositoryContext(account)
-        return when (val reply = if (approve) access.grantApprove(context, body) else access.grantDeny(context, body)) {
+        val first = if (approve) access.grantApprove(context, body) else access.grantDeny(context, body)
+        val reply = if (approve && first is CoreResult.Failure && presence.isPresenceRequired(first)) {
+            when (val proof = presence.mint(account, expected.reference)) {
+                is CoreResult.Failure -> return ClientResult.Failed(proof.appProblem())
+                is CoreResult.Success -> {
+                    val retryBody = SecretBody.fields {
+                        publicText("approval_id", expected.reference)
+                        publicText("presence_proof", proof.value)
+                    }
+                    access.grantApprove(context, retryBody)
+                }
+            }
+        } else {
+            first
+        }
+        return when (reply) {
             is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
             is CoreResult.Success -> { reply.value.close(); ClientResult.Ready(Unit) }
         }
@@ -119,14 +135,36 @@ internal class DefaultTaskDirectoryRepository(transport: RepositoryTransport) : 
                     synchronized(journal) { entry.result = preflight }; return preflight
                 }
             }
-            val body = SecretBody.fields {
-                publicText("conversation_id", expected.conversation); publicText("task_id", expected.id); publicText("message_id", attempt.operationId)
-                publicUnsigned(if (attempt.decision == TaskDecision.CANCEL) "base_revision" else "version",
-                    if (attempt.decision == TaskDecision.CANCEL) expected.version else expected.version + 1u)
+            fun buildTaskBody(presenceProof: String? = null): SecretBody = SecretBody.fields {
+                publicText("conversation_id", expected.conversation)
+                publicText("task_id", expected.id)
+                publicText("message_id", attempt.operationId)
+                publicUnsigned(
+                    if (attempt.decision == TaskDecision.CANCEL) "base_revision" else "version",
+                    if (attempt.decision == TaskDecision.CANCEL) expected.version else expected.version + 1u,
+                )
+                presenceProof?.let { publicText("presence_proof", it) }
             }
+            val body = buildTaskBody()
             submitted = true
             val context = RepositoryContext(account, attempt.operationId)
-            val reply = when(attempt.decision) { TaskDecision.ACCEPT -> tasks.accept(context, body); TaskDecision.DECLINE -> tasks.decline(context, body); TaskDecision.CANCEL -> tasks.cancel(context, body) }
+            val firstReply = when (attempt.decision) {
+                TaskDecision.ACCEPT -> tasks.accept(context, body)
+                TaskDecision.DECLINE -> tasks.decline(context, body)
+                TaskDecision.CANCEL -> tasks.cancel(context, body)
+            }
+            val reply = if (
+                attempt.decision == TaskDecision.ACCEPT &&
+                firstReply is CoreResult.Failure &&
+                presence.isPresenceRequired(firstReply)
+            ) {
+                when (val proof = presence.mint(account, expected.id)) {
+                    is CoreResult.Failure -> CoreResult.Failure(proof.error, proof.operationId, proof.details)
+                    is CoreResult.Success -> tasks.accept(context, buildTaskBody(proof.value))
+                }
+            } else {
+                firstReply
+            }
             val decoded = decode(reply, TaskMetadataReader::outcome) {
                 require(it.id == expected.id); TaskOutcome(it.id, it.pending, it.accepted)
             }

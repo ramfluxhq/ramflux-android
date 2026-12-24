@@ -134,6 +134,7 @@ class ChatTaskScreenTest {
         compose.runOnIdle {
             assertEquals(
                 listOf(
+                    ChatAction.Shown("task:task-needs-me"),
                     ChatAction.TaskRequestApprovalDecision("task-needs-me", "appr-1", approve = true),
                     ChatAction.TaskRequestApprovalDecision("task-needs-me", "appr-1", approve = false),
                     ChatAction.TaskRequestCancel("task-needs-me"),
@@ -164,7 +165,13 @@ class ChatTaskScreenTest {
         compose.onNodeWithTag("chat-task-approval-remote-note").assertIsDisplayed()
         compose.onNodeWithTag("chat-task-approval-deny").performClick()
         compose.runOnIdle {
-            assertEquals(listOf(ChatAction.TaskRequestApprovalDecision("task-needs-me", "appr-1", approve = false)), actions)
+            assertEquals(
+                listOf(
+                    ChatAction.Shown("task:task-needs-me"),
+                    ChatAction.TaskRequestApprovalDecision("task-needs-me", "appr-1", approve = false)
+                ),
+                actions
+            )
         }
     }
 

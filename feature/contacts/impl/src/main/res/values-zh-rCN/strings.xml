@@ -49,6 +49,8 @@
     <string name="contacts_custody_unavailable">本设备需要安全账户访问权限。</string>
     <string name="contacts_sdk_unavailable">暂不可用。</string>
     <string name="contacts_pending">待处理</string>
+    <string name="contacts_request_sent_pending">待处理 · 请求已发送</string>
+    <string name="contacts_outgoing_pending_explanation">联系人请求已发送。对方通过后即可发消息和通话。</string>
     <string name="contacts_accepted">已通过</string>
     <string name="contacts_declined">未通过</string>
     <string name="contacts_blocked">已屏蔽</string>

@@ -21,6 +21,7 @@ internal class DefaultContactDirectoryRepository(
     private val source = DefaultContactsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
     private val conversations = DefaultConversationsRepository(transport)
+    private val homeProfile = HomeNodeProfileRefresher(transport)
 
     private val actions = ContactCommandAdapter(transport)
     private val direct = DirectConversations(transport)
@@ -30,7 +31,12 @@ internal class DefaultContactDirectoryRepository(
 
     override suspend fun ownCard(account: String): ClientResult<OwnContactCard> {
         if (account.isBlank() || account.length > 4096) return invalid()
-        val reply = source.cardExport(RepositoryContext(account, java.util.UUID.randomUUID().toString()), SecretBody.fields {})
+        val reply = homeProfile.executeWithStaleRetry(account) {
+            source.cardExport(
+                RepositoryContext(account, java.util.UUID.randomUUID().toString()),
+                SecretBody.fields {},
+            )
+        }
         return when (reply) {
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
             is CoreResult.Success -> try {
@@ -113,7 +119,18 @@ internal class DefaultContactDirectoryRepository(
                             ContactListScope.ACCEPTED -> it.relation == "accepted" && !it.blocked
                             ContactListScope.BLOCKED -> it.blocked
                         }
-                    }.map { ContactSummary(it.id, it.principal, it.name, it.verified, it.root, it.ai) }
+                    }.map {
+                        ContactSummary(
+                            id = it.id,
+                            principal = it.principal,
+                            name = it.name,
+                            verified = it.verified,
+                            root = it.root,
+                            ai = it.ai,
+                            requestState = it.requestState?.let(::parseContactRequestStatus),
+                            requestId = it.requestId,
+                        )
+                    }
                 })
             }
         }
@@ -127,14 +144,7 @@ internal class DefaultContactDirectoryRepository(
                 is CoreResult.Success -> ClientResult.Ready(withContext(decoding) { result.value.map {
                     ContactRequestSummary(it.id, it.principal, it.name,
                         if (it.direction == "inbound") RequestDirection.INBOUND else RequestDirection.OUTBOUND,
-                        when (it.state) {
-                            "pending" -> ContactRequestStatus.PENDING
-                            "accepted" -> ContactRequestStatus.ACCEPTED
-                            "declined" -> ContactRequestStatus.DECLINED
-                            "blocked" -> ContactRequestStatus.BLOCKED
-                            "expired" -> ContactRequestStatus.EXPIRED
-                            else -> ContactRequestStatus.UNKNOWN
-                        }, it.note, it.count, it.expiresAt, it.root, it.ai)
+                        parseContactRequestStatus(it.state), it.note, it.count, it.expiresAt, it.root, it.ai)
                 } })
             }
         }
@@ -145,7 +155,10 @@ internal class DefaultContactDirectoryRepository(
             return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
         }
         val body = kotlinx.serialization.json.buildJsonObject { put("name", kotlinx.serialization.json.JsonPrimitive(name)) }
-        return when (val reply = usernames.resolve(RepositoryContext(account), body)) {
+        val reply = homeProfile.executeWithStaleRetry(account) {
+            usernames.resolve(RepositoryContext(account), body)
+        }
+        return when (reply) {
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
             is CoreResult.Success -> org.ramflux.sdk.UsernameMatchReader.read(reply.value)?.let { ClientResult.Ready(it) }
                 ?: ClientResult.Failed(CoreError.InvalidResponse().appProblem())
@@ -156,13 +169,16 @@ internal class DefaultContactDirectoryRepository(
         val cleanName = name.trim().removePrefix("@").trim()
         val cleanText = text.trim()
         if (account.isBlank() || account.length > 4096 || cleanName.isEmpty() || cleanText.isEmpty()) return invalid()
-        val op = java.util.UUID.randomUUID().toString()
-        val body = SecretBody.fields {
-            publicText("name", "@$cleanName")
-            publicText("text", cleanText)
-            publicText("operation_id", op)
+        val reply = homeProfile.executeWithStaleRetry(account) {
+            val op = java.util.UUID.randomUUID().toString()
+            val body = SecretBody.fields {
+                publicText("name", "@$cleanName")
+                publicText("text", cleanText)
+                publicText("operation_id", op)
+            }
+            conversations.conversationStart(RepositoryContext(account, op), body)
         }
-        return when (val reply = conversations.conversationStart(RepositoryContext(account, op), body)) {
+        return when (reply) {
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
             is CoreResult.Success -> ClientResult.Ready(org.ramflux.sdk.AccountReachReader.conversationId(reply.value))
         }
@@ -201,6 +217,15 @@ internal class DefaultContactDirectoryRepository(
         private val REQUEST_TOPICS = setOf("contact.requested", "contact.accepted", "contact.declined", "contact.blocked", "contact.request.expired")
         val TOPICS = listOf("contact.changed") + REQUEST_TOPICS
     }
+}
+
+private fun parseContactRequestStatus(raw: String): ContactRequestStatus = when (raw) {
+    "pending" -> ContactRequestStatus.PENDING
+    "accepted" -> ContactRequestStatus.ACCEPTED
+    "declined" -> ContactRequestStatus.DECLINED
+    "blocked" -> ContactRequestStatus.BLOCKED
+    "expired" -> ContactRequestStatus.EXPIRED
+    else -> ContactRequestStatus.UNKNOWN
 }
 
 private fun ContactSummary.matches(query: String) =

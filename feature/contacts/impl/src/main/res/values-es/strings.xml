@@ -47,6 +47,8 @@
     <string name="contacts_custody_unavailable">En este dispositivo se necesita acceso seguro a la cuenta.</string>
     <string name="contacts_sdk_unavailable">Aún no disponible.</string>
     <string name="contacts_pending">Pendiente</string>
+    <string name="contacts_request_sent_pending">Pendiente · Solicitud enviada</string>
+    <string name="contacts_outgoing_pending_explanation">Solicitud de contacto enviada. Los mensajes y las llamadas se activarán cuando esta persona acepte.</string>
     <string name="contacts_accepted">Aceptada</string>
     <string name="contacts_declined">Rechazada</string>
     <string name="contacts_blocked">Bloqueado</string>

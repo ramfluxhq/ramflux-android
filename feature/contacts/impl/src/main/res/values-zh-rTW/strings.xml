@@ -47,6 +47,8 @@
     <string name="contacts_custody_unavailable">此裝置需要安全帳號存取權。</string>
     <string name="contacts_sdk_unavailable">尚無法使用。</string>
     <string name="contacts_pending">待處理</string>
+    <string name="contacts_request_sent_pending">待處理 · 邀請已送出</string>
+    <string name="contacts_outgoing_pending_explanation">聯絡人邀請已送出。對方接受後即可傳送訊息與通話。</string>
     <string name="contacts_accepted">已接受</string>
     <string name="contacts_declined">已拒絕</string>
     <string name="contacts_blocked">已封鎖</string>

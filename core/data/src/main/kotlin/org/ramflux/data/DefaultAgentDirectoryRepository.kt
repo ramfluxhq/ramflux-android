@@ -25,6 +25,7 @@ import org.ramflux.sdk.CoreResult
 internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) : AgentDirectoryRepository {
     private val source = DefaultAgentsRepository(transport)
     private val direct = DirectConversations(transport)
+    private val presence = PresenceProofMinter(transport)
     private val starts = ForwardCursorIndex()
 
     override suspend fun agentPage(account: String, cursor: String?): ClientResult<AgentPage> {
@@ -180,6 +181,73 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
             }
         }
     }
+
+    override suspend fun listApprovals(
+        account: String,
+        includeDecided: Boolean,
+    ): ClientResult<List<AgentRunApproval>> {
+        if (!valid(account)) return invalid()
+        val body = buildJsonObject {
+            if (includeDecided) put("include_decided", true)
+        }
+        return when (val reply = source.agentApprovalList(RepositoryContext(account), body)) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> try {
+                val payload = (reply.value["body"] as? JsonObject) ?: reply.value
+                val rows = (payload["approvals"] as? JsonArray).orEmpty().map { item ->
+                    parseRunApproval(item as JsonObject)
+                }
+                ClientResult.Ready(rows)
+            } catch (_: Exception) {
+                malformed()
+            }
+        }
+    }
+
+    override suspend fun decideApproval(
+        account: String,
+        approvalId: String,
+        approved: Boolean,
+    ): ClientResult<AgentRunApproval> {
+        if (!valid(account) || !valid(approvalId)) return invalid()
+        val decision = if (approved) "approved" else "denied"
+        val context = RepositoryContext(account)
+        fun requestBody(proof: String? = null) = buildJsonObject {
+            put("approval_id", approvalId)
+            put("decision", decision)
+            proof?.let { put("presence_proof", it) }
+        }
+        val first = source.agentApprovalDecide(context, requestBody())
+        val reply = if (approved && first is CoreResult.Failure && presence.isPresenceRequired(first)) {
+            when (val proof = presence.mint(account, approvalId)) {
+                is CoreResult.Failure -> return ClientResult.Failed(proof.appProblem())
+                is CoreResult.Success -> source.agentApprovalDecide(context, requestBody(proof.value))
+            }
+        } else {
+            first
+        }
+        return when (reply) {
+            is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
+            is CoreResult.Success -> try {
+                val payload = (reply.value["body"] as? JsonObject) ?: reply.value
+                ClientResult.Ready(parseRunApproval(payload))
+            } catch (_: Exception) {
+                malformed()
+            }
+        }
+    }
+
+    private fun parseRunApproval(row: JsonObject): AgentRunApproval = AgentRunApproval(
+        approvalId = requireNotNull(nonBlankText(row, "approvalId")),
+        conversationId = requireNotNull(nonBlankText(row, "conversationId")),
+        agent = text(row, "agent").orEmpty(),
+        status = requireNotNull(nonBlankText(row, "status")),
+        tool = text(row, "tool").orEmpty(),
+        preview = text(row, "preview").orEmpty(),
+        expiresAt = text(row, "expiresAt").orEmpty(),
+        runId = nonBlankText(row, "runId"),
+        decision = nonBlankText(row, "decision"),
+    )
 
     private fun recordOf(reply: CoreResult<JsonObject>, anchor: String): ClientResult<AgentSummary> = when (val value = result(reply, "record")) {
         is ClientResult.Ready -> try {

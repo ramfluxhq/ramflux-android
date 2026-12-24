@@ -42,12 +42,13 @@ fun failureText(@StringRes generic: Int, code: Int, statusName: String?, reason:
     failureWords(reason) ?: failureWords(statusName) ?: uiText(generic, failureDetail(code, statusName, reason))
 
 /** The words for a reason token the app knows, or null. */
-fun failureWords(reason: String?): UiText? = when (reason) {
+fun failureWords(reason: String?): UiText? = when (reason?.lowercase(java.util.Locale.ROOT)) {
     "directory_unavailable" -> uiText(R.string.failure_directory_unavailable)
     // The provider refused or the person cancelled a pairing or local credential prompt (account code, passphrase).
     "credential_input_refused" -> uiText(R.string.failure_credential_input_refused)
     "home_profile_missing" -> uiText(R.string.failure_home_profile_missing)
     "home_profile_stale" -> uiText(R.string.failure_home_profile_stale)
+    "contact_request_pending", "contactrequestpending" -> uiText(R.string.failure_contact_request_pending)
     "account_command_backpressure" -> uiText(R.string.failure_sync_busy)
     else -> null
 }

@@ -486,7 +486,7 @@ class AdversarialCoreDataMatrixTest {
                     }
                 }
             }
-            val client = openClient(abi, "/test/bug-r9-08-stream")
+            val client = openClient(abi, "/test/mls-reaction-stream")
             try {
                 val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client })
 

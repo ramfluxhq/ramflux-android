@@ -68,8 +68,15 @@ data class TimelineAttachment(
     override fun toString() = "TimelineAttachment(<redacted>)"
 }
 
-/** One `message.read` page: visible rows and the backwards cursor, passed back unchanged as `before_order_key`. */
-data class MessageHistoryPage(val rows: List<TimelineMetadata>, val nextBefore: String?) {
+/**
+ * One `message.read` page: visible rows, the backwards cursor passed back unchanged as `before_order_key`, and
+ * [trailingPeerReadId] when a hidden peer row (`"task"` or `"surface"`) sits newer than every visible incoming row.
+ */
+data class MessageHistoryPage(
+    val rows: List<TimelineMetadata>,
+    val nextBefore: String?,
+    val trailingPeerReadId: String? = null,
+) {
     override fun toString() = "MessageHistoryPage(<redacted>)"
 }
 data class CallHistoryEntry(
@@ -210,13 +217,25 @@ object MessageHistoryMetadataReader {
             require(normalized.distinct().size == normalized.size)
             val overlays = overlays(fields, rows)
             val visible = ArrayList<TimelineMetadata>(rows.size)
+            var newestCountedPeerId: String? = null
+            var newestCountedPeerHidden = false
             for (row in rows) {
                 require(fields.text(row, "conversation_id", true) == pageConversation)
                 val kind = fields.text(row, "kind").orEmpty()
+                if (newestCountedPeerId == null) {
+                    val own = fields.optionalBoolean(row, "is_own") == true
+                    val tombstone = fields.text(row, "state") == "tombstone" ||
+                        fields.field(row, "erasure")?.kind == 123
+                    if (!own && !tombstone && (kind !in HIDDEN || kind == "task" || kind == "surface")) {
+                        newestCountedPeerId = requireNotNull(fields.text(row, "id", true))
+                        newestCountedPeerHidden = kind in HIDDEN
+                    }
+                }
                 if (kind in HIDDEN) continue
                 visible += rowOf(fields, row, pageConversation, kind, overlays)
             }
-            CoreResult.Success(MessageHistoryPage(withPreviews(visible), nextBefore(fields)))
+            val trailingPeerReadId = newestCountedPeerId.takeIf { newestCountedPeerHidden }
+            CoreResult.Success(MessageHistoryPage(withPreviews(visible), nextBefore(fields), trailingPeerReadId))
         }
     } catch (_: Exception) {
         CoreResult.Failure(CoreError.InvalidResponse())
@@ -238,7 +257,7 @@ object MessageHistoryMetadataReader {
             if (target != null) require(targeted == target)
             val clientMessageId = boundedText(fields, fields.root, "client_message_id")
             val reason = boundedText(fields, fields.root, "reason")
-            val errorCode = boundedText(fields, fields.root, "error_code")
+            val errorCode = extractErrorCode(fields, fields.root)
             CoreResult.Success(
                 MessageDelivery(
                     conversationId = conversationId,
@@ -347,7 +366,6 @@ object MessageHistoryMetadataReader {
         val clientMessageId = boundedText(fields, body, "client_message_id")
         val messageId = boundedText(fields, body, "message_id")
         val reason = boundedText(fields, body, "reason")
-        val errorCode = boundedText(fields, body, "error_code")
         val deliveriesNode = fields.field(body, "deliveries")?.takeIf { it.kind == 91 }
         val deliveries = deliveriesNode?.children?.take(MAX_DELIVERIES)?.mapNotNull { entry ->
             if (entry.kind != 123) return@mapNotNull null
@@ -356,9 +374,10 @@ object MessageHistoryMetadataReader {
                 target = boundedText(fields, entry, "target"),
                 state = state,
                 messageId = boundedText(fields, entry, "message_id"),
-                errorCode = boundedText(fields, entry, "error_code"),
+                errorCode = nodeErrorCode(fields, entry),
             )
         }.orEmpty()
+        val errorCode = nodeErrorCode(fields, body) ?: deliveries.firstNotNullOfOrNull { it.errorCode }
         return SendChanged(
             operationId = operationId,
             clientMessageId = clientMessageId,
@@ -374,6 +393,31 @@ object MessageHistoryMetadataReader {
 
     private fun boundedText(fields: DisplayFields, node: ByteJson.Node, key: String): String? =
         fields.text(node, key)?.takeIf { it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= 256 }
+
+    private fun nodeErrorCode(fields: DisplayFields, node: ByteJson.Node): String? {
+        boundedText(fields, node, "error_code")?.let { return it }
+        boundedText(fields, node, "reason_code")?.let { return it }
+        val errorField = fields.field(node, "error")
+        if (errorField?.kind == 34) {
+            boundedText(fields, node, "error")?.let { return it }
+        } else if (errorField?.kind == 123) {
+            boundedText(fields, errorField, "reason_code")?.let { return it }
+            boundedText(fields, errorField, "error_code")?.let { return it }
+            boundedText(fields, errorField, "code")?.let { return it }
+            boundedText(fields, errorField, "name")?.let { return it }
+        }
+        return null
+    }
+
+    private fun extractErrorCode(fields: DisplayFields, root: ByteJson.Node): String? {
+        nodeErrorCode(fields, root)?.let { return it }
+        val deliveries = fields.field(root, "deliveries")?.takeIf { it.kind == 91 } ?: return null
+        for (entry in deliveries.children.take(MAX_DELIVERIES)) {
+            if (entry.kind != 123) continue
+            nodeErrorCode(fields, entry)?.let { return it }
+        }
+        return null
+    }
 
     private fun boundedCleanText(fields: DisplayFields, node: ByteJson.Node, key: String, maxBytes: Int): String? =
         fields.text(node, key)?.takeIf {

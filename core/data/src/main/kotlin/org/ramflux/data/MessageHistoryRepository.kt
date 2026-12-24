@@ -186,8 +186,16 @@ object ChatReaction {
     }
 }
 
-/** One read-model page in reading order (oldest first). [older] is the opaque cursor of the previous page. */
-data class TimelinePage(val rows: List<TimelineSummary>, val older: String?) {
+/**
+ * One read-model page in reading order (oldest first). [older] is the opaque cursor of the previous page, and
+ * [trailingPeerReadId] carries the newest hidden peer row (`"task"` or `"surface"`) when it sits newer than all
+ * visible incoming rows.
+ */
+data class TimelinePage(
+    val rows: List<TimelineSummary>,
+    val older: String?,
+    val trailingPeerReadId: String? = null,
+) {
     override fun toString() = "TimelinePage(<redacted>)"
 }
 

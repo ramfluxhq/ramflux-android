@@ -707,6 +707,8 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, f
                             it.id != "floor"
                     }
                     is CallItem -> item
+                    is CardItem -> item
+                    is TaskItem -> item
                     else -> null
                 }
             }

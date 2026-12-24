@@ -893,7 +893,7 @@ class MlsGroupChatViewModel(
     }
 
     private fun load(action: ChatAction.Load) {
-        val group = action.groupId ?: action.conversationId
+        val group = (action.groupId ?: action.conversationId).removePrefix(MLS_PREFIX)
         val next = Ids(action.accountId, group, action.title)
         if (ids.value == next) return
         cardSyncJob?.cancel()
@@ -1356,6 +1356,7 @@ class MlsGroupChatViewModel(
     }
 
     private companion object {
+        const val MLS_PREFIX = "mls:"
         const val STOP_MS = 5_000L
         const val MAX_DRAFT = 65_536
         const val MAX_BANNERS = 2

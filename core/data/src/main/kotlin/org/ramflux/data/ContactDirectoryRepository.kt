@@ -7,7 +7,20 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
 /** [ai] is the SDK-verified AI marker: an agent is shown exactly like a person plus this marker. */
-data class ContactSummary(val id: String, val principal: String, val name: String?, val verified: Boolean, val root: String? = null, val ai: Boolean = false) {
+data class ContactSummary(
+    val id: String,
+    val principal: String,
+    val name: String?,
+    val verified: Boolean,
+    val root: String? = null,
+    val ai: Boolean = false,
+    val requestState: ContactRequestStatus? = null,
+    val requestId: String? = null,
+) {
+    /** True when Core returned a contact link whose outgoing contact request is still pending peer acceptance. */
+    val requestPending: Boolean
+        get() = requestState == ContactRequestStatus.PENDING
+
     override fun toString() = "ContactSummary(<redacted>)"
 }
 enum class RequestDirection { INBOUND, OUTBOUND }

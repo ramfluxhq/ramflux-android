@@ -631,7 +631,7 @@ private fun LazyListScope.profile(
     identity(row, avatarPath)
     item("details", contentType = "body") {
         val theme = LocalRFTheme.current
-        val canMessage = !row.request && !row.blocked && row.root != null
+        val canMessage = !row.request && !row.blocked && !row.requestPending && row.root != null
         val hasMeta = row.note != null || row.count != null || row.expires != null
         Column(
             Modifier.padding(top = theme.gap.dp),
@@ -672,6 +672,7 @@ private fun LazyListScope.profile(
             when {
                 row.inbound -> Notice(stringResource(R.string.contacts_stranger_explanation))
                 row.request -> Notice(stringResource(R.string.contacts_sent_explanation))
+                row.requestPending -> Notice(stringResource(R.string.contacts_outgoing_pending_explanation))
                 row.blocked -> Notice(stringResource(R.string.contacts_blocked_explanation))
             }
         }

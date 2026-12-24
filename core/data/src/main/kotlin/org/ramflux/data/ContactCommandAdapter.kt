@@ -9,6 +9,7 @@ import org.ramflux.sdk.*
 internal class ContactCommandAdapter(transport: RepositoryTransport) {
     private val source = DefaultContactsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
+    private val homeProfile = HomeNodeProfileRefresher(transport)
     private val journal = mutableMapOf<Pair<String, String>, Pair<ContactCommand, ContactAttemptPhase>>()
     fun attempts(account: String): List<ContactAttempt> = synchronized(journal) {
         journal.values.filter { it.first.account == account }.map { (command, phase) ->
@@ -62,26 +63,39 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
             ContactOperation.REMOVE, ContactOperation.BLOCK_CONTACT, ContactOperation.UNBLOCK -> "link_id"
             else -> "request_id"
         }
-        val body = try {
-            when (command.operation) {
-                // "me" is the reference caller's default scope (`apps/rf/src/cli/contact.rs`).
-                ContactOperation.REMOVE -> SecretBody.fields { publicText(field, command.target); publicText("scope", "me") }
-                ContactOperation.ADD if username -> SecretBody.fields { publicText("name", command.target.removePrefix("@")) }
-                else -> SecretBody.fields { publicText(field, command.target) }
-            }
+        fun buildBody(): SecretBody = when (command.operation) {
+            // "me" is the reference caller's default scope (`apps/rf/src/cli/contact.rs`).
+            ContactOperation.REMOVE -> SecretBody.fields { publicText(field, command.target); publicText("scope", "me") }
+            ContactOperation.ADD if username -> SecretBody.fields { publicText("name", command.target.removePrefix("@")) }
+            else -> SecretBody.fields { publicText(field, command.target) }
+        }
+        var activeBody: SecretBody? = try {
+            buildBody()
         } catch (_: Exception) {
             synchronized(journal) { journal[key] = command to ContactAttemptPhase.FAILED }
             return failed(1, ClientOutcome.NONE)
         }
         try {
             val result = when (command.operation) {
-                ContactOperation.ADD -> if (username) usernames.contactAdd(context, body) else source.add(context, body)
-                ContactOperation.ACCEPT -> source.accept(context, body)
-                ContactOperation.DECLINE -> source.decline(context, body)
-                ContactOperation.BLOCK, ContactOperation.BLOCK_CONTACT -> source.block(context, body)
-                ContactOperation.REMOVE -> source.remove(context, body)
-                ContactOperation.UNBLOCK -> source.unblock(context, body)
-                else -> { body.close(); return failed(1, ClientOutcome.NONE) }
+                ContactOperation.ADD -> {
+                    var firstAttempt = true
+                    homeProfile.executeWithStaleRetry(command.account) {
+                        val callBody = if (firstAttempt) {
+                            firstAttempt = false
+                            requireNotNull(activeBody)
+                        } else {
+                            activeBody?.close()
+                            buildBody().also { activeBody = it }
+                        }
+                        if (username) usernames.contactAdd(context, callBody) else source.add(context, callBody)
+                    }
+                }
+                ContactOperation.ACCEPT -> source.accept(context, requireNotNull(activeBody))
+                ContactOperation.DECLINE -> source.decline(context, requireNotNull(activeBody))
+                ContactOperation.BLOCK, ContactOperation.BLOCK_CONTACT -> source.block(context, requireNotNull(activeBody))
+                ContactOperation.REMOVE -> source.remove(context, requireNotNull(activeBody))
+                ContactOperation.UNBLOCK -> source.unblock(context, requireNotNull(activeBody))
+                else -> { activeBody?.close(); return failed(1, ClientOutcome.NONE) }
             }
             val decoded = when (result) {
                 is CoreResult.Failure -> result
@@ -119,7 +133,7 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
         } catch (cancelled: CancellationException) {
             synchronized(journal) { journal[key] = command to ContactAttemptPhase.UNKNOWN }
             throw cancelled
-        } finally { body.close() }
+        } finally { activeBody?.close() }
     }
     companion object {
         const val MAX_TARGET_LENGTH = 4096

@@ -49,6 +49,8 @@
     <string name="contacts_custody_unavailable">Secure account access is required on this device.</string>
     <string name="contacts_sdk_unavailable">Not available yet.</string>
     <string name="contacts_pending">Pending</string>
+    <string name="contacts_request_sent_pending">Pending · Request sent</string>
+    <string name="contacts_outgoing_pending_explanation">Contact request sent. Messaging and calling unlock once this person accepts.</string>
     <string name="contacts_accepted">Accepted</string>
     <string name="contacts_declined">Declined</string>
     <string name="contacts_blocked">Blocked</string>

@@ -47,6 +47,8 @@
     <string name="contacts_custody_unavailable">この端末では安全なアカウントアクセスが必要です。</string>
     <string name="contacts_sdk_unavailable">まだ利用できません。</string>
     <string name="contacts_pending">保留中</string>
+    <string name="contacts_request_sent_pending">保留中 · リクエスト送信済み</string>
+    <string name="contacts_outgoing_pending_explanation">連絡先リクエストを送信しました。相手が承認するとメッセージと通話が利用できます。</string>
     <string name="contacts_accepted">承認済み</string>
     <string name="contacts_declined">拒否済み</string>
     <string name="contacts_blocked">ブロック済み</string>

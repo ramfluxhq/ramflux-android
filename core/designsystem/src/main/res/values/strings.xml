@@ -38,6 +38,7 @@
     <string name="failure_credential_input_refused">Input was cancelled or refused. Try again.</string>
     <string name="failure_home_profile_missing">No node is connected for this account yet. Open Settings → Nodes to connect a node.</string>
     <string name="failure_home_profile_stale">Your node connection needs attention. Open Settings → Nodes to review it.</string>
+    <string name="failure_contact_request_pending">Contact request is still pending. You can send messages once they accept.</string>
     <string name="failure_sync_busy_title">Syncing is busy</string>
     <string name="failure_sync_busy">Syncing is busy right now. Try again in a moment.</string>
     <string name="kit_markdown_copy">Copy</string>
