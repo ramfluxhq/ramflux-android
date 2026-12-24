@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Bump core SDK pin to 446ad2948251 (cas-pin/446ad2948251) and sync card trust fixtures.
+
 - Fix stale unread badges when returning from DM or MLS group chats to the Chats list (`:core:data`, `:feature:conversations`, `:feature:contacts`, `:feature:chat`, `:app`):
   - **Return-From-Chat Refresh & Hidden Watch Reconciliation (`ConversationsViewModel`, `ContactsViewModel`)**: Mark `needsResumeRefresh` whenever a loaded tab stops its live watch on `Visible(false)`, trigger a silent non-skeleton reload (`refreshing = false`) on `Visible(true)` while keeping existing rows visible and deduplicating immediate `ON_RESUME`, and retain `needsResumeRefresh` across background-resume transitions that complete while hidden.
   - **Live MLS Group Overlay in Chats & Shell Tab Badges (`MlsGroupSession`, `MlsGroupSessionState`, `ConversationsState`, `ConversationsViewModel`, `ShellBadgeModel`)**: Track monotonic per-account MLS group summary revisions and confirmed read receipts (`MlsGroupLiveState`) across `group.list`, `group.info`, `group.mark_read`, and `group.event{read}` so `ConversationsViewModel` and `ShellBadgeModel` reflect confirmed unread/mention clears immediately—even before the Groups tab has loaded `group.list`—without overwriting 1:1 DM rows, fake-zeroing failed reads, or clobbering newer directory snapshots. Harmonize muted MLS group filtering in `computeShellBadges`, guard `ShellBadgeModel` with `isLive()`, and apply `ConversationChange.Upsert`/`Remove` locally if a directory reload transiently fails.
