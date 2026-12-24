@@ -257,17 +257,17 @@ class SettingsScreenTest {
         compose.onNodeWithTag("about-privacy-policy").performClick()
         val privacyIntent = shadowApp.nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, privacyIntent.action)
-        assertEquals("https://ramflux.org/privacy.html", privacyIntent.dataString)
+        assertEquals("https://ramflux.org/privacy", privacyIntent.dataString)
 
         compose.onNodeWithTag("about-terms-of-use").performClick()
         val termsIntent = shadowApp.nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, termsIntent.action)
-        assertEquals("https://ramflux.org/terms.html", termsIntent.dataString)
+        assertEquals("https://ramflux.org/terms", termsIntent.dataString)
 
         compose.onNodeWithTag("about-support").performClick()
         val supportIntent = shadowApp.nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, supportIntent.action)
-        assertEquals("https://ramflux.org/support.html", supportIntent.dataString)
+        assertEquals("https://ramflux.org/support", supportIntent.dataString)
 
         compose.runOnIdle { locale = "zh-CN" }
         compose.onNodeWithTag("about-privacy-policy").assertTextContains("隐私政策")

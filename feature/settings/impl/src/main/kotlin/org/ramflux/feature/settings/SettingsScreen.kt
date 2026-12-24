@@ -353,9 +353,9 @@ private fun AboutSection() {
     }
 }
 
-private const val PRIVACY_POLICY_URL = "https://ramflux.org/privacy.html"
-private const val TERMS_OF_USE_URL = "https://ramflux.org/terms.html"
-private const val SUPPORT_URL = "https://ramflux.org/support.html"
+private const val PRIVACY_POLICY_URL = "https://ramflux.org/privacy"
+private const val TERMS_OF_USE_URL = "https://ramflux.org/terms"
+private const val SUPPORT_URL = "https://ramflux.org/support"
 
 private fun openExternalUrl(context: Context, url: String) {
     val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {

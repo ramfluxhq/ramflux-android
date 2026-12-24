@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Prepare `0.2.8` (`versionCode=10`) release metadata in `version.properties` and update startup, onboarding, and settings legal/support URLs to canonical `https://ramflux.org/{privacy,terms,support}` routes.
+
 - Gate the `"Link a new device"` (`link-device`) entry on `Settings -> Devices` and `SettingsViewModel` pairing actions to primary devices, showing localized primary-device guidance (`settings_pairing_primary_required`) and keeping the row disabled on secondary devices (`:feature:settings`).
 
 - Bump core SDK pin to 446ad2948251 (cas-pin/446ad2948251) and sync card trust fixtures.

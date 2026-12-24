@@ -501,8 +501,8 @@ private const val SPLASH_ABOVE = 0.452f
 /** Tagline line height on S02 and S18 (27 dp lines at 20 sp). */
 private const val LINE_TAGLINE = 1.35f
 
-private const val STARTUP_TERMS_URL = "https://ramflux.org/terms.html"
-private const val STARTUP_PRIVACY_URL = "https://ramflux.org/privacy.html"
+private const val STARTUP_TERMS_URL = "https://ramflux.org/terms"
+private const val STARTUP_PRIVACY_URL = "https://ramflux.org/privacy"
 
 private fun openStartupUrl(context: Context, url: String) {
     val intent = Intent(Intent.ACTION_VIEW, url.toUri()).apply {

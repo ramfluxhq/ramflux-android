@@ -722,9 +722,14 @@ class OnboardingScreenTest {
         }
         compose.onNodeWithTag("terms-link").performClick()
         val app = org.robolectric.RuntimeEnvironment.getApplication()
-        val started = org.robolectric.Shadows.shadowOf(app).nextStartedActivity
-        assertEquals(Intent.ACTION_VIEW, started.action)
-        assertEquals("https://ramflux.org/terms.html", started.dataString)
+        val shadowApp = org.robolectric.Shadows.shadowOf(app)
+        val termsStarted = shadowApp.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, termsStarted.action)
+        assertEquals("https://ramflux.org/terms", termsStarted.dataString)
+        compose.onNodeWithTag("privacy-link").performClick()
+        val privacyStarted = shadowApp.nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, privacyStarted.action)
+        assertEquals("https://ramflux.org/privacy", privacyStarted.dataString)
     }
 
     @Test fun pairJoinCompareRendersUnifiedSasTilesWithCombinedAccessibilityDescription() {

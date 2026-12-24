@@ -232,8 +232,8 @@ private fun openExternalUrl(context: Context, url: String) {
     }
 }
 
-private const val TERMS_URL = "https://ramflux.org/terms.html"
-private const val PRIVACY_URL = "https://ramflux.org/privacy.html"
+private const val TERMS_URL = "https://ramflux.org/terms"
+private const val PRIVACY_URL = "https://ramflux.org/privacy"
 
 /**
  * The one-time recovery phrase in a crisp 2-column × 12-row numbered (`01`..`24`) card grid.
