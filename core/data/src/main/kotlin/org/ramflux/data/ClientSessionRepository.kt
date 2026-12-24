@@ -69,7 +69,12 @@ data class ClientSnapshot(
     val lockHeld: Boolean = false,
     /** While [appLock] is OPEN: the account the window shows, read with the lock. Media work opens only for it. */
     val shownAccount: String? = null,
+    /** True while a background suspend fence is armed (cards suspending or native suspend in flight). */
+    val suspending: Boolean = false,
 )
+
+/** True when the native client is open, running, and not suspended or fenced for background suspension. */
+fun ClientSnapshot.isLive(): Boolean = phase == ClientPhase.OPEN && !suspended && !suspending
 /**
  * Whether the app-lock cover is up: the session is open and its lock is on or its state is unread, or the session failed
  * after the lock was on, engaged or unread (a failed resume or suspend must not drop the cover). The only account's lock

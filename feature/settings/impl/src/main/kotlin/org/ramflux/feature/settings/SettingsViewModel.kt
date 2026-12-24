@@ -132,7 +132,24 @@ class SettingsViewModel @Inject constructor(
                     accountDelete = SettingsAccountDelete()
                 )
             }
-            if (phase == ClientPhase.OPEN) onAction(SettingsAction.Refresh)
+            if (phase == ClientPhase.OPEN && session.status.value.isLive()) onAction(SettingsAction.Refresh)
+        }
+    }
+    private val suspendWatch = viewModelScope.launch {
+        var wasPausedWhileOpen = false
+        session.status.map { it.phase to it.isLive() }.distinctUntilChanged().collect { (phase, live) ->
+            if (!live) {
+                if (phase == ClientPhase.OPEN) {
+                    request?.cancel()
+                    local.update { it.copy(loading = false) }
+                    wasPausedWhileOpen = true
+                } else {
+                    wasPausedWhileOpen = false
+                }
+            } else if (wasPausedWhileOpen) {
+                wasPausedWhileOpen = false
+                onAction(SettingsAction.Refresh)
+            }
         }
     }
     private val accountWatch = viewModelScope.launch {
@@ -144,7 +161,7 @@ class SettingsViewModel @Inject constructor(
                 return@collect
             }
             skippedInitial = true
-            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            if (!session.status.value.isLive()) return@collect
             request?.cancel()
             read()
             if (local.value.page == SettingsPage.APP_LOCK || local.value.page == SettingsPage.PRIVACY) readAppLock()
@@ -169,7 +186,7 @@ class SettingsViewModel @Inject constructor(
                     }
                 }
             }
-            SettingsAction.Refresh -> if (request?.isActive != true) {
+            SettingsAction.Refresh -> if (session.status.value.isLive() && request?.isActive != true) {
                 read()
                 if (local.value.page == SettingsPage.APP_LOCK || local.value.page == SettingsPage.PRIVACY) readAppLock()
                 if (local.value.page == SettingsPage.USERNAME) readUsername()
@@ -1804,7 +1821,7 @@ class SettingsViewModel @Inject constructor(
      * does not retire a running account action either; only leaving the page or a new session does ([ticket]).
      */
     private fun read() {
-        if (session.status.value.phase != ClientPhase.OPEN) return
+        if (!session.status.value.isLive()) return
         val expected = ticket
         val serial = ++reads
         clientDebugEvent("settings.read.ticket:" + expected + ".serial:" + serial)
@@ -2017,7 +2034,7 @@ class SettingsViewModel @Inject constructor(
 
     private suspend fun current(expected: Long, generation: Long) {
         currentCoroutineContext().ensureActive()
-        if (ticket != expected || generation != session.status.value.generation || session.status.value.phase != ClientPhase.OPEN) {
+        if (ticket != expected || generation != session.status.value.generation || !session.status.value.isLive()) {
             clientDebugEvent(
                 "settings.retired.ticket:" + expected + ".to:" + ticket + ".generation:" + generation + ".to:" +
                     session.status.value.generation + ".phase:" + session.status.value.phase

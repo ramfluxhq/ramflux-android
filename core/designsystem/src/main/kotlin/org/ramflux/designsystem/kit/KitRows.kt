@@ -466,37 +466,61 @@ fun KitConversationRow(
             Modifier.weight(1f).fillMaxHeight().kitHairline(theme.line).padding(end = dp(RfMetrics.gutter)),
             verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.summaryGap), Alignment.CenterVertically)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))) {
-                KitText(
-                    untrustedDisplay(title, UntrustedKind.Excerpt),
-                    modifier = Modifier.weight(1f, fill = false),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = kitStyle(
-                        theme.size_mobile_body,
-                        if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
-                        theme.text,
-                        RfMetrics.lineTitle
-                    ).copy(textDirection = TextDirection.Content)
-                )
-                if (ai) KitAiMarker()
-                if (warning != null) {
-                    KitIcon("triangle-alert", RfMetrics.metaIcon, theme.warning, Modifier.kitTag("identity-badge"), description = warning)
-                }
-                if (muted) KitIcon("bell-off", RfMetrics.metaIcon, theme.secondary)
-                Box(Modifier.weight(1f))
-                KitText(
-                    time,
-                    style = kitStyle(
-                        theme.size_mobile_caption,
-                        if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
-                        if (hasUnread) theme.primary else theme.secondary,
-                        RfMetrics.lineTitle,
-                        RfFonts.latin
+            val hasInlineMeta = ai || warning != null || muted
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))
+            ) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))
+                ) {
+                    KitText(
+                        untrustedDisplay(title, UntrustedKind.Excerpt),
+                        modifier = Modifier.weight(1f, fill = !hasInlineMeta).kitTag(tag?.let { "$it-title" }),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = kitStyle(
+                            theme.size_mobile_body,
+                            if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
+                            theme.text,
+                            RfMetrics.lineTitle
+                        ).copy(textDirection = TextDirection.Content)
                     )
-                )
+                    if (ai) KitAiMarker()
+                    if (warning != null) {
+                        KitIcon(
+                            "triangle-alert",
+                            RfMetrics.metaIcon,
+                            theme.warning,
+                            Modifier.kitTag("identity-badge"),
+                            description = warning
+                        )
+                    }
+                    if (muted) KitIcon("bell-off", RfMetrics.metaIcon, theme.secondary)
+                }
+                if (time.isNotEmpty()) {
+                    KitText(
+                        time,
+                        modifier = Modifier.kitTag(tag?.let { "$it-time" }),
+                        maxLines = 1,
+                        style = kitStyle(
+                            theme.size_mobile_caption,
+                            if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
+                            if (hasUnread) theme.primary else theme.secondary,
+                            RfMetrics.lineTitle,
+                            RfFonts.latin
+                        )
+                    )
+                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))
+            ) {
                 if (read) KitIcon("check-check", RfMetrics.metaIcon, theme.secondary)
                 if (!sender.isNullOrEmpty()) {
                     KitText(
@@ -529,6 +553,7 @@ fun KitConversationRow(
                 if (!badge.isNullOrEmpty()) {
                     Box(
                         Modifier
+                            .kitTag(tag?.let { "$it-badge" })
                             .heightIn(min = dp(RfMetrics.listBadge))
                             .background(theme.badge, shapeOf(RfMetrics.listBadgeRadius))
                             .padding(horizontal = dp(RfMetrics.listBadgePad)),

@@ -154,17 +154,33 @@ internal class DefaultClientSessionRepository(
                     }
                     val held = holdsLock(current)
                     mutable.value = when (val result = openWithTransientRetry(networkBeforeResume)) {
-                        is ClientResult.Ready -> current.copy(appLock = AppLockPhase.UNKNOWN, suspended = false, problem = null)
-                        is ClientResult.Failed -> current.copy(phase = ClientPhase.FAILED, problem = result.problem, suspended = false, lockHeld = held)
-                        is ClientResult.Unavailable -> current.copy(phase = ClientPhase.FAILED, suspended = false, lockHeld = held,
-                            problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
+                        is ClientResult.Ready -> current.copy(
+                            appLock = AppLockPhase.UNKNOWN,
+                            suspended = false,
+                            suspending = false,
+                            problem = null
+                        )
+                        is ClientResult.Failed -> current.copy(
+                            phase = ClientPhase.FAILED,
+                            problem = result.problem,
+                            suspended = false,
+                            suspending = false,
+                            lockHeld = held
+                        )
+                        is ClientResult.Unavailable -> current.copy(
+                            phase = ClientPhase.FAILED,
+                            suspended = false,
+                            suspending = false,
+                            lockHeld = held,
+                            problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE)
+                        )
                     }
                     if (mutable.value.phase == ClientPhase.OPEN) readAppLock()
                     resumeCards()
                     clientDebugEvent("session.resume:" + mutable.value.phase)
                     return@withContext
                 }
-                mutable.value = current.copy(phase = ClientPhase.OPENING, problem = null, suspended = false)
+                mutable.value = current.copy(phase = ClientPhase.OPENING, problem = null, suspended = false, suspending = false)
                 when (val result = openWithTransientRetry(networkBeforeResume = null)) {
                     is ClientResult.Ready -> {
                         mutable.value = ClientSnapshot(ClientPhase.OPEN, mutable.value.generation + 1)
@@ -208,65 +224,81 @@ internal class DefaultClientSessionRepository(
                 if (!shouldProceed()) return@withContext
                 val held = holdsLock(current)
                 // Only raise the unknown cover when an account or lock exists; fresh-install onboarding has nothing to cover.
-                if (held || current.shownAccount != null) {
-                    mutable.value = current.copy(appLock = AppLockPhase.UNKNOWN)
+                mutable.value = if (held || current.shownAccount != null) {
+                    current.copy(appLock = AppLockPhase.UNKNOWN, suspending = true)
+                } else {
+                    current.copy(suspending = true)
                 }
-                driver.prepareSuspend()
-                suspendCards()
-                if (!shouldProceed()) {
-                    driver.cancelSuspendFence()
-                    readAppLock()
-                    clientDebugEvent("session.suspend:aborted_foreground")
-                    return@withContext
-                }
-                // Best effort: the SDK arms the deadline on suspend as well.
-                driver.appLockLifecycle(APP_LOCK_BACKGROUND)
-                var suspended = driver.suspend()
-                // `AccountBusy`: a call is still unfinished, or the suspend raced a resume. Asked again, never shown.
-                for (pause in busyWaits) {
-                    if ((suspended as? ClientResult.Failed)?.problem?.code != ACCOUNT_BUSY) break
-                    if (!shouldProceed()) break
-                    wait(pause)
-                    if (!shouldProceed()) break
-                    suspended = driver.suspend()
-                }
-                val stillBusy = (suspended as? ClientResult.Failed)?.problem?.code == ACCOUNT_BUSY
-                val timedOut = (suspended as? ClientResult.Failed)?.problem?.code == TIMEOUT
-                val storageFailed = (suspended as? ClientResult.Failed)?.problem?.code == STORAGE_FAILED
-                val parkedOnFailure = timedOut || storageFailed
-                val abortedBusy = stillBusy && !shouldProceed()
-                mutable.update {
-                    when (suspended) {
-                        is ClientResult.Ready -> it.copy(suspended = true, problem = null)
-                        // Core timed out waiting for the 10 s suspend call while the actor continues its 30 s drain, or
-                        // reported StorageFailed (8) after rolling back parked files (AndroidCoreHost parked
-                        // HostState.Suspended and Core requires resume() on next foreground): keep phase OPEN and mark
-                        // suspended so the next foreground calls resume(), while preserving the fail-closed cover.
-                        is ClientResult.Failed -> when {
-                            parkedOnFailure -> it.copy(suspended = true, problem = null)
-                            abortedBusy -> it
-                            // Still busy after every retry (an active call keeps core open): restore the prior appLock
-                            // phase so the unknown cover is not left raised over the live call.
-                            stillBusy -> it.copy(appLock = current.appLock)
-                            else -> it.copy(phase = ClientPhase.FAILED, problem = suspended.problem, lockHeld = held)
+                try {
+                    driver.prepareSuspend()
+                    suspendCards()
+                    if (!shouldProceed()) {
+                        driver.cancelSuspendFence()
+                        mutable.update { it.copy(suspending = false) }
+                        readAppLock()
+                        clientDebugEvent("session.suspend:aborted_foreground")
+                        return@withContext
+                    }
+                    // Best effort: the SDK arms the deadline on suspend as well.
+                    driver.appLockLifecycle(APP_LOCK_BACKGROUND)
+                    var suspended = driver.suspend()
+                    // `AccountBusy`: a call is still unfinished, or the suspend raced a resume. Asked again, never shown.
+                    for (pause in busyWaits) {
+                        if ((suspended as? ClientResult.Failed)?.problem?.code != ACCOUNT_BUSY) break
+                        if (!shouldProceed()) break
+                        wait(pause)
+                        if (!shouldProceed()) break
+                        suspended = driver.suspend()
+                    }
+                    val stillBusy = (suspended as? ClientResult.Failed)?.problem?.code == ACCOUNT_BUSY
+                    val timedOut = (suspended as? ClientResult.Failed)?.problem?.code == TIMEOUT
+                    val storageFailed = (suspended as? ClientResult.Failed)?.problem?.code == STORAGE_FAILED
+                    val parkedOnFailure = timedOut || storageFailed
+                    val abortedBusy = stillBusy && !shouldProceed()
+                    if (stillBusy) {
+                        driver.cancelSuspendFence()
+                    }
+                    mutable.update {
+                        when (suspended) {
+                            is ClientResult.Ready -> it.copy(suspended = true, suspending = false, problem = null)
+                            // Core timed out waiting for the 10 s suspend call while the actor continues its 30 s drain, or
+                            // reported StorageFailed (8) after rolling back parked files (AndroidCoreHost parked
+                            // HostState.Suspended and Core requires resume() on next foreground): keep phase OPEN and mark
+                            // suspended so the next foreground calls resume(), while preserving the fail-closed cover.
+                            is ClientResult.Failed -> when {
+                                parkedOnFailure -> it.copy(suspended = true, suspending = false, problem = null)
+                                abortedBusy -> it.copy(suspending = false)
+                                // Still busy after every retry (an active call keeps core open): restore the prior appLock
+                                // phase so the unknown cover is not left raised over the live call.
+                                stillBusy -> it.copy(appLock = current.appLock, suspending = false)
+                                else -> it.copy(
+                                    phase = ClientPhase.FAILED,
+                                    problem = suspended.problem,
+                                    suspending = false,
+                                    lockHeld = held
+                                )
+                            }
+                            is ClientResult.Unavailable -> it.copy(phase = ClientPhase.FAILED, suspending = false, lockHeld = held,
+                                problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
                         }
-                        is ClientResult.Unavailable -> it.copy(phase = ClientPhase.FAILED, lockHeld = held,
-                            problem = ClientProblem(ClientFailureKind.UNAVAILABLE, 4, ClientOutcome.NONE))
+                    }
+                    if (stillBusy) {
+                        if (abortedBusy) readAppLock() else resumeCards()
+                    }
+                    val trace = when {
+                        timedOut -> "timed_out_parked"
+                        storageFailed -> "storage_failed_parked"
+                        abortedBusy -> "aborted_busy"
+                        mutable.value.suspended -> "ok"
+                        stillBusy -> "busy"
+                        else -> "failed." + mutable.value.problem?.code
+                    }
+                    clientDebugEvent("session.suspend:$trace")
+                } finally {
+                    if (mutable.value.suspending) {
+                        mutable.update { it.copy(suspending = false) }
                     }
                 }
-                if (stillBusy) {
-                    driver.cancelSuspendFence()
-                    if (abortedBusy) readAppLock() else resumeCards()
-                }
-                val trace = when {
-                    timedOut -> "timed_out_parked"
-                    storageFailed -> "storage_failed_parked"
-                    abortedBusy -> "aborted_busy"
-                    mutable.value.suspended -> "ok"
-                    stillBusy -> "busy"
-                    else -> "failed." + mutable.value.problem?.code
-                }
-                clientDebugEvent("session.suspend:$trace")
             }
         }
     }

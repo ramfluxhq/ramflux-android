@@ -79,12 +79,29 @@ class ConversationsViewModel private constructor(
             needsResumeRefresh = false
             windowLock.withLock { window.clear() }
             local.value = ConversationsState()
-            if (phase == ClientPhase.OPEN) read(more = false, userRefresh = false)
+            if (phase == ClientPhase.OPEN && session.status.value.isLive()) read(more = false, userRefresh = false)
         }
     }
     private val suspendWatch = viewModelScope.launch {
-        session.status.map { it.suspended || it.phase != ClientPhase.OPEN }.distinctUntilChanged().collect { paused ->
-            if (paused) needsResumeRefresh = true
+        var wasPausedWhileOpen = false
+        session.status.map { it.phase to it.isLive() }.distinctUntilChanged().collect { (phase, live) ->
+            if (!live) {
+                needsResumeRefresh = true
+                if (phase == ClientPhase.OPEN) {
+                    request?.cancel()
+                    avatarJob?.cancel()
+                    stopWatch()
+                    wasPausedWhileOpen = true
+                } else {
+                    wasPausedWhileOpen = false
+                }
+            } else if (wasPausedWhileOpen) {
+                wasPausedWhileOpen = false
+                needsResumeRefresh = false
+                if (request?.isActive != true) {
+                    read(more = false, userRefresh = false)
+                }
+            }
         }
     }
     private val accountWatch = viewModelScope.launch {
@@ -96,7 +113,7 @@ class ConversationsViewModel private constructor(
                 return@collect
             }
             skippedInitial = true
-            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            if (!session.status.value.isLive()) return@collect
             request?.cancel()
             avatarJob?.cancel()
             stopWatch()
@@ -116,17 +133,25 @@ class ConversationsViewModel private constructor(
                 }
             }
             ConversationsAction.Refresh -> {
-                if (session.status.value.phase != ClientPhase.OPEN) {
-                    if (session.status.value.phase != ClientPhase.OPENING && reopening?.isActive != true) {
+                val status = session.status.value
+                if (status.phase != ClientPhase.OPEN) {
+                    if (status.phase != ClientPhase.OPENING && reopening?.isActive != true) {
                         reopening = viewModelScope.launch { session.foreground() }
                     }
+                } else if (!status.isLive()) {
+                    needsResumeRefresh = true
                 } else if (request?.isActive != true) {
                     read(more = false, userRefresh = true)
                 }
             }
             ConversationsAction.Resume -> {
-                // Skip redundant full-page reload when the live event subscription is already synced and not returning from suspension.
-                if (request?.isActive != true && (!local.value.loaded || watch?.isActive != true || needsResumeRefresh)) {
+                if (!session.status.value.isLive()) {
+                    needsResumeRefresh = true
+                } else if (
+                    request?.isActive != true &&
+                    (!local.value.loaded || local.value.problem != null || watch?.isActive != true || needsResumeRefresh)
+                ) {
+                    // Skip redundant full-page reload when the live event subscription is already synced and not returning from suspension.
                     needsResumeRefresh = false
                     read(more = false, userRefresh = false)
                 }
@@ -136,7 +161,13 @@ class ConversationsViewModel private constructor(
             ConversationsAction.OpenRequests -> viewModelScope.launch { channel.send(ConversationsEvent.Requests) }
             is ConversationsAction.Visible -> {
                 visible = action.visible
-                if (visible) local.value.accountId?.takeIf { local.value.loaded }?.let(::startWatch) else stopWatch()
+                if (visible) {
+                    if (session.status.value.isLive()) {
+                        local.value.accountId?.takeIf { local.value.loaded }?.let(::startWatch)
+                    }
+                } else {
+                    stopWatch()
+                }
             }
             // A list refresh still running is retired by opening a row; only another open in flight blocks a tap.
             is ConversationsAction.Open -> if (opening?.isActive != true && local.value.rows.any { it.id == action.id }) open(action.id)
@@ -175,7 +206,7 @@ class ConversationsViewModel private constructor(
         }
     }
     private fun read(more: Boolean, userRefresh: Boolean = false) {
-        if (session.status.value.phase != ClientPhase.OPEN) return
+        if (!session.status.value.isLive()) return
         val expected = ++ticket
         val generation = session.status.value.generation
         val previous = local.value
@@ -183,7 +214,15 @@ class ConversationsViewModel private constructor(
             cursor = null
             // A loaded list stays on screen while it reloads (resume, resync); the first load shows the skeleton.
             local.value = if (previous.loaded) {
-                previous.copy(loading = !userRefresh, refreshing = userRefresh, loadingMore = false)
+                previous.copy(
+                    loading = !userRefresh,
+                    refreshing = userRefresh,
+                    loadingMore = false,
+                    problem = null,
+                    problemKind = null,
+                    unavailable = null,
+                    unavailableReason = null
+                )
             } else {
                 ConversationsState(loading = true)
             }
@@ -305,6 +344,7 @@ class ConversationsViewModel private constructor(
     }
 
     private fun open(id: String) {
+        if (!session.status.value.isLive()) return
         val accountId = local.value.accountId ?: return
         val expected = ++ticket
         val generation = session.status.value.generation
@@ -408,7 +448,7 @@ class ConversationsViewModel private constructor(
 
     private suspend fun current(expected: Long, generation: Long) {
         currentCoroutineContext().ensureActive()
-        if (ticket != expected || session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) {
+        if (ticket != expected || !session.status.value.isLive() || session.status.value.generation != generation) {
             throw CancellationException("retired session")
         }
     }

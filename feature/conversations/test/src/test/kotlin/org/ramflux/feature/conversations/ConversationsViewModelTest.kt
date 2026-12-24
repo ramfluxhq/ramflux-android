@@ -441,4 +441,106 @@ class ConversationsViewModelTest {
         assertNull(vm.state.value.problem)
         assertEquals(listOf("c1"), vm.state.value.rows.map { it.id })
     }
+
+    @Test fun backgroundSuspendResumeRaceAutoRecoversWithoutManualRetryWhileLiveOpenErrorStillSurfaces() = runTest(timeout = 5.seconds) {
+        val noClient = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, -1, ClientOutcome.NONE))
+        val session = FakeConversationSession()
+        val accounts = FakeConversationAccounts()
+        var rows = listOf(ConversationSummary("c1", "QA-Group-R4", 1u, false, true, group = true, groupId = "g1"))
+        val directory = FakeConversationDirectory().apply {
+            response = { ClientResult.Ready(ConversationPage(rows, null)) }
+        }
+        val vm = ConversationsViewModel(directory, accounts, session).also {
+            it.work = UnconfinedTestDispatcher(testScheduler)
+        }
+        observe(vm)
+        vm.onAction(ConversationsAction.Visible(true))
+        runCurrent()
+        assertTrue(vm.state.value.loaded)
+        assertEquals(listOf("c1"), vm.state.value.rows.map { it.id })
+        assertEquals(1, directory.watchers)
+
+        // Enter background suspension: watcher stops, loaded rows stay intact, no error painted.
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
+        accounts.listing = { noClient }
+        runCurrent()
+        assertEquals(0, directory.watchers)
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("c1"), vm.state.value.rows.map { it.id })
+
+        // Return to foreground BEFORE account.resume finishes: ON_START/ON_RESUME fire while suspended=true.
+        val accountReadsBeforeWindow = accounts.reads
+        val pageReadsBeforeWindow = directory.requests.size
+        vm.onAction(ConversationsAction.Visible(true))
+        vm.onAction(ConversationsAction.Resume)
+        vm.onAction(ConversationsAction.Refresh)
+        runCurrent()
+        assertEquals("must not fire account.list while suspended", accountReadsBeforeWindow, accounts.reads)
+        assertEquals("must not fire directory.page while suspended", pageReadsBeforeWindow, directory.requests.size)
+        assertEquals(0, directory.watchers)
+        assertNull("must not paint error screen during suspend/resume window", vm.state.value.problem)
+        assertEquals(listOf("c1"), vm.state.value.rows.map { it.id })
+
+        // account.resume completes (suspended: true -> false, same generation): auto-recovers with ZERO manual Retry.
+        accounts.listing = { accounts.catalog }
+        rows = listOf(
+            ConversationSummary("c1", "QA-Group-R4", 1u, false, true, group = true, groupId = "g1"),
+            ConversationSummary("c2", "QA-Bot-R4", 0u, false, false)
+        )
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
+        runCurrent()
+        assertNull(vm.state.value.problem)
+        assertTrue(vm.state.value.loaded)
+        assertEquals(listOf("c1", "c2"), vm.state.value.rows.map { it.id })
+        assertEquals(1, directory.watchers)
+        val readsAfterRecovery = directory.requests.size
+
+        // Late ON_RESUME after recovery skips redundant reload while watcher is live.
+        vm.onAction(ConversationsAction.Resume)
+        runCurrent()
+        assertEquals(readsAfterRecovery, directory.requests.size)
+
+        // Positive control 2: an in-flight read interrupted by suspend/no_client never paints a sticky error and
+        // auto-recovers when the session becomes live again.
+        val inFlight = CompletableDeferred<Unit>()
+        directory.response = {
+            withContext(NonCancellable) { inFlight.await() }
+            noClient
+        }
+        vm.onAction(ConversationsAction.Refresh)
+        runCurrent()
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
+        runCurrent()
+        inFlight.complete(Unit)
+        runCurrent()
+        assertNull("retired suspend-window no_client must not paint error", vm.state.value.problem)
+
+        directory.response = { ClientResult.Ready(ConversationPage(rows, null)) }
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
+        runCurrent()
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("c1", "c2"), vm.state.value.rows.map { it.id })
+
+        // Positive control 3: a transient error present before entering suspend clears automatically on resume.
+        val realFault = ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "unexpected_fault")
+        )
+        accounts.listing = { realFault }
+        vm.onAction(ConversationsAction.Refresh)
+        runCurrent()
+        // Negative control: genuine persistent error while session IS already OPEN && !suspended MUST surface error state.
+        assertFalse("genuine live error must leave loaded=false", vm.state.value.loaded)
+        assertNotNull("genuine live error must surface problem for Retry card", vm.state.value.problem)
+        assertTrue("genuine live account failure must not retain stale rows", vm.state.value.rows.isEmpty())
+
+        // Once the session later suspends and resumes with Core healthy, recovery is automatic without tapping Retry.
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
+        runCurrent()
+        accounts.listing = { accounts.catalog }
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
+        runCurrent()
+        assertNull(vm.state.value.problem)
+        assertTrue(vm.state.value.loaded)
+        assertEquals(listOf("c1", "c2"), vm.state.value.rows.map { it.id })
+    }
 }

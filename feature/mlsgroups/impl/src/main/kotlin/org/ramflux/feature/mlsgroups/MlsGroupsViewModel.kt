@@ -14,8 +14,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.ramflux.data.AccountAccessRepository
@@ -30,6 +32,7 @@ import org.ramflux.data.MlsJoinOutcome
 import org.ramflux.data.MlsJoinState
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.cancelPendingJoin
+import org.ramflux.data.isLive
 import org.ramflux.data.loadAvatar
 
 /**
@@ -97,20 +100,30 @@ class MlsGroupsViewModel(
             }
         }
         if (accounts != null && clientSession != null) {
-            suspend fun syncActiveAccount() {
-                if (clientSession.status.value.phase != ClientPhase.OPEN) return
+            suspend fun syncActiveAccount(forceReload: Boolean = false) {
+                if (!clientSession.status.value.isLive()) return
                 val active = (accounts.list() as? ClientResult.Ready)?.value?.let { catalog ->
                     catalog.accounts.firstOrNull { it.id == catalog.activeId && it.unlocked }?.id
                 } ?: return
-                if (account.value != active || (state.value.failure != null && !state.value.loaded)) {
+                if (!clientSession.status.value.isLive()) return
+                if (forceReload || account.value != active || state.value.failure != null) {
                     onAction(MlsGroupsAction.Open(active))
                 }
             }
             viewModelScope.launch {
-                clientSession.status.collect { status ->
-                    if (status.phase != ClientPhase.OPEN) return@collect
-                    syncActiveAccount()
-                }
+                var wasPausedWhileOpen = false
+                clientSession.status
+                    .map { Triple(it.phase, it.generation, it.isLive()) }
+                    .distinctUntilChanged()
+                    .collect { (phase, _, live) ->
+                        if (!live) {
+                            wasPausedWhileOpen = phase == ClientPhase.OPEN
+                            return@collect
+                        }
+                        val resumedFromSuspend = wasPausedWhileOpen
+                        wasPausedWhileOpen = false
+                        syncActiveAccount(forceReload = resumedFromSuspend)
+                    }
             }
             viewModelScope.launch {
                 accounts.revisions.collect {
@@ -175,13 +188,15 @@ class MlsGroupsViewModel(
                 // list comes back instead of staying empty; a list not on screen reads on its next open.
                 lockWatch = dropOnLock(session, action.account) {
                     sheet.value = Sheet()
-                    if (channel.attached) {
+                    if (channel.attached && clientSession?.status?.value?.isLive() != false) {
                         session.watch(action.account)
                         session.loadGroups(action.account)
                     }
                 }
-                session.watch(action.account)
-                session.loadGroups(action.account)
+                if (clientSession?.status?.value?.isLive() != false) {
+                    session.watch(action.account)
+                    session.loadGroups(action.account)
+                }
             }
             MlsGroupsAction.Refresh -> {
                 val cs = clientSession
@@ -189,12 +204,12 @@ class MlsGroupsViewModel(
                     if (cs.status.value.phase != ClientPhase.OPENING && reopening?.isActive != true) {
                         reopening = viewModelScope.launch {
                             cs.foreground()
-                            if (cs.status.value.phase == ClientPhase.OPEN) {
+                            if (cs.status.value.isLive()) {
                                 account.value?.let(session::loadGroups)
                             }
                         }
                     }
-                } else {
+                } else if (cs == null || cs.status.value.isLive()) {
                     id?.let(session::loadGroups)
                 }
             }

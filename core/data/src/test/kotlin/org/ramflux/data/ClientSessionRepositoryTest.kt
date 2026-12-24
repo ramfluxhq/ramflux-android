@@ -930,6 +930,78 @@ class ClientSessionRepositoryTest {
         assertFalse(repository.status.value.appLockCovers())
         assertEquals(listOf("background", "foreground"), cards.calls)
     }
+
+    @Test fun isLiveIsFalseDuringSuspendFenceAndResumeInFlightAndRecoversOnAbortOrResume() = runTest(timeout = 5.seconds) {
+        val resumeGate = CompletableDeferred<Unit>()
+        var openCount = 0
+        var liveAtPrepareSuspend: Boolean? = null
+        var liveAtCardsBackground: Boolean? = null
+        var liveAtCancelFence: Boolean? = null
+        val driver = object : ClientLifecycleDriver {
+            override suspend fun open(): ClientResult<Unit> = open(null)
+            override suspend fun open(networkBeforeResume: NetworkChange?): ClientResult<Unit> {
+                openCount++
+                if (openCount == 2) resumeGate.await()
+                return ClientResult.Ready(Unit)
+            }
+            override fun prepareSuspend() {
+                liveAtPrepareSuspend = repo.status.value.isLive()
+            }
+            override fun cancelSuspendFence() {
+                liveAtCancelFence = repo.status.value.isLive()
+            }
+            override suspend fun suspend(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun appLockRead(): AppLockReading =
+                AppLockReading(AppLockPhase.OPEN, enabled = false, account = "acct", foreground = false)
+
+            lateinit var repo: DefaultClientSessionRepository
+        }
+        var proceed = true
+        var abortInCards = true
+        val cards = object : CardLifecycleHooks {
+            override suspend fun background() {
+                liveAtCardsBackground = driver.repo.status.value.isLive()
+                if (abortInCards) {
+                    proceed = false
+                }
+            }
+            override suspend fun foreground() = Unit
+            override suspend fun locked(account: String?) = Unit
+        }
+        val repository = DefaultClientSessionRepository(driver, StandardTestDispatcher(testScheduler), cards)
+        driver.repo = repository
+
+        repository.foreground()
+        assertTrue(repository.status.value.isLive())
+
+        // Fast foreground abort: suspending=true during prepareSuspend & cards.background, cleared only after cancelSuspendFence.
+        repository.background { proceed }
+        assertEquals(false, liveAtPrepareSuspend)
+        assertEquals(false, liveAtCardsBackground)
+        assertEquals(false, liveAtCancelFence)
+        assertTrue(repository.status.value.isLive())
+        assertFalse(repository.status.value.suspending)
+        assertFalse(repository.status.value.suspended)
+
+        // Full suspend followed by in-flight resume: isLive() stays false until driver.open() returns Ready.
+        abortInCards = false
+        proceed = true
+        repository.background { proceed }
+        assertFalse(repository.status.value.isLive())
+        assertTrue(repository.status.value.suspended)
+        assertFalse(repository.status.value.suspending)
+
+        val resuming = launch { repository.foreground() }
+        runCurrent()
+        assertFalse("session must remain non-live while resume is in flight", repository.status.value.isLive())
+        assertTrue(repository.status.value.suspended)
+
+        resumeGate.complete(Unit)
+        resuming.join()
+        assertTrue(repository.status.value.isLive())
+        assertFalse(repository.status.value.suspended)
+        assertFalse(repository.status.value.suspending)
+    }
 }
 
 /** Records the card lifecycle calls and the app lock phase the screens showed when the cards were suspended. */

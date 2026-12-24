@@ -70,7 +70,33 @@ class ContactsViewModel @Inject constructor(
             ticket++
             activeAccount = null
             local.value = ContactsState(tab = local.value.tab)
-            if (phase == ClientPhase.OPEN) read()
+            if (phase == ClientPhase.OPEN && session.status.value.isLive()) read()
+        }
+    }
+    private val suspendWatch = viewModelScope.launch {
+        var wasPausedWhileOpen = false
+        session.status.map { it.phase to it.isLive() }.distinctUntilChanged().collect { (phase, live) ->
+            if (!live) {
+                if (phase == ClientPhase.OPEN) {
+                    request?.cancel()
+                    avatarJob?.cancel()
+                    stopWatch()
+                    ticket++
+                    local.update { it.copy(loading = false, loadingMore = false) }
+                    wasPausedWhileOpen = true
+                } else {
+                    wasPausedWhileOpen = false
+                }
+            } else if (wasPausedWhileOpen) {
+                wasPausedWhileOpen = false
+                if (local.value.page == ContactsPage.LIST && local.value.approval == null) {
+                    read()
+                } else if (local.value.page == ContactsPage.MY_CARD && local.value.myCard.failed) {
+                    loadMyCard()
+                } else if (visible) {
+                    activeAccount?.let(::startWatch)
+                }
+            }
         }
     }
     private val accountWatch = viewModelScope.launch {
@@ -82,7 +108,7 @@ class ContactsViewModel @Inject constructor(
                 return@collect
             }
             skippedInitial = true
-            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            if (!session.status.value.isLive()) return@collect
             request?.cancel()
             avatarJob?.cancel()
             clearMyCard()
@@ -106,11 +132,12 @@ class ContactsViewModel @Inject constructor(
                 local.update { it.copy(approval = null, loading = false) }
             }
             ContactsAction.Refresh -> {
-                if (session.status.value.phase != ClientPhase.OPEN) {
-                    if (session.status.value.phase != ClientPhase.OPENING && reopening?.isActive != true) {
+                val status = session.status.value
+                if (status.phase != ClientPhase.OPEN) {
+                    if (status.phase != ClientPhase.OPENING && reopening?.isActive != true) {
                         reopening = viewModelScope.launch { session.foreground() }
                     }
-                } else if (request?.isActive != true && local.value.page == ContactsPage.LIST) {
+                } else if (status.isLive() && request?.isActive != true && local.value.page == ContactsPage.LIST) {
                     read()
                 }
             }
@@ -119,7 +146,11 @@ class ContactsViewModel @Inject constructor(
             ContactsAction.SetupAccount -> event(ContactsEvent.SetupAccount)
             is ContactsAction.Visible -> {
                 visible = action.visible
-                if (visible) activeAccount?.let(::startWatch) else stopWatch()
+                if (visible) {
+                    if (session.status.value.isLive()) activeAccount?.let(::startWatch)
+                } else {
+                    stopWatch()
+                }
             }
             ContactsAction.Back -> if (local.value.page == ContactsPage.LIST) {
                 event(ContactsEvent.Back)
@@ -288,7 +319,7 @@ class ContactsViewModel @Inject constructor(
 
     private fun loadMyCard() {
         clearMyCard()
-        if (session.status.value.phase != ClientPhase.OPEN) {
+        if (!session.status.value.isLive()) {
             local.update { it.copy(myCard = KitMyContactCardModel(loading = false, failed = true)) }
             return
         }
@@ -298,7 +329,7 @@ class ContactsViewModel @Inject constructor(
             val active = (accounts.list() as? ClientResult.Ready)?.value?.let { catalog ->
                 catalog.accounts.firstOrNull { it.id == catalog.activeId && it.unlocked }
             }
-            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) {
+            if (!session.status.value.isLive() || session.status.value.generation != generation) {
                 local.update { it.copy(myCard = KitMyContactCardModel(loading = false, failed = true)) }
                 return@launch
             }
@@ -316,7 +347,7 @@ class ContactsViewModel @Inject constructor(
                 return@launch
             }
             val cardResult = directory.ownCard(active.id)
-            if (session.status.value.phase != ClientPhase.OPEN || session.status.value.generation != generation) {
+            if (!session.status.value.isLive() || session.status.value.generation != generation) {
                 local.update { it.copy(myCard = KitMyContactCardModel(loading = false, failed = true)) }
                 return@launch
             }
@@ -423,7 +454,7 @@ class ContactsViewModel @Inject constructor(
 
     /** Reads the first page of the selected tab into a fresh window. */
     private fun read() {
-        if (session.status.value.phase != ClientPhase.OPEN) return
+        if (!session.status.value.isLive()) return
         val expected = ++ticket
         val generation = session.status.value.generation
         val tab = local.value.tab
@@ -597,7 +628,7 @@ class ContactsViewModel @Inject constructor(
     }
 
     private fun preflight(operation: ContactOperation) {
-        if (request?.isActive == true || session.status.value.phase != ClientPhase.OPEN) return
+        if (request?.isActive == true || !session.status.value.isLive()) return
         // An `@name` is looked up first; the request goes out only for the name the lookup found.
         if (operation == ContactOperation.ADD && local.value.usernameNeedsLookup()) {
             lookupUsername()
@@ -863,7 +894,7 @@ class ContactsViewModel @Inject constructor(
 
     private suspend fun current(expected: Long, generation: Long) {
         currentCoroutineContext().ensureActive()
-        if (expected != ticket || generation != session.status.value.generation || session.status.value.phase != ClientPhase.OPEN) {
+        if (expected != ticket || generation != session.status.value.generation || !session.status.value.isLive()) {
             throw CancellationException("retired contacts")
         }
     }

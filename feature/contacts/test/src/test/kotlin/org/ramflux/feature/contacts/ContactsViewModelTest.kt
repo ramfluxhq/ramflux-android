@@ -479,4 +479,65 @@ class ContactsViewModelTest {
         assertNull(vm.state.value.problem)
         assertEquals(listOf("link"), vm.state.value.rows.map { it.id })
     }
+
+    @Test fun suspendResumeRaceSkipsNoClientCallsAndAutoRecoversWhileLiveOpenFailureSurfaces() = runTest(timeout = 5.seconds) {
+        val noClient = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, -1, ClientOutcome.NONE))
+        var contacts = listOf(ContactSummary("link", "peer", "Name", false, "root"))
+        val repo = FakeContactDirectory().apply {
+            reading = { ClientResult.Ready(contacts) }
+        }
+        val accounts = FakeContactsAccounts()
+        val session = FakeContactsSession()
+        val vm = ContactsViewModel(repo, accounts, session)
+        observe(vm)
+        vm.onAction(ContactsAction.Visible(true))
+        runCurrent()
+        assertEquals(listOf("link"), vm.state.value.rows.map { it.id })
+        assertEquals(1, repo.watchers)
+
+        // Suspend: watcher stops, ON_START/ON_RESUME during suspend window must not call account.list or paint error.
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
+        accounts.result = noClient
+        runCurrent()
+        assertEquals(0, repo.watchers)
+        val accountReadsBeforeWindow = accounts.reads
+        val repoReadsBeforeWindow = repo.reads
+        vm.onAction(ContactsAction.Visible(true))
+        vm.onAction(ContactsAction.Refresh)
+        runCurrent()
+        assertEquals("must not call account.list while suspended", accountReadsBeforeWindow, accounts.reads)
+        assertEquals("must not call contactPage while suspended", repoReadsBeforeWindow, repo.reads)
+        assertEquals(0, repo.watchers)
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("link"), vm.state.value.rows.map { it.id })
+
+        // Resume completes (suspended: true -> false, same generation): auto-reloads with ZERO manual Retry.
+        accounts.result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a"))
+        contacts = listOf(
+            ContactSummary("link", "peer", "Name", false, "root"),
+            ContactSummary("link2", "peer2", "Second", false, "root2")
+        )
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
+        runCurrent()
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("link", "link2"), vm.state.value.rows.map { it.id })
+        assertEquals(1, repo.watchers)
+
+        // Negative control: genuine failure while already OPEN && !suspended MUST surface error state.
+        accounts.result = ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "unexpected_fault")
+        )
+        vm.onAction(ContactsAction.Refresh)
+        runCurrent()
+        assertNotNull("genuine live error must surface problem on Contacts tab", vm.state.value.problem)
+
+        // Subsequent suspend -> resume clears the prior error automatically once Core is healthy.
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
+        runCurrent()
+        accounts.result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a"))
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
+        runCurrent()
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("link", "link2"), vm.state.value.rows.map { it.id })
+    }
 }

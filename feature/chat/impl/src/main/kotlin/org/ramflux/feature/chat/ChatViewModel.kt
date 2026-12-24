@@ -289,8 +289,28 @@ class ChatViewModel @Inject constructor(
      */
     private val resumer = viewModelScope.launch {
         var wasWorkable = workable()
+        var wasPausedWhileOpen = false
         session.status.collect { status ->
-            if (status.suspended || status.phase != ClientPhase.OPEN) needsResumeRefresh = true
+            val live = status.isLive()
+            if (!live) {
+                needsResumeRefresh = true
+                if (status.phase == ClientPhase.OPEN) {
+                    wasPausedWhileOpen = true
+                } else {
+                    wasPausedWhileOpen = false
+                }
+            } else if (wasPausedWhileOpen) {
+                wasPausedWhileOpen = false
+                val currentTarget = target
+                if (currentTarget != null) {
+                    ensureWatch(currentTarget)
+                    ensureTaskWatch(currentTarget)
+                    if (request?.isActive != true && (!local.value.loaded || local.value.problem != null || needsResumeRefresh)) {
+                        needsResumeRefresh = false
+                        read()
+                    }
+                }
+            }
             val now = workable()
             if (now && !wasWorkable && target != null && outboxRestored == target) resendQueued()
             wasWorkable = now
@@ -382,14 +402,21 @@ class ChatViewModel @Inject constructor(
                 read()
             }
             ChatAction.Resume -> {
-                val currentTarget = target
-                if (currentTarget != null) {
-                    ensureWatch(currentTarget)
-                    ensureTaskWatch(currentTarget)
-                }
-                if (request?.isActive != true && (!local.value.loaded || watch?.isActive != true || needsResumeRefresh)) {
-                    needsResumeRefresh = false
-                    read()
+                if (!session.status.value.isLive()) {
+                    needsResumeRefresh = true
+                } else {
+                    val currentTarget = target
+                    if (currentTarget != null) {
+                        ensureWatch(currentTarget)
+                        ensureTaskWatch(currentTarget)
+                    }
+                    if (
+                        request?.isActive != true &&
+                        (!local.value.loaded || local.value.problem != null || watch?.isActive != true || needsResumeRefresh)
+                    ) {
+                        needsResumeRefresh = false
+                        read()
+                    }
                 }
             }
             is ChatAction.Draft -> if (!local.value.sending && target != null && session.status.value.phase == ClientPhase.OPEN) {
@@ -646,7 +673,7 @@ class ChatViewModel @Inject constructor(
     }
     private fun read() {
         val currentTarget = target ?: return
-        if (session.status.value.phase != ClientPhase.OPEN) return
+        if (!session.status.value.isLive()) return
         val expected = ++ticket
         val generation = session.status.value.generation
         // A refresh keeps the rows on screen and merges the newest page into them.
@@ -4004,7 +4031,7 @@ class ChatViewModel @Inject constructor(
     private suspend fun current(expected: Long, generation: Long, expectedTarget: Target) {
         currentCoroutineContext().ensureActive()
         if (expected != ticket || generation != session.status.value.generation ||
-            session.status.value.phase != ClientPhase.OPEN || target != expectedTarget
+            !session.status.value.isLive() || target != expectedTarget
         ) {
             throw CancellationException("retired chat")
         }

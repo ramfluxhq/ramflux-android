@@ -109,10 +109,14 @@ class FakeAgentDirectory : AgentDirectoryRepository {
 class FakeAgentAccounts : AccountAccessRepository {
     val revisionFeed = MutableSharedFlow<Int>(extraBufferCapacity = 8)
     override val revisions: Flow<Int> = revisionFeed
+    var reads = 0
     var result: ClientResult<AccountCatalog> = ClientResult.Ready(
         AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a")
     )
-    override suspend fun list() = result
+    override suspend fun list(): ClientResult<AccountCatalog> {
+        reads++
+        return result
+    }
     override suspend fun select(id: String): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.ONBOARDING)
     override suspend fun setup(action: AccountSetupAction): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.ONBOARDING)
 }

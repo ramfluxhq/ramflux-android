@@ -89,6 +89,11 @@ class ChatSignalFilterAndWatchTest {
         // Returning from background suspension DOES reload.
         session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
         runCurrent()
+        // Firing ON_RESUME while still suspended must not hit Core early.
+        vm.onAction(ChatAction.Resume)
+        runCurrent()
+        assertEquals(1, history.reads)
+
         session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
         runCurrent()
         vm.onAction(ChatAction.Resume)

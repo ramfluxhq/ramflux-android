@@ -508,6 +508,56 @@ class AgentsViewModelTest {
         assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
     }
 
+    @Test fun suspendResumeRaceSkipsNoClientCallsAndAutoRecoversWhileLiveOpenFailureSurfaces() = runTest(timeout = 5.seconds) {
+        val noClient = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, -1, ClientOutcome.NONE))
+        val repo = FakeAgentDirectory()
+        val accounts = FakeAgentAccounts()
+        val session = FakeAgentSession()
+        val vm = open(repo, accounts, session)
+        assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
+
+        // Suspend: ON_RESUME -> Refresh during suspend window must not fire account.list or paint error.
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
+        accounts.result = noClient
+        settle()
+        val readsBeforeWindow = accounts.reads
+        val watchesBeforeWindow = repo.watches
+        vm.onAction(AgentsAction.Refresh)
+        settle()
+        assertEquals("must not fire account.list while suspended", readsBeforeWindow, accounts.reads)
+        assertEquals("must not fire agent.watch while suspended", watchesBeforeWindow, repo.watches)
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("nova", "atlas", "mira"), vm.state.value.rows.map { it.id })
+
+        // Resume completes (suspended: true -> false, same generation): auto-refreshes with ZERO manual Retry.
+        accounts.result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a"))
+        repo.changed = listOf(agentRecord("nova", "Nova resumed"))
+        repo.records = listOf(agentRecord("nova", "Nova resumed"))
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
+        settle()
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("Nova resumed"), vm.state.value.rows.map { it.name })
+
+        // Negative control: genuine failure while already OPEN && !suspended MUST surface error state.
+        accounts.result = ClientResult.Failed(
+            ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE, statusName = "unexpected_fault")
+        )
+        repo.changed = listOf(agentRecord("nova", "Trigger read"))
+        vm.onAction(AgentsAction.Refresh)
+        settle()
+        assertNotNull("genuine live error must surface problem on Agents tab", vm.state.value.problem)
+
+        // Recovery after a suspend -> resume cycle clears the prior error automatically without manual Retry.
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = true)
+        settle()
+        accounts.result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", true, "unlocked")), "a"))
+        repo.changed = emptyList()
+        session.status.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, suspended = false)
+        settle()
+        assertNull(vm.state.value.problem)
+        assertEquals(listOf("Nova resumed"), vm.state.value.rows.map { it.name })
+    }
+
     private companion object {
         const val SETTLE_MS = 30L
     }

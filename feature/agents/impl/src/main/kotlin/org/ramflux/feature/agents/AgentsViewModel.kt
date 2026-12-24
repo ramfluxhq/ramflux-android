@@ -57,7 +57,25 @@ class AgentsViewModel @Inject constructor(
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect {
             reset()
             local.value = AgentsState()
-            if (visible && it.first == ClientPhase.OPEN) read()
+            if (visible && it.first == ClientPhase.OPEN && session.status.value.isLive()) read()
+        }
+    }
+    private val suspendWatch = viewModelScope.launch {
+        var wasPausedWhileOpen = false
+        session.status.map { it.phase to it.isLive() }.distinctUntilChanged().collect { (phase, live) ->
+            if (!live) {
+                if (phase == ClientPhase.OPEN) {
+                    pauseJobs()
+                    wasPausedWhileOpen = true
+                } else {
+                    wasPausedWhileOpen = false
+                }
+            } else if (wasPausedWhileOpen) {
+                wasPausedWhileOpen = false
+                if (visible && !local.value.busy) {
+                    if (local.value.loaded && owner != null && local.value.problem == null) refresh() else read()
+                }
+            }
         }
     }
     private val accountWatch = viewModelScope.launch {
@@ -69,11 +87,11 @@ class AgentsViewModel @Inject constructor(
                 return@collect
             }
             skippedInitial = true
-            if (session.status.value.phase != ClientPhase.OPEN) return@collect
+            if (!session.status.value.isLive()) return@collect
             val currentOwner = owner
             if (currentOwner != null) {
                 val listed = accounts.list()
-                if (session.status.value.phase != ClientPhase.OPEN) return@collect
+                if (!session.status.value.isLive()) return@collect
                 val active = (listed as? ClientResult.Ready)?.value?.let { catalog ->
                     catalog.accounts.singleOrNull { it.id == catalog.activeId && it.unlocked }
                 }
@@ -98,17 +116,20 @@ class AgentsViewModel @Inject constructor(
             is AgentsAction.Visible -> {
                 visible = action.value
                 if (visible) {
-                    if (local.value.loaded && owner != null) refresh() else read()
+                    if (session.status.value.isLive()) {
+                        if (local.value.loaded && owner != null && local.value.problem == null) refresh() else read()
+                    }
                 } else {
                     pauseJobs()
                 }
             }
             AgentsAction.Refresh -> {
-                if (session.status.value.phase != ClientPhase.OPEN) {
-                    if (session.status.value.phase != ClientPhase.OPENING && reopening?.isActive != true) {
+                val status = session.status.value
+                if (status.phase != ClientPhase.OPEN) {
+                    if (status.phase != ClientPhase.OPENING && reopening?.isActive != true) {
                         reopening = viewModelScope.launch { session.foreground() }
                     }
-                } else if (request?.isActive != true) {
+                } else if (status.isLive() && request?.isActive != true) {
                     refresh()
                 }
             }
@@ -209,7 +230,7 @@ class AgentsViewModel @Inject constructor(
 
     /** Reads the first page of agents and then loads any pending desktop creation asynchronously. */
     private fun read() {
-        if (!visible || session.status.value.phase != ClientPhase.OPEN || local.value.busy) return
+        if (!visible || !session.status.value.isLive() || local.value.busy) return
         request?.cancel()
         pendingJob?.cancel()
         pageJob?.cancel()
@@ -251,7 +272,7 @@ class AgentsViewModel @Inject constructor(
             val waiting = agents.pendingCreation(accountId)
             if (!visible || ticket != expected || owner != accountId ||
                 session.status.value.generation != generation ||
-                session.status.value.phase != ClientPhase.OPEN
+                !session.status.value.isLive()
             ) {
                 return@launch
             }
@@ -270,7 +291,7 @@ class AgentsViewModel @Inject constructor(
             read()
             return
         }
-        if (!visible || session.status.value.phase != ClientPhase.OPEN || local.value.busy) return
+        if (!visible || !session.status.value.isLive() || local.value.busy) return
         val expected = ++ticket
         val generation = session.status.value.generation
         request = viewModelScope.launch {
@@ -598,7 +619,7 @@ class AgentsViewModel @Inject constructor(
     private suspend fun current(expected: Long, generation: Long) {
         currentCoroutineContext().ensureActive()
         if (!visible || ticket != expected || session.status.value.generation != generation ||
-            session.status.value.phase != ClientPhase.OPEN
+            !session.status.value.isLive()
         ) {
             throw CancellationException("retired agents")
         }
