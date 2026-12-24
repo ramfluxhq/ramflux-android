@@ -580,6 +580,7 @@ sealed interface MlsEventMetadata {
         val remove: Boolean,
         val reactions: List<MlsReactionMetadata>,
         val logSeq: Long?,
+        val actor: String? = null,
     ) : MlsEventMetadata {
         override fun toString() = "Reaction(<redacted>)"
     }
@@ -963,11 +964,15 @@ object MlsGroupMetadataReader {
     finally { reply.close() }
 
     internal fun event(f: DisplayFields): MlsEventMetadata? {
-        val body = f.field(f.root, "body")?.takeIf { it.kind == 123 } ?: f.root
         val method = f.field(f.root, "method")?.takeIf { it.kind == 34 }?.let { f.text(f.root, "method") }
         if (method != null && method != "group.event") return null
+        val rootKind = f.field(f.root, "kind")?.takeIf { it.kind == 34 }?.let { f.text(f.root, "kind") }
+        val isBusEnvelope = method != null ||
+            rootKind == "event" ||
+            (f.field(f.root, "group_id") == null && rootKind == null)
+        val body = if (isBusEnvelope) f.field(f.root, "body")?.takeIf { it.kind == 123 } ?: f.root else f.root
         val group = text(f, body, "group_id", BOUND)
-        val seq = f.optionalUnsigned(body, "seq")
+        val seq = f.optionalUnsigned(body, "seq") ?: f.optionalUnsigned(f.root, "seq")
         val kind = token(text(f, body, "kind", 64))
         return when (kind) {
             "post" -> MlsEventMetadata.Post(group, seq, post(f, obj(f, body, "post") ?: return null, f.optionalUnsigned(body, "log_seq")))
@@ -981,10 +986,9 @@ object MlsGroupMetadataReader {
             "read" -> MlsEventMetadata.Read(group, seq, read(f, body))
             "membership", "settings" -> {
                 val row = obj(f, body, "body") ?: body
-                MlsEventMetadata.Service(
-                    group, seq,
-                    serviceRow(f, row, if (kind == "membership") MlsPostKind.MEMBERSHIP else MlsPostKind.SETTINGS, f.optionalUnsigned(body, "log_seq")),
-                )
+                val rowSeq = f.optionalUnsigned(row, "log_seq") ?: f.optionalUnsigned(body, "log_seq")
+                val rowKind = if (kind == "membership") MlsPostKind.MEMBERSHIP else MlsPostKind.SETTINGS
+                MlsEventMetadata.Service(group, seq, serviceRow(f, row, rowKind, rowSeq))
             }
             "join_result" -> {
                 val joined = text(f, body, "state", 64) == "joined"
@@ -995,11 +999,13 @@ object MlsGroupMetadataReader {
             }
             "void" -> {
                 val row = obj(f, body, "body") ?: body
-                MlsEventMetadata.Service(group, seq, voidRow(f, row, f.optionalUnsigned(body, "log_seq")))
+                val rowSeq = f.optionalUnsigned(row, "log_seq") ?: f.optionalUnsigned(body, "log_seq")
+                MlsEventMetadata.Service(group, seq, voidRow(f, row, rowSeq))
             }
             "dissolved" -> {
                 val row = obj(f, body, "body") ?: body
-                MlsEventMetadata.Service(group, seq, dissolvedRow(f, row, f.optionalUnsigned(body, "log_seq")))
+                val rowSeq = f.optionalUnsigned(row, "log_seq") ?: f.optionalUnsigned(body, "log_seq")
+                MlsEventMetadata.Service(group, seq, dissolvedRow(f, row, rowSeq))
             }
             "post_edited" -> {
                 val row = obj(f, body, "body") ?: body
@@ -1021,6 +1027,7 @@ object MlsGroupMetadataReader {
                     f.optionalBoolean(row, "remove") ?: false,
                     reactions(f, row),
                     f.optionalUnsigned(row, "log_seq") ?: f.optionalUnsigned(body, "log_seq"),
+                    text(f, row, "actor", BOUND)?.takeIf { it.isNotEmpty() },
                 )
             }
             "mutation_refused" -> {
@@ -1218,7 +1225,7 @@ object MlsGroupMetadataReader {
             val list = f.field(body, "changes")?.takeIf { it.kind == 91 }?.children.orEmpty()
             require(list.size <= CHANGES)
             list.map { change ->
-                val who = author(f, change, "anchor")
+                val who = authorOptionalAnchor(f, change, "anchor")
                 MlsMembershipChange(
                     changeKind(token(text(f, change, "change", 64))), who.anchor, who.display, who.aiFlag,
                     if (f.field(change, "role")?.kind == 34) role(f, change, "role") else null,

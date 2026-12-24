@@ -438,13 +438,28 @@ class MlsGroupChatViewModel(
                 local.value = local.value.copy(selectedId = action.id)
             }
             ChatAction.Dismiss -> local.value = local.value.copy(selectedId = null)
-            ChatAction.Reply -> local.value = local.value.let {
-                it.copy(composer = ComposerMode.REPLY, actionTarget = it.selectedId, selectedId = null)
+            ChatAction.Reply -> local.value = local.value.let { cur ->
+                if (cur.selectedId == null) {
+                    cur.copy(composer = ComposerMode.REPLY, actionTarget = null, selectedId = null)
+                } else {
+                    val item = rowOf(cur.selectedId)
+                    val post = postOf(cur.selectedId)
+                    if (item != null && post != null && post.postId.isNotEmpty() && !item.deleted &&
+                        item.line == null && item.delivery == null && item.groupDelivery == null
+                    ) {
+                        cur.copy(composer = ComposerMode.REPLY, actionTarget = cur.selectedId, selectedId = null)
+                    } else {
+                        cur.copy(selectedId = null)
+                    }
+                }
             }
             ChatAction.Edit -> local.value = local.value.let { cur ->
                 val item = rowOf(cur.selectedId)
+                val post = postOf(cur.selectedId)
                 val existing = (item?.content as? UiText.Data)?.value
-                if (item != null && item.own && !item.deleted && existing != null) {
+                if (item != null && post != null && post.postId.isNotEmpty() && item.own && !item.deleted &&
+                    item.line == null && item.delivery == null && item.groupDelivery == null && existing != null
+                ) {
                     cur.copy(
                         composer = ComposerMode.EDIT,
                         actionTarget = cur.selectedId,

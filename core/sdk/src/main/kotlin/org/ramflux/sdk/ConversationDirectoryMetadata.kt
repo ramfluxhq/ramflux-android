@@ -38,7 +38,8 @@ object ConversationDirectoryMetadataReader {
                 val preview = previewOf(fields, row)
                 ConversationDirectoryEntry(requireNotNull(fields.text(row, "id", true)), fields.text(row, "title"),
                     fields.unsigned(row, "unread_count"), fields.boolean(row, "archived"), fields.boolean(row, "hidden"),
-                    fields.boolean(row, "is_unread"), fields.optionalSigned(row, "last_activity")?.let(::normalizeEpochSeconds),
+                    fields.boolean(row, "is_unread"),
+                    fields.optionalSigned(row, "last_activity")?.takeIf { it != 0L }?.let(::normalizeEpochSeconds)?.takeIf { it != 0L },
                     fields.text(row, "kind"), participants, fields.optionalBoolean(row, "muted") == true, directPeer(fields, row),
                     groupOf(fields, row), peerName(fields, row), preview.first, preview.second)
             }
@@ -129,7 +130,7 @@ private fun eventRow(fields: DisplayFields, topic: String?): ConversationDirecto
             ConversationDirectoryEntry(id, null, 0uL, archived = false, hidden = true, isUnread = false, lastActivity = null)
         else -> ConversationDirectoryEntry(id, fields.text(row, "title"), fields.unsigned(row, "unread_count"), fields.boolean(row, "archived"),
             fields.boolean(row, "hidden"), fields.boolean(row, "is_unread"),
-            fields.optionalSigned(row, "last_activity")?.let(::normalizeEpochSeconds),
+            fields.optionalSigned(row, "last_activity")?.takeIf { it != 0L }?.let(::normalizeEpochSeconds)?.takeIf { it != 0L },
             fields.text(row, "kind"), participantNames(fields, row), fields.optionalBoolean(row, "muted") == true,
             peer = directPeer(fields, row), groupId = groupOf(fields, row), peerName = peerName(fields, row),
             previewKind = previewOf(fields, row).first, previewText = previewOf(fields, row).second)

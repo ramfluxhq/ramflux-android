@@ -191,6 +191,7 @@ internal data class MlsGroupData(
     val lastRefreshAt: Long = 0,
     val lastMarkedRead: Long = 0,
     val markingRead: Boolean = false,
+    val markingReadSeq: Long = 0,
     val pendingMarkRead: Long? = null,
     /** Last confirmed read outcome (`group.mark_read` Ready or `group.event{read}`), preserved before `list`/`info` load. */
     val confirmedRead: MlsGroupRead? = null,

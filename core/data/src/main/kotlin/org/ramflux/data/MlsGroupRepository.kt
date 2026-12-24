@@ -440,6 +440,7 @@ sealed interface MlsGroupSignal {
         val remove: Boolean,
         val reactions: List<MlsGroupReaction>,
         val logSeq: Long?,
+        val actor: String? = null,
     ) : MlsGroupSignal {
         override fun toString() = "Reaction(<redacted>)"
     }

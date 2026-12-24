@@ -632,7 +632,7 @@ private fun entries(state: ChatState, zone: ZoneId): List<Entry> {
     var day: LocalDate? = null
     val seenDays = HashMap<LocalDate, Int>()
     state.rows.forEach { row ->
-        val date = row.sentAt?.let { Instant.ofEpochSecond(it).atZone(zone).toLocalDate() }
+        val date = row.sentAt?.takeIf { it > 0L }?.let { Instant.ofEpochSecond(it).atZone(zone).toLocalDate() }
         if (date != null && date != day) {
             val occurrence = seenDays[date] ?: 0
             seenDays[date] = occurrence + 1
@@ -1718,7 +1718,8 @@ private class Stamps(private val clock: Clock, locale: Locale, hour24: Boolean) 
     )
     private val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
 
-    fun time(epochSeconds: Long?): String? = epochSeconds?.let { Instant.ofEpochSecond(it).atZone(zone).format(timeFormat) }
+    fun time(epochSeconds: Long?): String? =
+        epochSeconds?.takeIf { it > 0L }?.let { Instant.ofEpochSecond(it).atZone(zone).format(timeFormat) }
 
     fun day(date: LocalDate, today: String, yesterday: String): String {
         val now = LocalDate.now(clock)

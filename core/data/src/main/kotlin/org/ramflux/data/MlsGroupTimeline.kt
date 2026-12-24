@@ -44,6 +44,8 @@ data class MlsLocalSend(
     val createdAt: Long = 0,
     /** Newest confirmed `log_seq` already visible when this local send was created (guards against clock skew). */
     val anchorLogSeq: Long? = null,
+    /** Confirmed post ids already present in [MlsTimelineWindow] when this local send was created. */
+    val baselinePostIds: Set<String> = emptySet()
 ) {
     override fun toString() = "MlsLocalSend(<redacted>)"
 }
@@ -121,8 +123,15 @@ data class MlsTimelineWindow(
         val before = oldest
         rows.forEach { row ->
             val slot = row.logSeq ?: return@forEach
-            val stamped = if (row.postId in deleted || bySlot[slot]?.state == MlsGroupPostState.Deleted) {
+            val existing = bySlot[slot]
+            val stamped = if (row.postId in deleted || existing?.state == MlsGroupPostState.Deleted) {
                 row.copy(state = MlsGroupPostState.Deleted, text = null, surfaceRef = null, surfaceId = null)
+            } else if (existing != null &&
+                existing.postId == row.postId &&
+                row.state != MlsGroupPostState.Deleted &&
+                (existing.editedAt ?: -1L) > (row.editedAt ?: -1L)
+            ) {
+                row.copy(text = existing.text, revision = existing.revision, editedAt = existing.editedAt)
             } else {
                 row
             }
@@ -180,8 +189,8 @@ data class MlsTimelineWindow(
         return merge(listOf(row)).copy(gapAfter = gap)
     }
 
-    /** A post became `deleted`: its row stays as a tombstone. [postLogSeq] is the post's own position. */
-    fun tombstone(postId: String, postLogSeq: Long?): MlsTimelineWindow {
+    /** A post became `deleted`: its row stays as a tombstone. [postLogSeq] is the post's own position; [deleteLogSeq] is the tombstone's. */
+    fun tombstone(postId: String, postLogSeq: Long?, deleteLogSeq: Long? = null): MlsTimelineWindow {
         val marked = posts.map {
             if (it.postId == postId || (postLogSeq != null && it.logSeq == postLogSeq)) {
                 it.copy(state = MlsGroupPostState.Deleted, text = null, surfaceRef = null, surfaceId = null)
@@ -189,26 +198,50 @@ data class MlsTimelineWindow(
                 it
             }
         }
-        return copy(posts = marked, deleted = deleted + postId)
+        return copy(posts = marked, deleted = deleted + postId).advanceMutationSeq(deleteLogSeq, targetKnown = true)
     }
 
     /** A post was edited (`post_edited` event): updates text, revision and editedAt in place. */
-    fun applyEdit(postId: String, text: String?, revision: Long?, editedAt: Long?): MlsTimelineWindow =
-        copy(posts = posts.map {
-            if (it.postId == postId && it.state != MlsGroupPostState.Deleted) {
-                it.copy(
-                    text = text ?: it.text,
-                    revision = revision ?: it.revision,
-                    editedAt = editedAt ?: it.editedAt,
-                )
-            } else {
-                it
-            }
-        })
+    fun applyEdit(
+        postId: String,
+        text: String?,
+        revision: Long?,
+        editedAt: Long?,
+        logSeq: Long? = null,
+    ): MlsTimelineWindow {
+        val known = contains(postId) || postId in deleted
+        return copy(
+            posts = posts.map {
+                if (it.postId == postId && it.state != MlsGroupPostState.Deleted) {
+                    it.copy(
+                        text = text ?: it.text,
+                        revision = revision ?: it.revision,
+                        editedAt = editedAt ?: it.editedAt,
+                    )
+                } else {
+                    it
+                }
+            },
+        ).advanceMutationSeq(logSeq, targetKnown = known)
+    }
 
     /** Reactions changed on a post (`reaction` event): replaces the reaction summary list in place. */
-    fun applyReactions(postId: String, reactions: List<MlsGroupReaction>): MlsTimelineWindow =
-        copy(posts = posts.map { if (it.postId == postId) it.copy(reactions = reactions) else it })
+    fun applyReactions(postId: String, reactions: List<MlsGroupReaction>, logSeq: Long? = null): MlsTimelineWindow {
+        val known = contains(postId) || postId in deleted
+        return copy(posts = posts.map { if (it.postId == postId) it.copy(reactions = reactions) else it })
+            .advanceMutationSeq(logSeq, targetKnown = known)
+    }
+
+    /** Advances [newest] across contiguous mutation log entries, or opens [gapAfter] when entries or target posts were missed. */
+    private fun advanceMutationSeq(mutationLogSeq: Long?, targetKnown: Boolean): MlsTimelineWindow {
+        val slot = mutationLogSeq ?: return this
+        if (trimmedNewest || newest <= 0L || slot <= newest) return this
+        return if (slot == newest + 1L && targetKnown) {
+            copy(newest = slot)
+        } else {
+            copy(gapAfter = gapAfter ?: newest)
+        }
+    }
 
     /** A `post_state` for a loaded row: only `sent` carries a slot. */
     fun withState(postId: String, state: MlsGroupPostState): MlsTimelineWindow =

@@ -53,13 +53,15 @@ internal class DefaultConversationDirectoryRepository(
                 unread = g.unread.toULong(),
                 archived = false,
                 isUnread = g.unread > 0L,
-                lastActivity = g.lastActivityAt?.let(::normalizeEpochSeconds),
+                lastActivity = g.lastActivityAt?.takeIf { it > 0L }?.let(::normalizeEpochSeconds)?.takeIf { it > 0L },
                 muted = g.push == MlsPush.NONE,
                 group = true,
                 groupId = g.groupId,
                 preview = g.groupPreview(),
                 unreadMentions = g.unreadMentions,
                 dissolved = g.state == "dissolved",
+                readLogSeq = g.readLogSeq,
+                lastLogSeq = g.lastLogSeq
             )
         }
         return (dmRows + groupRows).sortedWith(compareByDescending<ConversationSummary> { it.lastActivity ?: Long.MIN_VALUE }.thenBy { it.id })
@@ -146,8 +148,18 @@ internal class DefaultConversationDirectoryRepository(
         val identifier = sdkTitle == null && named == null && !group
         val shown = sdkTitle ?: named ?: if (identifier) PeerDirectory.shortIdentifier(peer, id) else id
         return ConversationSummary(
-            id, shown, unread, archived, isUnread, lastActivity?.let(::normalizeEpochSeconds), muted, group, groupId.takeIf { group },
-            titleIsIdentifier = identifier, ai = known?.ai == true, peer = peer.takeIf { isDirect() },
+            id,
+            shown,
+            unread,
+            archived,
+            isUnread,
+            lastActivity?.takeIf { it > 0L }?.let(::normalizeEpochSeconds)?.takeIf { it > 0L },
+            muted,
+            group,
+            groupId.takeIf { group },
+            titleIsIdentifier = identifier,
+            ai = known?.ai == true,
+            peer = peer.takeIf { isDirect() },
             preview = preview()
         )
     }
@@ -171,6 +183,6 @@ internal class DefaultConversationDirectoryRepository(
 
         /** Journal topics of the pinned SDK (`bus/journal/project.rs`): rows, new messages, MLS group events and inbound requests. */
         private val REQUEST_TOPICS = setOf("contact.requested", "contact.accepted", "contact.declined", "contact.blocked", "contact.request.expired")
-        val TOPICS = listOf("conversation.changed", "message.received", "group.event") + REQUEST_TOPICS
+        val TOPICS = listOf("conversation.changed", "message.received", SendChanged.TOPIC, "group.event") + REQUEST_TOPICS
     }
 }

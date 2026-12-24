@@ -218,7 +218,7 @@ internal class DefaultMlsGroupRepository(
         text: String,
         expectedRevision: Long,
     ): ClientResult<MlsGroupEdit> {
-        if (!valid(account) || !valid(groupId) || !valid(postId) || text.isEmpty() || expectedRevision < 1L) return invalid()
+        if (!valid(account) || !valid(groupId) || !valid(postId) || text.isEmpty() || expectedRevision < 0L) return invalid()
         val body = SecretBody.fields {
             publicText("group_id", groupId)
             publicText("post_id", postId)

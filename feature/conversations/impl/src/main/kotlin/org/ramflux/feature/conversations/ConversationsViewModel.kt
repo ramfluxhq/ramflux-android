@@ -81,6 +81,7 @@ class ConversationsViewModel private constructor(
     private var watch: Job? = null
     private var watchedAccount: String? = null
     private var needsResumeRefresh = false
+    private var needsTrailingReload = false
     private val lifecycle = viewModelScope.launch {
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect { (phase, _) ->
             request?.cancel()
@@ -89,6 +90,7 @@ class ConversationsViewModel private constructor(
             ticket++
             cursor = null
             needsResumeRefresh = false
+            needsTrailingReload = false
             directoryMlsRevision.value = 0L
             windowLock.withLock { window.clear() }
             local.value = ConversationsState()
@@ -135,6 +137,7 @@ class ConversationsViewModel private constructor(
             avatarJob?.cancel()
             stopWatch()
             cursor = null
+            needsTrailingReload = false
             directoryMlsRevision.value = 0L
             windowLock.withLock { window.clear() }
             read(more = false, userRefresh = false)
@@ -238,6 +241,7 @@ class ConversationsViewModel private constructor(
         val previous = local.value
         if (!more) {
             cursor = null
+            needsTrailingReload = false
             // A loaded list stays on screen while it reloads (resume, resync); the first load shows the skeleton.
             local.value = if (previous.loaded) {
                 previous.copy(
@@ -310,7 +314,13 @@ class ConversationsViewModel private constructor(
                     is ClientResult.Unavailable -> local.update { result.notice(it, uiText(R.string.ui_conversations)) }
                 }
             } finally {
-                if (expected == ticket) local.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
+                if (expected == ticket) {
+                    local.update { it.copy(loading = false, refreshing = false, loadingMore = false) }
+                    if (needsTrailingReload && session.status.value.isLive()) {
+                        needsTrailingReload = false
+                        read(more = false, userRefresh = false)
+                    }
+                }
             }
         }
     }
@@ -381,15 +391,25 @@ class ConversationsViewModel private constructor(
             val updated = state.rows.map { item ->
                 if (!item.group || item.groupId == null) return@map item
                 val snap = snapshots[item.groupId] ?: return@map item
-                val snapActivitySec = snap.lastActivityAt?.let(::normalizeEpochSeconds)
-                val itemActivitySec = (item.timestamp as? UiText.RelativeTime)?.epochSeconds
+                val snapActivitySec = snap.lastActivityAt?.takeIf { it > 0L }?.let(::normalizeEpochSeconds)?.takeIf { it > 0L }
+                val itemActivitySec = (item.timestamp as? UiText.RelativeTime)?.epochSeconds?.takeIf { it > 0L }
+                val itemReadSeq = item.readLogSeq
+                val itemLastSeq = item.lastLogSeq
+                val directoryNewerActivity = snapActivitySec != null && itemActivitySec != null && itemActivitySec > snapActivitySec
+                val readAdvanced = !directoryNewerActivity &&
+                    itemReadSeq != null &&
+                    itemLastSeq != null &&
+                    snap.readLogSeq > itemReadSeq &&
+                    snap.lastLogSeq >= maxOf(itemLastSeq, snap.readLogSeq)
                 val isNewer = snap.revision > baseRev ||
+                    readAdvanced ||
                     (snapActivitySec != null && (itemActivitySec == null || snapActivitySec > itemActivitySec))
                 if (!isNewer) return@map item
                 val unreadCount = snap.unread.coerceAtLeast(0L).toULong()
                 val nextUnread = unreadCount.toString()
                 val nextHasUnread = unreadCount > 0uL
                 val nextMentions = snap.unreadMentions.coerceAtLeast(0L)
+                val nextLastLogSeq = maxOf(item.lastLogSeq ?: 0L, snap.lastLogSeq)
                 val nextActivitySec = when {
                     snapActivitySec == null -> itemActivitySec
                     itemActivitySec == null -> snapActivitySec
@@ -406,6 +426,7 @@ class ConversationsViewModel private constructor(
                     item.hasUnread == nextHasUnread &&
                     item.unreadMentions == nextMentions &&
                     item.readLogSeq == snap.readLogSeq &&
+                    item.lastLogSeq == nextLastLogSeq &&
                     item.timestamp == nextTimestamp &&
                     item.muted == nextMuted
                 ) {
@@ -417,6 +438,7 @@ class ConversationsViewModel private constructor(
                         hasUnread = nextHasUnread,
                         unreadMentions = nextMentions,
                         readLogSeq = snap.readLogSeq,
+                        lastLogSeq = nextLastLogSeq,
                         timestamp = nextTimestamp,
                         muted = nextMuted
                     )
@@ -486,14 +508,21 @@ class ConversationsViewModel private constructor(
 
     private suspend fun apply(account: String, change: ConversationChange) {
         when (change) {
-            ConversationChange.Reload -> if (request?.isActive != true) read(more = false, userRefresh = false)
+            ConversationChange.Reload -> if (request?.isActive == true) {
+                needsTrailingReload = true
+            } else {
+                read(more = false, userRefresh = false)
+            }
             ConversationChange.Requests -> {
                 val count = directory.pendingRequests(account).countOrNull()
                 if (local.value.accountId == account) local.update { it.copy(requests = count) }
             }
             is ConversationChange.Upsert, is ConversationChange.Remove -> {
-                // A page read in flight replaces the window; it already includes this change or reloads.
-                if (request?.isActive == true) return
+                // Queue a trailing reload if a page read is currently in flight so events arriving mid-read are not lost.
+                if (request?.isActive == true) {
+                    needsTrailingReload = true
+                    return
+                }
                 val rows = withContext(work) {
                     windowLock.withLock {
                         if (change is ConversationChange.Upsert) window.upsert(change.row, change.titled)
@@ -526,7 +555,9 @@ class ConversationsViewModel private constructor(
             identifier = row.titleIsIdentifier,
             ai = row.ai,
             peer = row.peer,
-            unreadMentions = row.unreadMentions
+            unreadMentions = row.unreadMentions,
+            readLogSeq = row.readLogSeq,
+            lastLogSeq = row.lastLogSeq
         )
     }.toPersistentList()
 
@@ -554,4 +585,4 @@ private fun ClientResult.Unavailable.notice(state: ConversationsState, subject: 
     problemKind = null
 )
 private fun ClientResult<Int>.countOrNull(): Int? = (this as? ClientResult.Ready)?.value
-private fun Long?.rowTime(): UiText = if (this == null) UiText.Empty else UiText.RelativeTime(this)
+private fun Long?.rowTime(): UiText = if (this == null || this <= 0L) UiText.Empty else UiText.RelativeTime(this)

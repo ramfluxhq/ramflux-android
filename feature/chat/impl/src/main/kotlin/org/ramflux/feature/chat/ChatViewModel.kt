@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.feature.chat
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -90,6 +91,12 @@ class ChatViewModel @Inject constructor(
     private var olderJob: Job? = null
     private val outbox = LinkedHashMap<String, Outgoing>()
     private val onlineRetryJobs = HashMap<String, Job>()
+
+    /** Confirmed own server row ids already consumed by reconciled outbox entries in the current conversation. */
+    private val consumedOwnRowIds = HashSet<String>()
+
+    /** Injectable wall clock for deterministic expiry and progress tests. */
+    @VisibleForTesting var clockMs: () -> Long = System::currentTimeMillis
 
     /** Terminal `conversation.send.changed` events seen for operations in this chat (guards event-before-response races). */
     private val settledSendEvents = LinkedHashMap<String, SendChangedSignal>()
@@ -238,6 +245,7 @@ class ChatViewModel @Inject constructor(
     private var typingExpiry: Job? = null
     private var typingActive = false
     private var typingRefused = false
+    private var activeAgentTurnId: String? = null
 
     /** The PRX history erase steps of the open conversation, by PRX target (null: PRX named none). */
     private val eraseSteps = LinkedHashMap<String?, HistoryEraseState>()
@@ -462,13 +470,17 @@ class ChatViewModel @Inject constructor(
             }
             ChatAction.Dismiss -> local.update { it.copy(selectedId = null) }
             ChatAction.Reply -> selected()?.let { row ->
-                if (!row.deleted && !row.placeholder) {
+                if (row.delivery == null && isConfirmedWireId(row.id) && !row.deleted && !row.placeholder && !row.service) {
                     local.update { it.copy(composer = ComposerMode.REPLY, actionTarget = row.id, expectedRevision = 0, selectedId = null) }
+                } else {
+                    local.update { it.copy(selectedId = null) }
                 }
             }
             ChatAction.Edit -> selected()?.let { row ->
-                val text = (row.content as? UiText.Data)?.value ?: return@let
-                if (row.own && !row.deleted && !row.placeholder && !row.service) {
+                val text = (row.content as? UiText.Data)?.value
+                if (row.delivery == null && isConfirmedWireId(row.id) && row.own && !row.deleted &&
+                    !row.placeholder && !row.service && text != null
+                ) {
                     local.update {
                         it.copy(
                             composer = ComposerMode.EDIT,
@@ -478,11 +490,20 @@ class ChatViewModel @Inject constructor(
                             selectedId = null
                         )
                     }
+                } else {
+                    local.update { it.copy(selectedId = null) }
                 }
             }
-            is ChatAction.React -> if (ChatReaction.accepts(action.token)) {
-                mutate(local.value.selectedId) { account, conversation, id, operation ->
-                    history.react(account, conversation, id, action.token, false, operation)
+            is ChatAction.React -> {
+                val row = selected()
+                if (row != null && row.delivery == null && isConfirmedWireId(row.id) &&
+                    !row.deleted && !row.placeholder && !row.service && ChatReaction.accepts(action.token)
+                ) {
+                    mutate(row.id) { account, conversation, id, operation ->
+                        history.react(account, conversation, id, action.token, false, operation)
+                    }
+                } else {
+                    local.update { it.copy(selectedId = null) }
                 }
             }
             ChatAction.Copy -> selected()?.let { row ->
@@ -607,12 +628,14 @@ class ChatViewModel @Inject constructor(
         val current = target ?: return
         val agentId = agentAnchor ?: peerRoot?.takeIf { local.value.titleAi } ?: return
         if (local.value.stoppingAgentTurn) return
+        val effectiveTurnId = turnId ?: activeAgentTurnId
         local.update { it.copy(stoppingAgentTurn = true) }
         viewModelScope.launch {
-            val result = agents.stopTurn(current.account, agentId, current.conversation, turnId)
+            val result = agents.stopTurn(current.account, agentId, current.conversation, effectiveTurnId)
             if (target != current) return@launch
             when (result) {
                 is ClientResult.Ready -> {
+                    activeAgentTurnId = null
                     clearPeerTypingClock()
                     local.update { it.copy(peerTyping = false, stoppingAgentTurn = false) }
                 }
@@ -788,7 +811,7 @@ class ChatViewModel @Inject constructor(
         val currentTarget = target ?: return
         if (session.status.value.phase != ClientPhase.OPEN || mode == ComposerMode.SEND) return
         val text = local.value.draft
-        val messageId = local.value.actionTarget ?: return
+        val messageId = local.value.actionTarget?.takeIf(::isConfirmedWireId) ?: return
         val revision = local.value.expectedRevision
         val operation = UUID.randomUUID().toString()
         val expected = ++ticket
@@ -822,7 +845,7 @@ class ChatViewModel @Inject constructor(
         if (outbox.size >= OUTBOX_LIMIT) return
         val operation = UUID.randomUUID().toString()
         val id = LOCAL_PREFIX + operation
-        val nowMs = System.currentTimeMillis()
+        val nowMs = clockMs()
         outbox[id] = Outgoing(
             operation,
             text,
@@ -1195,8 +1218,14 @@ class ChatViewModel @Inject constructor(
             return
         }
         // A blocked text send is a definite non-send whose key is never sent again: it always gets a new one.
+        val oldOperation = outgoing.operation
         val fresh = text && (outgoing.definite || outgoing.blocked)
         val again = if (fresh) outgoing.copy(operation = UUID.randomUUID().toString()) else outgoing
+        if (fresh && oldOperation != again.operation) {
+            viewModelScope.launch(NonCancellable) {
+                outboxStore.completePending(currentTarget.account, currentTarget.conversation, oldOperation)
+            }
+        }
         again.delivery = LocalDelivery.SENDING
         again.blocked = false
         again.cancelled = false
@@ -1563,8 +1592,27 @@ class ChatViewModel @Inject constructor(
 
     /** Merges the newest page into the window: rows from the first overlap onwards are replaced. */
     private fun merge(page: TimelinePage, readTicket: Long? = null) {
+        val hadWindow = window.isNotEmpty() || local.value.loaded
+        val priorIncomingIds = if (hadWindow) {
+            window.asSequence()
+                .filterIsInstance<MessageItem>()
+                .filter { !it.own && !it.deleted && !it.service }
+                .mapTo(HashSet()) { it.id }
+        } else {
+            emptySet()
+        }
         remember(page.rows)
         val mapped = page.rows.map(::itemOf)
+        if (hadWindow) {
+            val freshIncomingReply = page.rows.any { row ->
+                row is MessageSummary && !row.own && !row.deleted && !row.service && row.id !in priorIncomingIds
+            }
+            if (freshIncomingReply) {
+                activeAgentTurnId = null
+                clearPeerTypingClock()
+                if (local.value.peerTyping) local.update { it.copy(peerTyping = false) }
+            }
+        }
         if (window.isEmpty()) {
             window.addAll(mapped)
             older = page.older
@@ -1599,9 +1647,11 @@ class ChatViewModel @Inject constructor(
             .filterIsInstance<MessageItem>()
             .filter { it.own && !it.deleted && !it.service && it.delivery == null }
             .toList()
-        val usedRowIds = HashSet<String>()
+        val usedRowIds = HashSet<String>(consumedOwnRowIds)
         val matchedIds = ArrayList<String>()
+        val completedEarlyOps = ArrayList<String>()
         for ((id, outgoing) in outbox) {
+            val expectedMediaCount = if (outgoing.staged.isNotEmpty()) outgoing.staged.size else outgoing.media.size
             if (outgoing.delivered) {
                 val idMatch = ownRows.firstOrNull { row ->
                     row.id !in usedRowIds && (
@@ -1609,27 +1659,30 @@ class ChatViewModel @Inject constructor(
                             (outgoing.clientMessageId != null && row.id == outgoing.clientMessageId)
                         )
                 }
-                val textMatch = if (idMatch == null && outgoing.staged.isEmpty() && outgoing.media.isEmpty()) {
+                val contentMatch = if (idMatch == null) {
                     ownRows.firstOrNull { row ->
                         row.id !in usedRowIds &&
                             row.id !in outgoing.baselineOwnIds &&
+                            row.attachments.size == expectedMediaCount &&
                             (row.content as? UiText.Data)?.value == outgoing.text &&
                             (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
                     }
                 } else {
                     null
                 }
-                val matchedRow = idMatch ?: textMatch
-                val matchedByFreshPage = readTicket != null && outgoing.deliveredAtTicket <= readTicket
+                val matchedRow = idMatch ?: contentMatch
+                val matchedByFreshPage = readTicket != null && readTicket > outgoing.deliveredAtTicket
                 if (matchedRow != null) {
                     usedRowIds.add(matchedRow.id)
+                    consumedOwnRowIds.add(matchedRow.id)
                     matchedIds.add(id)
                 } else if (matchedByFreshPage) {
+                    outgoing.messageId?.let { consumedOwnRowIds.add(it) }
                     matchedIds.add(id)
                 }
                 continue
             }
-            if (ownRows.isEmpty() || outgoing.deleting) continue
+            if (ownRows.isEmpty() || outgoing.deleting || outgoing.cancelled || outgoing.stopped) continue
             val boundId = outgoing.messageId
             val clientId = outgoing.clientMessageId
             if (boundId != null || clientId != null) {
@@ -1641,29 +1694,43 @@ class ChatViewModel @Inject constructor(
                 }
                 if (exactIdMatch != null) {
                     usedRowIds.add(exactIdMatch.id)
+                    consumedOwnRowIds.add(exactIdMatch.id)
                     matchedIds.add(id)
+                    completedEarlyOps.add(outgoing.operation)
                     continue
                 }
             }
-            if (outgoing.staged.isNotEmpty() || outgoing.media.isNotEmpty() || outgoing.blocked) continue
-            val textMatch = ownRows.firstOrNull { row ->
+            // Never heuristically match identity-blocked rows; baselineOwnIds + consumedOwnRowIds protect pre-existing rows.
+            if (outgoing.blocked) continue
+            val contentMatch = ownRows.firstOrNull { row ->
                 row.id !in usedRowIds &&
                     row.id !in outgoing.baselineOwnIds &&
+                    row.attachments.size == expectedMediaCount &&
                     (row.content as? UiText.Data)?.value == outgoing.text &&
                     (row.sentAt == null || row.sentAt >= outgoing.sentAt - RECONCILE_CLOCK_SKEW_SECS)
             }
-            if (textMatch != null) {
-                usedRowIds.add(textMatch.id)
+            if (contentMatch != null) {
+                usedRowIds.add(contentMatch.id)
+                consumedOwnRowIds.add(contentMatch.id)
                 matchedIds.add(id)
+                completedEarlyOps.add(outgoing.operation)
             }
         }
         if (matchedIds.isEmpty()) return
+        val currentTarget = target
         for (id in matchedIds) {
             cancelOnlineRetry(id)
             val removed = outbox.remove(id)
-            if (removed != null && removed.delivered && removed.staged.isNotEmpty()) {
+            if (removed != null && removed.staged.isNotEmpty()) {
                 val files = removed.staged.map { it.file }
                 viewModelScope.launch(Dispatchers.IO + NonCancellable) { files.forEach { it.delete() } }
+            }
+        }
+        if (currentTarget != null && completedEarlyOps.isNotEmpty()) {
+            viewModelScope.launch(NonCancellable) {
+                for (op in completedEarlyOps) {
+                    outboxStore.completePending(currentTarget.account, currentTarget.conversation, op)
+                }
             }
         }
         if (outbox.values.none { it.delivery == LocalDelivery.FAILED }) {
@@ -1805,7 +1872,12 @@ class ChatViewModel @Inject constructor(
                 order = order++
             )
         }
+        val wireIdByLocalId = HashMap<String, String>()
         outbox.forEach { (id, outgoing) ->
+            val publishedId = outgoing.messageId?.takeIf { outgoing.delivered && it.isNotEmpty() } ?: id
+            if (publishedId != id) {
+                wireIdByLocalId[id] = publishedId
+            }
             // A local send is never a failed download: it is preparing, uploading, paused, waiting or refused.
             val account = target?.account.orEmpty()
             val live = uploads[MediaTransfers.uploadKey(account, outgoing.operation)]
@@ -1838,14 +1910,14 @@ class ChatViewModel @Inject constructor(
             }
             val attachments = outgoing.staged.mapIndexed { index, staged ->
                 AttachmentItem(
-                    id, index, kindOf(staged.mime, staged.fileName), staged.fileName, staged.size,
+                    publishedId, index, kindOf(staged.mime, staged.fileName), staged.fileName, staged.size,
                     stagedAspect(staged), status, staged.file.path, staged.mime,
                     progress = progress, durationMs = staged.durationMs, note = note, issued = outgoing.issued,
                     width = staged.width, height = staged.height, animatedFlag = staged.animated, thumbnail = staged.thumbnail
                 )
             }.toPersistentList()
             val item = MessageItem(
-                id,
+                publishedId,
                 "",
                 true,
                 false,
@@ -1891,6 +1963,11 @@ class ChatViewModel @Inject constructor(
         local.update {
             it.copy(
                 rows = withTasks(withCards(mergeLocalRows(window, localEntries))).toPersistentList(),
+                selectedId = it.selectedId?.let { sel -> wireIdByLocalId[sel] ?: sel },
+                actionTarget = it.actionTarget?.let { act -> wireIdByLocalId[act] ?: act },
+                confirmDelete = it.confirmDelete?.let { del ->
+                    wireIdByLocalId[del.id]?.let { upgraded -> del.copy(id = upgraded) } ?: del
+                },
                 hasOlder = older != null,
                 queued = !network.isOnline() && outbox.values.any { item ->
                     item.delivery == LocalDelivery.QUEUED && !item.paused && !item.deleting
@@ -1985,12 +2062,16 @@ class ChatViewModel @Inject constructor(
                     ReconciledSendState.FAILED -> LocalDelivery.FAILED
                     else -> LocalDelivery.QUEUED
                 }
+                val restoredTextDefinite = restoredDelivery == LocalDelivery.FAILED &&
+                    staged.isEmpty() &&
+                    send.media.isEmpty() &&
+                    reconciled.errorCodes[send.operation] != SendRefusals.NETWORKING_PENDING
                 outbox[send.id] = Outgoing(
                     send.operation,
                     send.text,
                     send.sentAt,
                     restoredDelivery,
-                    send.definite,
+                    send.definite || restoredTextDefinite,
                     if (complete) staged else emptyList(),
                     sentAtMs = send.sentAtMs
                 ).also {
@@ -2081,6 +2162,8 @@ class ChatViewModel @Inject constructor(
         pendingViewerKey = null
         window.clear()
         windowHlcMs.clear()
+        consumedOwnRowIds.clear()
+        activeAgentTurnId = null
         older = null
         detached = false
         cancelAllOnlineRetries()
@@ -2147,8 +2230,14 @@ class ChatViewModel @Inject constructor(
 
     /** Asks to confirm a delete of the selected message; the actions sheet closes and nothing is deleted yet. */
     private fun askDelete(scope: MessageDeleteScope) {
-        val id = local.value.selectedId ?: return
-        local.update { it.copy(selectedId = null, confirmDelete = DeleteConfirm(id, scope)) }
+        val row = selected()
+        if (row == null || row.delivery != null || !isConfirmedWireId(row.id) || row.deleted || row.service ||
+            (scope == MessageDeleteScope.EVERYONE && !row.own)
+        ) {
+            local.update { it.copy(selectedId = null) }
+            return
+        }
+        local.update { it.copy(selectedId = null, confirmDelete = DeleteConfirm(row.id, scope)) }
     }
 
     private fun deleteForMe(messageId: String) = mutate(messageId) { account, conversation, id, operation ->
@@ -2171,10 +2260,20 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    private fun isConfirmedWireId(id: String?): Boolean =
+        !id.isNullOrBlank() && !id.startsWith(LOCAL_PREFIX) && !id.startsWith(IDENTITY_LINE)
+
     private fun mutate(id: String?, call: suspend (String, String, String, String) -> ClientResult<Unit>) {
         val currentTarget = target ?: return
-        val messageId = id ?: return
-        if (session.status.value.phase != ClientPhase.OPEN || request?.isActive == true) return
+        val messageId = id?.takeIf(::isConfirmedWireId) ?: run {
+            local.update { it.copy(selectedId = null) }
+            return
+        }
+        if (session.status.value.phase != ClientPhase.OPEN || local.value.sending) return
+        if (request?.isActive == true) {
+            needsRefresh = true
+            request?.cancel()
+        }
         val operation = UUID.randomUUID().toString()
         val expected = ++ticket
         val generation = session.status.value.generation
@@ -2378,6 +2477,7 @@ class ChatViewModel @Inject constructor(
                             delivered = true
                             backoffMs = WATCH_RETRY_INITIAL_MS
                             result.value.peerTyping?.let { typing -> applyPeerTyping(current, typing) }
+                            result.value.agentProgress?.let { progress -> applyAgentProgress(current, progress) }
                             result.value.erase?.let { step -> applyErase(current, step) }
                             result.value.sendChanged?.let { changed -> applySendChanged(current, changed) }
                             val matchesConversation = result.value.conversationId == null ||
@@ -2429,7 +2529,10 @@ class ChatViewModel @Inject constructor(
             queue.learnDelivered(current.account, update.operationId, messageId)
         }
         if (id == null || outgoing == null) {
-            if (update.deliveryState == SendDeliveryState.SUBMITTED) {
+            if (update.deliveryState == SendDeliveryState.SUBMITTED || update.deliveryState == SendDeliveryState.LOCAL) {
+                viewModelScope.launch(NonCancellable) {
+                    outboxStore.completePending(current.account, current.conversation, update.operationId)
+                }
                 if (request?.isActive == true) needsRefresh = true else read()
             }
             return
@@ -2482,11 +2585,12 @@ class ChatViewModel @Inject constructor(
                 val code = MediaRefusals.code(problem)
                 val block = SendBlock.of(problem, peerRoot)
                 val staged = outgoing.staged
+                val isTextOnly = staged.isEmpty() && outgoing.media.isEmpty()
                 outgoing.delivery = LocalDelivery.FAILED
                 outgoing.reason = code
                 outgoing.definite = when {
                     update.retryableSameKey -> false
-                    staged.isEmpty() -> true
+                    isTextOnly -> true
                     else -> code in SendRefusals.DEFINITE
                 }
                 if (staged.isNotEmpty() && !outgoing.definite) outgoing.uncertain = true
@@ -2548,7 +2652,7 @@ class ChatViewModel @Inject constructor(
 
     private fun applyPeerTyping(current: Target, typing: PeerTyping) {
         if (typing.conversationId != current.conversation) return
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         val visible = typing.active && now < typing.expiresAtMs
         local.update { it.copy(peerTyping = visible) }
         typingExpiry?.cancel()
@@ -2560,6 +2664,29 @@ class ChatViewModel @Inject constructor(
         typingExpiry = viewModelScope.launch {
             delay(wait)
             if (target == current) local.update { it.copy(peerTyping = false) }
+        }
+    }
+
+    private fun applyAgentProgress(current: Target, progress: AgentProgressSignal) {
+        if (progress.conversationId != current.conversation) return
+        when {
+            progress.isTerminal -> {
+                activeAgentTurnId = null
+                clearPeerTypingClock()
+                if (local.value.peerTyping) local.update { it.copy(peerTyping = false) }
+            }
+            progress.isActive -> {
+                progress.turnId?.let { activeAgentTurnId = it }
+                local.update { it.copy(peerTyping = true) }
+                typingExpiry?.cancel()
+                typingExpiry = viewModelScope.launch {
+                    delay(AGENT_PROGRESS_TTL_MS)
+                    if (target == current) {
+                        activeAgentTurnId = null
+                        local.update { it.copy(peerTyping = false) }
+                    }
+                }
+            }
         }
     }
 
@@ -2690,7 +2817,7 @@ class ChatViewModel @Inject constructor(
         val status = when (transfer) {
             null, TransferState.Cancelled, TransferState.Idle -> when {
                 path != null -> AttachmentStatus.READY
-                !own && attachment.availableUntil?.let { System.currentTimeMillis() / 1000 > it } == true -> AttachmentStatus.EXPIRED
+                !own && attachment.availableUntil?.let { clockMs() / 1000 > it } == true -> AttachmentStatus.EXPIRED
                 else -> AttachmentStatus.AVAILABLE
             }
             is TransferState.Ready -> AttachmentStatus.READY
@@ -2773,7 +2900,9 @@ class ChatViewModel @Inject constructor(
     private fun outboxAttachment(key: String): AttachmentItem? {
         val messageId = key.substringBeforeLast('/', "")
         val index = key.substringAfterLast('/', "").toIntOrNull() ?: return null
-        val outgoing = outbox[messageId] ?: return null
+        val outgoing = outbox[messageId]
+            ?: outbox.values.firstOrNull { it.delivered && it.messageId == messageId }
+            ?: return null
         val staged = outgoing.staged.getOrNull(index) ?: return null
         if (!staged.file.isFile) return null
         return AttachmentItem(
@@ -3198,7 +3327,7 @@ class ChatViewModel @Inject constructor(
         if (sheet.preparing || previewItems.isEmpty() || outbox.size >= OUTBOX_LIMIT) return
         val operation = UUID.randomUUID().toString()
         val id = LOCAL_PREFIX + operation
-        val nowMs = System.currentTimeMillis()
+        val nowMs = clockMs()
         outbox[id] = Outgoing(
             operation,
             sheet.caption,
@@ -3239,7 +3368,7 @@ class ChatViewModel @Inject constructor(
             }
             val operation = UUID.randomUUID().toString()
             val id = LOCAL_PREFIX + operation
-            val nowMs = System.currentTimeMillis()
+            val nowMs = clockMs()
             outbox[id] = Outgoing(
                 operation = operation,
                 text = "",
@@ -3648,14 +3777,32 @@ class ChatViewModel @Inject constructor(
                     taskExpanded.retainAll(taskRecords.keys)
                 }
                 if (permsReady) {
+                    val supersededRawIds = loadedPerms.mapNotNullTo(HashSet()) { row ->
+                        row.decision?.takeIf {
+                            row.kind == TaskPermissionKind.APPROVAL &&
+                                row.reference.startsWith("task_approval_") &&
+                                it != row.reference
+                        }
+                    }
+                    val nowEpochSecs = clockMs() / 1000L
                     taskPermissions.clear()
                     for (perm in loadedPerms) {
                         if (perm.kind != TaskPermissionKind.APPROVAL) continue
-                        val belongsToConversation = perm.conversation == currentTarget.conversation ||
-                            (perm.task != null && perm.task in taskRecords)
-                        if (belongsToConversation) {
-                            taskPermissions[perm.reference] = perm
+                        if (perm.reference in supersededRawIds) continue
+                        val linkedTaskId = perm.task?.takeIf { it.isNotBlank() }
+                        val belongsToConversation = if (linkedTaskId != null) {
+                            linkedTaskId in taskRecords
+                        } else {
+                            perm.conversation == currentTarget.conversation
                         }
+                        if (!belongsToConversation) continue
+                        val normalized = if (perm.decidable && perm.expires in 1..nowEpochSecs) {
+                            perm.copy(status = "expired")
+                        } else {
+                            perm
+                        }
+                        if (linkedTaskId == null && !normalized.decidable) continue
+                        taskPermissions[normalized.reference] = normalized
                     }
                 }
                 val validNoticeIds = HashSet<String>(taskRecords.keys).apply {
@@ -3679,14 +3826,28 @@ class ChatViewModel @Inject constructor(
 
     private fun reconcileTaskConfirm() {
         val confirm = local.value.pendingTaskConfirm ?: return
+        val nowEpochSecs = clockMs() / 1000L
         val stillValid = when (confirm) {
             is TaskConfirm.CancelTask -> taskRecords[confirm.taskId]?.cancellable == true
             is TaskConfirm.DecideApproval -> {
                 val fresh = taskPermissions[confirm.permission.reference]
-                fresh != null && fresh.decidable && (!confirm.approve || fresh.approvable)
+                fresh != null && isApprovalDecidableNow(fresh, nowEpochSecs) && (!confirm.approve || fresh.approvable)
             }
         }
         if (!stillValid) local.update { it.copy(pendingTaskConfirm = null) }
+    }
+
+    private fun isTaskTerminal(record: TaskRecord): Boolean = record.state in TERMINAL_TASK_STATES
+
+    private fun isApprovalDecidableNow(perm: TaskPermission, nowEpochSecs: Long = clockMs() / 1000L): Boolean {
+        if (!perm.decidable) return false
+        if (perm.expires in 1..nowEpochSecs) return false
+        val linkedTaskId = perm.task?.takeIf { it.isNotBlank() }
+        if (linkedTaskId != null) {
+            val parent = taskRecords[linkedTaskId] ?: return false
+            if (isTaskTerminal(parent)) return false
+        }
+        return true
     }
 
     /** Appends direct-chat [TaskItem] rows (and any unmatched pending conversation approvals) to the timeline. */
@@ -3694,14 +3855,22 @@ class ChatViewModel @Inject constructor(
         val current = target ?: return rows
         if (current.group != null) return rows
         if (taskRecords.isEmpty() && taskPermissions.isEmpty()) return rows
+        val nowEpochSecs = clockMs() / 1000L
         val approvalsByTask = HashMap<String, MutableList<TaskPermission>>()
         val standalone = ArrayList<TaskPermission>()
         for (perm in taskPermissions.values) {
             if (perm.kind != TaskPermissionKind.APPROVAL) continue
-            val linkedTask = perm.task?.takeIf { it in taskRecords }
-            if (linkedTask != null) {
-                approvalsByTask.getOrPut(linkedTask) { ArrayList() }.add(perm)
-            } else if (perm.conversation == current.conversation && perm.decidable) {
+            val linkedTaskId = perm.task?.takeIf { it.isNotBlank() }
+            if (linkedTaskId != null) {
+                val parent = taskRecords[linkedTaskId] ?: continue
+                if (perm.decidable && isTaskTerminal(parent)) continue
+                val effective = if (perm.decidable && perm.expires in 1..nowEpochSecs) {
+                    perm.copy(status = "expired")
+                } else {
+                    perm
+                }
+                approvalsByTask.getOrPut(linkedTaskId) { ArrayList() }.add(effective)
+            } else if (perm.conversation == current.conversation && isApprovalDecidableNow(perm, nowEpochSecs)) {
                 standalone.add(perm)
             }
         }
@@ -3772,10 +3941,10 @@ class ChatViewModel @Inject constructor(
         if (taskId in taskBusy) return
         val perm = taskPermissions[reference] ?: return
         val validOwner = perm.task == taskId ||
-            (taskId == STANDALONE_APPROVAL_PREFIX + reference && perm.conversation == current.conversation)
+            (perm.task.isNullOrBlank() && taskId == STANDALONE_APPROVAL_PREFIX + reference && perm.conversation == current.conversation)
         if (!validOwner) return
         // Fail-closed validation before opening confirmation or calling the SDK.
-        if (!perm.decidable) {
+        if (!isApprovalDecidableNow(perm)) {
             taskNotices[taskId] = uiText(R.string.chat_task_approval_not_decidable)
             publish()
             return
@@ -3843,6 +4012,12 @@ class ChatViewModel @Inject constructor(
                             failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
                         }
                         publish()
+                        val code = result.problem.statusName ?: result.problem.check
+                        if (result.problem.outcome != ClientOutcome.UNKNOWN &&
+                            (result.problem.code == 18 || code in STALE_APPROVAL_CODES)
+                        ) {
+                            loadTasks(current)
+                        }
                     }
                     is ClientResult.Unavailable -> {
                         taskNotices[taskId] = uiText(R.string.chat_task_unavailable)
@@ -3861,7 +4036,7 @@ class ChatViewModel @Inject constructor(
         if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) return
         if (taskId in taskBusy) return
         // Re-check fail-closed guards before issuing any SDK approval mutation.
-        if (!expected.decidable) {
+        if (!isApprovalDecidableNow(expected)) {
             taskNotices[taskId] = uiText(R.string.chat_task_approval_not_decidable)
             publish()
             return
@@ -3898,6 +4073,12 @@ class ChatViewModel @Inject constructor(
                             failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
                         }
                         publish()
+                        val code = result.problem.statusName ?: result.problem.check
+                        if (result.problem.outcome != ClientOutcome.UNKNOWN &&
+                            (result.problem.code == 18 || code in STALE_APPROVAL_CODES)
+                        ) {
+                            loadTasks(current)
+                        }
                     }
                     is ClientResult.Unavailable -> {
                         taskNotices[taskId] = uiText(R.string.chat_task_unavailable)
@@ -4367,12 +4548,15 @@ private fun failedNotice(problem: ClientProblem): UiText? = when {
 private const val AUTHORITY_UNAVAILABLE = "authority_unavailable"
 private const val UNSUPPORTED_FOR_GROUP = "unsupported_for_group"
 private const val TYPING_REFRESH_MS = 4_000L
+private const val AGENT_PROGRESS_TTL_MS = 30_000L
 private const val WATCH_RETRY_INITIAL_MS = 250L
 private const val WATCH_RETRY_MAX_MS = 30_000L
 private const val TASK_PREFIX = "task:"
 private const val STANDALONE_APPROVAL_PREFIX = "approval:"
 private const val TASK_PAGES = 4
 private const val PERMISSION_PAGES = 4
+private val TERMINAL_TASK_STATES = setOf("done", "completed", "failed", "cancelled", "canceled")
+private val STALE_APPROVAL_CODES = setOf("approval_expired", "approval_not_found", "approval_already_decided", "task_not_found")
 private val TASK_WATCH_TOPICS = setOf(
     TaskTopic.TASKS,
     TaskTopic.APPROVAL_REQUESTED,

@@ -132,13 +132,33 @@ data class SendChanged(
     }
 }
 
+/** Live owner-visible PRX agent progress step (`agent.progress`). */
+data class AgentProgress(
+    val conversationId: String,
+    val runId: String,
+    val kind: String,
+    val state: String? = null,
+    val tool: String? = null,
+    val taskId: String? = null,
+    val turnId: String? = null,
+    val agent: String? = null
+) {
+    override fun toString() = "AgentProgress(<redacted>)"
+
+    companion object {
+        const val TOPIC = "agent.progress"
+        val KINDS = setOf("typing", "delta", "tool", "gap", "final", "attachment")
+    }
+}
+
 /** What one event frame tells the chat; [conversationId] scopes reloads when present and [transient] suppresses history reloads. */
 data class EventSignal(
     val typing: PeerTyping? = null,
     val erase: HistoryErase? = null,
     val sendChanged: SendChanged? = null,
+    val agentProgress: AgentProgress? = null,
     val conversationId: String? = null,
-    val transient: Boolean = false,
+    val transient: Boolean = false
 )
 
 data class PeerTyping(val conversationId: String, val active: Boolean, val expiresAtMs: Long) {
@@ -258,6 +278,14 @@ object MessageHistoryMetadataReader {
                     val changed = sendChanged(fields)
                     return@useOnce EventSignal(sendChanged = changed, conversationId = changed?.conversationId)
                 }
+                AgentProgress.TOPIC -> {
+                    val progress = agentProgress(fields)
+                    return@useOnce EventSignal(
+                        agentProgress = progress,
+                        conversationId = progress?.conversationId,
+                        transient = true
+                    )
+                }
             }
             val isTransient = method == "message.transient"
             val typing = findTyping(fields, fields.root, 0)
@@ -346,6 +374,29 @@ object MessageHistoryMetadataReader {
 
     private fun boundedText(fields: DisplayFields, node: ByteJson.Node, key: String): String? =
         fields.text(node, key)?.takeIf { it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= 256 }
+
+    private fun boundedCleanText(fields: DisplayFields, node: ByteJson.Node, key: String, maxBytes: Int): String? =
+        fields.text(node, key)?.takeIf {
+            it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= maxBytes && it.none(Char::isISOControl)
+        }
+
+    /** Reads an `agent.progress` journal event body (`agent_activity.rs`). */
+    private fun agentProgress(fields: DisplayFields): AgentProgress? {
+        val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 } ?: return null
+        val conversationId = boundedCleanText(fields, body, "conversation_id", 512) ?: return null
+        val runId = boundedCleanText(fields, body, "run_id", 1024) ?: return null
+        val kind = fields.text(body, "kind")?.takeIf { it in AgentProgress.KINDS } ?: return null
+        return AgentProgress(
+            conversationId = conversationId,
+            runId = runId,
+            kind = kind,
+            state = boundedCleanText(fields, body, "state", 64),
+            tool = boundedCleanText(fields, body, "tool", 512),
+            taskId = boundedCleanText(fields, body, "task_id", 1024),
+            turnId = boundedCleanText(fields, body, "turn_id", 1024),
+            agent = boundedCleanText(fields, body, "agent", 256)
+        )
+    }
 
     /** `{conversation_id, agent_id|null, attempt 1..8, state}`; anything else is not an erase step. */
     private fun historyErase(fields: DisplayFields): HistoryErase? {

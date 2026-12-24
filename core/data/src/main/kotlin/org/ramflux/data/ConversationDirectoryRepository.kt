@@ -30,6 +30,10 @@ data class ConversationSummary(
     val unreadMentions: Long = 0L,
     /** True when an MLS group has been dissolved (read-only). */
     val dissolved: Boolean = false,
+    /** Confirmed `read_log_seq` for MLS group rows when known from `group.list`. */
+    val readLogSeq: Long? = null,
+    /** Latest `last_log_seq` for MLS group rows when known from `group.list`. */
+    val lastLogSeq: Long? = null
 )
 
 /** The last-message line of a conversation row (`preview` of `conversation.directory`); core gives no sender or attachment type. */

@@ -309,7 +309,7 @@ internal object MlsGroupMapping {
             value.groupId, value.postId, value.text, value.revision, value.editedAt, value.logSeq,
         )
         is MlsEventMetadata.Reaction -> MlsGroupSignal.Reaction(
-            value.groupId, value.postId, value.token, value.remove, value.reactions.map(::reaction), value.logSeq,
+            value.groupId, value.postId, value.token, value.remove, value.reactions.map(::reaction), value.logSeq, value.actor,
         )
         is MlsEventMetadata.MutationRefused -> MlsGroupSignal.MutationRefused(
             value.groupId, value.postId, value.operationId, value.reason,

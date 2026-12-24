@@ -126,8 +126,57 @@ internal object MlsGroupChatMapping {
             }
         }
         placeholder?.let { confirmed += ConfirmedRow(placeholderRow(it), it.fromLogSeq, null) }
-        if (timeline.locals.isEmpty()) return confirmed.map { it.item }
-        return mergeLocals(confirmed, timeline.locals)
+        val filteredLocals = suppressLandedSubmitting(window.posts, timeline.locals)
+        if (filteredLocals.isEmpty()) return confirmed.map { it.item }
+        return mergeLocals(confirmed, filteredLocals)
+    }
+
+    /**
+     * Suppresses at most one in-flight `SUBMITTING` local send (`postId == null`) per post-baseline own confirmed
+     * post (or SDK-sourced `post:<id>` local) when `group.event(post)` or `group.history` lands before `group.send`
+     * returns. `NOT_SENT` failed rows and `postId`-bound rows are never suppressed here.
+     */
+    private fun suppressLandedSubmitting(posts: List<MlsGroupPost>, locals: List<MlsLocalSend>): List<MlsLocalSend> {
+        if (locals.none { it.phase == MlsLocalPhase.SUBMITTING && it.postId == null }) return locals
+        val usedWindowPostIds = locals.mapNotNullTo(HashSet()) { it.postId }
+        val usedSdkLocalPostIds = HashSet<String>()
+        val kept = ArrayList<MlsLocalSend>(locals.size)
+        for (send in locals) {
+            if (send.phase != MlsLocalPhase.SUBMITTING || send.postId != null) {
+                kept += send
+                continue
+            }
+            val matchedWindow = posts.firstOrNull { post ->
+                post.author?.isMe == true &&
+                    post.postId.isNotEmpty() &&
+                    post.state != MlsGroupPostState.Deleted &&
+                    post.kind == MlsGroupPostKind.TEXT &&
+                    post.postId !in usedWindowPostIds &&
+                    post.postId !in send.baselinePostIds &&
+                    (send.anchorLogSeq == null || (post.logSeq ?: Long.MAX_VALUE) > send.anchorLogSeq!!) &&
+                    post.text == send.text &&
+                    post.replyTo == send.replyTo
+            }
+            if (matchedWindow != null) {
+                usedWindowPostIds.add(matchedWindow.postId)
+                continue
+            }
+            val matchedSdkLocal = locals.firstOrNull { other ->
+                other.localId != send.localId &&
+                    other.postId != null &&
+                    other.postId !in usedSdkLocalPostIds &&
+                    other.postId !in send.baselinePostIds &&
+                    other.text == send.text &&
+                    other.replyTo == send.replyTo
+            }
+            val sdkPostId = matchedSdkLocal?.postId
+            if (sdkPostId != null) {
+                usedSdkLocalPostIds.add(sdkPostId)
+                continue
+            }
+            kept += send
+        }
+        return kept
     }
 
     private fun mergeLocals(confirmed: List<ConfirmedRow>, locals: List<MlsLocalSend>): List<TimelineItem> {
@@ -223,7 +272,7 @@ internal object MlsGroupChatMapping {
                 val own = author?.isMe == true
                 val deleting = post.postId in timeline.deleting
                 val stale = cardStale[surfaceRef]
-                val sentAt = post.appendedAt?.let { it / MILLIS }
+                val sentAt = post.appendedAt?.let { it / MILLIS }?.takeIf { it > 0L }
                 val card = CardItem(
                     id = "card:" + surfaceRef,
                     sentAt = sentAt,
@@ -241,7 +290,7 @@ internal object MlsGroupChatMapping {
                     content = UiText.Empty,
                     sentAt = sentAt,
                     replyPreview = replyPreviewOf(post, byPost, cardStates),
-                    reactions = post.reactions.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
+                    reactions = post.reactions.filter { it.count > 0L }.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
                     senderAi = author?.aiFlag == true,
                     groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
                     deletable = (own || isAdmin) && !deleting && post.logSeq != null,
@@ -320,10 +369,10 @@ internal object MlsGroupChatMapping {
             } else {
                 UiText.Data(post.text.orEmpty())
             },
-            sentAt = post.appendedAt?.let { it / MILLIS },
+            sentAt = post.appendedAt?.let { it / MILLIS }?.takeIf { it > 0L },
             edited = !deleted && (post.editedAt != null || post.revision > 1L),
             replyPreview = replyPreviewOf(post, byPost, cardStates),
-            reactions = post.reactions.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
+            reactions = post.reactions.filter { it.count > 0L }.map { ReactionCount(it.token, it.count.toInt()) }.toImmutableList(),
             attachments = attachments.toImmutableList(),
             senderAi = author?.aiFlag == true,
             groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
@@ -378,7 +427,7 @@ internal object MlsGroupChatMapping {
             own = true,
             deleted = false,
             content = UiText.Data(send.text),
-            sentAt = send.createdAt / MILLIS,
+            sentAt = (send.createdAt / MILLIS).takeIf { it > 0L },
             delivery = delivery,
             groupDelivery = state
         )

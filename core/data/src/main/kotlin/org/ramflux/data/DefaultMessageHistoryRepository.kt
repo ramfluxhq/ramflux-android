@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.ramflux.sdk.AgentProgress
 import org.ramflux.sdk.CallHistoryEntry
 import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreResult
@@ -381,30 +382,62 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                     val typing = signal.typing
                     val erase = signal.erase
                     val sendChanged = signal.sendChanged
-                    val conversationId = signal.conversationId ?: typing?.conversationId ?: erase?.conversationId ?: sendChanged?.conversationId
-                    if (sendChanged != null) recordSendChanged(account, sendChanged)
-                    val shouldRefresh = !signal.transient && typing == null && erase == null && sendChanged == null
+                    val agentProgress = signal.agentProgress
+                    val conversationId = signal.conversationId
+                        ?: typing?.conversationId
+                        ?: erase?.conversationId
+                        ?: sendChanged?.conversationId
+                        ?: agentProgress?.conversationId
+                    if (sendChanged != null) {
+                        recordSendChanged(account, sendChanged)
+                        if (sendChanged.deliveryState == SendChanged.SUBMITTED) {
+                            invalidateHeader(account, conversationId)
+                        }
+                    }
+                    val shouldRefresh = !signal.transient &&
+                        typing == null &&
+                        erase == null &&
+                        sendChanged == null &&
+                        agentProgress == null
                     if (shouldRefresh) {
                         invalidateHeader(account, conversationId)
                     }
-                    emit(ClientResult.Ready(ChatSignal(
-                        refresh = shouldRefresh,
-                        peerTyping = typing?.let { PeerTyping(it.conversationId, it.active, it.expiresAtMs) },
-                        erase = erase?.let { HistoryEraseStep(it.conversationId, it.agentId, it.attempt, HistoryEraseState.of(it.state)) },
-                        sendChanged = sendChanged?.let {
-                            SendChangedSignal(
-                                operationId = it.operationId,
-                                clientMessageId = it.clientMessageId,
-                                conversationId = it.conversationId,
-                                deliveryState = SendDeliveryState.of(it.deliveryState),
-                                messageId = it.messageId,
-                                reason = it.reason,
-                                errorCode = it.errorCode ?: it.deliveries.firstNotNullOfOrNull { row -> row.errorCode },
-                                partial = it.partial,
+                    emit(
+                        ClientResult.Ready(
+                            ChatSignal(
+                                refresh = shouldRefresh,
+                                peerTyping = typing?.let { PeerTyping(it.conversationId, it.active, it.expiresAtMs) },
+                                erase = erase?.let {
+                                    HistoryEraseStep(it.conversationId, it.agentId, it.attempt, HistoryEraseState.of(it.state))
+                                },
+                                sendChanged = sendChanged?.let {
+                                    SendChangedSignal(
+                                        operationId = it.operationId,
+                                        clientMessageId = it.clientMessageId,
+                                        conversationId = it.conversationId,
+                                        deliveryState = SendDeliveryState.of(it.deliveryState),
+                                        messageId = it.messageId,
+                                        reason = it.reason,
+                                        errorCode = it.errorCode ?: it.deliveries.firstNotNullOfOrNull { row -> row.errorCode },
+                                        partial = it.partial
+                                    )
+                                },
+                                agentProgress = agentProgress?.let {
+                                    AgentProgressSignal(
+                                        conversationId = it.conversationId,
+                                        runId = it.runId,
+                                        kind = it.kind,
+                                        state = it.state,
+                                        tool = it.tool,
+                                        taskId = it.taskId,
+                                        turnId = it.turnId,
+                                        agent = it.agent
+                                    )
+                                },
+                                conversationId = conversationId
                             )
-                        },
-                        conversationId = conversationId,
-                    )))
+                        )
+                    )
                 }
                 is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
                 is CoreUpdate.Terminal -> {
@@ -680,7 +713,14 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
 
         /** `group.event` (MLS group posts and changes) is delivered on every account subscription even when not listed. */
         private val TOPICS = listOf(
-            "message.received", "group.event", "message.updated", "conversation.changed", "message.transient", HistoryErase.TOPIC, SendChanged.TOPIC,
+            "message.received",
+            "group.event",
+            "message.updated",
+            "conversation.changed",
+            "message.transient",
+            HistoryErase.TOPIC,
+            SendChanged.TOPIC,
+            AgentProgress.TOPIC
         )
     }
 

@@ -48,11 +48,51 @@ object PermissionMetadataReader {
                         rawServer = text(row, "server_id"),
                         rawTool = text(row, "tool_name"),
                         rawScope = f.text(row, "tool_scope"),
-                        detailsContainer = details,
+                        detailsContainer = details
                     )
-                    PermissionDisplay("approval:" + ref, ref, PermissionDisplayKind.APPROVAL, server, tool, text(row, "status"), expiry(row),
-                        scope, null, null, listOf(text(row, "capability")), null, null, details?.let { f.text(it, "arguments_hash") },
-                        null, null, null, null, null, null, null, null, null, null, null, f.text(row, "confirmation_mode"))
+                    val binding = safeOptionalObject(f, row, "task_binding")
+                        ?: safeOptionalObject(f, details, "task_binding")
+                    val arguments = safeOptionalObject(f, details, "arguments")
+                    val summary = safeOptionalObject(f, arguments, "arguments_summary")
+                    val conversationId = safeOptionalString(f, row, "conversation_id")
+                        ?: safeOptionalString(f, binding, "conversation_id")
+                        ?: safeOptionalString(f, summary, "conversation_id")
+                        ?: safeOptionalString(f, arguments, "conversation_id")
+                    val taskId = safeOptionalString(f, row, "task_id")
+                        ?: safeOptionalString(f, binding, "task_id")
+                    val stepId = safeOptionalString(f, row, "step_id")
+                        ?: safeOptionalString(f, binding, "step_id")
+                    val grantId = safeOptionalString(f, row, "grant_id")
+                        ?: safeOptionalString(f, details, "requested_grant_id")
+                    val openingRev = safeOptionalUnsigned(f, binding, "opening_revision")
+                    PermissionDisplay(
+                        "approval:" + ref,
+                        ref,
+                        PermissionDisplayKind.APPROVAL,
+                        server,
+                        tool,
+                        text(row, "status"),
+                        expiry(row),
+                        scope,
+                        null,
+                        null,
+                        listOf(text(row, "capability")),
+                        null,
+                        null,
+                        safeOptionalString(f, details, "arguments_hash"),
+                        safeOptionalString(f, row, "decision_id"),
+                        grantId,
+                        conversationId,
+                        taskId,
+                        stepId,
+                        openingRev,
+                        safeOptionalString(f, binding, "requester"),
+                        safeOptionalString(f, binding, "assignee"),
+                        safeOptionalString(f, binding, "executor_device_id"),
+                        null,
+                        safeOptionalString(f, row, "reason_code"),
+                        safeOptionalString(f, row, "confirmation_mode")
+                    )
                 }
             }
             val rows = grants + approvals
@@ -61,6 +101,17 @@ object PermissionMetadataReader {
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.close() }
+
+    private fun safeOptionalUnsigned(f: DisplayFields, parent: ByteJson.Node?, key: String): ULong? {
+        if (parent == null || parent.kind != JSON_OBJECT) return null
+        return try {
+            val node = f.field(parent, key) ?: return null
+            if (node.kind == 110) return null
+            f.unsigned(parent, key)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /**
      * Unwraps PRX bridge approval envelopes (`ramflux-prx-bridge` / `prx_pending_approval`) into a bounded,

@@ -140,13 +140,34 @@ data class SendChangedSignal(
     override fun toString() = "SendChangedSignal(<redacted>)"
 }
 
+/** Live owner-visible PRX agent progress signal (`agent.progress`). [taskId] is an opaque string. */
+data class AgentProgressSignal(
+    val conversationId: String,
+    val runId: String,
+    val kind: String,
+    val state: String? = null,
+    val tool: String? = null,
+    val taskId: String? = null,
+    val turnId: String? = null,
+    val agent: String? = null
+) {
+    val isTerminal: Boolean
+        get() = kind == "final" || state == "cancelled" || state == "interrupted"
+
+    val isActive: Boolean
+        get() = !isTerminal && (kind == "typing" || kind == "delta" || kind == "tool")
+
+    override fun toString() = "AgentProgressSignal(<redacted>)"
+}
+
 data class ChatSignal(
     val refresh: Boolean,
     val peerTyping: PeerTyping? = null,
     val resubscribe: Boolean = false,
     val erase: HistoryEraseStep? = null,
     val sendChanged: SendChangedSignal? = null,
-    val conversationId: String? = null,
+    val agentProgress: AgentProgressSignal? = null,
+    val conversationId: String? = null
 )
 enum class MessageDeleteScope { LOCAL, EVERYONE }
 

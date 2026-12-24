@@ -1006,12 +1006,14 @@ class MlsGroupSession(
             val g = a.groups[group] ?: MlsGroupData()
             when {
                 a.gate(group, MlsGroupCall.MARK_READ) != MlsGate.ALLOW -> a to null
-                logSeq <= g.lastMarkedRead -> a to null
+                logSeq <= maxOf(g.lastMarkedRead, g.markingReadSeq) -> a to null
                 g.markingRead -> {
                     val pending = maxOf(g.pendingMarkRead ?: 0L, logSeq)
                     a.withGroup(group) { it.copy(pendingMarkRead = pending) } to null
                 }
-                else -> a.withGroup(group) { it.copy(markingRead = true, pendingMarkRead = null) } to g.membershipVersion
+                else -> a.withGroup(group) {
+                    it.copy(markingRead = true, markingReadSeq = logSeq, pendingMarkRead = null)
+                } to g.membershipVersion
             }
         } ?: return@launchFor
         val result = try {
@@ -1019,7 +1021,7 @@ class MlsGroupSession(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             withContext(NonCancellable) {
                 update(account, epoch) { a ->
-                    a.withGroup(group) { it.copy(markingRead = false, pendingMarkRead = null) }
+                    a.withGroup(group) { it.copy(markingRead = false, markingReadSeq = 0L, pendingMarkRead = null) }
                 }
             }
             throw cancelled
@@ -1027,7 +1029,7 @@ class MlsGroupSession(
             clientDebugEvent("mls.mark_read.failed:exception:${error.javaClass.simpleName}")
             withContext(NonCancellable) {
                 update(account, epoch) { a ->
-                    a.withGroup(group) { it.copy(markingRead = false, pendingMarkRead = null) }
+                    a.withGroup(group) { it.copy(markingRead = false, markingReadSeq = 0L, pendingMarkRead = null) }
                 }
             }
             return@launchFor
@@ -1063,7 +1065,7 @@ class MlsGroupSession(
                     if (queued != null && queued > confirmed && (result is ClientResult.Ready || queued > logSeq) && !result.isNotMember()) {
                         followUp = queued
                     }
-                    g.copy(markingRead = false, pendingMarkRead = null, lastMarkedRead = confirmed)
+                    g.copy(markingRead = false, markingReadSeq = 0L, pendingMarkRead = null, lastMarkedRead = confirmed)
                 }
                 if (result is ClientResult.Ready) next.withRead(group, result.value) else next
             }
@@ -1160,6 +1162,7 @@ class MlsGroupSession(
                     failure = null,
                     createdAt = clock(),
                     anchorLogSeq = null,
+                    baselinePostIds = emptySet()
                 )
         } ?: return@launchFor
         if (local != null) submit(account, epoch, group, local)
@@ -1178,7 +1181,15 @@ class MlsGroupSession(
             val limited = t.limitedUntil?.let { it > clock() } == true
             if (a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || limited) a to null
             else {
-                val anchored = if (local.anchorLogSeq != null) local else local.copy(anchorLogSeq = t.window.newest.takeIf { it > 0L })
+                val baseline = if (local.baselinePostIds.isNotEmpty()) {
+                    local.baselinePostIds
+                } else {
+                    t.window.posts.mapNotNullTo(HashSet()) { it.postId.takeIf(String::isNotEmpty) }
+                }
+                val anchored = local.copy(
+                    anchorLogSeq = local.anchorLogSeq ?: t.window.newest.takeIf { it > 0L },
+                    baselinePostIds = baseline
+                )
                 a.withGroup(group) { it.copy(timeline = it.timeline.copy(locals = it.timeline.locals + anchored)) } to a.versionOf(group)
             }
         } ?: return
@@ -1391,8 +1402,13 @@ class MlsGroupSession(
                 }
                 is MlsGroupSignal.PostDeleted -> {
                     val id = group ?: return@update a
+                    infoFor = id
                     a.withGroup(id) {
-                        val window = if (live) it.timeline.window.tombstone(signal.postId, signal.postLogSeq) else it.timeline.window
+                        val window = if (live) {
+                            it.timeline.window.tombstone(signal.postId, signal.postLogSeq, signal.logSeq)
+                        } else {
+                            it.timeline.window
+                        }
                         it.copy(timeline = it.timeline.copy(window = window, deleting = it.timeline.deleting - signal.postId))
                     }
                 }
@@ -1466,7 +1482,11 @@ class MlsGroupSession(
                 is MlsGroupSignal.PostEdited -> {
                     val id = group ?: return@update a
                     a.withGroup(id) {
-                        val window = if (live) it.timeline.window.applyEdit(signal.postId, signal.text, signal.revision, signal.editedAt) else it.timeline.window
+                        val window = if (live) {
+                            it.timeline.window.applyEdit(signal.postId, signal.text, signal.revision, signal.editedAt, signal.logSeq)
+                        } else {
+                            it.timeline.window
+                        }
                         it.copy(
                             timeline = it.timeline.copy(
                                 window = window,
@@ -1478,7 +1498,11 @@ class MlsGroupSession(
                 is MlsGroupSignal.Reaction -> {
                     val id = group ?: return@update a
                     a.withGroup(id) {
-                        val window = if (live) it.timeline.window.applyReactions(signal.postId, signal.reactions) else it.timeline.window
+                        val window = if (live) {
+                            it.timeline.window.applyReactions(signal.postId, signal.reactions, signal.logSeq)
+                        } else {
+                            it.timeline.window
+                        }
                         it.copy(
                             timeline = it.timeline.copy(
                                 window = window,
@@ -1558,6 +1582,7 @@ class MlsGroupSession(
     private fun applyRoster(g: MlsGroupData, post: MlsGroupPost): MlsGroupData {
         var next = g
         post.changes.forEach { change ->
+            if (change.anchor.isEmpty()) return@forEach
             next = when (change.change) {
                 MlsGroupChangeKind.JOINED -> if (next.members.loaded && next.members.rows.none { it.anchor == change.anchor }) {
                     // The marker learned for this group and anchor is never dropped by a change that says `ai_flag: false` (S8).
@@ -1885,12 +1910,18 @@ class MlsGroupSession(
         }
         val result = repository.editPost(account, groupId, postId, text, expectedRevision)
         update(account, epoch) { a ->
+            val live = groupId in a.opened
             a.withGroup(groupId) { g ->
                 when (result) {
                     is ClientResult.Ready -> if (result.value.queued) {
                         g
                     } else {
-                        g.copy(timeline = g.timeline.copy(pendingMutations = g.timeline.pendingMutations - postId))
+                        val window = if (live) {
+                            g.timeline.window.applyEdit(postId, text, result.value.revision, result.value.editedAt, result.value.logSeq)
+                        } else {
+                            g.timeline.window
+                        }
+                        g.copy(timeline = g.timeline.copy(window = window, pendingMutations = g.timeline.pendingMutations - postId))
                     }
                     else -> g.copy(
                         timeline = g.timeline.copy(
@@ -1914,12 +1945,18 @@ class MlsGroupSession(
         }
         val result = repository.reactPost(account, groupId, postId, token, remove)
         update(account, epoch) { a ->
+            val live = groupId in a.opened
             a.withGroup(groupId) { g ->
                 when (result) {
                     is ClientResult.Ready -> if (result.value.queued) {
                         g
                     } else {
-                        g.copy(timeline = g.timeline.copy(pendingMutations = g.timeline.pendingMutations - postId))
+                        val window = if (live) {
+                            g.timeline.window.applyReactions(postId, result.value.reactions, result.value.logSeq)
+                        } else {
+                            g.timeline.window
+                        }
+                        g.copy(timeline = g.timeline.copy(window = window, pendingMutations = g.timeline.pendingMutations - postId))
                     }
                     else -> g.copy(
                         timeline = g.timeline.copy(

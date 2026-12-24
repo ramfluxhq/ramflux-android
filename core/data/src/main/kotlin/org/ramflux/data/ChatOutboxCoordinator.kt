@@ -32,6 +32,7 @@ data class ReconciledOutbox(
     val sends: List<QueuedSend>,
     val states: Map<String, ReconciledSendState> = emptyMap(),
     val pruned: List<QueuedSend> = emptyList(),
+    val errorCodes: Map<String, String> = emptyMap(),
 ) {
     override fun toString() = "ReconciledOutbox(count=${sends.size}, pruned=${pruned.size})"
 }
@@ -286,6 +287,7 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         }
         val pruneOps = HashSet<String>()
         val states = HashMap<String, ReconciledSendState>()
+        val errorCodes = HashMap<String, String>()
         for (row in current) {
             val key = Key(account, conversation, row.operation)
             if (key in activeKeys) {
@@ -308,7 +310,10 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
                     val info = status.value
                     when {
                         info.delivered == true || info.phase == "completed" || info.cancelled -> pruneOps += row.operation
-                        info.phase == "failed" -> states[row.operation] = ReconciledSendState.FAILED
+                        info.phase == "failed" -> {
+                            states[row.operation] = ReconciledSendState.FAILED
+                            info.errorCode?.let { errorCodes[row.operation] = it }
+                        }
                         info.phase in IN_FLIGHT_PHASES -> states[row.operation] = ReconciledSendState.IN_FLIGHT
                         else -> states[row.operation] = ReconciledSendState.QUEUED
                     }
@@ -316,12 +321,12 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
                 else -> states[row.operation] = ReconciledSendState.QUEUED
             }
         }
-        if (pruneOps.isEmpty()) return ReconciledOutbox(current, states)
+        if (pruneOps.isEmpty()) return ReconciledOutbox(current, states, errorCodes = errorCodes)
         val pruned = current.filter { it.operation in pruneOps }
         guard.withLock {
             store.update(account, conversation) { rows -> rows.filterNot { it.operation in pruneOps } }
         }
-        return ReconciledOutbox(load(account, conversation), states, pruned)
+        return ReconciledOutbox(load(account, conversation), states, pruned, errorCodes)
     }
 
     /** Removes a previously pending outbox entry once `conversation.send.changed` confirms submission. */
