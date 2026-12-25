@@ -63,6 +63,14 @@ internal object ReplyCodec {
                 }
                 val status = statusName(parser, envelope)
                 val reason = reasonCode(parser, envelope)
+                val resolvedEffect = if (
+                    effect == Effect.UNKNOWN &&
+                    (reason == "account_command_backpressure" || status == "account_command_backpressure")
+                ) {
+                    Effect.NONE
+                } else {
+                    effect
+                }
                 if (debugTrace != null) {
                     traceFailure(
                         code,
@@ -72,7 +80,7 @@ internal object ReplyCodec {
                         diagnostic(parser, envelope, "message"),
                     )
                 }
-                CoreResult.Failure(error(code, effect, status, reason), operationId, retryDetails(parser, envelope))
+                CoreResult.Failure(error(code, resolvedEffect, status, reason), operationId, retryDetails(parser, envelope))
             }
         }
     } catch (_: Exception) {
@@ -176,6 +184,14 @@ internal object ReplyCodec {
                 val effect = if (effects == null) Effect.NONE else namedEffect(effects.jsonPrimitive.contentOrNull)
                 val status = statusName(body)
                 val reason = reasonCode(body)
+                val resolvedEffect = if (
+                    effect == Effect.UNKNOWN &&
+                    (reason == "account_command_backpressure" || status == "account_command_backpressure")
+                ) {
+                    Effect.NONE
+                } else {
+                    effect
+                }
                 if (debugTrace != null) {
                     traceFailure(
                         reply.code,
@@ -185,7 +201,7 @@ internal object ReplyCodec {
                         diagnostic(body, "message"),
                     )
                 }
-                CoreResult.Failure(error(reply.code, effect, status, reason), operationId, body)
+                CoreResult.Failure(error(reply.code, resolvedEffect, status, reason), operationId, body)
             }
         } catch (_: SerializationException) {
             CoreResult.Failure(CoreError.InvalidResponse(), operationId)

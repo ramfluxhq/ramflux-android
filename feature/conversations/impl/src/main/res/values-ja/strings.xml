@@ -34,4 +34,7 @@
     <string name="conversations_search_empty_title">一致する会話がありません</string>
     <string name="conversations_search_empty_body">別のキーワードを試すか、検索をクリアしてください。</string>
     <string name="conversations_search_clear">検索をクリア</string>
+    <string name="conversations_agent_restarted">応答が完了する前にエージェントが再起動しました。</string>
+    <string name="conversations_agent_bridge_lost">エージェントとの接続が中断されました。</string>
+    <string name="conversations_agent_approval_unavailable">承認リクエストは利用できなくなりました。</string>
 </resources>

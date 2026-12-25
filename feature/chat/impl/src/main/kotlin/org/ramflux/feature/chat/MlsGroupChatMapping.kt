@@ -365,12 +365,15 @@ internal object MlsGroupChatMapping {
             sender = if (own) "" else author?.display.orEmpty(),
             own = own,
             deleted = deleted,
-            content = if (deleted) {
-                UiText.Resource(
+            content = when {
+                deleted -> UiText.Resource(
                     org.ramflux.feature.chat.impl.R.string.group_timeline_deleted
                 )
-            } else {
-                UiText.Data(post.text.orEmpty())
+                post.kind == MlsGroupPostKind.ATTACHMENT && attachments.isEmpty() && post.text.isNullOrBlank() ->
+                    UiText.Resource(
+                        org.ramflux.feature.chat.impl.R.string.chat_media_loading
+                    )
+                else -> UiText.Data(post.text.orEmpty())
             },
             sentAt = post.appendedAt?.let { it / MILLIS }?.takeIf { it > 0L },
             revision = post.revision,

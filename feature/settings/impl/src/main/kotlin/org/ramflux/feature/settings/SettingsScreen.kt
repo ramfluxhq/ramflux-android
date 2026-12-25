@@ -91,6 +91,8 @@ fun SettingsScreen(
                         ) {
                             val initialLoading = state.loading &&
                                 state.page != SettingsPage.DIAGNOSTICS &&
+                                state.page != SettingsPage.APPEARANCE &&
+                                state.page != SettingsPage.LANGUAGE &&
                                 state.accountLabel == null &&
                                 state.problem == null &&
                                 state.unavailable == null &&

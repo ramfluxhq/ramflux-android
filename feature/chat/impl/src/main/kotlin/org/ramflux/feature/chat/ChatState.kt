@@ -51,6 +51,7 @@ import org.ramflux.designsystem.UiText
     val approvals: ImmutableList<TaskPermission> = persistentListOf(),
     val expanded: Boolean = false,
     val busy: Boolean = false,
+    val declining: Boolean = false,
     val notice: UiText? = null,
     val standaloneApproval: Boolean = false
 ) : TimelineItem {

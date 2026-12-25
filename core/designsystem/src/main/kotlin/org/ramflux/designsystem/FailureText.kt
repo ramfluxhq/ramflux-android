@@ -50,6 +50,7 @@ fun failureWords(reason: String?): UiText? = when (reason?.lowercase(java.util.L
     "home_profile_stale" -> uiText(R.string.failure_home_profile_stale)
     "contact_request_pending", "contactrequestpending" -> uiText(R.string.failure_contact_request_pending)
     "account_command_backpressure" -> uiText(R.string.failure_sync_busy)
+    "primary_required", "primaryrequired" -> uiText(R.string.failure_primary_required)
     else -> null
 }
 

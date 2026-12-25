@@ -542,7 +542,8 @@ class ConversationsViewModel private constructor(
             row.title,
             // The last message, or nothing: no placeholder word. An archived row without a preview says so.
             when (val preview = row.preview) {
-                is ConversationPreview.Text -> UiText.Untrusted(preview.text, UntrustedKind.Excerpt)
+                is ConversationPreview.Text -> localizeAgentBridgePreview(row.ai, preview.text)
+                    ?: UiText.Untrusted(preview.text, UntrustedKind.Excerpt)
                 ConversationPreview.Attachment -> uiText(R.string.ui_attachment)
                 ConversationPreview.None -> if (row.archived) uiText(R.string.ui_archived) else UiText.Empty
             },
@@ -586,3 +587,21 @@ private fun ClientResult.Unavailable.notice(state: ConversationsState, subject: 
 )
 private fun ClientResult<Int>.countOrNull(): Int? = (this as? ClientResult.Ready)?.value
 private fun Long?.rowTime(): UiText = if (this == null || this <= 0L) UiText.Empty else UiText.RelativeTime(this)
+
+internal fun localizeAgentBridgePreview(ai: Boolean, text: String): UiText? {
+    if (!ai) return null
+    val trimmed = text.trim()
+    val bracketCode = if (trimmed.endsWith(']')) {
+        val open = trimmed.lastIndexOf('[')
+        if (open >= 0) trimmed.substring(open + 1, trimmed.length - 1) else null
+    } else {
+        null
+    }
+    val snake = trimmed.lowercase(java.util.Locale.ROOT).replace(' ', '_')
+    return when {
+        bracketCode == "prx_restarted" -> uiText(R.string.conversations_agent_restarted)
+        bracketCode == "approval_unavailable" -> uiText(R.string.conversations_agent_approval_unavailable)
+        snake == "bridge_connection_lost" -> uiText(R.string.conversations_agent_bridge_lost)
+        else -> null
+    }
+}

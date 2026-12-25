@@ -34,4 +34,7 @@
     <string name="conversations_search_empty_title">沒有符合的對話</string>
     <string name="conversations_search_empty_body">請嘗試其他搜尋詞或清除搜尋。</string>
     <string name="conversations_search_clear">清除搜尋</string>
+    <string name="conversations_agent_restarted">代理人引擎在回覆完成前已重新啟動。</string>
+    <string name="conversations_agent_bridge_lost">代理人連線已中斷。</string>
+    <string name="conversations_agent_approval_unavailable">此核准請求已失效。</string>
 </resources>

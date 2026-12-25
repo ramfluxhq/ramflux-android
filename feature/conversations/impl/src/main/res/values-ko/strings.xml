@@ -34,4 +34,7 @@
     <string name="conversations_search_empty_title">일치하는 대화가 없습니다</string>
     <string name="conversations_search_empty_body">다른 검색어를 입력하거나 검색을 지워 보세요.</string>
     <string name="conversations_search_clear">검색 지우기</string>
+    <string name="conversations_agent_restarted">응답이 완료되기 전에 에이전트 엔진이 재시작되었어요.</string>
+    <string name="conversations_agent_bridge_lost">에이전트 연결이 중단되었어요.</string>
+    <string name="conversations_agent_approval_unavailable">승인 요청을 더 이상 사용할 수 없어요.</string>
 </resources>

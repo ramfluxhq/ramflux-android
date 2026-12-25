@@ -118,7 +118,7 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
                                 kind = KitButtonKind.Primary,
                                 size = KitButtonSize.Compact,
                                 enabled = !item.busy,
-                                loading = item.busy,
+                                loading = item.busy && !item.declining,
                                 tag = "chat-task-accept",
                                 tagTarget = true
                             )
@@ -131,6 +131,7 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
                                 kind = KitButtonKind.Secondary,
                                 size = KitButtonSize.Compact,
                                 enabled = !item.busy,
+                                loading = item.busy && item.declining,
                                 tag = "chat-task-decline",
                                 tagTarget = true
                             )

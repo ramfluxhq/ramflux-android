@@ -45,4 +45,7 @@
     <string name="conversations_search_empty_title">No matching conversations</string>
     <string name="conversations_search_empty_body">Try a different search term or clear the search.</string>
     <string name="conversations_search_clear">Clear search</string>
+    <string name="conversations_agent_restarted">Agent engine restarted before the reply finished.</string>
+    <string name="conversations_agent_bridge_lost">Agent connection interrupted.</string>
+    <string name="conversations_agent_approval_unavailable">Approval was no longer available.</string>
 </resources>

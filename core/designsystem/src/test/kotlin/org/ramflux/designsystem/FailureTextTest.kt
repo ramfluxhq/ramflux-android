@@ -27,4 +27,12 @@ class FailureTextTest {
         assertEquals(uiText(R.string.failure_generic), failureSentence(13, "Internal", "unexpected_fault"))
         assertEquals(uiText(R.string.failure_generic), failureSentence(15, "RateLimited", "lookup_rate_limited"))
     }
+
+    @Test fun primaryRequiredMapsToPrimaryDeviceCopyAcrossCasesWhileNonPrimaryRefusalStaysGeneric() {
+        val primaryCopy = uiText(R.string.failure_primary_required)
+        assertEquals(primaryCopy, failureSentence(5, "PrimaryRequired", "PrimaryRequired"))
+        assertEquals(primaryCopy, failureSentence(5, "AuthFailed", "primary_required"))
+        assertEquals(primaryCopy, failureText(R.string.failure_generic, 5, "PrimaryRequired", null))
+        assertEquals(uiText(R.string.failure_generic), failureSentence(5, "AuthFailed", "device_revoked"))
+    }
 }

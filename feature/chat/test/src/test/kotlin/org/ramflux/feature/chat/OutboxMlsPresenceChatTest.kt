@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -39,6 +40,7 @@ import org.ramflux.data.ConversationHeader
 import org.ramflux.data.InMemoryMlsGroupNotices
 import org.ramflux.data.MediaThumbnail
 import org.ramflux.data.MediaTransfers
+import org.ramflux.data.MessageHistoryRepository
 import org.ramflux.data.MessageSummary
 import org.ramflux.data.MlsGroup
 import org.ramflux.data.MlsGroupAuthor
@@ -737,5 +739,134 @@ class OutboxMlsPresenceChatTest {
         val settledTail = vm.state.value.rows.filterIsInstance<MessageItem>().single { it.id != "wire-msg-rx-1" }
         assertEquals(LocalDelivery.FAILED, settledTail.delivery)
         assertTrue("extended status poll schedule must reach >= 7th poll (12s)", statusPolls >= 7)
+    }
+
+    @Test
+    fun dmTextSendRetriesOnAccountCommandBackpressureWithSameOperationIdAndFailsClosedWhenExhausted() = runTest(timeout = 15.seconds) {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val persistedRows = mutableListOf<MessageSummary>()
+        val history = FakeChatHistory().apply {
+            capability = ClientResult.Ready(Unit)
+            heading = ClientResult.Ready(ConversationHeader("QA-Bot-R4", peer = "root-bot"))
+            reading = { ClientResult.Ready(persistedRows.toList()) }
+            paging = { ClientResult.Ready(TimelinePage(rows = persistedRows.toList(), older = null)) }
+        }
+        val seenOperations = mutableListOf<String>()
+        var alwaysBackpressure = false
+        val backpressureProblem = ClientProblem(
+            ClientFailureKind.FAILED,
+            15,
+            ClientOutcome.NONE,
+            statusName = "RateLimited",
+            check = "account_command_backpressure"
+        )
+        val sendingHistory = object : MessageHistoryRepository by history {
+            override suspend fun send(account: String, conversation: String, text: String, operationId: String): ClientResult<SendReceipt> {
+                seenOperations += operationId
+                return if (alwaysBackpressure || seenOperations.size < 3) {
+                    ClientResult.Failed(backpressureProblem)
+                } else {
+                    persistedRows += MessageSummary(
+                        "wire-bp-ok",
+                        "me",
+                        own = true,
+                        deleted = false,
+                        text = text,
+                        createdAt = 500L,
+                        receipts = listOf(org.ramflux.data.MessageReceipt("bot-dev", "sent"))
+                    )
+                    ClientResult.Ready(SendReceipt(messageId = "wire-bp-ok", pending = false, clientMessageId = "cmi-bp-ok"))
+                }
+            }
+        }
+        val session = FakeChatSession().apply {
+            status.value = status.value.copy(appLock = AppLockPhase.OPEN)
+        }
+        val vm = ChatViewModel(
+            history = sendingHistory,
+            accounts = FakeChatAccounts(),
+            session = session,
+            drafts = FakeChatDrafts(),
+            media = UnavailableMediaRepository(),
+            stager = NoMediaStager,
+            queue = MediaTransfers(UnavailableMediaRepository(), session, backgroundScope),
+            cards = UnavailableCardSessionRepository(),
+            network = NetworkConnectivity { true }
+        )
+        observe(vm)
+        vm.onAction(ChatAction.Load("a", "dm:bot", null, "QA-Bot-R4"))
+        advanceUntilIdle()
+
+        // Positive control 1 (ClientOutcome.NONE pre-admission backpressure): keeps bubble QUEUED across bounded
+        // online retries and delivers cleanly as a single bubble with zero duplicates.
+        vm.onAction(ChatAction.Draft("Hello under backpressure"))
+        vm.onAction(ChatAction.Send)
+        testScheduler.runCurrent()
+        assertEquals(1, seenOperations.size)
+        val queuedBubble = vm.state.value.rows.filterIsInstance<MessageItem>().single()
+        assertEquals(LocalDelivery.QUEUED, queuedBubble.delivery)
+
+        advanceUntilIdle()
+        assertEquals(3, seenOperations.size)
+        val deliveredBubble = vm.state.value.rows.filterIsInstance<MessageItem>().single()
+        assertNull(deliveredBubble.delivery)
+
+        // Positive control 2 (ClientOutcome.UNKNOWN backpressure): preserves identical operationId for SDK idempotency.
+        seenOperations.clear()
+        val unknownBackpressure = backpressureProblem.copy(outcome = ClientOutcome.UNKNOWN)
+        val unknownOps = mutableListOf<String>()
+        val unknownVm = ChatViewModel(
+            history = object : MessageHistoryRepository by history {
+                override suspend fun send(
+                    account: String,
+                    conversation: String,
+                    text: String,
+                    operationId: String
+                ): ClientResult<SendReceipt> {
+                    unknownOps += operationId
+                    return if (unknownOps.size < 3) {
+                        ClientResult.Failed(unknownBackpressure)
+                    } else {
+                        persistedRows += MessageSummary(
+                            "wire-bp-unk",
+                            "me",
+                            own = true,
+                            deleted = false,
+                            text = text,
+                            createdAt = 501L,
+                            receipts = listOf(org.ramflux.data.MessageReceipt("bot-dev", "sent"))
+                        )
+                        ClientResult.Ready(SendReceipt(messageId = "wire-bp-unk", pending = false, clientMessageId = "cmi-bp-unk"))
+                    }
+                }
+            },
+            accounts = FakeChatAccounts(),
+            session = session,
+            drafts = FakeChatDrafts(),
+            media = UnavailableMediaRepository(),
+            stager = NoMediaStager,
+            queue = MediaTransfers(UnavailableMediaRepository(), session, backgroundScope),
+            cards = UnavailableCardSessionRepository(),
+            network = NetworkConnectivity { true }
+        )
+        observe(unknownVm)
+        unknownVm.onAction(ChatAction.Load("a", "dm:bot", null, "QA-Bot-R4"))
+        advanceUntilIdle()
+        unknownVm.onAction(ChatAction.Draft("Hello unknown outcome"))
+        unknownVm.onAction(ChatAction.Send)
+        advanceUntilIdle()
+        assertEquals(3, unknownOps.size)
+        assertEquals("indeterminate-outcome retries must reuse identical operationId", 1, unknownOps.toSet().size)
+
+        // Negative control: persistent account_command_backpressure across all bounded retries settles deterministically to FAILED.
+        seenOperations.clear()
+        alwaysBackpressure = true
+        vm.onAction(ChatAction.Draft("Persistent backpressure"))
+        vm.onAction(ChatAction.Send)
+        advanceUntilIdle()
+        assertEquals("must attempt initial send + 3 bounded online retries (4 total) and stop", 4, seenOperations.size)
+        assertEquals(4, seenOperations.toSet().size)
+        val failedBubble = vm.state.value.rows.filterIsInstance<MessageItem>().last()
+        assertEquals(LocalDelivery.FAILED, failedBubble.delivery)
     }
 }

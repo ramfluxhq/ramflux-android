@@ -36,4 +36,25 @@ class RetryDetailTest {
         assertNull(secretFailure("null").details)
         assertNull(secretFailure("""{"retry_after_ms":"240000"}""").details)
     }
+
+    @Test fun accountCommandBackpressureNormalizesUnknownEffectToNoneWhileNonBackpressurePreservesUnknown() {
+        val bpDirect = ReplyCodec.decode(
+            NativeReply(15, """{"code":15,"name":"RateLimited","reason_code":"account_command_backpressure","effects":"unknown"}""".toByteArray()),
+            "op-bp-1",
+        ) as CoreResult.Failure
+        assertEquals(Effect.NONE, bpDirect.error.effect)
+
+        val bpSecret = ReplyCodec.decodeSecret(
+            NativeReply(0, """{"code":15,"effects":"unknown","response":{"error":{"name":"RateLimited","reason_code":"account_command_backpressure"}}}""".toByteArray()),
+            "op-bp-2",
+        ) as CoreResult.Failure
+        assertEquals(Effect.NONE, bpSecret.error.effect)
+
+        // Negative control: unrelated errors with effects:"unknown" preserve Effect.UNKNOWN.
+        val unknownInternal = ReplyCodec.decode(
+            NativeReply(16, """{"code":16,"name":"Internal","reason_code":"internal_error","effects":"unknown"}""".toByteArray()),
+            "op-int-1",
+        ) as CoreResult.Failure
+        assertEquals(Effect.UNKNOWN, unknownInternal.error.effect)
+    }
 }

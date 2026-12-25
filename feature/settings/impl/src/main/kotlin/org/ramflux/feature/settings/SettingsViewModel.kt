@@ -1814,13 +1814,16 @@ class SettingsViewModel @Inject constructor(
     }
     private fun clear(problem: UiText? = null, unavailable: UiText? = null, required: Boolean = false) {
         activeAccount = null
+        usernameStatusJob?.cancel()
         if (local.value.page == SettingsPage.PAIRING || local.value.pairing.step != PairingStep.IDLE) {
             endPairing()
         }
         local.update {
             it.copy(
                 page = if (it.page == SettingsPage.PAIRING) SettingsPage.DEVICES else it.page,
-                accountId = null, accountLabel = null, accountShortId = null, devices = persistentListOf(),
+                accountId = null, accountLabel = null, accountShortId = null,
+                username = null, usernameState = null, usernameName = null, usernameReason = null,
+                devices = persistentListOf(),
                 devicesLoaded = false, status = null, statusProblem = null, deviceProblem = null,
                 problem = problem, unavailable = unavailable, accountRequired = required,
                 networkingRecovery = false, confirmNetworkingRecovery = false,
@@ -1848,12 +1851,21 @@ class SettingsViewModel @Inject constructor(
                 if (activeAccount != null && activeAccount != selected.id) {
                     clear()
                 }
+                activeAccount = selected.id
+                local.update {
+                    it.copy(
+                        accountId = selected.id,
+                        accountLabel = selected.label.orEmpty(),
+                        accountShortId = shortAccountId(selected.id),
+                        accountRequired = false
+                    )
+                }
+                readUsername()
                 val avatarGenBefore = avatarGeneration
                 val avatarBusyBefore = avatarJob?.isActive == true || local.value.avatar.working
-                val (status, rows, name, recovery, deleteCap, ownAvatar) = coroutineScope {
+                val (status, rows, recovery, deleteCap, ownAvatar) = coroutineScope {
                     val statusDeferred = async { accountStatus.read(selected.id) }
                     val rowsDeferred = async { devices.list(selected.id) }
-                    val nameDeferred = async { security.usernameStatus(selected.id) }
                     val recoveryDeferred = async { accounts.networkingRecoveryNeeded(selected.id) }
                     val deleteCapDeferred = async { accounts.deleteCapability(selected.id) }
                     val ownAvatarDeferred = async {
@@ -1862,7 +1874,6 @@ class SettingsViewModel @Inject constructor(
                     ReadBundle(
                         status = statusDeferred.await(),
                         rows = rowsDeferred.await(),
-                        name = nameDeferred.await(),
                         recovery = recoveryDeferred.await(),
                         deleteCap = deleteCapDeferred.await(),
                         ownAvatar = ownAvatarDeferred.await()
@@ -1883,7 +1894,6 @@ class SettingsViewModel @Inject constructor(
                 // A page opened before the account was known reads its lock now that the account is.
                 if (local.value.page == SettingsPage.APP_LOCK || local.value.page == SettingsPage.PRIVACY) readAppLock()
                 local.update { current ->
-                    val withUsername = applyUsernameStatus(current, name)
                     val resolvedDevices = when (rows) {
                         is ClientResult.Ready ->
                             rows.value.map { row -> SettingsDevice(row.id, row.local, row.label, row.isPrimary) }.toPersistentList()
@@ -1896,7 +1906,7 @@ class SettingsViewModel @Inject constructor(
                         deleteCap is ClientResult.Ready -> deleteCap.value.localDeviceIsPrimary
                         else -> confirmed.localDeviceIsPrimary
                     }
-                    val next = withUsername.copy(
+                    val next = current.copy(
                         // An account without a display name shows the neutral "Account" and its short id; an id is never a
                         // user-facing name.
                         accountId = confirmed.id,
@@ -2169,7 +2179,6 @@ private fun AccountStatus.presentation() = SettingsStatus(
 private data class ReadBundle(
     val status: ClientResult<AccountStatus>,
     val rows: ClientResult<List<DeviceSummary>>,
-    val name: ClientResult<UsernameState>,
     val recovery: ClientResult<Boolean>,
     val deleteCap: ClientResult<AccountDeleteCapability>,
     val ownAvatar: ClientResult<OwnAvatarState>?

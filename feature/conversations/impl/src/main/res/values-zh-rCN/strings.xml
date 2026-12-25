@@ -45,4 +45,7 @@
     <string name="conversations_search_empty_title">没有匹配的对话</string>
     <string name="conversations_search_empty_body">请尝试其他搜索词或清除搜索。</string>
     <string name="conversations_search_clear">清除搜索</string>
+    <string name="conversations_agent_restarted">智能体引擎在回复完成前已重启。</string>
+    <string name="conversations_agent_bridge_lost">智能体连接已中断。</string>
+    <string name="conversations_agent_approval_unavailable">该审批请求已失效。</string>
 </resources>

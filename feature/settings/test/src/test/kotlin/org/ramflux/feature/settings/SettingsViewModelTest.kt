@@ -804,4 +804,43 @@ class SettingsViewModelTest {
         }
         assertEquals(0, devices.revokes)
     }
+
+    @Test fun slowUsernameDirectoryNeverBlocksOpenAccountHeaderOrStorageAndFailsClosedWhenLocked() = runTest(timeout = 5.seconds) {
+        val usernameGate = CompletableDeferred<ClientResult<UsernameState>>()
+        val slowSecurity = object : AccountSecurityRepository by FakeAccountSecurity() {
+            override suspend fun usernameStatus(account: String): ClientResult<UsernameState> = usernameGate.await()
+        }
+        val accounts = FakeSettingsAccounts()
+        val vm = SettingsViewModel(
+            accounts,
+            FakeDeviceDirectory(),
+            FakeAccountStatus(),
+            FakeSettingsAppearance(),
+            FakeSettingsSession(),
+            FakeSettingsLanguage(),
+            slowSecurity
+        )
+        observe(vm)
+        runCurrent()
+
+        // Positive control: even while username.status is still blocked over the network, the open account label,
+        // devices, and loading=false settle immediately so Account & Security and Storage are never falsely disabled.
+        assertEquals("Work", vm.state.value.accountLabel)
+        assertEquals("a", vm.state.value.accountId)
+        assertFalse(vm.state.value.accountRequired)
+        assertTrue(vm.state.value.devicesLoaded)
+        assertFalse(vm.state.value.loading)
+
+        // Once username.status eventually answers, the username presentation updates cleanly.
+        usernameGate.complete(ClientResult.Ready(UsernameState("work_user", state = "committed")))
+        runCurrent()
+        assertEquals("work_user", vm.state.value.usernameName)
+
+        // Negative control: when the account is locked / absent, accountLabel is cleared and accountRequired is true.
+        accounts.result = ClientResult.Ready(AccountCatalog(listOf(AccountSummary("a", "Work", false, "locked")), null))
+        vm.onAction(SettingsAction.Refresh)
+        runCurrent()
+        assertNull(vm.state.value.accountLabel)
+        assertTrue(vm.state.value.accountRequired)
+    }
 }

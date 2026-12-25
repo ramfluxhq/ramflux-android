@@ -168,6 +168,7 @@ class ChatViewModel @Inject constructor(
     private val taskPermissions = LinkedHashMap<String, TaskPermission>()
     private val taskExpanded = HashSet<String>()
     private val taskBusy = HashSet<String>()
+    private val taskDeclining = HashSet<String>()
     private val taskNotices = HashMap<String, UiText>()
     private val taskMutationJobs = HashMap<String, Job>()
     private var taskJob: Job? = null
@@ -3904,6 +3905,7 @@ class ChatViewModel @Inject constructor(
         taskPermissions.clear()
         taskExpanded.clear()
         taskBusy.clear()
+        taskDeclining.clear()
         taskNotices.clear()
         local.update { it.copy(pendingTaskConfirm = null) }
         if (republish && hadData) publish()
@@ -4123,6 +4125,7 @@ class ChatViewModel @Inject constructor(
                 approvals = linked,
                 expanded = record.id in taskExpanded,
                 busy = record.id in taskBusy,
+                declining = record.id in taskDeclining,
                 notice = taskNotices[record.id]
             )
         }
@@ -4218,6 +4221,7 @@ class ChatViewModel @Inject constructor(
         }
         val generation = session.status.value.generation
         taskBusy.add(taskId)
+        if (decision == TaskDecision.DECLINE) taskDeclining.add(taskId) else taskDeclining.remove(taskId)
         taskNotices.remove(taskId)
         publish()
         taskMutationJobs[taskId]?.cancel()
@@ -4230,6 +4234,7 @@ class ChatViewModel @Inject constructor(
                     return@launch
                 }
                 taskBusy.remove(taskId)
+                taskDeclining.remove(taskId)
                 when (result) {
                     is ClientResult.Ready -> {
                         if (result.value.pending) {
@@ -4261,6 +4266,7 @@ class ChatViewModel @Inject constructor(
                 }
             } finally {
                 taskMutationJobs.remove(taskId)
+                taskDeclining.remove(taskId)
                 if (taskBusy.remove(taskId) && target == current) publish()
             }
         }
@@ -4283,6 +4289,7 @@ class ChatViewModel @Inject constructor(
         }
         val generation = session.status.value.generation
         taskBusy.add(taskId)
+        if (!approve) taskDeclining.add(taskId) else taskDeclining.remove(taskId)
         taskNotices.remove(taskId)
         publish()
         taskMutationJobs[taskId]?.cancel()
@@ -4295,6 +4302,7 @@ class ChatViewModel @Inject constructor(
                     return@launch
                 }
                 taskBusy.remove(taskId)
+                taskDeclining.remove(taskId)
                 when (result) {
                     is ClientResult.Ready -> {
                         taskNotices.remove(taskId)
@@ -4322,6 +4330,7 @@ class ChatViewModel @Inject constructor(
                 }
             } finally {
                 taskMutationJobs.remove(taskId)
+                taskDeclining.remove(taskId)
                 if (taskBusy.remove(taskId) && target == current) publish()
             }
         }
@@ -4625,7 +4634,15 @@ private val STOPPED = ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.N
 private val OFFLINE = setOf("unavailable", "offline", "closed")
 
 /** Status/check names for transient text send failures eligible for bounded online backoff retry. */
-private val TRANSIENT_TEXT_RETRY = setOf("busy", "account_busy", "unavailable", "offline", "closed", "timeout")
+private val TRANSIENT_TEXT_RETRY = setOf(
+    "busy",
+    "account_busy",
+    "account_command_backpressure",
+    "unavailable",
+    "offline",
+    "closed",
+    "timeout"
+)
 
 /** Deterministic send refusals that must immediately settle to failed and never enter automatic online retry. */
 private val DETERMINISTIC_SEND_REFUSALS = setOf(
