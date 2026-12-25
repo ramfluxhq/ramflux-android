@@ -114,10 +114,14 @@ internal class DefaultContactDirectoryRepository(
             is CoreResult.Success -> when (val result = ContactDirectoryMetadataReader.contacts(reply.value, decoding)) {
                 is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
                 is CoreResult.Success -> ClientResult.Ready(withContext(decoding) {
-                    result.value.filter {
+                    val latestByPrincipal = LinkedHashMap<String, ContactDisplayEntry>(result.value.size)
+                    for (entry in result.value) {
+                        latestByPrincipal[entry.principal] = entry
+                    }
+                    latestByPrincipal.values.filter {
                         when (scope) {
                             ContactListScope.ACCEPTED -> it.relation == "accepted" && !it.blocked
-                            ContactListScope.BLOCKED -> it.blocked
+                            ContactListScope.BLOCKED -> it.blocked && it.relation != "removed"
                         }
                     }.map {
                         ContactSummary(

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Bump core SDK pin to 8b0e719e68fd (cas-pin/8b0e719e68fd) and sync card trust fixtures.
+
+- Mint single-use `account.presence.note` `presence_proof` tokens on `presence_required` for contact request decisions and friend-link mutations in `ContactCommandAdapter`, and collapse multiple `contact.list` friend-link records per `principal_id` to the latest record before `ACCEPTED`/`BLOCKED` projection while retaining fail-closed duplicate `link_id` validation (`:core:data`).
+
 - Bump core SDK pin to 6c2ab79f1b45 (cas-pin/6c2ab79f1b45) and sync card trust fixtures.
 
 - Extend async outbox status reconciliation through `12s` and `25s` for multi-device refusal bursts, add `mine` parsing and optimistic toggle holds for 1:1 and Agent DM reactions, and accept `agent_anchor` / `agent_account_id` fallbacks on `agent.approval.list` rows (`:core:sdk`, `:core:data`, `:feature:chat`).

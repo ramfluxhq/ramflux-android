@@ -116,4 +116,68 @@ class ContactCommandDataTest {
             assertEquals(command.operationId, repo.attempts("account").single().operationId)
         } finally { client.close() }
     }
+
+    @Test fun presenceRequiredMintsProofAndRetriesOnceOnAcceptAndRemoveAndFailsClosedWhenStillRefused() = runTest(timeout = 5.seconds) {
+        val validProof = "ab".repeat(32)
+        val mintedRefs = mutableListOf<String>()
+        fun okFrame(method: String, body: JsonObject): JsonObject = buildJsonObject {
+            put("code", 0)
+            put("response", buildJsonObject { put("ok", true); put("method", method); put("body", body) })
+        }
+        fun presenceRefusedFrame(method: String): JsonObject = buildJsonObject {
+            put("code", 12)
+            put("effects", "refused")
+            put("reason_code", "presence_required")
+            put(
+                "response",
+                buildJsonObject {
+                    put("ok", false)
+                    put("method", method)
+                    put("error", buildJsonObject { put("code", "presence_required"); put("name", "presence_required"); put("reason_code", "presence_required") })
+                }
+            )
+        }
+        val abi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame.getValue("method").jsonPrimitive.content
+                val body = frame["body"]?.jsonObject ?: buildJsonObject {}
+                val proof = body["presence_proof"]?.jsonPrimitive?.contentOrNull
+                when (method) {
+                    "account.presence.note" -> {
+                        val ref = body["reference"]?.jsonPrimitive?.content.orEmpty()
+                        mintedRefs += ref
+                        okFrame(method, buildJsonObject { put("presence_proof", validProof); put("reference", ref) })
+                    }
+                    "contact.accept" -> {
+                        val reqId = body["request_id"]?.jsonPrimitive?.content.orEmpty()
+                        if (proof != validProof || reqId == "req-always-refused") {
+                            presenceRefusedFrame(method)
+                        } else {
+                            okFrame(method, buildJsonObject { put("request_id", reqId); put("principal_id", "peer"); put("direction", "inbound"); put("state", "accepted") })
+                        }
+                    }
+                    "contact.remove" -> {
+                        val linkId = body["link_id"]?.jsonPrimitive?.content.orEmpty()
+                        if (proof != validProof || linkId == "link-always-refused") {
+                            presenceRefusedFrame(method)
+                        } else {
+                            okFrame(method, buildJsonObject { put("link_id", linkId); put("blocked", false) })
+                        }
+                    }
+                    else -> okFrame(method, buildJsonObject {})
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/contact-presence", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultContactDirectoryRepository(SdkRepositoryTransport { client })
+            assertTrue(repo.submit(ContactCommand("account", "accept-pres-op", ContactOperation.ACCEPT, "req-p1", "peer"), true) is ClientResult.Ready)
+            assertTrue(repo.submit(ContactCommand("account", "remove-pres-op", ContactOperation.REMOVE, "link-p1", "peer"), true) is ClientResult.Ready)
+
+            // Negative control: persistent presence_required retries once and fails closed as REFUSED without looping.
+            val refused = repo.submit(ContactCommand("account", "remove-fail-op", ContactOperation.REMOVE, "link-always-refused", "peer"), true)
+            assertEquals(ClientOutcome.REFUSED, (refused as ClientResult.Failed).problem.outcome)
+            assertEquals(listOf("req-p1", "link-p1", "link-always-refused"), mintedRefs)
+        } finally { client.close() }
+    }
 }

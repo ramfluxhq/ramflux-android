@@ -92,4 +92,39 @@ class ContactDirectoryDataTest {
             assertEquals("account", abi.submitted.single()["account_id"]?.jsonPrimitive?.content)
         } finally { client.close() }
     }
+
+    @Test fun multipleHistoricalLinksPerPrincipalCollapseToLatestAndRemovedSupersedesPriorAccepted() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            completionBody = Json.parseToJsonElement(
+                """{"contacts":[
+                    {"link_id":"l-old-removed","principal_id":"p-readded","state":"removed","blocked":false,"verified":false,"display_name":"Old"},
+                    {"link_id":"l-old-accepted","principal_id":"p-removed","state":"accepted","blocked":false,"verified":true,"display_name":"Zombie?"},
+                    {"link_id":"l-new-accepted","principal_id":"p-readded","state":"accepted","blocked":false,"verified":true,"display_name":"Readded"},
+                    {"link_id":"l-new-removed","principal_id":"p-removed","state":"removed","blocked":false,"verified":true,"display_name":"Removed"},
+                    {"link_id":"dup-a","principal_id":"p-dup","state":"accepted","blocked":false,"verified":false,"display_name":"First"},
+                    {"link_id":"dup-b","principal_id":"p-dup","state":"accepted","blocked":false,"verified":true,"display_name":"Latest"}
+                ]}"""
+            ).jsonObject
+        }
+        val client = (CoreClient.open(abi, "/test/contact-collapse", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultContactDirectoryRepository(SdkRepositoryTransport { client })
+            val accepted = (repo.contacts("account") as ClientResult.Ready).value
+            assertEquals(
+                listOf(
+                    ContactSummary("l-new-accepted", "p-readded", "Readded", true),
+                    ContactSummary("dup-b", "p-dup", "Latest", true),
+                ),
+                accepted,
+            )
+            // Negative control: duplicate link_id still fails closed in ContactDirectoryMetadataReader.
+            abi.completionBody = Json.parseToJsonElement(
+                """{"contacts":[
+                    {"link_id":"same-link","principal_id":"p1","state":"accepted","blocked":false,"verified":false},
+                    {"link_id":"same-link","principal_id":"p2","state":"accepted","blocked":false,"verified":false}
+                ]}"""
+            ).jsonObject
+            assertTrue(repo.contacts("account") is ClientResult.Failed)
+        } finally { client.close() }
+    }
 }

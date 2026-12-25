@@ -10,6 +10,7 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
     private val source = DefaultContactsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
     private val homeProfile = HomeNodeProfileRefresher(transport)
+    private val presence = PresenceProofMinter(transport)
     private val journal = mutableMapOf<Pair<String, String>, Pair<ContactCommand, ContactAttemptPhase>>()
     fun attempts(account: String): List<ContactAttempt> = synchronized(journal) {
         journal.values.filter { it.first.account == account }.map { (command, phase) ->
@@ -63,17 +64,33 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
             ContactOperation.REMOVE, ContactOperation.BLOCK_CONTACT, ContactOperation.UNBLOCK -> "link_id"
             else -> "request_id"
         }
-        fun buildBody(): SecretBody = when (command.operation) {
+        fun buildBody(presenceProof: String? = null): SecretBody = when (command.operation) {
             // "me" is the reference caller's default scope (`apps/rf/src/cli/contact.rs`).
-            ContactOperation.REMOVE -> SecretBody.fields { publicText(field, command.target); publicText("scope", "me") }
+            ContactOperation.REMOVE -> SecretBody.fields {
+                publicText(field, command.target)
+                publicText("scope", "me")
+                if (presenceProof != null) publicText("presence_proof", presenceProof)
+            }
             ContactOperation.ADD if username -> SecretBody.fields { publicText("name", command.target.removePrefix("@")) }
-            else -> SecretBody.fields { publicText(field, command.target) }
+            else -> SecretBody.fields {
+                publicText(field, command.target)
+                if (presenceProof != null) publicText("presence_proof", presenceProof)
+            }
         }
         var activeBody: SecretBody? = try {
             buildBody()
         } catch (_: Exception) {
             synchronized(journal) { journal[key] = command to ContactAttemptPhase.FAILED }
             return failed(1, ClientOutcome.NONE)
+        }
+        suspend fun executeDecisionOrLink(call: suspend (SecretBody) -> CoreResult<SecretReply>): CoreResult<SecretReply> {
+            val first = call(requireNotNull(activeBody))
+            if (first !is CoreResult.Failure || !presence.isPresenceRequired(first)) return first
+            val minted = presence.mint(command.account, command.target)
+            if (minted !is CoreResult.Success) return first
+            activeBody?.close()
+            val retryBody = buildBody(minted.value).also { activeBody = it }
+            return call(retryBody)
         }
         try {
             val result = when (command.operation) {
@@ -90,11 +107,11 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
                         if (username) usernames.contactAdd(context, callBody) else source.add(context, callBody)
                     }
                 }
-                ContactOperation.ACCEPT -> source.accept(context, requireNotNull(activeBody))
-                ContactOperation.DECLINE -> source.decline(context, requireNotNull(activeBody))
-                ContactOperation.BLOCK, ContactOperation.BLOCK_CONTACT -> source.block(context, requireNotNull(activeBody))
-                ContactOperation.REMOVE -> source.remove(context, requireNotNull(activeBody))
-                ContactOperation.UNBLOCK -> source.unblock(context, requireNotNull(activeBody))
+                ContactOperation.ACCEPT -> executeDecisionOrLink { source.accept(context, it) }
+                ContactOperation.DECLINE -> executeDecisionOrLink { source.decline(context, it) }
+                ContactOperation.BLOCK, ContactOperation.BLOCK_CONTACT -> executeDecisionOrLink { source.block(context, it) }
+                ContactOperation.REMOVE -> executeDecisionOrLink { source.remove(context, it) }
+                ContactOperation.UNBLOCK -> executeDecisionOrLink { source.unblock(context, it) }
                 else -> { activeBody?.close(); return failed(1, ClientOutcome.NONE) }
             }
             val decoded = when (result) {
