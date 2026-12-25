@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Bump core SDK pin to 6c2ab79f1b45 (cas-pin/6c2ab79f1b45) and sync card trust fixtures.
+
 - Extend async outbox status reconciliation through `12s` and `25s` for multi-device refusal bursts, add `mine` parsing and optimistic toggle holds for 1:1 and Agent DM reactions, and accept `agent_anchor` / `agent_account_id` fallbacks on `agent.approval.list` rows (`:core:sdk`, `:core:data`, `:feature:chat`).
 
 - Fix pending outgoing contact status and action guards, MLS initial post revision and edit reconciliation, `home_profile_stale` auto-probe retry, authority `presence_proof` minting, DM trailing task/surface read marking, and 5-burst send refusal settlement (`:core:sdk`, `:core:data`, `:core:designsystem`, `:feature:contacts`, `:feature:chat`):
