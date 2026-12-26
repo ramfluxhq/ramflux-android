@@ -47,6 +47,12 @@ import org.ramflux.data.TaskStep
 import org.ramflux.data.TaskTopic
 import org.ramflux.data.UnavailableReason
 import org.ramflux.data.WindowedPage
+import org.ramflux.data.cards.CardLifecycle
+import org.ramflux.data.cards.CardSessionRepository
+import org.ramflux.data.cards.CardState
+import org.ramflux.data.cards.CardSurfacePage
+import org.ramflux.data.cards.CardSurfaceRef
+import org.ramflux.data.cards.CardTree
 import org.ramflux.data.cards.UnavailableCardSessionRepository
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.chat.impl.R
@@ -450,5 +456,126 @@ class ChatTaskViewModelTest {
         vm.onAction(ChatAction.TaskAccept("task-proposed"))
         runCurrent()
         assertEquals("retry must reconcile using the retained pending operationId", firstOpId, secondOpId)
+    }
+
+    @Test
+    fun round15TasksChronologicalOrderFilterStaleTerminalAndFallbackMarkRead() = runTest(timeout = 5.seconds) {
+        val m1 = org.ramflux.data.MessageSummary(
+            id = "msg-100",
+            sender = "bot-dev",
+            own = false,
+            deleted = false,
+            text = "First turn",
+            createdAt = 1_798_198_700L
+        )
+        val m2 = org.ramflux.data.MessageSummary(
+            id = "msg-200",
+            sender = "bot-dev",
+            own = false,
+            deleted = false,
+            text = "Latest turn",
+            createdAt = 1_798_198_730L
+        )
+        val markedIds = mutableListOf<String>()
+        val history = FakeChatHistory().apply {
+            paging = {
+                ClientResult.Ready(
+                    org.ramflux.data.TimelinePage(
+                        rows = listOf(m1, m2),
+                        older = "cursor-older-page",
+                        trailingPeerReadId = "hidden-unsupported-tail",
+                        allVisibleIncomingRead = false
+                    )
+                )
+            }
+        }
+        val tasks = FakeTaskDirectory().apply {
+            tasksByConversation["c"] = mutableListOf(
+                // Stale terminal task older than loaded message window (`older != null`) -> omitted from recent view.
+                proposedTask(id = "task-stale-done").copy(state = "done", createdAt = 1_798_198_600L),
+                // Active non-terminal task older than loaded window -> MUST still render at top!
+                needsMeTask(id = "task-active-old").copy(createdAt = 1_798_198_650L),
+                // Mid-window terminal task -> interleaved chronologically between msg-100 and msg-200.
+                proposedTask(id = "task-mid-done").copy(state = "done", createdAt = 1_798_198_710L)
+            )
+            permissions += approvalPermission(taskId = "task-active-old")
+        }
+        // Unix milliseconds! Must normalize to 1_798_198_720L seconds.
+        val cardRef = CardSurfaceRef(
+            ref = "surf-mid",
+            version = 1L,
+            hash = "h-mid",
+            closed = false,
+            outOfSync = false,
+            createdAt = 1_798_198_720_000L
+        )
+        val cardsRepo = object : CardSessionRepository by UnavailableCardSessionRepository() {
+            override suspend fun page(account: String, conversation: String, cursor: String?): ClientResult<CardSurfacePage> =
+                ClientResult.Ready(CardSurfacePage(listOf(cardRef), null))
+
+            override fun state(account: String, ref: String): CardState? = if (ref == "surf-mid") {
+                CardState(
+                    ref = ref,
+                    lifecycle = CardLifecycle.READY,
+                    fallback = "Status Card",
+                    renderAllowed = true,
+                    tree = CardTree.EMPTY,
+                    resumed = true,
+                    hostRequest = null,
+                    awaitingDecision = false,
+                    draftConflict = false
+                )
+            } else {
+                null
+            }
+        }
+        val wrappedHistory = object : org.ramflux.data.MessageHistoryRepository by history {
+            override suspend fun markRead(account: String, conversation: String, messageId: String): ClientResult<Unit> {
+                markedIds += messageId
+                // Simulate non-transient refusal on hidden unsupported tail ID -> ChatViewModel falls back to msg-200!
+                return if (messageId == "hidden-unsupported-tail") {
+                    ClientResult.Failed(
+                        ClientProblem(
+                            ClientFailureKind.FAILED,
+                            1,
+                            ClientOutcome.REFUSED,
+                            statusName = "message_not_found",
+                            check = "message_not_found"
+                        )
+                    )
+                } else {
+                    ClientResult.Ready(Unit)
+                }
+            }
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history = wrappedHistory,
+            accounts = FakeChatAccounts(),
+            session = session,
+            drafts = FakeChatDrafts(),
+            media = media,
+            stager = NoMediaStager,
+            queue = MediaTransfers(media, session, backgroundScope),
+            cards = cardsRepo,
+            store = FakeChatOutbox(),
+            tasks = tasks
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        vm.onAction(ChatAction.Load("a", "c"))
+        runCurrent()
+
+        val rowIds = vm.state.value.rows.map { it.id }
+        assertEquals(
+            listOf("task:task-active-old", "msg-100", "task:task-mid-done", "card:surf-mid", "msg-200"),
+            rowIds
+        )
+        assertFalse("stale terminal task older than paginated window must not clutter bottom", "task:task-stale-done" in rowIds)
+
+        // Viewing the newest row triggers trailing read mark and falls back cleanly to latest visible incoming msg-200 if refused.
+        vm.onAction(ChatAction.Shown("msg-200"))
+        runCurrent()
+        assertEquals(listOf("hidden-unsupported-tail", "msg-200"), markedIds)
     }
 }

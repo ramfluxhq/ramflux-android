@@ -59,9 +59,14 @@ object ContactDirectoryMetadataReader {
     }
 }
 
-/** The SDK-verified class of a person row (AP-10): only `ai_agent` sets the AI marker; `person` and `unknown` do not. */
+/** The SDK-verified class of a person row (AP-10): only verified AI markers set [ai]; `person` and unverified rows do not. */
 internal fun aiMarker(fields: DisplayFields, row: ByteJson.Node): Boolean = try {
-    fields.text(row, "verified_classification") == "ai_agent"
+    fields.optionalBoolean(row, "ai_flag") == true ||
+        fields.text(row, "verified_classification") == "ai_agent" ||
+        (
+            fields.optionalBoolean(row, "kind_verified") == true &&
+                fields.text(row, "kind_asserted") in setOf("headless_ai", "ai_agent", "agent")
+            )
 } catch (_: Exception) {
     false
 }

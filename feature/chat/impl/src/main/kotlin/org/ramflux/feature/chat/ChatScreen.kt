@@ -518,7 +518,7 @@ private fun ChatHeader(
     val locale = LocalConfiguration.current.locales[0]
     val initial = peerTitle?.let { String(Character.toChars(it.codePointAt(0))).uppercase(locale) }
     val group = state.groupId != null
-    val callable = !group && !state.titleAi
+    val callable = !group && !state.titleAi && (state.loaded || !state.loading)
     KitChatHeader(
         title,
         null,

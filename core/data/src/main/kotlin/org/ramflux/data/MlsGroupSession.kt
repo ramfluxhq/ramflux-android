@@ -863,7 +863,12 @@ class MlsGroupSession(
             }
         }
         if (first == null) return@launchFor
-        if (first) loadNewest(account, epoch, group) else fillGap(account, group, force = true)
+        if (first) {
+            loadNewest(account, epoch, group)
+        } else {
+            refreshNewestLoaded(account, epoch, group)
+            fillGap(account, group, force = true)
+        }
         loadInfo(account, group)
         refreshNow(account, epoch, group)
     }
@@ -952,10 +957,51 @@ class MlsGroupSession(
         afterMembership(account, epoch, moves)
     }
 
+    internal suspend fun refreshNewestLoaded(
+        account: String,
+        epoch: Long,
+        group: String,
+        started: Long? = data.value.accounts[account]?.groups?.get(group)?.timeline?.window?.gen,
+    ) {
+        val issued = txn(account, epoch) { a ->
+            val t = a.groups[group]?.timeline
+            if (t == null || !t.loaded || t.window.trimmedNewest || a.gate(group, MlsGroupCall.HISTORY) != MlsGate.ALLOW) {
+                a to null
+            } else {
+                a to a.versionOf(group)
+            }
+        } ?: return
+        val result = repository.history(account, group, null, null, PAGE)
+        val moves = mutableListOf<MlsMembershipMove>()
+        update(account, epoch) { a ->
+            if (result.isNotMember()) {
+                return@update a.moveMembership(group, MlsMembershipInput.NOT_MEMBER_REFUSAL, moves, issuedVersion = issued)
+            }
+            if (group !in a.opened || a.groups[group]?.timeline?.window?.gen != started) return@update a
+            a.withGroup(group) { g ->
+                if (!g.timeline.loaded || g.timeline.window.trimmedNewest) return@withGroup g
+                when (result) {
+                    is ClientResult.Ready -> {
+                        val wasEmpty = g.timeline.window.posts.isEmpty()
+                        ingest(g, result.value.posts).let { rows ->
+                            val window = rows.timeline.window.page(result.value, older = false, newestPage = wasEmpty)
+                            rows.copy(timeline = rows.timeline.copy(window = window, failure = null))
+                        }
+                    }
+                    else -> g
+                }
+            }
+        }
+        afterMembership(account, epoch, moves)
+    }
+
     /** The app returned to the foreground with [group] open: fill the gap and pull from the host. */
     fun onForeground(account: String, group: String) = launchFor(account) { epoch ->
         // A trimmed window holds out new posts of others: it shows the newest page again instead of a gap fill.
-        if (!reloadIfTrimmed(account, epoch, group)) fillGap(account, group, force = true)
+        if (!reloadIfTrimmed(account, epoch, group)) {
+            refreshNewestLoaded(account, epoch, group)
+            fillGap(account, group, force = true)
+        }
         refreshNow(account, epoch, group)
     }
 

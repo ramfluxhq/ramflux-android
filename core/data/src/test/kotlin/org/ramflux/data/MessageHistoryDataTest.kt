@@ -7,6 +7,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -351,6 +352,96 @@ class MessageHistoryDataTest {
             assertEquals("m", third.value.messageId)
             assertEquals(3, attempts)
         } finally { client.close() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun markReadSchedulesBackgroundRetryAcrossTransientBackpressureWithoutRetryingRefusals() = runTest {
+        val readIds = mutableListOf<String>()
+        var failMode: String? = "account_command_backpressure"
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                val method = frame["method"]?.jsonPrimitive?.content
+                completionBody = if (method == "device.list") {
+                    Json.parseToJsonElement(
+                        """{"devices":[{"device_id":"d1","is_local":true,"device_epoch":1}]}"""
+                    ).jsonObject
+                } else {
+                    Json.parseToJsonElement("""{"scope":"local_projection"}""").jsonObject
+                }
+            }
+        }
+        val client = (
+            CoreClient.open(abi, "/test/mark-read-bg-retry", "a".repeat(64), StandardTestDispatcher(testScheduler))
+                as CoreResult.Success
+            ).value
+        val inner = SdkRepositoryTransport { client }
+        val transport = object : RepositoryTransport by inner {
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
+                val res = inner.executeSecret(request)
+                if (request.method == "message.receipt.read") {
+                    val id = abi.submitted.last()["body"]?.jsonObject?.get("message_id")?.jsonPrimitive?.content.orEmpty()
+                    readIds += id
+                    when (failMode) {
+                        "account_command_backpressure" -> {
+                            (res as? CoreResult.Success)?.value?.close()
+                            return CoreResult.Failure(
+                                CoreError.Native(
+                                    15,
+                                    Effect.NONE,
+                                    "account_command_backpressure",
+                                    "account_command_backpressure"
+                                )
+                            )
+                        }
+                        "authorization_rejected" -> {
+                            (res as? CoreResult.Success)?.value?.close()
+                            return CoreResult.Failure(
+                                CoreError.PermissionDenied(
+                                    Effect.NONE,
+                                    "authorization_rejected",
+                                    "authorization_rejected"
+                                )
+                            )
+                        }
+                        null -> Unit
+                    }
+                }
+                return res
+            }
+        }
+        try {
+            val repo = DefaultMessageHistoryRepository(transport, backgroundScope)
+
+            // Positive control: transient backpressure coalesces newer target "task-row-3" and succeeds in background!
+            assertTrue(repo.markRead("a", "dm:bot", "task-row-1") is ClientResult.Failed)
+            assertTrue(repo.markRead("a", "dm:bot", "task-row-3") is ClientResult.Failed)
+            assertEquals(listOf("task-row-1", "task-row-3"), readIds)
+            failMode = null
+            testScheduler.advanceTimeBy(1_000L)
+            testScheduler.runCurrent()
+            assertEquals(listOf("task-row-1", "task-row-3", "task-row-3"), readIds)
+
+            // Negative control 1: deterministic `authorization_rejected` refusal MUST NOT schedule background retries!
+            readIds.clear()
+            failMode = "authorization_rejected"
+            assertTrue(repo.markRead("a", "dm:bot", "stale-row") is ClientResult.Failed)
+            failMode = null
+            testScheduler.advanceTimeBy(5_000L)
+            testScheduler.runCurrent()
+            assertEquals(listOf("stale-row"), readIds)
+
+            // Negative control 2: `clearPendingReads(account)` on lock/sign-out immediately cancels queued background retries!
+            readIds.clear()
+            failMode = "account_command_backpressure"
+            assertTrue(repo.markRead("a", "dm:bot", "task-row-9") is ClientResult.Failed)
+            repo.clearPendingReads("a")
+            failMode = null
+            testScheduler.advanceTimeBy(5_000L)
+            testScheduler.runCurrent()
+            assertEquals(listOf("task-row-9"), readIds)
+        } finally {
+            client.close()
+        }
     }
 
     private suspend fun open(abi: NativeCore, root: String) =

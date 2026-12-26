@@ -344,6 +344,50 @@ class MessageHistoryMetadataTest {
         assertNull((MessageHistoryMetadataReader.page(SecretReply(SecretBytes.take(last))) as CoreResult.Success).value.nextBefore)
     }
 
+    @Test fun trailingPeerTaskAndSurfaceReadThroughCoverageDistinguishesReadAndUnreadVisibleMessages() {
+        val rowsJson = listOf(
+            """{"id":"u-tail","conversation_id":"c","kind":"message","state":"content","is_own":true,"hlc_ms":400,"text":"Prompt"}""",
+            """{"id":"task-3","conversation_id":"c","kind":"task","state":"content","is_own":false,"hlc_ms":350}""",
+            """{"id":"surface-2","conversation_id":"c","kind":"surface","state":"content","is_own":false,"hlc_ms":320}""",
+            """{"id":"m-newest","conversation_id":"c","kind":"message","state":"content","is_own":false,"hlc_ms":200,"text":"Newest"}""",
+            """{"id":"m-old","conversation_id":"c","kind":"message","state":"content","is_own":false,"hlc_ms":100,"text":"Older"}""",
+        ).joinToString(",")
+
+        // Negative control 1: no `read_through_message_id` -> visible incoming rows are unread (`allVisibleIncomingRead == false`).
+        val noCursorRaw =
+            """{"schema":"ramflux.message.read_model.v1","conversation_id":"c","messages":[$rowsJson]}""".toByteArray()
+        val noCursor = (MessageHistoryMetadataReader.page(SecretReply(SecretBytes.take(noCursorRaw))) as CoreResult.Success).value
+        assertEquals("task-3", noCursor.trailingPeerReadId)
+        assertFalse(noCursor.allVisibleIncomingRead)
+
+        // Negative control 2: `read_through_message_id` only covers `m-old` while `m-newest` is newer -> `allVisibleIncomingRead == false`.
+        val partialCursorRaw = (
+            """{"schema":"ramflux.message.read_model.v1","conversation_id":"c",""" +
+                """"read_through_message_id":"m-old","messages":[$rowsJson]}"""
+            ).toByteArray()
+        val partialCursor = (MessageHistoryMetadataReader.page(SecretReply(SecretBytes.take(partialCursorRaw))) as CoreResult.Success).value
+        assertEquals("task-3", partialCursor.trailingPeerReadId)
+        assertFalse(partialCursor.allVisibleIncomingRead)
+
+        // Positive control 1: `read_through_message_id` already covers `m-newest` -> only trailing hidden rows are unread.
+        val coveredRaw = (
+            """{"schema":"ramflux.message.read_model.v1","conversation_id":"c",""" +
+                """"read_through_message_id":"m-newest","messages":[$rowsJson]}"""
+            ).toByteArray()
+        val covered = (MessageHistoryMetadataReader.page(SecretReply(SecretBytes.take(coveredRaw))) as CoreResult.Success).value
+        assertEquals("task-3", covered.trailingPeerReadId)
+        assertTrue(covered.allVisibleIncomingRead)
+
+        // Positive control 2: `read_through_message_id` already advanced to `surface-2` -> `allVisibleIncomingRead == true` for `task-3`.
+        val hiddenCoveredRaw = (
+            """{"schema":"ramflux.message.read_model.v1","conversation_id":"c",""" +
+                """"read_through_message_id":"surface-2","messages":[$rowsJson]}"""
+            ).toByteArray()
+        val hiddenCovered = (MessageHistoryMetadataReader.page(SecretReply(SecretBytes.take(hiddenCoveredRaw))) as CoreResult.Success).value
+        assertEquals("task-3", hiddenCovered.trailingPeerReadId)
+        assertTrue(hiddenCovered.allVisibleIncomingRead)
+    }
+
     private fun read(raw: ByteArray) =
         (MessageHistoryMetadataReader.read(SecretReply(SecretBytes.take(raw))) as CoreResult.Success).value
 

@@ -173,13 +173,17 @@ internal class DefaultMlsGroupRepository(
         mentions: List<String>,
     ): ClientResult<MlsGroupSend> {
         if (!valid(account) || !valid(groupId) || text.isEmpty() || mentions.size > MAX_MENTIONS) return invalid()
-        val body = SecretBody.fields {
-            publicText("group_id", groupId)
-            chars("text", text.toCharArray())
-            replyTo?.takeIf { it.isNotEmpty() }?.let { publicText("reply_to", it) }
-            if (mentions.isNotEmpty()) charArrays("mentions", mentions.map { it.toCharArray() }.toTypedArray())
+        val opCtx = mutatingContext(account)
+        val res = retrySecretOnBackpressure {
+            val body = SecretBody.fields {
+                publicText("group_id", groupId)
+                chars("text", text.toCharArray())
+                replyTo?.takeIf { it.isNotEmpty() }?.let { publicText("reply_to", it) }
+                if (mentions.isNotEmpty()) charArrays("mentions", mentions.map { it.toCharArray() }.toTypedArray())
+            }
+            groups.send(opCtx, body)
         }
-        return runDecoded(groups.send(mutatingContext(account), body), MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
+        return runDecoded(res, MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
     }
 
     override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> {
@@ -195,11 +199,15 @@ internal class DefaultMlsGroupRepository(
 
     override suspend fun markRead(account: String, groupId: String, logSeq: Long): ClientResult<MlsGroupRead> {
         if (!valid(account) || !valid(groupId) || logSeq < 0L) return invalid()
-        val body = SecretBody.fields {
-            publicText("group_id", groupId)
-            publicUnsigned("log_seq", logSeq.toULong())
+        val ctx = RepositoryContext(account)
+        val res = retrySecretOnBackpressure {
+            val body = SecretBody.fields {
+                publicText("group_id", groupId)
+                publicUnsigned("log_seq", logSeq.toULong())
+            }
+            groups.mark_read(ctx, body)
         }
-        return runDecoded(groups.mark_read(RepositoryContext(account), body), MlsGroupMetadataReader::marked, MlsGroupMapping::read)
+        return runDecoded(res, MlsGroupMetadataReader::marked, MlsGroupMapping::read)
     }
 
     override suspend fun delete(account: String, groupId: String, postId: String): ClientResult<MlsGroupSend> {
@@ -238,13 +246,17 @@ internal class DefaultMlsGroupRepository(
         if (!valid(account) || !valid(groupId) || !valid(postId) || token.isEmpty() || token.toByteArray(Charsets.UTF_8).size > 64) {
             return invalid()
         }
-        val body = SecretBody.fields {
-            publicText("group_id", groupId)
-            publicText("post_id", postId)
-            publicText("token", token)
-            if (remove) publicFlag("remove", true)
+        val opCtx = mutatingContext(account)
+        val res = retrySecretOnBackpressure {
+            val body = SecretBody.fields {
+                publicText("group_id", groupId)
+                publicText("post_id", postId)
+                publicText("token", token)
+                if (remove) publicFlag("remove", true)
+            }
+            groups.messageReact(opCtx, body)
         }
-        return runDecoded(groups.messageReact(mutatingContext(account), body), MlsGroupMetadataReader::reacted, MlsGroupMapping::react)
+        return runDecoded(res, MlsGroupMetadataReader::reacted, MlsGroupMapping::react)
     }
 
     override suspend fun leave(account: String, groupId: String): ClientResult<Unit> {
@@ -520,14 +532,19 @@ internal class DefaultMlsGroupRepository(
         if (!valid(account) || !valid(cleanGroup) || fileName.isBlank() || mime.isBlank() || bytes.isEmpty()) return invalid()
         ensureAttachmentsEnabled(account)?.let { return it }
         val opId = newOpId()
-        val beginBody = SecretBody.fields {
-            publicText("operation_id", opId)
-            publicText("kind", "group")
-            publicText("group_id", cleanGroup)
-            chars("file_name", fileName.toCharArray())
-            publicText("mime", mime)
-        }
-        val begun = when (val res = attachments.prepareBegin(RepositoryContext(account, opId), beginBody)) {
+        val beginCtx = RepositoryContext(account, opId)
+        val begun = when (
+            val res = retrySecretOnBackpressure {
+                val beginBody = SecretBody.fields {
+                    publicText("operation_id", opId)
+                    publicText("kind", "group")
+                    publicText("group_id", cleanGroup)
+                    chars("file_name", fileName.toCharArray())
+                    publicText("mime", mime)
+                }
+                attachments.prepareBegin(beginCtx, beginBody)
+            }
+        ) {
             is CoreResult.Failure -> return failed(res)
             is CoreResult.Success -> when (val decoded = MlsGroupMetadataReader.prepareBegin(res.value)) {
                 is CoreResult.Failure -> return failed(decoded)
@@ -555,17 +572,25 @@ internal class DefaultMlsGroupRepository(
             digest.update(slice, 0, slice.size)
             val encoded = Base64.getUrlEncoder().withoutPadding().encode(slice)
             slice.fill(0)
-            val chars = CharArray(encoded.size) { encoded[it].toInt().toChar() }
+            val charsTemplate = CharArray(encoded.size) { encoded[it].toInt().toChar() }
             encoded.fill(0)
-            val chunkBody = SecretBody.fields {
-                publicText("prepare_id", begun.prepareId)
-                publicUnsigned("generation", begun.generation.toULong())
-                publicUnsigned("offset", offset.toULong())
-                chars("data_base64", chars)
+            val chunkRes = try {
+                retrySecretOnBackpressure {
+                    val charsCopy = charsTemplate.copyOf()
+                    val chunkBody = SecretBody.fields {
+                        publicText("prepare_id", begun.prepareId)
+                        publicUnsigned("generation", begun.generation.toULong())
+                        publicUnsigned("offset", offset.toULong())
+                        chars("data_base64", charsCopy)
+                    }
+                    attachments.prepareChunk(RepositoryContext(account), chunkBody)
+                }
+            } finally {
+                charsTemplate.fill('\u0000')
             }
-            when (val res = attachments.prepareChunk(RepositoryContext(account), chunkBody)) {
-                is CoreResult.Failure -> return failed(res)
-                is CoreResult.Success -> res.value.close()
+            when (chunkRes) {
+                is CoreResult.Failure -> return failed(chunkRes)
+                is CoreResult.Success -> chunkRes.value.close()
             }
             offset = end
         }
@@ -598,8 +623,13 @@ internal class DefaultMlsGroupRepository(
                 )
             }
         }
-        val finishBody = SecretBody.takeJson(finishJson.toString().toByteArray(Charsets.UTF_8))
-        return when (val res = attachments.prepareFinish(RepositoryContext(account), finishBody)) {
+        val finishJsonString = finishJson.toString()
+        return when (
+            val res = retrySecretOnBackpressure {
+                val finishBody = SecretBody.takeJson(finishJsonString.toByteArray(Charsets.UTF_8))
+                attachments.prepareFinish(RepositoryContext(account), finishBody)
+            }
+        ) {
             is CoreResult.Failure -> failed(res)
             is CoreResult.Success -> {
                 res.value.close()
@@ -627,8 +657,13 @@ internal class DefaultMlsGroupRepository(
             replyTo?.takeIf { it.isNotEmpty() }?.let { put("reply_to", it) }
             if (mentions.isNotEmpty()) put("mentions", buildJsonArray { mentions.forEach { add(it) } })
         }
-        val body = SecretBody.takeJson(json.toString().toByteArray(Charsets.UTF_8))
-        return runDecoded(groups.send(mutatingContext(account), body), MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
+        val jsonString = json.toString()
+        val opCtx = mutatingContext(account)
+        val res = retrySecretOnBackpressure {
+            val body = SecretBody.takeJson(jsonString.toByteArray(Charsets.UTF_8))
+            groups.send(opCtx, body)
+        }
+        return runDecoded(res, MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
     }
 
     override suspend fun purgeAccount(account: String) {
@@ -861,8 +896,13 @@ internal class DefaultMlsGroupRepository(
     /** Pins the account's relay authority via `attachment.enable { from_node: true }` once per account and process. */
     private suspend fun ensureAttachmentsEnabled(account: String): ClientResult<Nothing>? {
         if (account in attachmentsEnabled) return null
-        val body = SecretBody.fields { publicFlag("from_node", true) }
-        return when (val res = attachments.enable(RepositoryContext(account), body)) {
+        val ctx = RepositoryContext(account)
+        return when (
+            val res = retrySecretOnBackpressure {
+                val body = SecretBody.fields { publicFlag("from_node", true) }
+                attachments.enable(ctx, body)
+            }
+        ) {
             is CoreResult.Success -> {
                 res.value.close()
                 attachmentsEnabled += account
@@ -879,6 +919,31 @@ internal class DefaultMlsGroupRepository(
                 }
             }
         }
+    }
+
+    private suspend fun retrySecretOnBackpressure(
+        call: suspend () -> CoreResult<SecretReply>,
+    ): CoreResult<SecretReply> {
+        var attempt = 0
+        while (true) {
+            val res = call()
+            if (res is CoreResult.Failure && isBackpressureFailure(res) && attempt < BACKPRESSURE_RETRY_DELAYS_MS.size) {
+                pause(BACKPRESSURE_RETRY_DELAYS_MS[attempt])
+                attempt += 1
+                continue
+            }
+            return res
+        }
+    }
+
+    private fun isBackpressureFailure(failure: CoreResult.Failure): Boolean {
+        val status = failure.error.statusName
+        val reason = failure.error.reasonCode
+        if (status == ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE || reason == ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE) {
+            return true
+        }
+        val parsed = MlsGroupMetadataReader.refusal(reason ?: status, failure.details)
+        return parsed.code == ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE
     }
 
     override fun events(account: String): Flow<MlsGroupSignal> = flow {
@@ -977,6 +1042,7 @@ internal class DefaultMlsGroupRepository(
         private const val OP_DEADLINE_MS = 30_000L
         private const val MAX_DIMENSION = 16_384
         private const val THUMBNAIL_EDGE = 320
+        private val BACKPRESSURE_RETRY_DELAYS_MS = longArrayOf(250L, 600L, 1_300L, 2_500L)
 
         private val IMPORT_TERMINAL_FAILURE_STATES = setOf("failed", "expired", "revoked", "cancelled")
         private val IMPORT_POLLABLE_STATES = setOf("pending", "downloading", "range_ready")

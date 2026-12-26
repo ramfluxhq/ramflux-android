@@ -4,8 +4,20 @@
 package org.ramflux.sdk
 
 data class TaskStepDisplay(val id: String, val title: String, val state: String, val intervention: String?)
-data class TaskDisplay(val id: String, val conversation: String, val version: ULong, val title: String, val state: String,
-    val requester: String?, val assignee: String, val steps: List<TaskStepDisplay>, val result: String?, val pending: Boolean, val stalled: Boolean) {
+data class TaskDisplay(
+    val id: String,
+    val conversation: String,
+    val version: ULong,
+    val title: String,
+    val state: String,
+    val requester: String?,
+    val assignee: String,
+    val steps: List<TaskStepDisplay>,
+    val result: String?,
+    val pending: Boolean,
+    val stalled: Boolean,
+    val createdAt: Long? = null,
+) {
     override fun toString() = "TaskDisplay(<redacted>)"
 }
 data class TaskPageDisplay(val rows: List<TaskDisplay>, val cursor: String?)
@@ -26,10 +38,13 @@ object TaskMetadataReader {
             TaskStepDisplay(text(f, step, "id"), text(f, step, "title"), text(f, step, "state"), needs?.let { f.text(it, "kind") })
         }
         require(steps.map { it.id }.distinct().size == steps.size)
+        val rawCreatedAt = f.optionalSigned(row, "created_at")?.takeIf { it > 0L }
+        val createdAt = rawCreatedAt?.let { if (it > 100_000_000_000L) it / 1_000L else it }?.takeIf { it > 0L }
         return TaskDisplay(text(f, row, "task_id"), text(f, row, "conversation_id"), f.unsigned(row, "version"),
             text(f, row, "title"), text(f, row, "state"), f.text(row, "requester"), text(f, row, "assignee"), steps,
             f.text(row, "result_summary"), f.field(row, "pending_resolution")?.kind?.let { it != 110 } ?: false,
-            f.field(row, "stalled_by_assignee")?.let { f.boolean(row, "stalled_by_assignee") } ?: false)
+            f.field(row, "stalled_by_assignee")?.let { f.boolean(row, "stalled_by_assignee") } ?: false,
+            createdAt = createdAt)
     }
     private fun text(f: DisplayFields, row: ByteJson.Node, key: String) = requireNotNull(f.text(row, key, true))
     private fun <T> decode(reply: SecretReply, body: (DisplayFields) -> T): CoreResult<T> = try {

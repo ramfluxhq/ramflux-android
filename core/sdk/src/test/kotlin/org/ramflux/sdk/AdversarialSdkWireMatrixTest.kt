@@ -236,4 +236,80 @@ class AdversarialSdkWireMatrixTest {
         assertNull(decode("""{"kind":"post_deleted","group_id":"<GID>","post_log_seq":10,"log_seq":16}"""))
         assertNull(decode("""{"method":"conversation.changed","seq":99,"body":$reactionRaw}"""))
     }
+
+    @Test
+    fun round15SdkWireMatrixCoversMlsAttachmentCaptionsAiMarkersUnsupportedHiddenRowsAndTaskTimestamps() {
+        // 1. MLS `kind: "attachment"` posts carry string `body` captions on the wire.
+        val mlsHistoryRaw = (
+            """{"posts":[""" +
+                """{"kind":"attachment","post_id":"att-str","log_seq":21,"appended_at":1798198700000,""" +
+                """"body":"R15-CAPTION-IMG","author":{"anchor":"a-me","display":"Me","ai_flag":false,"is_me":true},""" +
+                """"media":[{"index":0,"kind":"image","mime":"image/png","file_name":"cap.png","plaintext_length":1024}]},""" +
+                """{"kind":"attachment","post_id":"att-obj","log_seq":22,"appended_at":1798198701000,""" +
+                """"body":{"caption":"R15-OBJ-CAPTION"},"author":{"anchor":"a-me","display":"Me","ai_flag":false,"is_me":true},""" +
+                """"media":[{"index":0,"kind":"video","mime":"video/mp4","file_name":"clip.mp4","plaintext_length":2048}]},""" +
+                """{"kind":"attachment","post_id":"att-empty","log_seq":23,"appended_at":1798198702000,""" +
+                """"body":"","author":{"anchor":"a-me","display":"Me","ai_flag":false,"is_me":true},""" +
+                """"media":[{"index":0,"kind":"file","mime":"application/pdf","file_name":"doc.pdf","plaintext_length":4096}]}""" +
+                """],"more":false,"floor_log_seq":1}"""
+            ).toByteArray()
+        val mlsHistory = (MlsGroupMetadataReader.history(SecretReply(SecretBytes.take(mlsHistoryRaw))) as CoreResult.Success).value
+        assertEquals(3, mlsHistory.posts.size)
+        assertEquals("R15-CAPTION-IMG", mlsHistory.posts[0].text)
+        assertEquals("R15-OBJ-CAPTION", mlsHistory.posts[1].text)
+        // Negative control: empty string `body` on attachment post produces null caption.
+        assertNull(mlsHistory.posts[2].text)
+
+        // 2. ContactDirectoryMetadataReader recognizes live Core `ai_flag` and `kind_verified + kind_asserted`.
+        val contactsRaw = (
+            """{"contacts":[""" +
+                """{"link_id":"l-ai-flag","principal_id":"rfp1bot","display_name":"QA-Bot-R4","state":"accepted",""" +
+                """"blocked":false,"verified":true,"root_commitment":"root-bot","ai_flag":true,"kind_asserted":"headless_ai","kind_verified":true},""" +
+                """{"link_id":"l-ai-kind","principal_id":"rfp1bot2","display_name":"Agent-2","state":"accepted",""" +
+                """"blocked":false,"verified":true,"root_commitment":"root-bot2","kind_asserted":"headless_ai","kind_verified":true},""" +
+                """{"link_id":"l-spoof","principal_id":"rfp1spoof","display_name":"Spoof","state":"accepted",""" +
+                """"blocked":false,"verified":false,"root_commitment":"root-spoof","ai_flag":false,"kind_asserted":"headless_ai","kind_verified":false}""" +
+                """]}"""
+            ).toByteArray()
+        val contacts = kotlinx.coroutines.runBlocking {
+            (ContactDirectoryMetadataReader.contacts(SecretReply(SecretBytes.take(contactsRaw))) as CoreResult.Success).value
+        }
+        assertTrue(contacts.first { it.principal == "rfp1bot" }.ai)
+        assertTrue(contacts.first { it.principal == "rfp1bot2" }.ai)
+        // Negative control: unverified `kind_asserted: "headless_ai"` with `kind_verified: false, ai_flag: false` MUST stay ai = false!
+        assertFalse(contacts.first { it.principal == "rfp1spoof" }.ai)
+
+        // 3. Internal `"unsupported"` frames are hidden from timeline bubbles while advancing `trailingPeerReadId`,
+        // whereas unknown future kinds (`"future-kind"`) still render placeholder rows (negative control).
+        // Note: Core `message.read` orders `messages[]` newest-first!
+        val dmRaw = (
+            """{"schema":"ramflux.message.read_model.v1","conversation_id":"dm:bot","messages":[""" +
+                """{"id":"m-unsup-tail","conversation_id":"dm:bot","sender_device_id":"bot-dev","device_sequence":4,""" +
+                """"kind":"unsupported","state":"unsupported","is_own":false,"created_at":1798198710},""" +
+                """{"id":"m-future-3","conversation_id":"dm:bot","sender_device_id":"bot-dev","device_sequence":3,""" +
+                """"kind":"future-kind","state":"delivered","is_own":false,"created_at":1798198706},""" +
+                """{"id":"m-unsup-2","conversation_id":"dm:bot","sender_device_id":"bot-dev","device_sequence":2,""" +
+                """"kind":"unsupported","state":"unsupported","is_own":false,"created_at":1798198705},""" +
+                """{"id":"m-text-1","conversation_id":"dm:bot","sender_device_id":"bot-dev","device_sequence":1,""" +
+                """"kind":"text","state":"delivered","is_own":false,"created_at":1798198700,"content":{"message":{"text":"Hello"}}}""" +
+                """],"next_before":null}"""
+            ).toByteArray()
+        val dmPage = (MessageHistoryMetadataReader.page(SecretReply(SecretBytes.take(dmRaw))) as CoreResult.Success).value
+        assertEquals(listOf("m-future-3", "m-text-1"), dmPage.rows.map { it.id })
+        assertTrue((dmPage.rows.first { it.id == "m-future-3" } as MessageHistoryEntry).placeholder)
+        assertEquals("m-unsup-tail", dmPage.trailingPeerReadId)
+
+        // 4. TaskMetadataReader decodes Unix-second and Unix-millisecond `created_at` normalized to seconds.
+        val tasksRaw = (
+            """{"tasks":[""" +
+                """{"task_id":"t-sec","conversation_id":"dm:bot","version":1,"title":"Sec Task","state":"done",""" +
+                """"requester":"r-me","assignee":"r-bot","created_at":1798198710,"steps":[]},""" +
+                """{"task_id":"t-ms","conversation_id":"dm:bot","version":1,"title":"Ms Task","state":"running",""" +
+                """"requester":"r-me","assignee":"r-bot","created_at":1798198720000,"steps":[]}""" +
+                """],"next_cursor":null}"""
+            ).toByteArray()
+        val taskPage = (TaskMetadataReader.page(SecretReply(SecretBytes.take(tasksRaw))) as CoreResult.Success).value
+        assertEquals(1_798_198_710L, taskPage.rows[0].createdAt)
+        assertEquals(1_798_198_720L, taskPage.rows[1].createdAt)
+    }
 }

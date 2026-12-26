@@ -86,7 +86,7 @@ fun MlsGroupChatNavigation(
         scope.launch {
             for (uri in uris.take(MediaAttachment.MAX_PER_MESSAGE)) {
                 when (val loaded = withContext(Dispatchers.IO) { readPickedUri(context, uri) }) {
-                    is PickedRead.Ok -> vm.sendPickedAttachment(loaded.name, loaded.mime, loaded.bytes)
+                    is PickedRead.Ok -> vm.sendPickedAttachmentAwait(loaded.name, loaded.mime, loaded.bytes)
                     PickedRead.TooLarge -> vm.reportAttachmentTooLarge()
                     PickedRead.Failed -> vm.reportAttachmentReadFailed()
                 }

@@ -729,4 +729,245 @@ class ContactOutboxPresenceDataTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun round15SecondaryDeviceAgentUnionAndMlsBackpressureRetryPreserveIdempotencyAndFailClosed() = runTest(timeout = 10.seconds) {
+        // 1. When secondary device `contact.list` omits `ai_flag` on a hosted agent row,
+        // `agent.list` union promotes `ai = true` across both ContactDirectoryRepository and PeerDirectory,
+        // while keeping normal human contacts `ai = false` (negative control).
+        val abi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame.getValue("method").jsonPrimitive.content
+                when (method) {
+                    "contact.list" -> okFrame(
+                        method,
+                        buildJsonObject {
+                            put(
+                                "contacts",
+                                buildJsonArray {
+                                    add(
+                                        buildJsonObject {
+                                            put("link_id", "link-bot")
+                                            put("principal_id", "rfp1bot")
+                                            put("display_name", "QA-Bot-R4")
+                                            put("state", "accepted")
+                                            put("blocked", false)
+                                            put("verified", true)
+                                            put("root_commitment", "8RhfVrE9rW-zBDb9h6619zbtl9N0CGQNLY32D-Ay1vY")
+                                        }
+                                    )
+                                    add(
+                                        buildJsonObject {
+                                            put("link_id", "link-human")
+                                            put("principal_id", "rfp1human")
+                                            put("display_name", "Alice Human")
+                                            put("state", "accepted")
+                                            put("blocked", false)
+                                            put("verified", true)
+                                            put("root_commitment", "dZJZneH8KvI1gUEhTdk_GFxprXrAMZGXppGU8nEXBI4")
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    )
+                    "agent.list" -> okFrame(
+                        method,
+                        buildJsonObject {
+                            put(
+                                "page",
+                                buildJsonObject {
+                                    put(
+                                        "records",
+                                        buildJsonArray {
+                                            add(
+                                                buildJsonObject {
+                                                    put("agent_anchor", "8RhfVrE9rW-zBDb9h6619zbtl9N0CGQNLY32D-Ay1vY")
+                                                    put("lifecycle", "U")
+                                                    put("role", "assistant")
+                                                    put(
+                                                        "persona",
+                                                        buildJsonObject {
+                                                            put("name", "QA-Bot-R4")
+                                                            put("avatar", "")
+                                                            put("responsibility", "QA automation")
+                                                        }
+                                                    )
+                                                    put(
+                                                        "access",
+                                                        buildJsonObject {
+                                                            put("dm", "owner")
+                                                            put("group_inviters", "owner")
+                                                            put("allowed_humans", buildJsonArray {})
+                                                        }
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    )
+                                    put("journal_cursor", "j-1")
+                                }
+                            )
+                        }
+                    )
+                    else -> okFrame(method, buildJsonObject {})
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/r15-agent-union", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val transport = SdkRepositoryTransport { client }
+            val agents = DefaultAgentDirectoryRepository(transport)
+            val contacts = DefaultContactDirectoryRepository(transport, agents = agents)
+            val peers = PeerDirectory(contacts, agents = agents)
+            val page = (contacts.contactPage("acct-1", ContactListScope.ACCEPTED) as ClientResult.Ready).value
+            assertTrue(page.rows.first { it.principal == "rfp1bot" }.ai)
+            assertFalse(page.rows.first { it.principal == "rfp1human" }.ai)
+            val peerMap = peers.peers(
+                "acct-1",
+                setOf(
+                    "8RhfVrE9rW-zBDb9h6619zbtl9N0CGQNLY32D-Ay1vY",
+                    "dZJZneH8KvI1gUEhTdk_GFxprXrAMZGXppGU8nEXBI4"
+                )
+            )
+            assertEquals(true, peerMap["8RhfVrE9rW-zBDb9h6619zbtl9N0CGQNLY32D-Ay1vY"]?.ai)
+            assertEquals(false, peerMap["dZJZneH8KvI1gUEhTdk_GFxprXrAMZGXppGU8nEXBI4"]?.ai)
+        } finally {
+            client.close()
+        }
+
+        // 2. DefaultMlsGroupRepository retries `account_command_backpressure` across
+        // SecretBody RPCs (`prepareBegin`, `prepareChunk`, `prepareFinish`, `sendWithPrepares`, `reactPost`)
+        // while preserving identical `operation_id` and failing closed when backpressure persists past budget.
+        var beginCalls = 0
+        var chunkCalls = 0
+        var finishCalls = 0
+        var sendCalls = 0
+        var reactCalls = 0
+        var alwaysFailReact = false
+        val sendOpIds = mutableListOf<String>()
+        val reactOpIds = mutableListOf<String>()
+        val mlsAbi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame.getValue("method").jsonPrimitive.content
+                val opId = frame["operation_id"]?.jsonPrimitive?.content.orEmpty()
+                when (method) {
+                    "attachment.enable" -> okFrame(method, buildJsonObject { put("enabled", true) })
+                    "attachment.prepare.begin" -> {
+                        beginCalls += 1
+                        if (beginCalls == 1) {
+                            refusedFrame(method, "account_command_backpressure", status = 14)
+                        } else {
+                            okFrame(
+                                method,
+                                buildJsonObject {
+                                    put("prepare_id", "prep-bp-1")
+                                    put("state", "accepting")
+                                    put("generation", 1L)
+                                    put("max_chunk", 65_536L)
+                                }
+                            )
+                        }
+                    }
+                    "attachment.prepare.chunk" -> {
+                        chunkCalls += 1
+                        if (chunkCalls == 1) {
+                            refusedFrame(method, "account_command_backpressure", status = 14)
+                        } else {
+                            val dataB64 = frame["body"]?.jsonObject?.get("data_base64")?.jsonPrimitive?.content.orEmpty()
+                            assertTrue("retried SecretBody chunk must still carry non-empty base64 data", dataB64.isNotEmpty())
+                            okFrame(method, buildJsonObject { put("offset", 4L) })
+                        }
+                    }
+                    "attachment.prepare.finish" -> {
+                        finishCalls += 1
+                        if (finishCalls == 1) {
+                            refusedFrame(method, "account_command_backpressure", status = 14)
+                        } else {
+                            okFrame(method, buildJsonObject { put("state", "committed") })
+                        }
+                    }
+                    "group.send" -> {
+                        sendCalls += 1
+                        sendOpIds += opId
+                        if (sendCalls < 3) {
+                            refusedFrame(method, "account_command_backpressure", status = 14)
+                        } else {
+                            okFrame(
+                                method,
+                                buildJsonObject {
+                                    put("post_id", "post-bp-1")
+                                    put("state", "sent")
+                                    put("log_seq", 42L)
+                                }
+                            )
+                        }
+                    }
+                    "group.message.react" -> {
+                        reactCalls += 1
+                        reactOpIds += opId
+                        if (alwaysFailReact || reactCalls < 3) {
+                            refusedFrame(method, "account_command_backpressure", status = 14)
+                        } else {
+                            okFrame(
+                                method,
+                                buildJsonObject {
+                                    put("post_id", "post-bp-1")
+                                    put("log_seq", 43L)
+                                    put("reactions", buildJsonArray {})
+                                }
+                            )
+                        }
+                    }
+                    else -> okFrame(method, buildJsonObject {})
+                }
+            }
+        }
+        val tempDir: File = Files.createTempDirectory("mls-bp").toFile()
+        val mlsClient = (CoreClient.open(mlsAbi, "/test/r15-mls-bp", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultMlsGroupRepository(
+                SdkRepositoryTransport { mlsClient },
+                downloadRoot = tempDir,
+                pause = {}
+            )
+            val prepRes = repo.prepareGroupFile(
+                account = "acct-1",
+                groupId = "grp-bp",
+                fileName = "doc1.pdf",
+                mime = "application/pdf",
+                bytes = byteArrayOf(0x25, 0x50, 0x44, 0x46),
+                width = null,
+                height = null,
+                animated = null,
+                thumbnail = null
+            )
+            assertEquals(ClientResult.Ready("prep-bp-1"), prepRes)
+            assertEquals(2, beginCalls)
+            assertEquals(2, chunkCalls)
+            assertEquals(2, finishCalls)
+
+            val sendRes = repo.sendWithPrepares("acct-1", "grp-bp", listOf("prep-bp-1"), "PDF 1", null, emptyList())
+            assertTrue("expected sendWithPrepares Ready after transient backpressure, got $sendRes", sendRes is ClientResult.Ready)
+            assertEquals(3, sendCalls)
+            assertEquals("retried group.send must reuse identical operation_id", 1, sendOpIds.toSet().size)
+
+            val reactRes = repo.reactPost("acct-1", "grp-bp", "post-bp-1", "👍", remove = false)
+            assertTrue("expected reactPost Ready after transient backpressure, got $reactRes", reactRes is ClientResult.Ready)
+            assertEquals(3, reactCalls)
+            assertEquals("retried group.message.react must reuse identical operation_id", 1, reactOpIds.toSet().size)
+
+            // Negative control: persistent backpressure past retry budget fails closed as ClientResult.Failed(account_command_backpressure).
+            reactCalls = 0
+            reactOpIds.clear()
+            alwaysFailReact = true
+            val failedReact = repo.reactPost("acct-1", "grp-bp", "post-bp-1", "🔥", remove = false)
+            assertTrue(failedReact is ClientResult.Failed)
+            assertEquals(5, reactCalls)
+            assertEquals(ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE, (failedReact as ClientResult.Failed).problem.statusName)
+        } finally {
+            mlsClient.close()
+            tempDir.deleteRecursively()
+        }
+    }
 }

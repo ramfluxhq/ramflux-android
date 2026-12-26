@@ -4,16 +4,25 @@
 package org.ramflux.data
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.serialization.json.*
 import org.ramflux.sdk.*
 
 internal class DefaultConversationDirectoryRepository(
     private val transport: RepositoryTransport,
-    private val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(transport)
+    private val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(transport),
+    agents: AgentDirectoryRepository? = null,
 ) : ConversationDirectoryRepository {
     private val source = DefaultConversationsRepository(transport)
     private val groups = DefaultGroupsRepository(transport)
-    private val directory = PeerDirectory(contacts)
+    private val directory = PeerDirectory(contacts, agents = agents)
+    private val localReloads = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
+
+    fun notifyLocalReadCommitted(account: String) {
+        if (account.isNotBlank()) {
+            localReloads.tryEmit(account)
+        }
+    }
     override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> {
         if (account.isBlank() || account.length > 4096 || (cursor?.length ?: 0) > 8192) {
             return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
@@ -85,23 +94,39 @@ internal class DefaultConversationDirectoryRepository(
         is ClientResult.Unavailable -> listed
     }
 
-    override fun changes(account: String): Flow<ClientResult<ConversationChange>> = flow {
+    override fun changes(account: String): Flow<ClientResult<ConversationChange>> {
         if (account.isBlank() || account.length > 4096) {
-            emit(ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE)))
-            return@flow
-        }
-        val filter = SubscriptionFilter(account, buildJsonObject { put("topics", buildJsonArray { TOPICS.forEach { add(it) } }) })
-        transport.updates(filter).collect { update ->
-            when (update) {
-                is CoreUpdate.Events -> emit(ClientResult.Ready(named(account, change(ConversationDirectoryMetadataReader.change(update.body)))))
-                is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
-                // The shared event hub has already reset the native queue: reload the window.
-                is CoreUpdate.Terminal -> emit(
-                    if (update.kind == "resync_required") ClientResult.Ready(ConversationChange.Reload)
-                    else ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 27, ClientOutcome.NONE))
-                )
+            return flow {
+                emit(ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE)))
             }
         }
+        val filter = SubscriptionFilter(account, buildJsonObject { put("topics", buildJsonArray { TOPICS.forEach { add(it) } }) })
+        val busUpdates = flow {
+            transport.updates(filter).collect { update ->
+                when (update) {
+                    is CoreUpdate.Events -> emit(
+                        ClientResult.Ready(named(account, change(ConversationDirectoryMetadataReader.change(update.body))))
+                    )
+                    is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
+                    // The shared event hub has already reset the native queue: reload the window.
+                    is CoreUpdate.Terminal -> emit(
+                        if (update.kind == "resync_required") {
+                            ClientResult.Ready(ConversationChange.Reload)
+                        } else {
+                            ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 27, ClientOutcome.NONE))
+                        }
+                    )
+                }
+            }
+        }
+        val localReadUpdates = flow {
+            localReloads.collect { targetAccount ->
+                if (targetAccount == account) {
+                    emit(ClientResult.Ready(ConversationChange.Reload))
+                }
+            }
+        }
+        return merge(busUpdates, localReadUpdates)
     }
 
     /** The topic decides the change; the row is read by the bounded SDK reader, never as a JSON tree. */
@@ -152,7 +177,7 @@ internal class DefaultConversationDirectoryRepository(
             shown,
             unread,
             archived,
-            isUnread,
+            isUnread = unread > 0uL,
             lastActivity?.takeIf { it > 0L }?.let(::normalizeEpochSeconds)?.takeIf { it > 0L },
             muted,
             group,

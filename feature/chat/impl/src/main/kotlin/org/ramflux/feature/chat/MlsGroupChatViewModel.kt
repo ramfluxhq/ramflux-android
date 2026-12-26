@@ -13,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import org.ramflux.data.AgentDirectoryRepository
@@ -142,6 +145,7 @@ class MlsGroupChatViewModel(
     private var ownedAgentsJob: Job? = null
     private var ownedAgentsLoaded = false
     private var cardSyncJob: Job? = null
+    private var transientNoticeJob: Job? = null
     private val groupAvatarPath = MutableStateFlow<String?>(null)
     private val ownedAgentAnchors = MutableStateFlow<Set<String>>(emptySet())
     private val cardSyncRevision = MutableStateFlow(0L)
@@ -410,6 +414,7 @@ class MlsGroupChatViewModel(
         when (action) {
             is ChatAction.Load -> load(action)
             is ChatAction.Draft -> {
+                target?.let { clearTransientMlsNotices(it) }
                 val next = action.text.take(MAX_DRAFT)
                 val nextCursor = if (action.cursor < 0) -1 else action.cursor.coerceIn(0, next.length)
                 val cur = local.value
@@ -587,11 +592,16 @@ class MlsGroupChatViewModel(
             is ChatAction.CardShow -> cardShow(target, action.ref)
             is ChatAction.CardResync -> cardResync(target, action.ref)
             is ChatAction.CardAppearance -> cardLookChanged(target, action.locale, action.dark)
-            ChatAction.Back -> channel.send(ChatEvent.Back)
+            ChatAction.Back -> {
+                target?.let { clearTransientMlsNotices(it) }
+                channel.send(ChatEvent.Back)
+            }
             ChatAction.Details -> channel.send(ChatEvent.Details)
             else -> Unit
         }
     }
+
+    private val attachmentSendMutex = Mutex()
 
     private fun canSendNow(): Boolean {
         val effectiveReadOnly = if (latestInfo.group?.dissolved == true) MlsReadOnly.DISSOLVED else latest.readOnly
@@ -601,8 +611,7 @@ class MlsGroupChatViewModel(
 
     /** Uploads a picked file via `attachment.prepare.*` (`kind: "group"`) and sends it via `group.send {prepares}`. */
     fun sendPickedAttachment(fileName: String, mime: String, bytes: ByteArray) {
-        val target = ids.value ?: return
-        if (!canSendNow()) return
+        if (ids.value == null || !canSendNow()) return
         val cur = local.value
         val prevDraft = cur.draft
         val prevCursor = cur.draftCursor
@@ -611,26 +620,83 @@ class MlsGroupChatViewModel(
         val mentions = if (caption != null) MlsMentionAutocomplete.extractMentionedAnchors(caption, prevPicked) else emptyList()
         local.value = cur.copy(draft = "", draftCursor = 0, picked = emptyMap(), mentionDismissedAt = null, attachmentError = null)
         viewModelScope.launch {
-            when (val res = session.sendAttachment(target.account, target.group, fileName, mime, bytes, caption, mentions)) {
-                is ClientResult.Ready -> session.refreshGroup(target.account, target.group)
-                is ClientResult.Failed -> if (ids.value == target) {
-                    val now = local.value
-                    local.value = now.copy(
-                        draft = now.draft.ifEmpty { prevDraft },
-                        draftCursor = if (now.draft.isEmpty()) prevCursor else now.draftCursor,
-                        picked = if (now.draft.isEmpty()) prevPicked else now.picked,
-                        attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
-                    )
-                }
-                is ClientResult.Unavailable -> if (ids.value == target) {
-                    val now = local.value
-                    local.value = now.copy(
-                        draft = now.draft.ifEmpty { prevDraft },
-                        draftCursor = if (now.draft.isEmpty()) prevCursor else now.draftCursor,
-                        picked = if (now.draft.isEmpty()) prevPicked else now.picked,
-                        attachmentError = UiText.Resource(R.string.group_chat_error_unavailable)
-                    )
-                }
+            sendPickedAttachmentInternal(
+                fileName = fileName,
+                mime = mime,
+                bytes = bytes,
+                caption = caption,
+                mentions = mentions,
+                prevDraft = prevDraft,
+                prevCursor = prevCursor,
+                prevPicked = prevPicked
+            )
+        }
+    }
+
+    /** Sequentially uploads and sends one picked file under [attachmentSendMutex] so multi-file bursts never race. */
+    suspend fun sendPickedAttachmentAwait(fileName: String, mime: String, bytes: ByteArray) {
+        if (ids.value == null || !canSendNow()) return
+        val cur = local.value
+        val prevDraft = cur.draft
+        val prevCursor = cur.draftCursor
+        val prevPicked = cur.picked
+        val caption = prevDraft.trim().takeIf { it.isNotEmpty() }
+        val mentions = if (caption != null) MlsMentionAutocomplete.extractMentionedAnchors(caption, prevPicked) else emptyList()
+        if (caption != null || cur.attachmentError != null) {
+            local.value = cur.copy(
+                draft = "",
+                draftCursor = 0,
+                picked = emptyMap(),
+                mentionDismissedAt = null,
+                attachmentError = null
+            )
+        }
+        sendPickedAttachmentInternal(
+            fileName = fileName,
+            mime = mime,
+            bytes = bytes,
+            caption = caption,
+            mentions = mentions,
+            prevDraft = prevDraft,
+            prevCursor = prevCursor,
+            prevPicked = prevPicked
+        )
+    }
+
+    private suspend fun sendPickedAttachmentInternal(
+        fileName: String,
+        mime: String,
+        bytes: ByteArray,
+        caption: String?,
+        mentions: List<String>,
+        prevDraft: String,
+        prevCursor: Int,
+        prevPicked: Map<String, String>
+    ) = attachmentSendMutex.withLock {
+        val target = ids.value ?: return@withLock
+        if (!canSendNow()) return@withLock
+        when (val res = session.sendAttachment(target.account, target.group, fileName, mime, bytes, caption, mentions)) {
+            is ClientResult.Ready -> {
+                clearTransientMlsNotices(target)
+                session.refreshGroup(target.account, target.group)
+            }
+            is ClientResult.Failed -> if (ids.value == target) {
+                val now = local.value
+                local.value = now.copy(
+                    draft = now.draft.ifEmpty { prevDraft },
+                    draftCursor = if (now.draft.isEmpty()) prevCursor else now.draftCursor,
+                    picked = if (now.draft.isEmpty()) prevPicked else now.picked,
+                    attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                )
+            }
+            is ClientResult.Unavailable -> if (ids.value == target) {
+                val now = local.value
+                local.value = now.copy(
+                    draft = now.draft.ifEmpty { prevDraft },
+                    draftCursor = if (now.draft.isEmpty()) prevCursor else now.draftCursor,
+                    picked = if (now.draft.isEmpty()) prevPicked else now.picked,
+                    attachmentError = UiText.Resource(R.string.group_chat_error_unavailable)
+                )
             }
         }
     }
@@ -898,6 +964,8 @@ class MlsGroupChatViewModel(
         if (ids.value == next) return
         cardSyncJob?.cancel()
         cardSyncJob = null
+        transientNoticeJob?.cancel()
+        transientNoticeJob = null
         lockWatch?.cancel()
         avatarWatch?.cancel()
         ownedAgentsJob?.cancel()
@@ -924,6 +992,8 @@ class MlsGroupChatViewModel(
                 ownedAgentsLoaded = false
                 cardSyncJob?.cancel()
                 cardSyncJob = null
+                transientNoticeJob?.cancel()
+                transientNoticeJob = null
                 groupAvatarPath.value = null
                 ownedAgentAnchors.value = emptySet()
                 membersRequested = false
@@ -994,6 +1064,7 @@ class MlsGroupChatViewModel(
         }
         val replyTo = if (current.composer == ComposerMode.REPLY) postIdOf(current.actionTarget) else null
         val mentions = MlsMentionAutocomplete.extractMentionedAnchors(text, current.picked)
+        clearTransientMlsNotices(target)
         session.send(target.account, target.group, text, replyTo, mentions)
         local.value = current.copy(
             draft = "",
@@ -1326,6 +1397,17 @@ class MlsGroupChatViewModel(
         viewModelScope.launch { cards.present(target.account, locale, dark) }
     }
 
+    private fun clearTransientMlsNotices(target: Ids) {
+        transientNoticeJob?.cancel()
+        transientNoticeJob = null
+        if (latest.mutationNotice != null) {
+            session.mutationNoticeShown(target.account, target.group)
+        }
+        if (latest.deleteFailure != null) {
+            session.deleteFailureShown(target.account, target.group)
+        }
+    }
+
     init {
         // Keep the latest session values for the lookups of an action (post ids and member names); the screen state is separate.
         viewModelScope.launch {
@@ -1336,6 +1418,18 @@ class MlsGroupChatViewModel(
                 loadedMembers = it.members.rows
                 latestMembersLoading = it.members.loading
                 ids.value?.let { target ->
+                    val hasTransientNotice = it.timeline.mutationNotice != null || it.timeline.deleteFailure != null
+                    if (!hasTransientNotice) {
+                        transientNoticeJob?.cancel()
+                        transientNoticeJob = null
+                    } else if (transientNoticeJob?.isActive != true) {
+                        transientNoticeJob = viewModelScope.launch {
+                            delay(TRANSIENT_NOTICE_TTL_MS)
+                            if (ids.value == target) {
+                                clearTransientMlsNotices(target)
+                            }
+                        }
+                    }
                     followShow(target)
                     advanceReadIfAtTail(target, it.timeline, it.info)
                     hydrateCachedAttachments(target, it.timeline)
@@ -1363,5 +1457,6 @@ class MlsGroupChatViewModel(
         const val SHOW_PAGES = 12
         const val CARD_WINDOW = 24
         const val INPUT_NOTICE_INTERVAL_NANOS = 5_000_000_000L
+        const val TRANSIENT_NOTICE_TTL_MS = 5_000L
     }
 }

@@ -17,6 +17,7 @@ import org.ramflux.sdk.*
 internal class DefaultContactDirectoryRepository(
     private val transport: RepositoryTransport,
     private val decoding: CoroutineDispatcher = Dispatchers.Default,
+    private val agents: AgentDirectoryRepository? = null,
 ) : ContactDirectoryRepository {
     private val source = DefaultContactsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
@@ -113,31 +114,55 @@ internal class DefaultContactDirectoryRepository(
             is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
             is CoreResult.Success -> when (val result = ContactDirectoryMetadataReader.contacts(reply.value, decoding)) {
                 is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
-                is CoreResult.Success -> ClientResult.Ready(withContext(decoding) {
-                    val latestByPrincipal = LinkedHashMap<String, ContactDisplayEntry>(result.value.size)
-                    for (entry in result.value) {
-                        latestByPrincipal[entry.principal] = entry
-                    }
-                    latestByPrincipal.values.filter {
-                        when (scope) {
-                            ContactListScope.ACCEPTED -> it.relation == "accepted" && !it.blocked
-                            ContactListScope.BLOCKED -> it.blocked && it.relation != "removed"
+                is CoreResult.Success -> {
+                    val hostedAgentAnchors = readHostedAgentAnchors(account)
+                    ClientResult.Ready(withContext(decoding) {
+                        val latestByPrincipal = LinkedHashMap<String, ContactDisplayEntry>(result.value.size)
+                        for (entry in result.value) {
+                            latestByPrincipal[entry.principal] = entry
                         }
-                    }.map {
-                        ContactSummary(
-                            id = it.id,
-                            principal = it.principal,
-                            name = it.name,
-                            verified = it.verified,
-                            root = it.root,
-                            ai = it.ai,
-                            requestState = it.requestState?.let(::parseContactRequestStatus),
-                            requestId = it.requestId,
-                        )
-                    }
-                })
+                        latestByPrincipal.values.filter {
+                            when (scope) {
+                                ContactListScope.ACCEPTED -> it.relation == "accepted" && !it.blocked
+                                ContactListScope.BLOCKED -> it.blocked && it.relation != "removed"
+                            }
+                        }.map {
+                            val hostedAi = hostedAgentAnchors.isNotEmpty() && (
+                                (it.root != null && it.root in hostedAgentAnchors) ||
+                                    it.principal in hostedAgentAnchors ||
+                                    it.principal.removePrefix("principal-") in hostedAgentAnchors
+                                )
+                            ContactSummary(
+                                id = it.id,
+                                principal = it.principal,
+                                name = it.name,
+                                verified = it.verified,
+                                root = it.root,
+                                ai = it.ai || hostedAi,
+                                requestState = it.requestState?.let(::parseContactRequestStatus),
+                                requestId = it.requestId,
+                            )
+                        }
+                    })
+                }
             }
         }
+    }
+
+    private suspend fun readHostedAgentAnchors(account: String): Set<String> {
+        val repo = agents ?: return emptySet()
+        val anchors = HashSet<String>()
+        var cursor: String? = null
+        val seen = HashSet<String>()
+        repeat(8) {
+            val page = (repo.agentPage(account, cursor) as? ClientResult.Ready)?.value ?: return anchors
+            for (agent in page.page.rows) {
+                if (agent.anchor.isNotBlank()) anchors.add(agent.anchor)
+            }
+            val next = page.page.next?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return anchors
+            cursor = next
+        }
+        return anchors
     }
     override suspend fun requests(account: String): ClientResult<List<ContactRequestSummary>> {
         if (account.isBlank() || account.length > 4096) return invalid()

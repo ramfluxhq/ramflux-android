@@ -1203,6 +1203,13 @@ object MlsGroupMetadataReader {
             else -> {
                 val bodyNode = f.field(row, "body")
                 val bodyObject = bodyNode?.takeIf { it.kind == 123 }
+                val postText = when {
+                    (kind == MlsPostKind.TEXT || kind == MlsPostKind.ATTACHMENT) && bodyNode?.kind == 34 ->
+                        text(f, row, "body", BODY)?.takeIf { kind == MlsPostKind.TEXT || it.isNotEmpty() }
+                    kind == MlsPostKind.ATTACHMENT && bodyObject != null ->
+                        (text(f, bodyObject, "text", BODY) ?: text(f, bodyObject, "caption", BODY))?.takeIf { it.isNotEmpty() }
+                    else -> null
+                }
                 MlsPostMetadata(
                     logSeq = logSeq,
                     postId = text(f, row, "post_id", BOUND).orEmpty(),
@@ -1210,7 +1217,7 @@ object MlsGroupMetadataReader {
                     appendedAt = f.optionalUnsigned(row, "appended_at"),
                     kind = kind,
                     rawKind = rawKind.takeIf { kind == MlsPostKind.UNKNOWN },
-                    text = if (kind == MlsPostKind.TEXT && bodyNode?.kind == 34) text(f, row, "body", BODY) else null,
+                    text = postText,
                     replyTo = text(f, row, "reply_to", BOUND),
                     mentions = strings(f, row, "mentions", MENTIONS),
                     state = postState(f, row, obj(f, row, "params") ?: row),

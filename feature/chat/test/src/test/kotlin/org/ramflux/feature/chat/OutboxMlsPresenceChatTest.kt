@@ -53,6 +53,8 @@ import org.ramflux.data.MlsGroupPost
 import org.ramflux.data.MlsGroupPostKind
 import org.ramflux.data.MlsGroupPostState
 import org.ramflux.data.MlsGroupPush
+import org.ramflux.data.MlsGroupReact
+import org.ramflux.data.MlsGroupReaction
 import org.ramflux.data.MlsGroupRepository
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSend
@@ -301,6 +303,104 @@ class OutboxMlsPresenceChatTest {
         vm.onAction(ChatAction.Shown("m2"))
         advanceUntilIdle()
         assertEquals(listOf("m1", "task-row-3"), history.marked)
+
+        // Live 3-burst trailing `task`/`surface` updates arriving while chat is already open at tail (with transient backpressure once):
+        // Compose `list` does not change (`rows` stays ["m1", "m2"]), yet `read()` immediately advances to "task-row-6" and retries backpressure!
+        var backpressureAttempts = 0
+        history.marking = { id ->
+            if (id == "task-row-6" && backpressureAttempts == 0) {
+                backpressureAttempts++
+                ClientResult.Failed(
+                    ClientProblem(
+                        ClientFailureKind.FAILED,
+                        15,
+                        ClientOutcome.NONE,
+                        statusName = ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE,
+                        check = ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE
+                    )
+                )
+            } else {
+                ClientResult.Ready(Unit)
+            }
+        }
+        history.paging = {
+            ClientResult.Ready(
+                TimelinePage(
+                    rows = listOf(
+                        MessageSummary("m1", "bot", own = false, deleted = false, text = "First", createdAt = 100L),
+                        MessageSummary("m2", "bot", own = false, deleted = false, text = "Second", createdAt = 101L)
+                    ),
+                    older = null,
+                    trailingPeerReadId = "task-row-6",
+                    allVisibleIncomingRead = true
+                )
+            )
+        }
+        vm.onAction(ChatAction.Refresh)
+        advanceUntilIdle()
+        assertEquals(1, backpressureAttempts)
+        assertEquals(listOf("m1", "task-row-3", "task-row-6", "task-row-6"), history.marked)
+        history.marking = null
+
+        // Negative control on reopen: when `allVisibleIncomingRead == false` (genuine unread visible message "m4" below "m3"),
+        // reopening the DM and viewing only "m3" + live Refresh with "task-row-8" MUST NOT mark "m4" or "task-row-8"!
+        history.marked.clear()
+        history.paging = {
+            ClientResult.Ready(
+                TimelinePage(
+                    rows = listOf(
+                        MessageSummary("m3", "bot", own = false, deleted = false, text = "Read head", createdAt = 150L),
+                        MessageSummary("m4", "bot", own = false, deleted = false, text = "Unread tail", createdAt = 151L)
+                    ),
+                    older = null,
+                    trailingPeerReadId = "task-row-7",
+                    allVisibleIncomingRead = false
+                )
+            )
+        }
+        vm.onAction(ChatAction.Load("a", "dm:bot-unread-visible", null, "QA-Bot-R4"))
+        advanceUntilIdle()
+        assertTrue("genuine unread visible message must preserve unread state before Shown", history.marked.isEmpty())
+        vm.onAction(ChatAction.Shown("m3"))
+        advanceUntilIdle()
+        assertEquals(listOf("m3"), history.marked)
+        history.paging = {
+            ClientResult.Ready(
+                TimelinePage(
+                    rows = listOf(
+                        MessageSummary("m3", "bot", own = false, deleted = false, text = "Read head", createdAt = 150L),
+                        MessageSummary("m4", "bot", own = false, deleted = false, text = "Unread tail", createdAt = 151L)
+                    ),
+                    older = null,
+                    trailingPeerReadId = "task-row-8",
+                    allVisibleIncomingRead = false
+                )
+            )
+        }
+        vm.onAction(ChatAction.Refresh)
+        advanceUntilIdle()
+        assertEquals("live refresh while scrolled above unread m4 must not mark m4 or task-row-8", listOf("m3"), history.marked)
+
+        // Positive control on reopen: reopening an Agent DM whose visible incoming messages were ALREADY read in a prior session
+        // (`allVisibleIncomingRead == true`) with 3 trailing hidden `TaskUpdate`/`surface` rows clears trailing unread immediately!
+        history.marked.clear()
+        history.paging = {
+            ClientResult.Ready(
+                TimelinePage(
+                    rows = listOf(
+                        MessageSummary("m-base", "bot", own = false, deleted = false, text = "OK-BASE", createdAt = 160L),
+                        MessageSummary("u-own-1", "me", own = true, deleted = false, text = "Prompt 1", createdAt = 165L),
+                        MessageSummary("u-own-2", "me", own = true, deleted = false, text = "Prompt 2", createdAt = 166L)
+                    ),
+                    older = null,
+                    trailingPeerReadId = "task-row-12",
+                    allVisibleIncomingRead = true
+                )
+            )
+        }
+        vm.onAction(ChatAction.Load("a", "dm:bot-reopened-trailing", null, "QA-Bot-R4"))
+        advanceUntilIdle()
+        assertEquals(listOf("task-row-12"), history.marked)
 
         // Case 2: DM with ONLY own prompt "u1" and trailing peer surface/task row "surface-row-9" (zero visible peer messages).
         history.marked.clear()
@@ -868,5 +968,160 @@ class OutboxMlsPresenceChatTest {
         assertEquals(4, seenOperations.toSet().size)
         val failedBubble = vm.state.value.rows.filterIsInstance<MessageItem>().last()
         assertEquals(LocalDelivery.FAILED, failedBubble.delivery)
+    }
+
+    @Test
+    fun round15EightAttachmentBurstSerializesInOrderAndCachedMlsReentryRefreshesInPlaceReactions() = runTest(timeout = 10.seconds) {
+        // 1. Eight concurrent attachment sends serialize strictly 1-by-1 without overlapping prepares.
+        val nowMs = 1_798_200_000_000L
+        var activePrepares = 0
+        var maxConcurrentPrepares = 0
+        val callSequence = mutableListOf<String>()
+        var postReactions = emptyList<MlsGroupReaction>()
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> = ClientResult.Ready(
+                MlsGroup(
+                    groupId = groupId,
+                    name = "QA-Group-R4",
+                    members = 4L,
+                    agents = 1L,
+                    approval = false,
+                    myRole = MlsGroupRole.OWNER,
+                    hostNode = null,
+                    hostIpVisible = false,
+                    push = MlsGroupPush.ALL,
+                    catchUp = MlsGroupCatchUp.IDLE,
+                    catchUpDone = 0L,
+                    catchUpTotal = 0L,
+                    privacyDelayArmed = false,
+                    privacySendAfter = null,
+                    quotaPost = null,
+                    quotaCommit = null,
+                    lastLogSeq = 10L,
+                    lastActivityAt = nowMs,
+                    unread = 0L,
+                    unreadMentions = 0L,
+                    readLogSeq = 10L,
+                    lastPost = null
+                )
+            )
+
+            override suspend fun history(
+                account: String,
+                groupId: String,
+                afterLogSeq: Long?,
+                beforeLogSeq: Long?,
+                limit: Int
+            ): ClientResult<MlsGroupHistory> {
+                val posts = if (afterLogSeq != null) {
+                    emptyList()
+                } else {
+                    listOf(
+                        MlsGroupPost(
+                            logSeq = 10L,
+                            postId = "post-10",
+                            author = MlsGroupAuthor("a-peer", "Peer", aiFlag = false, isMe = false),
+                            appendedAt = nowMs,
+                            kind = MlsGroupPostKind.TEXT,
+                            text = "Caption target",
+                            replyTo = null,
+                            mentions = emptyList(),
+                            state = MlsGroupPostState.Sent(10L),
+                            reactions = postReactions,
+                            changes = emptyList(),
+                            settingsName = null,
+                            settingsApproval = null,
+                            by = null
+                        )
+                    )
+                }
+                return ClientResult.Ready(MlsGroupHistory(posts = posts, floorLogSeq = 1L, lastLogSeq = 10L, more = false))
+            }
+
+            override suspend fun prepareGroupFile(
+                account: String,
+                groupId: String,
+                fileName: String,
+                mime: String,
+                bytes: ByteArray,
+                width: Int?,
+                height: Int?,
+                animated: Boolean?,
+                thumbnail: MediaThumbnail?
+            ): ClientResult<String> {
+                activePrepares += 1
+                maxConcurrentPrepares = maxOf(maxConcurrentPrepares, activePrepares)
+                callSequence += "prep:$fileName"
+                kotlinx.coroutines.delay(5L)
+                activePrepares -= 1
+                return ClientResult.Ready("id-$fileName")
+            }
+
+            override suspend fun sendWithPrepares(
+                account: String,
+                groupId: String,
+                prepareIds: List<String>,
+                text: String?,
+                replyTo: String?,
+                mentions: List<String>
+            ): ClientResult<MlsGroupSend> {
+                callSequence += "send:${prepareIds.single()}"
+                return ClientResult.Ready(MlsGroupSend("post-${prepareIds.single()}", MlsGroupPostState.Sent(11L)))
+            }
+
+            override suspend fun reactPost(
+                account: String,
+                groupId: String,
+                postId: String,
+                token: String,
+                remove: Boolean
+            ): ClientResult<MlsGroupReact> = ClientResult.Failed(
+                ClientProblem(
+                    ClientFailureKind.FAILED,
+                    15,
+                    ClientOutcome.NONE,
+                    statusName = ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE,
+                    check = ClientProblem.ACCOUNT_COMMAND_BACKPRESSURE,
+                    retryable = true
+                )
+            )
+
+            override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+        }
+
+        val session = MlsGroupSession(repo, backgroundScope, clock = { nowMs })
+        val vm = MlsGroupChatViewModel(session, InMemoryMlsGroupNotices(), clock = { nowMs })
+        observeMls(vm)
+        vm.onAction(ChatAction.Load("acct-1", "g-1", "g-1", "QA-Group-R4"))
+        advanceUntilIdle()
+        assertEquals(
+            emptyList<ReactionCount>(),
+            vm.state.value.rows.filterIsInstance<MessageItem>().first { it.id == "l10" }.reactions
+        )
+
+        // Fire 8 PDF attachments via sendPickedAttachment (even if fired concurrently, attachmentSendMutex serializes them).
+        for (i in 1..8) {
+            vm.sendPickedAttachment("doc$i.pdf", "application/pdf", byteArrayOf(0x25, 0x50, 0x44, 0x46, i.toByte()))
+        }
+        advanceUntilIdle()
+        assertEquals("prepares must never overlap concurrently", 1, maxConcurrentPrepares)
+        val expectedOrder = (1..8).flatMap { i -> listOf("prep:doc$i.pdf", "send:id-doc$i.pdf") }
+        assertEquals(expectedOrder, callSequence)
+
+        // 2. Cached re-entry refreshes newest loaded page so offline reaction mutations on existing posts appear immediately.
+        postReactions = listOf(MlsGroupReaction(token = "👍", count = 1, mine = false, by = listOf("a-peer")))
+        session.openGroup("acct-1", "g-1")
+        advanceUntilIdle()
+        val refreshedPost = vm.state.value.rows.filterIsInstance<MessageItem>().first { it.id == "l10" }
+        assertEquals(1, refreshedPost.reactions.size)
+        assertEquals("👍", refreshedPost.reactions.single().token)
+
+        // 3. Transient MLS mutationNotice auto-clears after 5s TTL instead of remaining sticky forever.
+        vm.onAction(ChatAction.Select("l10"))
+        vm.onAction(ChatAction.React("🔥"))
+        testScheduler.runCurrent()
+        assertEquals(GroupReason.SYNC_BUSY, vm.state.value.mls?.notice?.reason)
+        advanceUntilIdle()
+        assertNull("transient mutationNotice must auto-dismiss after TTL", vm.state.value.mls?.notice)
     }
 }

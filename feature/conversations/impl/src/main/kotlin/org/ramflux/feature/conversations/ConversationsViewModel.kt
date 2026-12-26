@@ -589,8 +589,8 @@ private fun ClientResult<Int>.countOrNull(): Int? = (this as? ClientResult.Ready
 private fun Long?.rowTime(): UiText = if (this == null || this <= 0L) UiText.Empty else UiText.RelativeTime(this)
 
 internal fun localizeAgentBridgePreview(ai: Boolean, text: String): UiText? {
-    if (!ai) return null
     val trimmed = text.trim()
+    if (trimmed.isEmpty()) return null
     val bracketCode = if (trimmed.endsWith(']')) {
         val open = trimmed.lastIndexOf('[')
         if (open >= 0) trimmed.substring(open + 1, trimmed.length - 1) else null
@@ -598,10 +598,13 @@ internal fun localizeAgentBridgePreview(ai: Boolean, text: String): UiText? {
         null
     }
     val snake = trimmed.lowercase(java.util.Locale.ROOT).replace(' ', '_')
+    // Dedicated PRX bridge status tokens (`[prx_restarted]`, `[approval_unavailable]`, `bridge connection lost`)
+    // are localized even on secondary devices where hosted-agent classification is still hydrating.
     return when {
         bracketCode == "prx_restarted" -> uiText(R.string.conversations_agent_restarted)
         bracketCode == "approval_unavailable" -> uiText(R.string.conversations_agent_approval_unavailable)
         snake == "bridge_connection_lost" -> uiText(R.string.conversations_agent_bridge_lost)
+        !ai -> null
         else -> null
     }
 }

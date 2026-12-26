@@ -23,6 +23,7 @@ data class Peer(val name: String?, val ai: Boolean) {
  */
 internal class PeerDirectory(
     private val contacts: ContactDirectoryRepository,
+    private val agents: AgentDirectoryRepository? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val freshForMillis: Long = 60_000,
     private val missRetryMillis: Long = 5_000
@@ -42,28 +43,52 @@ internal class PeerDirectory(
                 val missing = !entry.peers.keys.containsAll(wanted)
                 if (age < freshForMillis && (!missing || age < missRetryMillis)) return@withLock entry.peers
             }
-            when (val listed = contacts.contacts(account)) {
-                is ClientResult.Ready -> {
-                    val peers = withContext(Dispatchers.Default) {
-                        HashMap<String, Peer>().apply {
-                            for (row in listed.value) {
-                                val peer = Peer(row.name?.takeIf { it.isNotBlank() }, row.ai)
-                                put(row.principal, peer)
-                                row.root?.takeIf { it.isNotBlank() }?.let { put(it, peer) }
-                            }
-                        }
-                    }
-                    // Only the active account's map is kept.
-                    cache.clear()
-                    cache[account] = Entry(peers, current)
-                    peers
-                }
-                else -> entry?.peers ?: emptyMap()
+            val listedContacts = contacts.contacts(account) as? ClientResult.Ready
+            val listedAgents = readAgents(account)
+            if (listedContacts == null && listedAgents.isEmpty()) {
+                return@withLock entry?.peers ?: emptyMap()
             }
+            val peers = withContext(Dispatchers.Default) {
+                HashMap<String, Peer>().apply {
+                    for (agent in listedAgents) {
+                        val peer = Peer(agent.persona.name.takeIf { it.isNotBlank() }, ai = true)
+                        put(agent.anchor, peer)
+                        put("principal-" + agent.anchor, peer)
+                    }
+                    for (row in listedContacts?.value.orEmpty()) {
+                        val hosted = this[row.principal] ?: row.root?.takeIf { it.isNotBlank() }?.let { this[it] }
+                        val peer = Peer(
+                            name = row.name?.takeIf { it.isNotBlank() } ?: hosted?.name,
+                            ai = row.ai || hosted?.ai == true
+                        )
+                        put(row.principal, peer)
+                        row.root?.takeIf { it.isNotBlank() }?.let { put(it, peer) }
+                    }
+                }
+            }
+            // Only the active account's map is kept.
+            cache.clear()
+            cache[account] = Entry(peers, current)
+            peers
         }
     }
 
+    private suspend fun readAgents(account: String): List<AgentSummary> {
+        val repo = agents ?: return emptyList()
+        val out = ArrayList<AgentSummary>()
+        var cursor: String? = null
+        val seen = HashSet<String>()
+        repeat(MAX_AGENT_PAGES) {
+            val page = (repo.agentPage(account, cursor) as? ClientResult.Ready)?.value ?: return out
+            out.addAll(page.page.rows)
+            val next = page.page.next?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return out
+            cursor = next
+        }
+        return out
+    }
+
     companion object {
+        private const val MAX_AGENT_PAGES = 8
         /** The peer keys of a direct row: the route's root commitment, then the participants. */
         fun peers(peer: String?, participants: List<String>): List<String> =
             buildList {

@@ -919,4 +919,106 @@ class ThrottledRepositoryTransportTest {
         assertTrue(withTimeout(2_000L) { fourthRefresh.await() } is CoreResult.Success)
         assertTrue(fourthRefreshEntered.isCompleted)
     }
+
+    @Test fun readReceiptAndGroupMarkReadBypassActorSemaphoreWhileAvatarGetRemainsThrottled() = runBlocking {
+        val activeActors = AtomicInteger(0)
+        val threeHeld = CompletableDeferred<Unit>()
+        val releaseHeld = CompletableDeferred<Unit>()
+        val fourthAvatarEntered = CompletableDeferred<Unit>()
+
+        val inner = object : RepositoryTransport {
+            override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> = CoreResult.Success(JsonObject(emptyMap()))
+
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> = try {
+                readBody(request.body)
+                if (request.method == "group.avatar.get") {
+                    val current = activeActors.incrementAndGet()
+                    if (current == 3) threeHeld.complete(Unit)
+                    if (request.operationId == "avatar-4") fourthAvatarEntered.complete(Unit)
+                    try {
+                        releaseHeld.await()
+                    } finally {
+                        activeActors.decrementAndGet()
+                    }
+                }
+                CoreResult.Success(secretReply())
+            } finally {
+                request.body.close()
+            }
+
+            override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = emptyFlow()
+        }
+
+        val transport = ThrottledRepositoryTransport(inner, maxConcurrentPerAccount = 3, delayFn = {})
+        val held = List(3) { idx ->
+            async(Dispatchers.Default) {
+                transport.executeSecret(
+                    SecretRequest(
+                        "group.avatar.get",
+                        "group",
+                        "acct-a",
+                        "avatar-$idx",
+                        SecretBody.publicJson("group.avatar.get", buildJsonObject { put("group_id", "g1") })
+                    )
+                )
+            }
+        }
+        withTimeout(3_000L) { threeHeld.await() }
+
+        // Positive controls: message.receipt.read and group.mark_read bypass saturated Semaphore(3) immediately.
+        val dmRead = withTimeout(2_000L) {
+            transport.executeSecret(
+                SecretRequest(
+                    "message.receipt.read",
+                    "conversation",
+                    "acct-a",
+                    "dm-read-1",
+                    SecretBody.fields {
+                        publicText("conversation_id", "dm:bot")
+                        publicText("message_id", "m-tail")
+                        publicText("reader_id", "dev-1")
+                    }
+                )
+            )
+        }
+        assertTrue("message.receipt.read must bypass Actor Semaphore(3)", dmRead is CoreResult.Success)
+        (dmRead as CoreResult.Success).value.close()
+
+        val groupRead = withTimeout(2_000L) {
+            transport.executeSecret(
+                SecretRequest(
+                    "group.mark_read",
+                    "group",
+                    "acct-a",
+                    "grp-read-1",
+                    SecretBody.fields {
+                        publicText("group_id", "g1")
+                        publicUnsigned("log_seq", 272uL)
+                    }
+                )
+            )
+        }
+        assertTrue("group.mark_read must bypass Actor Semaphore(3)", groupRead is CoreResult.Success)
+        (groupRead as CoreResult.Success).value.close()
+
+        // Negative control: a 4th group.avatar.get still waits on Semaphore(3).
+        val fourthAvatar = async(Dispatchers.Default) {
+            transport.executeSecret(
+                SecretRequest(
+                    "group.avatar.get",
+                    "group",
+                    "acct-a",
+                    "avatar-4",
+                    SecretBody.publicJson("group.avatar.get", buildJsonObject { put("group_id", "g1") })
+                )
+            )
+        }
+        delay(80L)
+        assertFalse("group.avatar.get must stay queued behind saturated Actor permits", fourthAvatarEntered.isCompleted)
+
+        releaseHeld.complete(Unit)
+        assertTrue(held.awaitAll().all { it is CoreResult.Success })
+        assertTrue(withTimeout(2_000L) { fourthAvatar.await() } is CoreResult.Success)
+        assertTrue(fourthAvatarEntered.isCompleted)
+    }
 }

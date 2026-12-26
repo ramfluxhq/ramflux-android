@@ -187,7 +187,20 @@ internal class DefaultTaskDirectoryRepository(transport: RepositoryTransport) : 
         is CoreUpdate.Terminal -> if (update.kind == "resync_required") ClientResult.Ready(Unit)
             else ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 27, ClientOutcome.NONE))
     } }
-    private fun TaskDisplay.app() = TaskRecord(id, conversation, version, title, state, requester, assignee, steps.map { TaskStep(it.id, it.title, it.state, it.intervention) }, result, pending, stalled)
+    private fun TaskDisplay.app() = TaskRecord(
+        id,
+        conversation,
+        version,
+        title,
+        state,
+        requester,
+        assignee,
+        steps.map { TaskStep(it.id, it.title, it.state, it.intervention) },
+        result,
+        pending,
+        stalled,
+        createdAt = createdAt,
+    )
     private fun valid(value: String) = value.isNotBlank() && value.length <= 4096
     private companion object {
         const val TASK_PAGE = 50

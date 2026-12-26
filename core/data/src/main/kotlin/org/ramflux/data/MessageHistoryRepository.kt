@@ -195,6 +195,7 @@ data class TimelinePage(
     val rows: List<TimelineSummary>,
     val older: String?,
     val trailingPeerReadId: String? = null,
+    val allVisibleIncomingRead: Boolean = false,
 ) {
     override fun toString() = "TimelinePage(<redacted>)"
 }

@@ -6,8 +6,20 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
 data class TaskStep(val id: String, val title: String, val state: String, val intervention: String?)
-data class TaskRecord(val id: String, val conversation: String, val version: ULong, val title: String, val state: String,
-    val requester: String?, val assignee: String, val steps: List<TaskStep>, val result: String?, val pendingResolution: Boolean, val stalled: Boolean) {
+data class TaskRecord(
+    val id: String,
+    val conversation: String,
+    val version: ULong,
+    val title: String,
+    val state: String,
+    val requester: String?,
+    val assignee: String,
+    val steps: List<TaskStep>,
+    val result: String?,
+    val pendingResolution: Boolean,
+    val stalled: Boolean,
+    val createdAt: Long? = null,
+) {
     val decidable get() = state == "proposed" && !pendingResolution && version < ULong.MAX_VALUE
     val cancellable get() = state in setOf("proposed", "running", "needs_me") && !pendingResolution
     override fun toString() = "TaskRecord(<redacted>)"

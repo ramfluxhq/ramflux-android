@@ -6,8 +6,12 @@ package org.ramflux.data
 import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -34,7 +38,13 @@ import org.ramflux.sdk.TimelineAttachment
 /** Directory pages read at most to resolve titles for the storage screen. */
 private const val TITLE_PAGES = 50
 
-class DefaultMessageHistoryRepository(private val transport: RepositoryTransport) : MessageHistoryRepository, AttachmentHost {
+class DefaultMessageHistoryRepository(
+    private val transport: RepositoryTransport,
+    private val retryScope: CoroutineScope? = null,
+    contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(transport),
+    agents: AgentDirectoryRepository? = null,
+    private val onReadCommitted: ((String) -> Unit)? = null,
+) : MessageHistoryRepository, AttachmentHost {
     constructor(client: org.ramflux.sdk.CoreClient) : this(SdkRepositoryTransport { client })
     private val source = DefaultConversationsRepository(transport)
     private val sends = linkedMapOf<String, Attempt<SendReceipt>>()
@@ -42,9 +52,12 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
     private val mutations = linkedMapOf<String, Attempt<Unit>>()
     private val devices = DefaultDeviceDirectoryRepository(transport)
     private val readers = HashMap<String, String>()
-    private val directory = PeerDirectory(DefaultContactDirectoryRepository(transport))
+    private val directory = PeerDirectory(contacts, agents = agents)
     private data class CachedHeader(val header: ConversationHeader, val cachedAtMs: Long)
     private val headerCache = LinkedHashMap<Pair<String, String>, CachedHeader>(64, 0.75f, true)
+    private data class PendingReadTarget(val message: String, val reader: String?)
+    private val pendingReadTargets = LinkedHashMap<Pair<String, String>, PendingReadTarget>(64, 0.75f, true)
+    private val pendingReadJobs = HashMap<Pair<String, String>, Job>()
     internal var clock: () -> Long = System::currentTimeMillis
 
     override fun repositoryTransport(): RepositoryTransport = transport
@@ -91,6 +104,7 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
                             page.rows.asReversed().map { summary(it, peers) },
                             page.nextBefore,
                             page.trailingPeerReadId,
+                            page.allVisibleIncomingRead,
                         ),
                     )
                 }
@@ -102,11 +116,53 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
         if (!identity(account) || !identity(conversation) || !identity(message)) return invalid()
         val reader = when (val device = localDevice(account)) {
             is ClientResult.Ready -> device.value
-            is ClientResult.Failed -> return device
+            is ClientResult.Failed -> {
+                if (isTransientMarkReadProblem(device.problem)) {
+                    scheduleBackgroundMarkReadRetry(account, conversation, message, reader = null)
+                }
+                return device
+            }
             is ClientResult.Unavailable -> return device
         }
-        // The SDK derives the sender's device and delivery route from the stored message and sends the peer-visible
-        // read receipt (CHAT-ACTIONS-01); the body names only the conversation, the message and this reader.
+        return when (val result = dispatchReadReceipt(account, conversation, message, reader)) {
+            is ClientResult.Failed -> {
+                if (isTransientMarkReadProblem(result.problem)) {
+                    scheduleBackgroundMarkReadRetry(account, conversation, message, reader)
+                }
+                result
+            }
+            is ClientResult.Ready -> {
+                cancelPendingMarkRead(account to conversation)
+                synchronized(headerCache) { headerCache.remove(account to conversation) }
+                onReadCommitted?.invoke(account)
+                result
+            }
+            is ClientResult.Unavailable -> result
+        }
+    }
+
+    fun clearPendingReads(account: String) {
+        val jobsToCancel = ArrayList<Job>()
+        synchronized(pendingReadTargets) {
+            val keys = pendingReadTargets.keys.filter { it.first == account }
+            for (key in keys) {
+                pendingReadTargets.remove(key)
+                pendingReadJobs.remove(key)?.let(jobsToCancel::add)
+            }
+            val orphanJobs = pendingReadJobs.keys.filter { it.first == account }
+            for (key in orphanJobs) {
+                pendingReadJobs.remove(key)?.let(jobsToCancel::add)
+            }
+        }
+        jobsToCancel.forEach { it.cancel() }
+    }
+
+    private suspend fun dispatchReadReceipt(
+        account: String,
+        conversation: String,
+        message: String,
+        reader: String
+    ): ClientResult<Unit> {
         val body = SecretBody.fields {
             publicText("conversation_id", conversation)
             publicText("message_id", message)
@@ -117,6 +173,94 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
             is CoreResult.Success -> {
                 result.value.close()
                 ClientResult.Ready(Unit)
+            }
+        }
+    }
+
+    private fun isTransientMarkReadProblem(problem: ClientProblem): Boolean = problem.isAccountCommandBackpressure ||
+        problem.statusName == SendRefusals.NETWORKING_PENDING ||
+        problem.check == SendRefusals.NETWORKING_PENDING ||
+        problem.statusName == "Unavailable" ||
+        problem.check == "Unavailable"
+
+    private fun cancelPendingMarkRead(key: Pair<String, String>) {
+        val job = synchronized(pendingReadTargets) {
+            pendingReadTargets.remove(key)
+            pendingReadJobs.remove(key)
+        }
+        job?.cancel()
+    }
+
+    private fun scheduleBackgroundMarkReadRetry(account: String, conversation: String, message: String, reader: String?) {
+        val scope = retryScope ?: return
+        val key = account to conversation
+        synchronized(pendingReadTargets) {
+            if (pendingReadTargets.size >= 64 && key !in pendingReadTargets) {
+                val eldest = pendingReadTargets.keys.firstOrNull()
+                if (eldest != null) {
+                    pendingReadTargets.remove(eldest)
+                    pendingReadJobs.remove(eldest)?.cancel()
+                }
+            }
+            val effectiveReader = reader ?: pendingReadTargets[key]?.reader
+            pendingReadTargets[key] = PendingReadTarget(message, effectiveReader)
+            if (pendingReadJobs[key]?.isActive == true) return
+            pendingReadJobs[key] = scope.launch {
+                try {
+                    for (delayMs in MARK_READ_REPO_RETRY_DELAYS_MS) {
+                        delay(delayMs)
+                        val target = synchronized(pendingReadTargets) { pendingReadTargets[key] } ?: return@launch
+                        val resolvedReader = target.reader ?: when (val dev = localDevice(account)) {
+                            is ClientResult.Ready -> dev.value.also { r ->
+                                synchronized(pendingReadTargets) {
+                                    val cur = pendingReadTargets[key]
+                                    if (cur != null && cur.reader == null) {
+                                        pendingReadTargets[key] = cur.copy(reader = r)
+                                    }
+                                }
+                            }
+                            is ClientResult.Failed -> if (isTransientMarkReadProblem(dev.problem)) continue else {
+                                synchronized(pendingReadTargets) { pendingReadTargets.remove(key) }
+                                return@launch
+                            }
+                            is ClientResult.Unavailable -> {
+                                synchronized(pendingReadTargets) { pendingReadTargets.remove(key) }
+                                return@launch
+                            }
+                        }
+                        when (val retry = dispatchReadReceipt(account, conversation, target.message, resolvedReader)) {
+                            is ClientResult.Ready -> {
+                                val settled = synchronized(pendingReadTargets) {
+                                    if (pendingReadTargets[key]?.message == target.message) {
+                                        pendingReadTargets.remove(key)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                synchronized(headerCache) { headerCache.remove(key) }
+                                onReadCommitted?.invoke(account)
+                                if (settled) return@launch
+                            }
+                            is ClientResult.Failed -> {
+                                if (!isTransientMarkReadProblem(retry.problem)) {
+                                    synchronized(pendingReadTargets) {
+                                        if (pendingReadTargets[key]?.message == target.message) {
+                                            pendingReadTargets.remove(key)
+                                        }
+                                    }
+                                    return@launch
+                                }
+                            }
+                            is ClientResult.Unavailable -> {
+                                synchronized(pendingReadTargets) { pendingReadTargets.remove(key) }
+                                return@launch
+                            }
+                        }
+                    }
+                } finally {
+                    synchronized(pendingReadTargets) { pendingReadJobs.remove(key) }
+                }
             }
         }
     }
@@ -708,6 +852,7 @@ class DefaultMessageHistoryRepository(private val transport: RepositoryTransport
         private const val PAGE = 100
         private const val HEADER_CACHE_LIMIT = 128
         private const val HEADER_CACHE_TTL_MS = 30_000L
+        private val MARK_READ_REPO_RETRY_DELAYS_MS = listOf(800L, 1_600L, 3_200L, 6_000L, 10_000L, 15_000L, 20_000L)
 
         /**
          * Transport/lifecycle codes (`TransportUnavailable`, `Timeout`, `RateLimited`, `AccountBusy`, `Closed`, `Suspended`)

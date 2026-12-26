@@ -214,4 +214,56 @@ class AdversarialConversationsSyncTest {
         runCurrent()
         assertEquals(listOf("dm:started", "dm:existing"), vm.state.value.rows.map { it.id })
     }
+
+    @Test
+    fun round15BridgeStatusPreviewLocalizesEvenWhenSecondaryDeviceAiFlagIsFalse() = runTest(timeout = 5.seconds) {
+        val directory = FakeConversationDirectory().apply {
+            response = {
+                ClientResult.Ready(
+                    ConversationPage(
+                        listOf(
+                            ConversationSummary(
+                                id = "dm:bot",
+                                title = "QA-Bot-R4",
+                                unread = 0uL,
+                                archived = false,
+                                isUnread = false,
+                                lastActivity = 1_766_000_050L,
+                                ai = false,
+                                preview = ConversationPreview.Text("bridge connection lost")
+                            ),
+                            ConversationSummary(
+                                id = "dm:human",
+                                title = "Alice",
+                                unread = 0uL,
+                                archived = false,
+                                isUnread = false,
+                                lastActivity = 1_766_000_040L,
+                                ai = false,
+                                preview = ConversationPreview.Text("normal human message")
+                            )
+                        ),
+                        null
+                    )
+                )
+            }
+        }
+        val vm = ConversationsViewModel(
+            directory,
+            FakeConversationAccounts(),
+            FakeConversationSession()
+        ).also { it.work = UnconfinedTestDispatcher(testScheduler) }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        vm.onAction(ConversationsAction.Visible(true))
+        runCurrent()
+
+        val botRow = vm.state.value.rows.first { it.id == "dm:bot" }
+        assertTrue(
+            "dedicated PRX bridge status token must localize to UiText.Resource even when ai=false",
+            botRow.summary is UiText.Resource
+        )
+        // Negative control: normal human messages stay verbatim UiText.Untrusted (never mistaken for bridge status).
+        val humanRow = vm.state.value.rows.first { it.id == "dm:human" }
+        assertEquals(UiText.Untrusted("normal human message", org.ramflux.designsystem.UntrustedKind.Excerpt), humanRow.summary)
+    }
 }

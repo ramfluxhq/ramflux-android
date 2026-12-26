@@ -120,6 +120,7 @@ class ChatViewModel @Inject constructor(
     private var lastConfirmedMarked: String? = null
     private var trailingPeerReadId: String? = null
     private var lastMarkedTrailingId: String? = null
+    private var allVisibleIncomingRead = false
     private var markRefused = false
     private var unreadAtOpen = 0L
     private var dividerPlaced = false
@@ -445,11 +446,8 @@ class ChatViewModel @Inject constructor(
                     }
                     if (currentTarget != null) {
                         reconcileInFlightSends(currentTarget)
-                        if (!detached && window.none { it.isIncomingReadable() }) {
-                            markTrailingPeerReadIfNeeded(currentTarget)
-                        }
+                        reconcileReadWatermark(currentTarget)
                     }
-                    lastShownId?.let(::shown)
                 }
             }
             is ChatAction.Draft -> if (!local.value.sending && target != null && session.status.value.phase == ClientPhase.OPEN) {
@@ -823,9 +821,7 @@ class ChatViewModel @Inject constructor(
                             )
                         }
                         publish()
-                        if (!detached && window.none { it.isIncomingReadable() }) {
-                            markTrailingPeerReadIfNeeded(currentTarget)
-                        }
+                        reconcileReadWatermark(currentTarget)
                         loadCards(currentTarget)
                         loadTasks(currentTarget)
                         reconcileInFlightSends(currentTarget)
@@ -1740,11 +1736,13 @@ class ChatViewModel @Inject constructor(
             window.addAll(mapped)
             older = page.older
             trailingPeerReadId = page.trailingPeerReadId
+            allVisibleIncomingRead = page.allVisibleIncomingRead
             reconcileTextOutbox(readTicket)
             return
         }
         if (detached) return
         trailingPeerReadId = page.trailingPeerReadId
+        allVisibleIncomingRead = page.allVisibleIncomingRead
         val ids = mapped.mapTo(HashSet(mapped.size)) { it.id }
         val overlap = window.indexOfFirst { it.id in ids }
         if (overlap < 0) {
@@ -1904,6 +1902,7 @@ class ChatViewModel @Inject constructor(
     private fun shown(id: String) {
         val currentTarget = target ?: return
         val isTrailingSurfaceOrTask = id.startsWith(TASK_PREFIX) ||
+            id.startsWith(STANDALONE_APPROVAL_PREFIX) ||
             local.value.rows.any { (it is CardItem || it is TaskItem) && it.id == id }
         val index = window.indexOfFirst { it.id == id }
         if (index < 0 && !isTrailingSurfaceOrTask) return
@@ -1939,10 +1938,13 @@ class ChatViewModel @Inject constructor(
         val generation = session.status.value.generation
         lastMarked = incoming.id
         viewModelScope.launch {
-            val result = history.markRead(currentTarget.account, currentTarget.conversation, incoming.id)
+            val result = markReadWithBackpressureRetry(currentTarget.account, currentTarget.conversation, incoming.id)
             if (target != currentTarget || generation != session.status.value.generation) return@launch
             when (result) {
-                is ClientResult.Ready -> confirmMarked(incoming.id)
+                is ClientResult.Ready -> {
+                    confirmMarked(incoming.id)
+                    if (atIncomingTail) allVisibleIncomingRead = true
+                }
                 is ClientResult.Unavailable -> {
                     clientDebugEvent("chat.mark_read.unavailable:" + result.reason.name)
                     if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
@@ -1956,10 +1958,17 @@ class ChatViewModel @Inject constructor(
                     }
                     clientDebugEvent("chat.mark_read.failed:" + code)
                     if (fallback != null && shouldFallbackCallRead(result.problem)) {
-                        val fallbackResult = history.markRead(currentTarget.account, currentTarget.conversation, fallback.id)
+                        val fallbackResult = markReadWithBackpressureRetry(
+                            currentTarget.account,
+                            currentTarget.conversation,
+                            fallback.id
+                        )
                         if (target != currentTarget || generation != session.status.value.generation) return@launch
                         when (fallbackResult) {
-                            is ClientResult.Ready -> confirmMarked(fallback.id)
+                            is ClientResult.Ready -> {
+                                confirmMarked(fallback.id)
+                                if (atIncomingTail) allVisibleIncomingRead = true
+                            }
                             is ClientResult.Unavailable -> {
                                 clientDebugEvent("chat.mark_read.fallback_unavailable:" + fallbackResult.reason.name)
                                 if (lastMarked == incoming.id) lastMarked = lastConfirmedMarked
@@ -1978,6 +1987,34 @@ class ChatViewModel @Inject constructor(
                     }
                 }
             }
+        }
+    }
+
+    private fun reconcileReadWatermark(currentTarget: Target) {
+        if (detached || markRefused || !session.status.value.isLive()) return
+        lastShownId?.let(::shown)
+        if (!detached && (allVisibleIncomingRead || window.none { it.isIncomingReadable() })) {
+            markTrailingPeerReadIfNeeded(currentTarget, window.lastOrNull { it.isIncomingReadable() }?.id)
+        }
+    }
+
+    private suspend fun markReadWithBackpressureRetry(account: String, conversation: String, messageId: String): ClientResult<Unit> {
+        var attempt = 0
+        while (true) {
+            val result = withContext(NonCancellable) {
+                history.markRead(account, conversation, messageId)
+            }
+            val isTransient = result is ClientResult.Failed && (
+                result.problem.isAccountCommandBackpressure ||
+                    result.problem.statusName == SendRefusals.NETWORKING_PENDING ||
+                    result.problem.check == SendRefusals.NETWORKING_PENDING
+                )
+            if (isTransient && attempt < MARK_READ_BACKPRESSURE_DELAYS_MS.size) {
+                delay(MARK_READ_BACKPRESSURE_DELAYS_MS[attempt])
+                attempt++
+                continue
+            }
+            return result
         }
     }
 
@@ -2003,11 +2040,12 @@ class ChatViewModel @Inject constructor(
             if (next > current) lastMarked = visibleId
         }
         viewModelScope.launch {
-            val result = history.markRead(currentTarget.account, currentTarget.conversation, trailingId)
+            val result = markReadWithBackpressureRetry(currentTarget.account, currentTarget.conversation, trailingId)
             if (target != currentTarget || generation != session.status.value.generation) return@launch
             when (result) {
                 is ClientResult.Ready -> {
                     latestIncomingVisibleId?.let(::confirmMarked)
+                    allVisibleIncomingRead = true
                 }
                 is ClientResult.Unavailable -> {
                     clientDebugEvent("chat.mark_read.unavailable:" + result.reason.name)
@@ -2025,7 +2063,27 @@ class ChatViewModel @Inject constructor(
                     }
                     clientDebugEvent("chat.mark_read.failed:" + code)
                     if (lastMarkedTrailingId == trailingId) lastMarkedTrailingId = null
-                    if (latestIncomingVisibleId != null && lastMarked == latestIncomingVisibleId) {
+                    val isTransient = result.problem.isAccountCommandBackpressure ||
+                        result.problem.statusName == SendRefusals.NETWORKING_PENDING ||
+                        result.problem.check == SendRefusals.NETWORKING_PENDING
+                    if (!isTransient && latestIncomingVisibleId != null && latestIncomingVisibleId != trailingId) {
+                        val fallbackResult = markReadWithBackpressureRetry(
+                            currentTarget.account,
+                            currentTarget.conversation,
+                            latestIncomingVisibleId
+                        )
+                        if (target != currentTarget || generation != session.status.value.generation) return@launch
+                        when (fallbackResult) {
+                            is ClientResult.Ready -> confirmMarked(latestIncomingVisibleId)
+                            is ClientResult.Unavailable -> {
+                                if (lastMarked == latestIncomingVisibleId) lastMarked = lastConfirmedMarked
+                                markRefused = true
+                            }
+                            is ClientResult.Failed -> {
+                                if (lastMarked == latestIncomingVisibleId) lastMarked = lastConfirmedMarked
+                            }
+                        }
+                    } else if (latestIncomingVisibleId != null && lastMarked == latestIncomingVisibleId) {
                         lastMarked = lastConfirmedMarked
                     }
                 }
@@ -2364,6 +2422,7 @@ class ChatViewModel @Inject constructor(
         lastConfirmedMarked = null
         trailingPeerReadId = null
         lastMarkedTrailingId = null
+        allVisibleIncomingRead = false
         markRefused = false
         unreadAtOpen = 0
         dividerPlaced = false
@@ -3753,9 +3812,15 @@ class ChatViewModel @Inject constructor(
                 cardRefs.remove(oldest.ref)
                 cards.dispose(currentTarget.account, oldest.ref)
             }
-            if (changed && target == currentTarget) publish()
+            if (changed && target == currentTarget) {
+                publish()
+                reconcileReadWatermark(currentTarget)
+            }
         }
     }
+
+    private fun normalizeTimelineSeconds(raw: Long?): Long? =
+        raw?.takeIf { it > 0L }?.let { if (it > EPOCH_MILLIS_THRESHOLD) it / 1_000L else it }
 
     /** Places each card by its creation time; the window is already in reading order. */
     private fun withCards(rows: List<TimelineItem>): List<TimelineItem> {
@@ -3763,9 +3828,9 @@ class ChatViewModel @Inject constructor(
         val account = target?.account ?: return rows
         val out = ArrayList<TimelineItem>(rows.size + cardRefs.size)
         out.addAll(rows)
-        cardRefs.values.sortedBy { it.createdAt ?: Long.MAX_VALUE }.forEach { meta ->
+        cardRefs.values.sortedBy { normalizeTimelineSeconds(it.createdAt) ?: Long.MAX_VALUE }.forEach { meta ->
             val item = cards.state(account, meta.ref)?.let { cardItem(meta, it) } ?: return@forEach
-            val at = meta.createdAt
+            val at = item.sentAt
             val later = if (at == null) -1 else out.indexOfFirst { it.sentAt?.let { sent -> sent > at } == true }
             val index = if (later < 0) out.size else later
             out.add(index, item)
@@ -3776,7 +3841,15 @@ class ChatViewModel @Inject constructor(
     private fun cardItem(meta: CardSurfaceRef, state: CardState): CardItem {
         val stale = cardStale[meta.ref]
         val images = cards.images(target?.account.orEmpty())
-        return CardItem("card:" + meta.ref, meta.createdAt, meta.ref, state, stale?.first, stale?.second ?: 0, images)
+        return CardItem(
+            "card:" + meta.ref,
+            normalizeTimelineSeconds(meta.createdAt),
+            meta.ref,
+            state,
+            stale?.first,
+            stale?.second ?: 0,
+            images
+        )
     }
 
     /** A control event from the timeline. A `pending_submit` is submitted once; a stale answer reverts the field. */
@@ -4048,6 +4121,7 @@ class ChatViewModel @Inject constructor(
                 taskNotices.keys.retainAll(validNoticeIds)
                 reconcileTaskConfirm()
                 publish()
+                reconcileReadWatermark(currentTarget)
             } finally {
                 val retry = taskReloadPending
                 taskReloadPending = false
@@ -4112,15 +4186,26 @@ class ChatViewModel @Inject constructor(
             }
         }
         if (taskRecords.isEmpty() && standalone.isEmpty()) return rows
-        val out = ArrayList<TimelineItem>(rows.size + taskRecords.size + standalone.size)
-        out.addAll(rows)
+        val oldestWindowSentAt = if (older != null) {
+            rows.firstNotNullOfOrNull { it.sentAt?.takeIf { s -> s > 0L } }
+        } else {
+            null
+        }
+        val taskItems = ArrayList<TaskItem>(taskRecords.size + standalone.size)
         for (record in taskRecords.values) {
             val linked = approvalsByTask[record.id].orEmpty()
                 .sortedByDescending { it.decidable }
                 .toPersistentList()
-            out += TaskItem(
+            val normalizedAt = normalizeTimelineSeconds(record.createdAt)
+            val olderTerminal = oldestWindowSentAt != null &&
+                isTaskTerminal(record) &&
+                linked.none { it.decidable } &&
+                normalizedAt != null &&
+                normalizedAt < oldestWindowSentAt
+            if (olderTerminal) continue
+            taskItems += TaskItem(
                 id = TASK_PREFIX + record.id,
-                sentAt = null,
+                sentAt = normalizedAt,
                 task = record,
                 approvals = linked,
                 expanded = record.id in taskExpanded,
@@ -4144,7 +4229,7 @@ class ChatViewModel @Inject constructor(
                 pendingResolution = true,
                 stalled = false
             )
-            out += TaskItem(
+            taskItems += TaskItem(
                 id = TASK_PREFIX + syntheticId,
                 sentAt = null,
                 task = placeholderRecord,
@@ -4154,6 +4239,16 @@ class ChatViewModel @Inject constructor(
                 notice = taskNotices[syntheticId],
                 standaloneApproval = true
             )
+        }
+        if (taskItems.isEmpty()) return rows
+        taskItems.sortBy { it.sentAt ?: Long.MAX_VALUE }
+        val out = ArrayList<TimelineItem>(rows.size + taskItems.size)
+        out.addAll(rows)
+        for (item in taskItems) {
+            val at = item.sentAt
+            val later = if (at == null) -1 else out.indexOfFirst { it.sentAt?.let { sent -> sent > at } == true }
+            val index = if (later < 0) out.size else later
+            out.add(index, item)
         }
         return out
     }
@@ -4661,6 +4756,9 @@ private fun isDeterministicSendRefusal(problem: ClientProblem): Boolean =
 /** Bounded automatic online retry schedule (2s, 5s, 10s) before settling a transient text failure. */
 private val ONLINE_RETRY_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L)
 
+/** Bounded retry schedule (250ms, 600ms, 1200ms) when `message.receipt.read` hits transient `account_command_backpressure`. */
+private val MARK_READ_BACKPRESSURE_DELAYS_MS = listOf(250L, 600L, 1_200L)
+
 /** Bounded status reconciliation delays (ms) for async `pending` sends in case `conversation.send.changed` is missed. */
 private val ASYNC_STATUS_POLL_DELAYS_MS = listOf(0L, 120L, 400L, 1_200L, 3_000L, 7_000L, 12_000L, 25_000L)
 
@@ -4822,6 +4920,7 @@ private const val WATCH_RETRY_INITIAL_MS = 250L
 private const val WATCH_RETRY_MAX_MS = 30_000L
 private const val TASK_PREFIX = "task:"
 private const val STANDALONE_APPROVAL_PREFIX = "approval:"
+private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
 private const val TASK_PAGES = 4
 private const val PERMISSION_PAGES = 4
 private val TERMINAL_TASK_STATES = setOf("done", "completed", "failed", "cancelled", "canceled")

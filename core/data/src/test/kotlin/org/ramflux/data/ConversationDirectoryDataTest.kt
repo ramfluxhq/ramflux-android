@@ -23,12 +23,12 @@ class ConversationDirectoryDataTest {
             assertEquals("opaque-next", page.nextCursor)
             abi.completionBody = buildJsonObject {
                 put("conversations", buildJsonArray { add(buildJsonObject {
-                    put("id", "manual"); put("title", "Manual"); put("unread_count", 0); put("is_unread", true)
+                    put("id", "stale-flag"); put("title", "StaleFlag"); put("unread_count", 0); put("is_unread", true)
                     put("last_activity", 1700000000); put("archived", false); put("hidden", false)
                 }) }); put("next_cursor", JsonNull)
             }
-            val manual = (repo.page("account", null) as ClientResult.Ready).value.rows.single()
-            assertEquals(0uL, manual.unread); assertTrue(manual.isUnread); assertEquals(1700000000L, manual.lastActivity)
+            val cleared = (repo.page("account", null) as ClientResult.Ready).value.rows.single()
+            assertEquals(0uL, cleared.unread); assertFalse(cleared.isUnread); assertEquals(1700000000L, cleared.lastActivity)
             val request = abi.submitted.first()
             assertEquals("conversation.directory", request["method"]?.jsonPrimitive?.content)
             assertEquals("account", request["account_id"]?.jsonPrimitive?.content)

@@ -262,6 +262,20 @@ class ChatScreenTest {
         compose.onNodeWithContentDescription("Video call").assertDoesNotExist()
     }
 
+    @Test fun preHydrationLoadingHeaderSuppressesCallActionsUntilTitleAiResolves() {
+        val state = ChatState(
+            loaded = false,
+            loading = true,
+            title = UiText.Data("QA-Bot-R4"),
+            titleAi = false
+        )
+        compose.setContent {
+            RamfluxTheme { ChatScreen(state, {}, clock = clock, showDetails = true, showCall = true, showVideoCall = true) }
+        }
+        compose.onNodeWithContentDescription("Call").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Video call").assertDoesNotExist()
+    }
+
     @Test fun theReactionPlusOpensThePlatformEmojiPicker() {
         val state = ChatState(
             loaded = true,

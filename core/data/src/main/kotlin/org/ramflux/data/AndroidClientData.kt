@@ -60,16 +60,29 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val nodes: NodeSetupRepository = DefaultNodeSetupRepository(driver.transport, builtinNodes = BuiltinNodes.load(context.applicationContext))
     val accounts: AccountAccessRepository = accountsRepo
     val ceremony: AccountCeremonyRepository = DefaultAccountCeremonyRepository(driver.transport)
-    val conversations: ConversationDirectoryRepository = DefaultConversationDirectoryRepository(driver.transport)
-    val history: MessageHistoryRepository = DefaultMessageHistoryRepository(driver.transport)
+    val agents: AgentDirectoryRepository = DefaultAgentDirectoryRepository(driver.transport)
+    val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(driver.transport, agents = agents)
+    private val conversationDirectory = DefaultConversationDirectoryRepository(
+        driver.transport,
+        contacts = contacts,
+        agents = agents,
+    )
+    val conversations: ConversationDirectoryRepository = conversationDirectory
+    val history: MessageHistoryRepository = DefaultMessageHistoryRepository(
+        driver.transport,
+        CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        contacts = contacts,
+        agents = agents,
+        onReadCommitted = conversationDirectory::notifyLocalReadCommitted,
+    ).also { repo ->
+        accountStores.register { account -> repo.clearPendingReads(account) }
+    }
     val calls: CallDirectoryRepository = DefaultCallDirectoryRepository(driver.transport)
     val avatars: AvatarRepository = DefaultAvatarRepository(driver.transport, File(context.applicationContext.cacheDir, "avatars")).also { store ->
         accountStores.register(store)
         accountStores.onActivity(store)
     }
     val taskDirectory: TaskDirectoryRepository = DefaultTaskDirectoryRepository(driver.transport)
-    val agents: AgentDirectoryRepository = DefaultAgentDirectoryRepository(driver.transport)
-    val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(driver.transport)
     val identity: ContactIdentityRepository = DefaultContactIdentityRepository(driver.transport)
     val devices: DeviceDirectoryRepository = DefaultDeviceDirectoryRepository(driver.transport)
     val security: AccountSecurityRepository = DefaultAccountSecurityRepository(driver.transport, stores = accountStores)

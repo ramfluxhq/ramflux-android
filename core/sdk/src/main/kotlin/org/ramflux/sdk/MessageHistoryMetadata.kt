@@ -69,13 +69,15 @@ data class TimelineAttachment(
 }
 
 /**
- * One `message.read` page: visible rows, the backwards cursor passed back unchanged as `before_order_key`, and
- * [trailingPeerReadId] when a hidden peer row (`"task"` or `"surface"`) sits newer than every visible incoming row.
+ * One `message.read` page: visible rows, the backwards cursor passed back unchanged as `before_order_key`,
+ * [trailingPeerReadId] when a hidden peer row (`"task"` or `"surface"`) sits newer than every visible incoming row,
+ * and [allVisibleIncomingRead] when Core's `read_through_message_id` already covers the newest visible incoming row.
  */
 data class MessageHistoryPage(
     val rows: List<TimelineMetadata>,
     val nextBefore: String?,
     val trailingPeerReadId: String? = null,
+    val allVisibleIncomingRead: Boolean = false,
 ) {
     override fun toString() = "MessageHistoryPage(<redacted>)"
 }
@@ -187,7 +189,18 @@ data class MessageDelivery(
 
 object MessageHistoryMetadataReader {
     private const val SCHEMA = "ramflux.message.read_model.v1"
-    private val HIDDEN = setOf("edit", "reaction", "receipt", "delete", "typing", "control", "surface", "task", "self_sync")
+    private val HIDDEN = setOf(
+        "edit",
+        "reaction",
+        "receipt",
+        "delete",
+        "typing",
+        "control",
+        "surface",
+        "task",
+        "self_sync",
+        "unsupported",
+    )
     private val RECEIPT_STATES = setOf("sent", "delivered", "read")
     private val DELIVERY_STATES = setOf("submitted", "failed", "local", "pending")
     private const val MAX_DELIVERIES = 512
@@ -217,25 +230,45 @@ object MessageHistoryMetadataReader {
             require(normalized.distinct().size == normalized.size)
             val overlays = overlays(fields, rows)
             val visible = ArrayList<TimelineMetadata>(rows.size)
+            val readThroughId = fields.text(fields.root, "read_through_message_id")?.takeIf { it.isNotEmpty() }
+            var seenReadThrough = false
+            var hasVisibleIncoming = false
+            var readThroughCoversVisibleIncoming = false
             var newestCountedPeerId: String? = null
             var newestCountedPeerHidden = false
             for (row in rows) {
                 require(fields.text(row, "conversation_id", true) == pageConversation)
-                val kind = fields.text(row, "kind").orEmpty()
-                if (newestCountedPeerId == null) {
-                    val own = fields.optionalBoolean(row, "is_own") == true
-                    val tombstone = fields.text(row, "state") == "tombstone" ||
-                        fields.field(row, "erasure")?.kind == 123
-                    if (!own && !tombstone && (kind !in HIDDEN || kind == "task" || kind == "surface")) {
-                        newestCountedPeerId = requireNotNull(fields.text(row, "id", true))
-                        newestCountedPeerHidden = kind in HIDDEN
-                    }
+                val rowId = requireNotNull(fields.text(row, "id", true))
+                if (readThroughId != null && rowId == readThroughId) {
+                    seenReadThrough = true
                 }
-                if (kind in HIDDEN) continue
+                val kind = fields.text(row, "kind").orEmpty()
+                val state = fields.text(row, "state")
+                val own = fields.optionalBoolean(row, "is_own") == true
+                val tombstone = state == "tombstone" ||
+                    fields.field(row, "erasure")?.kind == 123
+                val hidden = kind in HIDDEN || state == "unsupported"
+                if (newestCountedPeerId == null && !own && !tombstone) {
+                    newestCountedPeerId = rowId
+                    newestCountedPeerHidden = hidden
+                }
+                if (hidden) continue
+                if (!own && !tombstone && !hasVisibleIncoming) {
+                    hasVisibleIncoming = true
+                    readThroughCoversVisibleIncoming = seenReadThrough
+                }
                 visible += rowOf(fields, row, pageConversation, kind, overlays)
             }
             val trailingPeerReadId = newestCountedPeerId.takeIf { newestCountedPeerHidden }
-            CoreResult.Success(MessageHistoryPage(withPreviews(visible), nextBefore(fields), trailingPeerReadId))
+            val allVisibleIncomingRead = !hasVisibleIncoming || readThroughCoversVisibleIncoming
+            CoreResult.Success(
+                MessageHistoryPage(
+                    withPreviews(visible),
+                    nextBefore(fields),
+                    trailingPeerReadId,
+                    allVisibleIncomingRead,
+                ),
+            )
         }
     } catch (_: Exception) {
         CoreResult.Failure(CoreError.InvalidResponse())
