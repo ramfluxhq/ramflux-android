@@ -34,10 +34,17 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.max
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
 
@@ -74,7 +81,10 @@ fun KitComposer(
     expressionLabel: String = "smile-plus",
     onInputFocused: (() -> Unit)? = null,
     cursor: Int? = null,
-    onDraftChange: ((String, Int) -> Unit)? = null
+    onDraftChange: ((String, Int) -> Unit)? = null,
+    showMic: Boolean = false,
+    micLabel: String = "mic",
+    micModifier: Modifier = Modifier
 ) {
     val theme = LocalRFTheme.current
     val dark = theme.bg.luminance() < COMPOSER_DARK_LUMINANCE
@@ -314,23 +324,61 @@ fun KitComposer(
                         }
                     }
                 }
-                HitOverlap(
-                    onSend,
-                    slotWidth = RfMetrics.send,
-                    slotHeight = RfMetrics.send,
-                    enabled = sendActive,
-                    label = sendLabel,
-                    tag = if (tag == null) null else tag + "-send"
-                ) {
-                    Box(
-                        Modifier
-                            .size(dp(RfMetrics.send))
-                            .clip(shapeOf(theme.radius_xl))
-                            .background(sendBg)
-                            .kitTag(if (tag == null) null else tag + "-send-icon"),
-                        contentAlignment = Alignment.Center
+                if (showMic) {
+                    val hit = dp(RfMetrics.hit)
+                    val slot = dp(RfMetrics.send)
+                    Layout(
+                        content = {
+                            Box(
+                                Modifier
+                                    .size(slot)
+                                    .clip(shapeOf(theme.radius_xl))
+                                    .kitTag(if (tag == null) null else tag + "-send-icon"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                KitIcon("mic", RfMetrics.sendIcon, theme.control)
+                            }
+                            Box(
+                                micModifier
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = micLabel
+                                    }
+                                    .kitTag(if (tag == null) null else tag + "-mic")
+                            )
+                        }
+                    ) { measurables, constraints ->
+                        val hitPx = hit.roundToPx()
+                        val slotPx = slot.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val slotHPx = slot.roundToPx().coerceIn(constraints.minHeight, constraints.maxHeight)
+                        val drawn = measurables[0].measure(constraints.copy(minWidth = slotPx, minHeight = slotHPx))
+                        val hitW = max(drawn.width, hitPx)
+                        val hitH = max(drawn.height, hitPx)
+                        val target = measurables[1].measure(Constraints.fixed(hitW, hitH))
+                        layout(drawn.width, drawn.height) {
+                            drawn.placeRelative(0, 0)
+                            target.placeRelative((drawn.width - hitW) / 2, (drawn.height - hitH) / 2)
+                        }
+                    }
+                } else {
+                    HitOverlap(
+                        onSend,
+                        slotWidth = RfMetrics.send,
+                        slotHeight = RfMetrics.send,
+                        enabled = sendActive,
+                        label = sendLabel,
+                        tag = if (tag == null) null else tag + "-send"
                     ) {
-                        KitIcon("arrow-up", RfMetrics.sendIcon, sendTint)
+                        Box(
+                            Modifier
+                                .size(dp(RfMetrics.send))
+                                .clip(shapeOf(theme.radius_xl))
+                                .background(sendBg)
+                                .kitTag(if (tag == null) null else tag + "-send-icon"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            KitIcon("arrow-up", RfMetrics.sendIcon, sendTint)
+                        }
                     }
                 }
             }

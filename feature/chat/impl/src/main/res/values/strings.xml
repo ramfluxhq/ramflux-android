@@ -575,4 +575,22 @@
     <string name="chat_task_outcome_pending">Request sent. Waiting for confirmation.</string>
     <string name="chat_task_outcome_unknown">The outcome is unknown. Refresh before trying again.</string>
     <string name="chat_task_unavailable">Tasks are unavailable in this build.</string>
+    <string name="chat_voice_record">Record voice message</string>
+    <string name="chat_voice_slide_to_cancel">Slide to cancel</string>
+    <string name="chat_voice_lock">Lock recording</string>
+    <string name="chat_voice_hold_hint">Hold to record voice message</string>
+    <string name="chat_voice_pause_recording">Pause recording</string>
+    <string name="chat_voice_resume_recording">Resume recording</string>
+    <string name="chat_voice_delete_recording">Discard voice message</string>
+    <string name="chat_voice_preview_play">Play preview</string>
+    <string name="chat_voice_preview_pause">Pause preview</string>
+    <string name="chat_voice_play">Play voice message</string>
+    <string name="chat_voice_pause">Pause voice message</string>
+    <string name="chat_voice_scrub">Voice message position</string>
+    <string name="chat_voice_speed">Playback speed %1$s</string>
+    <string name="chat_voice_unheard">Unplayed voice message</string>
+    <string name="chat_voice_mic_permission_needed">Microphone access is required to record voice messages.</string>
+    <string name="chat_voice_call_active">Finish the active call before recording a voice message.</string>
+    <string name="chat_voice_recorder_failed">Could not start microphone recording.</string>
+    <string name="chat_voice_message">Voice message</string>
 </resources>

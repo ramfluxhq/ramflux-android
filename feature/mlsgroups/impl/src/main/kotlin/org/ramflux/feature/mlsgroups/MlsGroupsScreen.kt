@@ -303,10 +303,15 @@ private fun MlsGroupListRow(row: MlsGroupRowUi, onAction: (MlsGroupsAction) -> U
                         }
                     }
                     val snippet = row.snippet?.takeIf { it.isNotBlank() }
-                    val attachmentLabel = if (snippet == null && row.attachmentPreview) {
-                        stringResource(R.string.group_list_attachment)
-                    } else {
-                        null
+                    val attachmentLabel = when {
+                        snippet != null -> null
+                        row.voiceNotePreview -> if (row.voiceNoteDuration != null) {
+                            stringResource(R.string.group_list_voice_message_duration, row.voiceNoteDuration)
+                        } else {
+                            stringResource(R.string.group_list_voice_message)
+                        }
+                        row.attachmentPreview -> stringResource(R.string.group_list_attachment)
+                        else -> null
                     }
                     if (snippet != null || attachmentLabel != null) {
                         Row(

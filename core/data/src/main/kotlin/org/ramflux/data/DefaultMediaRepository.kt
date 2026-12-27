@@ -603,31 +603,46 @@ class DefaultMediaRepository(
         }
     }
 
-    /** The finish body with the sent metadata (pixel size, length, animation, thumbnail); it holds no secret, so it is plain JSON. */
+    /**
+     * The finish body with the sent metadata (pixel size, length, animation, thumbnail, or canonical voice-note fields);
+     * it holds no secret, so it is plain JSON. Contract rules:
+     * - `"voice_note": true` is sent ONLY for voice notes (`false` is never emitted).
+     * - Voice notes carry integer `duration_ms` (`1..=86_400_000`) and 64-bar `0..=100` `waveform`, and omit
+     *   `width`, `height`, `animated`, and `thumbnail`.
+     */
     private fun finishBody(prepared: Prepared, digestHex: String, item: StagedMedia, withThumbnail: Boolean): SecretBody {
         val json = buildJsonObject {
             put("prepare_id", prepared.id)
             put("generation", prepared.generation)
             put("plaintext_length", prepared.size)
             put("plaintext_digest", digestHex)
-            val width = item.width
-            val height = item.height
-            if (width != null && height != null && width in 1..MAX_DIMENSION && height in 1..MAX_DIMENSION) {
-                put("width", width)
-                put("height", height)
-            }
-            item.durationMs?.takeIf { it > 0 }?.let { put("duration_ms", it.toString()) }
-            item.animated?.let { put("animated", it) }
-            item.thumbnail?.takeIf { withThumbnail && it.usable() }?.let { thumb ->
-                put(
-                    "thumbnail",
-                    buildJsonObject {
-                        put("mime_type", thumb.mime)
-                        put("width", thumb.width)
-                        put("height", thumb.height)
-                        put("encoded_image_base64", Base64.getUrlEncoder().withoutPadding().encodeToString(thumb.bytes))
-                    },
-                )
+            if (item.voiceNote) {
+                put("voice_note", true)
+                val validDuration = (item.durationMs ?: VoiceNoteSpec.MIN_DURATION_MS)
+                    .coerceIn(1L, VoiceNoteSpec.MAX_WIRE_DURATION_MS)
+                put("duration_ms", validDuration)
+                val bars = VoiceNoteSpec.sanitizeWireWaveform(item.waveform)
+                put("waveform", buildJsonArray { bars.forEach { add(JsonPrimitive(it)) } })
+            } else {
+                val width = item.width
+                val height = item.height
+                if (width != null && height != null && width in 1..MAX_DIMENSION && height in 1..MAX_DIMENSION) {
+                    put("width", width)
+                    put("height", height)
+                }
+                item.durationMs?.takeIf { it > 0 }?.let { put("duration_ms", it.toString()) }
+                item.animated?.let { put("animated", it) }
+                item.thumbnail?.takeIf { withThumbnail && it.usable() }?.let { thumb ->
+                    put(
+                        "thumbnail",
+                        buildJsonObject {
+                            put("mime_type", thumb.mime)
+                            put("width", thumb.width)
+                            put("height", thumb.height)
+                            put("encoded_image_base64", Base64.getUrlEncoder().withoutPadding().encodeToString(thumb.bytes))
+                        },
+                    )
+                }
             }
         }
         return SecretBody.takeJson(json.toString().toByteArray())
@@ -1195,6 +1210,10 @@ class DefaultMediaRepository(
                 a.width?.let { put("width", it) }
                 a.height?.let { put("height", it) }
                 a.durationMs?.let { put("duration_ms", it) }
+                if (a.voiceNote) put("voice_note", true)
+                a.waveform?.takeIf { it.isNotEmpty() }?.let { bars ->
+                    put("waveform", buildJsonArray { bars.forEach { add(JsonPrimitive(it.coerceIn(0, 100))) } })
+                }
                 pending.importId?.let { put("import_id", it) }
                 put("paused", pending.paused)
                 put("attempt", pending.attempt.coerceIn(0, MAX_ATTEMPTS))
@@ -1226,10 +1245,15 @@ class DefaultMediaRepository(
             val message = requireNotNull(row.text("message_id")).takeIf { usable(it) } ?: return null
             val index = requireNotNull(row.number("index")).toInt().takeIf { it in 0 until MediaAttachment.MAX_PER_MESSAGE } ?: return null
             val mime = row.text("mime").orEmpty()
+            val voiceNote = row.flag("voice_note") == true
+            val waveform = (row["waveform"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.longOrNull?.coerceIn(0L, 100L)?.toInt() }
+                ?.takeIf { it.isNotEmpty() }
             val attachment = MediaAttachment(
                 message, index, MediaAttachment.kindOf(mime), mime, "", row.number("size") ?: 0L,
                 availableUntil = row.number("expires_at"), conversation = row.text("conversation").orEmpty(),
                 width = row.number("width")?.toInt(), height = row.number("height")?.toInt(), durationMs = row.number("duration_ms"),
+                voiceNote = voiceNote, waveform = waveform,
             )
             Pending(attachment, row.text("import_id"), row.flag("paused") == true, row.number("attempt")?.toInt()?.coerceIn(0, MAX_ATTEMPTS) ?: 0)
         } catch (_: Exception) {

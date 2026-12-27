@@ -46,6 +46,8 @@
     <string name="group_list_refresh">更新</string>
     <string name="group_list_mention">あなたへのメンション</string>
     <string name="group_list_attachment">添付ファイル</string>
+    <string name="group_list_voice_message">音声メッセージ</string>
+    <string name="group_list_voice_message_duration">音声メッセージ (%1$s)</string>
     <string name="group_list_back">戻る</string>
     <string name="group_create_title">新しいグループ</string>
     <string name="group_create_name">グループ名</string>

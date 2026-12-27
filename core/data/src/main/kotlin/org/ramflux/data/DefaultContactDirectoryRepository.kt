@@ -18,6 +18,8 @@ internal class DefaultContactDirectoryRepository(
     private val transport: RepositoryTransport,
     private val decoding: CoroutineDispatcher = Dispatchers.Default,
     private val agents: AgentDirectoryRepository? = null,
+    private val identities: IdentityDirectoryRepository? = null,
+    private val onPeerDirectoryChanged: (() -> Unit)? = null
 ) : ContactDirectoryRepository {
     private val source = DefaultContactsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
@@ -91,19 +93,25 @@ internal class DefaultContactDirectoryRepository(
         val filter = SubscriptionFilter(account, buildJsonObject { put("topics", buildJsonArray { TOPICS.forEach { add(it) } }) })
         transport.updates(filter).collect { update ->
             when (update) {
-                // Only the topic is read: every change reloads the visible window of its kind.
-                is CoreUpdate.Events -> emit(ClientResult.Ready(change(update.body)))
+                // Only the topic is read: every change invalidates shared peer facts and reloads the visible window.
+                is CoreUpdate.Events -> {
+                    onPeerDirectoryChanged?.invoke()
+                    emit(ClientResult.Ready(change(update.body)))
+                }
                 is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
-                is CoreUpdate.Terminal -> emit(
-                    if (update.kind == "resync_required") ClientResult.Ready(ContactChange.RELOAD)
-                    else ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 27, ClientOutcome.NONE))
-                )
+                is CoreUpdate.Terminal -> {
+                    onPeerDirectoryChanged?.invoke()
+                    emit(
+                        if (update.kind == "resync_required") ClientResult.Ready(ContactChange.RELOAD)
+                        else ClientResult.Failed(ClientProblem(ClientFailureKind.UNAVAILABLE, 27, ClientOutcome.NONE))
+                    )
+                }
             }
         }
     }
 
     private fun change(body: SecretReply): ContactChange = when (EventTopicReader.topic(body)) {
-        "contact.changed" -> ContactChange.CONTACTS
+        in PEER_FACT_TOPICS -> ContactChange.CONTACTS
         in REQUEST_TOPICS -> ContactChange.REQUESTS
         else -> ContactChange.RELOAD
     }
@@ -115,32 +123,46 @@ internal class DefaultContactDirectoryRepository(
             is CoreResult.Success -> when (val result = ContactDirectoryMetadataReader.contacts(reply.value, decoding)) {
                 is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
                 is CoreResult.Success -> {
-                    val hostedAgentAnchors = readHostedAgentAnchors(account)
+                    val listedAgents = readAllAgents(account)
+                    val listedIdentities = readAllIdentities(account)
                     ClientResult.Ready(withContext(decoding) {
                         val latestByPrincipal = LinkedHashMap<String, ContactDisplayEntry>(result.value.size)
                         for (entry in result.value) {
                             latestByPrincipal[entry.principal] = entry
                         }
+                        val excluded = selfKeysOf(account = account)
+                        val mergedPeers = PeerDirectory.mergePeerRecords(
+                            excludedSelfKeys = excluded,
+                            contactRows = latestByPrincipal.values.map { row ->
+                                PeerDirectory.Companion.PeerFactInput(
+                                    keys = PeerDirectory.expandPeerKeySet(listOf(row.principal, row.root), excluded),
+                                    contactName = row.name?.takeIf { it.isNotBlank() },
+                                    ai = row.ai,
+                                    voiceCallCapable = row.voiceCallCapable
+                                )
+                            },
+                            agents = listedAgents,
+                            identities = listedIdentities
+                        )
                         latestByPrincipal.values.filter {
                             when (scope) {
                                 ContactListScope.ACCEPTED -> it.relation == "accepted" && !it.blocked
                                 ContactListScope.BLOCKED -> it.blocked && it.relation != "removed"
                             }
                         }.map {
-                            val hostedAi = hostedAgentAnchors.isNotEmpty() && (
-                                (it.root != null && it.root in hostedAgentAnchors) ||
-                                    it.principal in hostedAgentAnchors ||
-                                    it.principal.removePrefix("principal-") in hostedAgentAnchors
-                                )
+                            val merged = mergedPeers[it.principal]
+                                ?: mergedPeers[it.principal.removePrefix("principal-")]
+                                ?: it.root?.takeIf { key -> key.isNotBlank() }?.let { key -> mergedPeers[key] }
                             ContactSummary(
                                 id = it.id,
                                 principal = it.principal,
-                                name = it.name,
+                                name = it.name ?: merged?.name,
                                 verified = it.verified,
                                 root = it.root,
-                                ai = it.ai || hostedAi,
+                                ai = it.ai || merged?.ai == true,
                                 requestState = it.requestState?.let(::parseContactRequestStatus),
                                 requestId = it.requestId,
+                                voiceCallCapable = it.voiceCallCapable || merged?.voiceCallCapable == true
                             )
                         }
                     })
@@ -149,20 +171,32 @@ internal class DefaultContactDirectoryRepository(
         }
     }
 
-    private suspend fun readHostedAgentAnchors(account: String): Set<String> {
-        val repo = agents ?: return emptySet()
-        val anchors = HashSet<String>()
+    private suspend fun readAllAgents(account: String): List<AgentSummary> {
+        val repo = agents ?: return emptyList()
+        val out = ArrayList<AgentSummary>()
         var cursor: String? = null
         val seen = HashSet<String>()
         repeat(8) {
-            val page = (repo.agentPage(account, cursor) as? ClientResult.Ready)?.value ?: return anchors
-            for (agent in page.page.rows) {
-                if (agent.anchor.isNotBlank()) anchors.add(agent.anchor)
-            }
-            val next = page.page.next?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return anchors
+            val page = (repo.agentPage(account, cursor) as? ClientResult.Ready)?.value ?: return out
+            out.addAll(page.page.rows)
+            val next = page.page.next?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return out
             cursor = next
         }
-        return anchors
+        return out
+    }
+
+    private suspend fun readAllIdentities(account: String): List<IdentitySummary> {
+        val repo = identities ?: return emptyList()
+        val out = ArrayList<IdentitySummary>()
+        var cursor: String? = null
+        val seen = HashSet<String>()
+        repeat(8) {
+            val page = (repo.page(account, cursor) as? ClientResult.Ready)?.value ?: return out
+            out.addAll(page.rows)
+            val next = page.nextCursor?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return out
+            cursor = next
+        }
+        return out
     }
     override suspend fun requests(account: String): ClientResult<List<ContactRequestSummary>> {
         if (account.isBlank() || account.length > 4096) return invalid()
@@ -171,9 +205,19 @@ internal class DefaultContactDirectoryRepository(
             is CoreResult.Success -> when (val result = ContactDirectoryMetadataReader.requests(reply.value, decoding)) {
                 is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
                 is CoreResult.Success -> ClientResult.Ready(withContext(decoding) { result.value.map {
-                    ContactRequestSummary(it.id, it.principal, it.name,
+                    ContactRequestSummary(
+                        it.id,
+                        it.principal,
+                        it.name,
                         if (it.direction == "inbound") RequestDirection.INBOUND else RequestDirection.OUTBOUND,
-                        parseContactRequestStatus(it.state), it.note, it.count, it.expiresAt, it.root, it.ai)
+                        parseContactRequestStatus(it.state),
+                        it.note,
+                        it.count,
+                        it.expiresAt,
+                        it.root,
+                        it.ai,
+                        it.voiceCallCapable
+                    )
                 } })
             }
         }
@@ -242,9 +286,10 @@ internal class DefaultContactDirectoryRepository(
     companion object {
         const val PAGE = 100
 
-        /** Journal topics of the pinned SDK (`bus/journal/project.rs`). */
+        /** Journal topics of the pinned SDK (`bus/journal/project.rs`) plus peer/agent capability updates. */
+        private val PEER_FACT_TOPICS = setOf("contact.changed", "agent.changed", "identity.changed")
         private val REQUEST_TOPICS = setOf("contact.requested", "contact.accepted", "contact.declined", "contact.blocked", "contact.request.expired")
-        val TOPICS = listOf("contact.changed") + REQUEST_TOPICS
+        val TOPICS = PEER_FACT_TOPICS.toList() + REQUEST_TOPICS
     }
 }
 

@@ -126,14 +126,29 @@ data class MlsTimelineWindow(
             val existing = bySlot[slot]
             val stamped = if (row.postId in deleted || existing?.state == MlsGroupPostState.Deleted) {
                 row.copy(state = MlsGroupPostState.Deleted, text = null, surfaceRef = null, surfaceId = null)
-            } else if (existing != null &&
-                existing.postId == row.postId &&
-                row.state != MlsGroupPostState.Deleted &&
-                (existing.editedAt ?: -1L) > (row.editedAt ?: -1L)
-            ) {
-                row.copy(text = existing.text, revision = existing.revision, editedAt = existing.editedAt)
             } else {
-                row
+                val edited = if (existing != null &&
+                    existing.postId == row.postId &&
+                    row.state != MlsGroupPostState.Deleted &&
+                    (existing.editedAt ?: -1L) > (row.editedAt ?: -1L)
+                ) {
+                    row.copy(text = existing.text, revision = existing.revision, editedAt = existing.editedAt)
+                } else {
+                    row
+                }
+                if (existing != null && existing.postId == edited.postId && existing.attachments.any { it.voicePlayed }) {
+                    edited.copy(
+                        attachments = edited.attachments.mapIndexed { idx, att ->
+                            if (att.voiceNote && (att.voicePlayed || existing.attachments.getOrNull(idx)?.voicePlayed == true)) {
+                                att.copy(voicePlayed = true)
+                            } else {
+                                att
+                            }
+                        }
+                    )
+                } else {
+                    edited
+                }
             }
             if (before != null && slot < before) grewOlder = true
             bySlot[slot] = stamped
@@ -246,6 +261,17 @@ data class MlsTimelineWindow(
     /** A `post_state` for a loaded row: only `sent` carries a slot. */
     fun withState(postId: String, state: MlsGroupPostState): MlsTimelineWindow =
         copy(posts = posts.map { if (it.postId == postId && it.state != MlsGroupPostState.Deleted) it.copy(state = state) else it })
+
+    /** Marks voice-note attachments on [postId] played monotonically in memory. */
+    fun applyVoicePlayed(postId: String): MlsTimelineWindow = copy(
+        posts = posts.map { post ->
+            if (post.postId == postId && post.attachments.any { it.voiceNote && !it.voicePlayed }) {
+                post.copy(attachments = post.attachments.map { if (it.voiceNote) it.copy(voicePlayed = true) else it })
+            } else {
+                post
+            }
+        }
+    )
 
     fun contains(postId: String) = postId.isNotEmpty() && posts.any { it.postId == postId }
 

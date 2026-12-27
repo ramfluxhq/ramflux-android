@@ -65,6 +65,7 @@ fun ChatNavigation(
     onCall: (() -> Unit)? = null,
     onVideoCall: (() -> Unit)? = null,
     onCameraPermission: (() -> Unit)? = null,
+    onMicrophonePermission: (() -> Unit)? = null,
     onStorage: (() -> Unit)? = null,
     onJoinGroupLink: ((String) -> Unit)? = null,
     bottomInset: WindowInsets = WindowInsets(0)
@@ -229,7 +230,8 @@ fun ChatNavigation(
             showVideoCall = onVideoCall != null,
             showCamera = hasCamera && (onCameraPermission != null || cameraGranted()),
             bottomInset = bottomInset,
-            showStorage = onStorage != null
+            showStorage = onStorage != null,
+            onMicrophonePermission = onMicrophonePermission
         )
         if (directDetails && groupId == null) {
             Box(Modifier.matchParentSize().windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))) {

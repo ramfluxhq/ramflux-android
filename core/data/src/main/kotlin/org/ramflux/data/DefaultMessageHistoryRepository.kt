@@ -38,13 +38,32 @@ import org.ramflux.sdk.TimelineAttachment
 /** Directory pages read at most to resolve titles for the storage screen. */
 private const val TITLE_PAGES = 50
 
-class DefaultMessageHistoryRepository(
+class DefaultMessageHistoryRepository internal constructor(
     private val transport: RepositoryTransport,
-    private val retryScope: CoroutineScope? = null,
-    contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(transport),
-    agents: AgentDirectoryRepository? = null,
-    private val onReadCommitted: ((String) -> Unit)? = null,
+    private val retryScope: CoroutineScope?,
+    private val directory: PeerDirectory,
+    private val onReadCommitted: ((String) -> Unit)?,
+    private val voicePlayedStore: LocalVoicePlayedStore,
+    private val hasMethod: (String) -> Boolean
 ) : MessageHistoryRepository, AttachmentHost {
+    constructor(
+        transport: RepositoryTransport,
+        retryScope: CoroutineScope? = null,
+        contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(transport),
+        agents: AgentDirectoryRepository? = null,
+        identities: IdentityDirectoryRepository? = null,
+        onReadCommitted: ((String) -> Unit)? = null,
+        voicePlayedStore: LocalVoicePlayedStore = LocalVoicePlayedStore(),
+        hasMethod: (String) -> Boolean = { org.ramflux.sdk.SdkMethodPolicy.methods.containsKey(it) }
+    ) : this(
+        transport = transport,
+        retryScope = retryScope,
+        directory = PeerDirectory(contacts, agents = agents, identities = identities),
+        onReadCommitted = onReadCommitted,
+        voicePlayedStore = voicePlayedStore,
+        hasMethod = hasMethod
+    )
+
     constructor(client: org.ramflux.sdk.CoreClient) : this(SdkRepositoryTransport { client })
     private val source = DefaultConversationsRepository(transport)
     private val sends = linkedMapOf<String, Attempt<SendReceipt>>()
@@ -52,7 +71,6 @@ class DefaultMessageHistoryRepository(
     private val mutations = linkedMapOf<String, Attempt<Unit>>()
     private val devices = DefaultDeviceDirectoryRepository(transport)
     private val readers = HashMap<String, String>()
-    private val directory = PeerDirectory(contacts, agents = agents)
     private data class CachedHeader(val header: ConversationHeader, val cachedAtMs: Long)
     private val headerCache = LinkedHashMap<Pair<String, String>, CachedHeader>(64, 0.75f, true)
     private data class PendingReadTarget(val message: String, val reader: String?)
@@ -101,7 +119,7 @@ class DefaultMessageHistoryRepository(
                     val peers = directory.peers(account, roots)
                     ClientResult.Ready(
                         TimelinePage(
-                            page.rows.asReversed().map { summary(it, peers) },
+                            page.rows.asReversed().map { summary(account, it, peers) },
                             page.nextBefore,
                             page.trailingPeerReadId,
                             page.allVisibleIncomingRead,
@@ -138,6 +156,30 @@ class DefaultMessageHistoryRepository(
                 result
             }
             is ClientResult.Unavailable -> result
+        }
+    }
+
+    override suspend fun markVoicePlayed(account: String, conversation: String, message: String): ClientResult<Unit> {
+        if (!identity(account) || !identity(conversation) || !identity(message)) return invalid()
+        voicePlayedStore.markPlayed(account, conversation, message)
+        val body = buildJsonObject {
+            put("conversation_id", conversation)
+            put("message_id", message)
+        }
+        val rpc = source.executeOptionalClassified(
+            method = VOICE_PLAYED_METHOD,
+            sdkApi = "account",
+            context = RepositoryContext(account),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null, is CoreResult.Success -> ClientResult.Ready(Unit)
+            is CoreResult.Failure -> if (rpc.error is CoreError.UnsupportedVersion) {
+                ClientResult.Ready(Unit)
+            } else {
+                ClientResult.Failed(rpc.error.appProblem())
+            }
         }
     }
 
@@ -280,24 +322,30 @@ class DefaultMessageHistoryRepository(
         }
     }
 
-    private fun summary(row: org.ramflux.sdk.TimelineMetadata, peers: Map<String, Peer> = emptyMap()): TimelineSummary = when (row) {
+    private fun summary(
+        account: String,
+        row: org.ramflux.sdk.TimelineMetadata,
+        peers: Map<String, Peer> = emptyMap(),
+    ): TimelineSummary = when (row) {
         is MessageHistoryEntry -> {
             val author = row.senderRoot?.takeIf { !row.own }?.let { peers[it] }
+            val played = row.own || row.voicePlayed || voicePlayedStore.isPlayed(account, row.conversationId, row.id)
             MessageSummary(
                 row.id, row.sender, row.own, row.deleted, row.text, row.createdAt, row.revision, row.edited,
                 row.reactions.map { MessageReaction(it.token, it.count, it.mine) },
                 row.receipts.map { MessageReceipt(it.deviceId, it.state) },
                 row.replyPreview, row.placeholder, row.service,
-                if (row.deleted) emptyList() else row.attachments.map { attachment(row, it) },
+                if (row.deleted) emptyList() else row.attachments.map { attachment(row, it, played) },
                 senderName = author?.name, senderAi = author?.ai == true, serviceAction = row.serviceAction,
                 hlcMs = row.hlcMs,
+                voicePlayed = played,
             )
         }
         is CallHistoryEntry -> CallSummary(row.id, row.createdAt, row.own, row.hlcMs)
     }
 
     /** The SDK reader's attachment reference as the media layer's model; key material never reaches either. */
-    private fun attachment(row: MessageHistoryEntry, item: TimelineAttachment) = MediaAttachment(
+    private fun attachment(row: MessageHistoryEntry, item: TimelineAttachment, played: Boolean) = MediaAttachment(
         row.id, item.index, MediaAttachment.kindOf(item.mimeType, item.fileName), item.mimeType, item.fileName, item.size,
         item.thumbnail?.let { MediaThumbnail(it.mimeType, it.width, it.height, it.bytes) }, item.expiresAt,
         conversation = row.conversationId,
@@ -305,6 +353,9 @@ class DefaultMessageHistoryRepository(
         height = item.height,
         durationMs = item.durationMs,
         animated = item.animated,
+        voiceNote = item.voiceNote,
+        voicePlayed = if (item.voiceNote) played else false,
+        waveform = item.waveform,
     )
 
     override suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader> {
@@ -332,10 +383,18 @@ class DefaultMessageHistoryRepository(
             page.rows.firstOrNull { it.id == conversation && !it.hidden }?.let {
                 val unread = it.unread.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
                 // The same peer keys the conversation list resolves a direct row's name through.
-                val keys = it.directPeerKeys()
+                val keys = it.directPeerKeys(account)
                 val peers = directory.peers(account, keys.toSet())
                 val known = keys.firstNotNullOfOrNull { key -> peers[key] }
-                val resolved = ConversationHeader(it.title ?: it.peerName ?: known?.name, unread = unread, peer = it.peer, muted = it.muted, ai = known?.ai == true)
+                val resolved = ConversationHeader(
+                    it.title ?: it.peerName ?: known?.name,
+                    unread = unread,
+                    peer = it.peer ?: it.peerPrincipalId,
+                    muted = it.muted,
+                    ai = known?.ai == true,
+                    voiceCallCapable = it.peerVoiceCallCapable || known?.voiceCallCapable == true,
+                    peerPrincipalId = it.peerPrincipalId
+                )
                 putCachedHeader(cacheKey, resolved)
                 return ClientResult.Ready(resolved)
             }
@@ -355,7 +414,15 @@ class DefaultMessageHistoryRepository(
         }
     }
 
-    private fun invalidateHeader(account: String, conversation: String?) {
+    override suspend fun refreshHeader(account: String, conversation: String): ClientResult<ConversationHeader> {
+        invalidateHeader(account, conversation, refreshPeers = true)
+        return header(account, conversation)
+    }
+
+    private fun invalidateHeader(account: String, conversation: String?, refreshPeers: Boolean = false) {
+        if (refreshPeers) {
+            directory.invalidate()
+        }
         synchronized(headerCache) {
             if (conversation == null) {
                 headerCache.keys.removeAll { it.first == account }
@@ -550,7 +617,7 @@ class DefaultMessageHistoryRepository(
                         sendChanged == null &&
                         agentProgress == null
                     if (shouldRefresh) {
-                        invalidateHeader(account, conversationId)
+                        invalidateHeader(account, conversationId, refreshPeers = true)
                     }
                     emit(
                         ClientResult.Ready(
@@ -591,7 +658,7 @@ class DefaultMessageHistoryRepository(
                 }
                 is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
                 is CoreUpdate.Terminal -> {
-                    invalidateHeader(account, null)
+                    invalidateHeader(account, null, refreshPeers = true)
                     if (update.kind == "resync_required") {
                         transport.resetEvents(update.subscriptionGeneration)
                         emit(ClientResult.Ready(ChatSignal(refresh = true, resubscribe = true)))
@@ -852,6 +919,7 @@ class DefaultMessageHistoryRepository(
         private const val PAGE = 100
         private const val HEADER_CACHE_LIMIT = 128
         private const val HEADER_CACHE_TTL_MS = 30_000L
+        private const val VOICE_PLAYED_METHOD = "message.voice_played"
         private val MARK_READ_REPO_RETRY_DELAYS_MS = listOf(800L, 1_600L, 3_200L, 6_000L, 10_000L, 15_000L, 20_000L)
 
         /**
@@ -868,6 +936,9 @@ class DefaultMessageHistoryRepository(
             "group.event",
             "message.updated",
             "conversation.changed",
+            "contact.changed",
+            "agent.changed",
+            "identity.changed",
             "message.transient",
             HistoryErase.TOPIC,
             SendChanged.TOPIC,

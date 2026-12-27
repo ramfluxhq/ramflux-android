@@ -551,4 +551,22 @@
     <string name="chat_task_outcome_pending">请求已发送，正在等待确认。</string>
     <string name="chat_task_outcome_unknown">结果未知，请刷新后再试。</string>
     <string name="chat_task_unavailable">当前版本暂不支持任务功能。</string>
+    <string name="chat_voice_record">录制语音消息</string>
+    <string name="chat_voice_slide_to_cancel">滑动取消</string>
+    <string name="chat_voice_lock">锁定录音</string>
+    <string name="chat_voice_hold_hint">按住录制语音消息</string>
+    <string name="chat_voice_pause_recording">暂停录音</string>
+    <string name="chat_voice_resume_recording">继续录音</string>
+    <string name="chat_voice_delete_recording">放弃语音消息</string>
+    <string name="chat_voice_preview_play">试听录音</string>
+    <string name="chat_voice_preview_pause">暂停试听</string>
+    <string name="chat_voice_play">播放语音消息</string>
+    <string name="chat_voice_pause">暂停语音消息</string>
+    <string name="chat_voice_scrub">语音消息播放进度</string>
+    <string name="chat_voice_speed">播放倍速 %1$s</string>
+    <string name="chat_voice_unheard">未播放语音消息</string>
+    <string name="chat_voice_mic_permission_needed">录制语音消息需要麦克风权限。</string>
+    <string name="chat_voice_call_active">请先结束当前通话再录制语音消息。</string>
+    <string name="chat_voice_recorder_failed">无法启动麦克风录音。</string>
+    <string name="chat_voice_message">语音消息</string>
 </resources>

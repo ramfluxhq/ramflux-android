@@ -22,6 +22,8 @@ data class ConversationSummary(
     val titleIsIdentifier: Boolean = false,
     /** The direct peer carries the SDK-verified AI marker. */
     val ai: Boolean = false,
+    /** True when the direct peer supports 1:1 realtime voice calls (`voice_call_capable`). */
+    val voiceCallCapable: Boolean = false,
     /** The direct peer's contact identifier (the route's root commitment), when the directory row names it. */
     val peer: String? = null,
     /** What the row's last message is, from core's `preview`: its text, an attachment, or nothing to say. */
@@ -41,6 +43,11 @@ sealed interface ConversationPreview {
     data object None : ConversationPreview
     data class Text(val text: String) : ConversationPreview
     data object Attachment : ConversationPreview
+    data class VoiceNote(
+        val durationText: String? = null,
+        val durationMs: Long? = null,
+        val author: String? = null,
+    ) : ConversationPreview
 }
 data class ConversationPage(val rows: List<ConversationSummary>, val nextCursor: String?)
 

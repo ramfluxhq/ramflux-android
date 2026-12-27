@@ -34,9 +34,13 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     }
     /** The card runtime: sessions shared by every chat screen, suspended and resumed with the client. */
     val cardSessions: CardSessionRepository = cardPool
+    private val voicePlayedStore = LocalVoicePlayedStore(File(context.applicationContext.noBackupFilesDir, "voice-played")).also {
+        accountStores.register(it)
+    }
     private val mlsGroupRepository = DefaultMlsGroupRepository(
         driver.transport,
         downloadRoot = File(context.applicationContext.cacheDir, "mls-attachments"),
+        voicePlayedStore = voicePlayedStore,
     ).also { repo ->
         accountStores.register(repo)
     }
@@ -61,19 +65,32 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val accounts: AccountAccessRepository = accountsRepo
     val ceremony: AccountCeremonyRepository = DefaultAccountCeremonyRepository(driver.transport)
     val agents: AgentDirectoryRepository = DefaultAgentDirectoryRepository(driver.transport)
-    val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(driver.transport, agents = agents)
+    val identities: IdentityDirectoryRepository = DefaultIdentityDirectoryRepository(driver.transport)
+    private lateinit var peerDirectory: PeerDirectory
+    val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(
+        driver.transport,
+        agents = agents,
+        identities = identities,
+        onPeerDirectoryChanged = { if (::peerDirectory.isInitialized) peerDirectory.invalidate() }
+    )
+    init {
+        peerDirectory = PeerDirectory(contacts, agents = agents, identities = identities)
+    }
     private val conversationDirectory = DefaultConversationDirectoryRepository(
         driver.transport,
         contacts = contacts,
         agents = agents,
+        identities = identities,
+        directory = peerDirectory
     )
     val conversations: ConversationDirectoryRepository = conversationDirectory
     val history: MessageHistoryRepository = DefaultMessageHistoryRepository(
-        driver.transport,
-        CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        contacts = contacts,
-        agents = agents,
+        transport = driver.transport,
+        retryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        directory = peerDirectory,
         onReadCommitted = conversationDirectory::notifyLocalReadCommitted,
+        voicePlayedStore = voicePlayedStore,
+        hasMethod = { org.ramflux.sdk.SdkMethodPolicy.methods.containsKey(it) }
     ).also { repo ->
         accountStores.register { account -> repo.clearPendingReads(account) }
     }

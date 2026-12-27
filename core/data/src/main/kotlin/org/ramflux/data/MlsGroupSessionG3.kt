@@ -157,30 +157,74 @@ suspend fun MlsGroupSession.sendAttachment(
     height: Int? = null,
     animated: Boolean? = null,
     thumbnail: MediaThumbnail? = null,
+    replyTo: String? = null,
+    durationMs: Long? = null,
+    voiceNote: Boolean = false,
+    waveform: List<Int>? = null,
 ): ClientResult<MlsGroupSend> {
     val prepared = when (
-        val res = repository.prepareGroupFile(
-            account,
-            groupId,
-            fileName,
-            mime,
-            bytes,
-            width = width,
-            height = height,
-            animated = animated,
-            thumbnail = thumbnail,
-        )
+        val res = if (voiceNote || durationMs != null || waveform != null) {
+            repository.prepareGroupFile(
+                account,
+                groupId,
+                fileName,
+                mime,
+                bytes,
+                width = width,
+                height = height,
+                animated = animated,
+                thumbnail = thumbnail,
+                durationMs = durationMs,
+                voiceNote = voiceNote,
+                waveform = waveform,
+            )
+        } else {
+            repository.prepareGroupFile(
+                account,
+                groupId,
+                fileName,
+                mime,
+                bytes,
+                width = width,
+                height = height,
+                animated = animated,
+                thumbnail = thumbnail,
+            )
+        }
     ) {
         is ClientResult.Ready -> res.value
         is ClientResult.Failed -> return res
         is ClientResult.Unavailable -> return res
     }
-    val sent = repository.sendWithPrepares(account, groupId, listOf(prepared), text = caption, mentions = mentions)
+    val sent = repository.sendWithPrepares(
+        account,
+        groupId,
+        listOf(prepared),
+        text = caption,
+        replyTo = replyTo,
+        mentions = mentions,
+    )
     val sendState = (sent as? ClientResult.Ready)?.value?.state
-    if ((sendState is MlsGroupPostState.Sent && sendState.logSeq != null) || sendState is MlsGroupPostState.RateLimited) {
-        scheduleInfo(account, epochOf(account), groupId)
+    if (sent is ClientResult.Ready) {
+        val epoch = epochOf(account)
+        if (sendState !is MlsGroupPostState.Failed && sendState !is MlsGroupPostState.RateLimited) {
+            syncAfterRefresh(account, epoch, groupId, forceRefresh = true)
+        } else if (sendState is MlsGroupPostState.RateLimited) {
+            scheduleInfo(account, epoch, groupId)
+        }
     }
     return sent
+}
+
+/** Marks an incoming group voice note played monotonically in memory, durable local store, and Core (`group.voice_played`). */
+suspend fun MlsGroupSession.markVoicePlayed(account: String, groupId: String, postId: String): ClientResult<Unit> {
+    val epoch = epochOf(account)
+    update(account, epoch) { a ->
+        a.withGroup(groupId) { g ->
+            g.copy(timeline = g.timeline.copy(window = g.timeline.window.applyVoicePlayed(postId)))
+        }
+    }
+    return repository.markVoicePlayed(account, groupId, postId)
 }
 
 /** Downloads a group attachment via `attachment.import.*` to local app-private storage and returns its absolute file path. */
@@ -237,8 +281,13 @@ suspend fun MlsGroupSession.createInviteNow(
 suspend fun MlsGroupSession.resetGroupAgent(account: String, groupId: String, agentAnchor: String): ClientResult<MlsGroupSend> {
     val sent = repository.send(account, groupId, "/new", replyTo = null, mentions = listOf(agentAnchor))
     val sendState = (sent as? ClientResult.Ready)?.value?.state
-    if ((sendState is MlsGroupPostState.Sent && sendState.logSeq != null) || sendState is MlsGroupPostState.RateLimited) {
-        scheduleInfo(account, epochOf(account), groupId)
+    if (sent is ClientResult.Ready) {
+        val epoch = epochOf(account)
+        if (sendState !is MlsGroupPostState.Failed && sendState !is MlsGroupPostState.RateLimited) {
+            syncAfterRefresh(account, epoch, groupId, forceRefresh = true)
+        } else if (sendState is MlsGroupPostState.RateLimited) {
+            scheduleInfo(account, epoch, groupId)
+        }
     }
     return sent
 }

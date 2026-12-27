@@ -1005,11 +1005,23 @@ class MlsGroupSession(
         refreshNow(account, epoch, group)
     }
 
-    /** "Refresh" or pull to refresh: `group.refresh` through the 5 s coalescing. */
+    /** "Refresh" or pull to refresh: pulls from the host first, then reloads a trimmed window or syncs newest history and gap. */
     fun refreshGroup(account: String, group: String) = launchFor(account) { epoch ->
+        syncAfterRefresh(account, epoch, group, forceRefresh = true)
+    }
+
+    /**
+     * Pulls the latest group log from the host first (unthrottled when [forceRefresh] is true, such as post-send or explicit
+     * refresh) so newly committed `log_seq` entries are in local storage before reloading or filling the open timeline window.
+     */
+    internal suspend fun syncAfterRefresh(account: String, epoch: Long, group: String, forceRefresh: Boolean) {
+        refreshNow(account, epoch, group, force = forceRefresh)
         // A window trimmed at the newest end shows the newest page again, so own and new posts reappear.
-        reloadIfTrimmed(account, epoch, group)
-        refreshNow(account, epoch, group)
+        if (!reloadIfTrimmed(account, epoch, group)) {
+            refreshNewestLoaded(account, epoch, group)
+            fillGap(account, group, force = true)
+        }
+        scheduleInfo(account, epoch, group)
     }
 
     /**
@@ -1018,7 +1030,7 @@ class MlsGroupSession(
      * True when the reload ran. When the read gate refuses the history read (this account is out of the group), the window in
      * memory is kept untouched: clearing it would leave nothing on screen, because the read that refills it is refused too.
      */
-    private suspend fun reloadIfTrimmed(account: String, epoch: Long, group: String, minNewest: Long? = null): Boolean {
+    internal suspend fun reloadIfTrimmed(account: String, epoch: Long, group: String, minNewest: Long? = null): Boolean {
         val trimmed = txn(account, epoch) { a ->
             val t = (a.groups[group] ?: MlsGroupData()).timeline
             if (a.gate(group, MlsGroupCall.HISTORY) != MlsGate.ALLOW) {
@@ -1033,12 +1045,15 @@ class MlsGroupSession(
         return trimmed
     }
 
-    private suspend fun refreshNow(account: String, epoch: Long, group: String) {
+    internal suspend fun refreshNow(account: String, epoch: Long, group: String, force: Boolean = false) {
         val go = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
             val now = clock()
-            if (a.gate(group, MlsGroupCall.REFRESH) != MlsGate.ALLOW || now - g.lastRefreshAt < REFRESH_MIN_GAP) a to false
-            else a.withGroup(group) { it.copy(lastRefreshAt = now) } to true
+            if (a.gate(group, MlsGroupCall.REFRESH) != MlsGate.ALLOW || (!force && now - g.lastRefreshAt < REFRESH_MIN_GAP)) {
+                a to false
+            } else {
+                a.withGroup(group) { it.copy(lastRefreshAt = now) } to true
+            }
         } ?: return
         if (go) repository.refresh(account, group)
     }
@@ -1248,9 +1263,17 @@ class MlsGroupSession(
             }
         }
         afterMembership(account, epoch, moves)
-        if (data.value.accounts[account]?.groups?.get(group)?.timeline?.window?.gapAfter != null) fillGap(account, group)
         val sendState = (result as? ClientResult.Ready)?.value?.state
-        if ((sendState is MlsGroupPostState.Sent && sendState.logSeq != null) || sendState is MlsGroupPostState.RateLimited) {
+        if (sendState is MlsGroupPostState.Sent && sendState.logSeq == null) {
+            refreshNow(account, epoch, group, force = true)
+            if (data.value.accounts[account]?.groups?.get(group)?.timeline?.window?.trimmedNewest == false) {
+                refreshNewestLoaded(account, epoch, group)
+                fillGap(account, group, force = true)
+            }
+        } else if (data.value.accounts[account]?.groups?.get(group)?.timeline?.window?.gapAfter != null) {
+            fillGap(account, group)
+        }
+        if (sendState is MlsGroupPostState.Sent || sendState is MlsGroupPostState.RateLimited) {
             scheduleInfo(account, epoch, group)
         }
         armLimitTimer(account, epoch, group)
@@ -1423,6 +1446,7 @@ class MlsGroupSession(
         val group = signal.groupId
         var unknownGroup = false
         var infoFor: String? = null
+        var syncTimelineFor: String? = null
         var joined: String? = null
         var resync = false
         var voidFor: String? = null
@@ -1442,9 +1466,27 @@ class MlsGroupSession(
                 }
                 is MlsGroupSignal.PostState -> {
                     val id = group ?: return@update a
-                    val committedSend = (signal.state is MlsGroupPostState.Sent && (signal.state.logSeq ?: signal.logSeq) != null) ||
+                    val sentSlot = (signal.state as? MlsGroupPostState.Sent)?.logSeq ?: signal.logSeq
+                    val committedSend = (signal.state is MlsGroupPostState.Sent && sentSlot != null) ||
                         signal.state is MlsGroupPostState.RateLimited
                     if (committedSend) infoFor = id
+                    val g = a.groups[id]
+                    val local = g?.timeline?.locals?.firstOrNull { it.postId == signal.postId }
+                    val existing = g?.timeline?.window?.posts?.firstOrNull { it.postId == signal.postId }
+                    val needsHydration = live &&
+                        signal.state is MlsGroupPostState.Sent &&
+                        sentSlot != null &&
+                        (
+                            (local == null && existing == null) ||
+                                local?.localId?.startsWith("post:") == true ||
+                                (
+                                    existing != null &&
+                                        existing.kind == MlsGroupPostKind.TEXT &&
+                                        existing.text.isNullOrEmpty() &&
+                                        existing.attachments.isEmpty()
+                                    )
+                            )
+                    if (needsHydration) syncTimelineFor = id
                     a.withGroup(id) { applyPostState(it, signal, live) }
                 }
                 is MlsGroupSignal.PostDeleted -> {
@@ -1586,6 +1628,10 @@ class MlsGroupSession(
                     if (g.timeline.window.trimmedNewest) launchFor(account) { e -> reloadIfTrimmed(account, e, id) } else fillGap(account, id, force = true)
                 }
             }
+        }
+        if (syncTimelineFor != null) {
+            syncAfterRefresh(account, epoch, syncTimelineFor!!, forceRefresh = true)
+            infoFor = null
         }
         if (group != null && data.value.accounts[account]?.groups?.get(group)?.timeline?.window?.gapAfter != null) fillGap(account, group)
         group?.let { armLimitTimer(account, epoch, it) }

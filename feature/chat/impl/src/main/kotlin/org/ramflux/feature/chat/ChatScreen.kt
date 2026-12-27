@@ -99,7 +99,6 @@ import org.ramflux.designsystem.kit.KitBubbleKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitChatHeader
-import org.ramflux.designsystem.kit.KitComposer
 import org.ramflux.designsystem.kit.KitContextMenu
 import org.ramflux.designsystem.kit.KitDateChip
 import org.ramflux.designsystem.kit.KitEmpty
@@ -148,7 +147,8 @@ fun ChatScreen(
     showVideoCall: Boolean = false,
     showCamera: Boolean = false,
     bottomInset: WindowInsets = WindowInsets(0),
-    showStorage: Boolean = false
+    showStorage: Boolean = false,
+    onMicrophonePermission: (() -> Unit)? = null
 ) {
     val theme = LocalRFTheme.current
     val gap = theme.gap
@@ -192,7 +192,11 @@ fun ChatScreen(
     var selectTextContent by remember { mutableStateOf<String?>(null) }
     // Animated images share two playing slots per chat (media design 4.2).
     val slots = remember { AnimationSlots() }
-    CompositionLocalProvider(LocalAnimationSlots provides slots) {
+    val voicePlayback = rememberVoiceNotePlaybackCoordinator(state.conversationId, state.rows, onAction)
+    CompositionLocalProvider(
+        LocalAnimationSlots provides slots,
+        LocalVoiceNotePlayback provides voicePlayback
+    ) {
         BoxWithConstraints(modifier.fillMaxSize().background(theme.bg).onGloballyPositioned { anchors.root = it }) {
             val maxTrayHeight = (maxHeight * TRAY_MAX_FRACTION).coerceAtLeast(TRAY_MIN_HEIGHT.dp)
             Column(Modifier.fillMaxSize()) {
@@ -291,7 +295,7 @@ fun ChatScreen(
                     )
                     else -> {
                         val showExpressionTray = expressionTrayOpen && state.canSend
-                        Composer(
+                        ChatVoiceComposerSection(
                             state = state,
                             onAction = onAction,
                             bottomInset = if (showExpressionTray) WindowInsets(0) else bottomInset,
@@ -315,7 +319,9 @@ fun ChatScreen(
                                 keyboard?.hide()
                                 focus.clearFocus()
                                 attachMenu = true
-                            }
+                            },
+                            onPausePlayback = { voicePlayback.pauseAll() },
+                            onMicrophonePermission = onMicrophonePermission
                         )
                         if (showExpressionTray) {
                             ChatExpressionTray(
@@ -518,7 +524,8 @@ private fun ChatHeader(
     val locale = LocalConfiguration.current.locales[0]
     val initial = peerTitle?.let { String(Character.toChars(it.codePointAt(0))).uppercase(locale) }
     val group = state.groupId != null
-    val callable = !group && !state.titleAi && (state.loaded || !state.loading)
+    val audioCallable = !group && (!state.titleAi || state.agentVoiceCallCapable) && (state.loaded || !state.loading)
+    val videoCallable = !group && !state.titleAi && (state.loaded || !state.loading)
     KitChatHeader(
         title,
         null,
@@ -536,8 +543,8 @@ private fun ChatHeader(
         } else {
             { onAction(ChatAction.Back) }
         },
-        onCall = if (showCall && callable) ({ onAction(ChatAction.Call) }) else null,
-        onVideoCall = if (showVideoCall && callable) ({ onAction(ChatAction.VideoCall) }) else null,
+        onCall = if (showCall && audioCallable) ({ onAction(ChatAction.Call) }) else null,
+        onVideoCall = if (showVideoCall && videoCallable) ({ onAction(ChatAction.VideoCall) }) else null,
         onMore = onMenu,
         onTitleClick = if (showDetails) ({ onAction(ChatAction.Details) }) else null,
         callLabel = stringResource(R.string.chat_call),
@@ -906,11 +913,23 @@ private fun Message(
                             onAction = onAction
                         )
                     } else {
-                        Attachments(row.attachments, own, stamps.time(row.sentAt), cap, onAction)
                         val text = (row.content as? UiText.Data)?.value
-                        if (row.attachments.isEmpty() || !text.isNullOrBlank()) {
+                        val hasCaptionBubble = row.attachments.isEmpty() || !text.isNullOrBlank()
+                        Attachments(
+                            items = row.attachments,
+                            own = own,
+                            time = stamps.time(row.sentAt),
+                            cap = cap,
+                            onAction = onAction,
+                            row = row,
+                            group = state.groupId != null,
+                            showFooterMeta = !hasCaptionBubble,
+                            longClickLabel = if (open) actionsLabel else null,
+                            onLongClick = if (open) select else null
+                        )
+                        if (hasCaptionBubble) {
                             Bubble(row, own, state.groupId != null, stamps, cap, press, onAction)
-                        } else {
+                        } else if (row.attachments.none { it.voiceNote }) {
                             Box(press)
                         }
                     }
@@ -1222,58 +1241,6 @@ private fun Notices(state: ChatState, onAction: (ChatAction) -> Unit) {
             )
         }
     }
-}
-
-@Composable
-private fun Composer(
-    state: ChatState,
-    onAction: (ChatAction) -> Unit,
-    bottomInset: WindowInsets,
-    expressionOpen: Boolean,
-    onToggleExpression: () -> Unit,
-    onInputFocused: () -> Unit,
-    onAttach: () -> Unit
-) {
-    val target = state.actionTarget?.let { id -> state.rows.firstOrNull { it.id == id } as? MessageItem }
-    val author = when (state.composer) {
-        ComposerMode.SEND -> null
-        ComposerMode.EDIT -> stringResource(R.string.ui_editing)
-        ComposerMode.REPLY -> target?.sender?.takeIf { it.isNotBlank() }?.let {
-            uiText(R.string.chat_replying_to, UiText.Untrusted(it)).render()
-        } ?: stringResource(R.string.ui_replying)
-    }
-    val replyExcerpt = if (author == null) {
-        null
-    } else {
-        target?.content?.render()?.takeIf { it.isNotBlank() }
-            ?: target?.card?.state?.fallback?.takeIf { it.isNotBlank() }
-    }
-    KitComposer(
-        state.draft,
-        { onAction(ChatAction.Draft(it)) },
-        stringResource(R.string.chat_composer_placeholder),
-        { onAction(ChatAction.Send) },
-        onAttach,
-        sendActive = state.canSend && !state.sending && state.draft.isNotBlank(),
-        attachEnabled = state.canSend && !state.sending && state.composer == ComposerMode.SEND,
-        replyAuthor = author,
-        replyExcerpt = replyExcerpt,
-        onCloseReply = if (state.composer == ComposerMode.SEND) null else ({ onAction(ChatAction.CancelComposer) }),
-        maxLines = COMPOSER_LINES,
-        enabled = !state.sending,
-        sendLabel = stringResource(R.string.ui_send),
-        attachLabel = stringResource(R.string.ui_attach),
-        closeLabel = stringResource(R.string.ui_cancel),
-        tag = "composer",
-        bottomInset = bottomInset,
-        onExpression = onToggleExpression,
-        expressionActive = expressionOpen,
-        expressionEnabled = state.canSend && !state.sending,
-        expressionLabel = stringResource(if (expressionOpen) R.string.chat_expression_close else R.string.chat_expression_open),
-        onInputFocused = onInputFocused,
-        cursor = state.draftCursor,
-        onDraftChange = if (state.mls != null) ({ text, cursor -> onAction(ChatAction.Draft(text, cursor)) }) else null
-    )
 }
 
 /**
@@ -1749,7 +1716,6 @@ private const val MENTION_OVERLAY_MAX_HEIGHT = 224f
 private const val MENTION_OVERLAY_ELEVATION_SCALE = 0.25f
 private const val MENTION_AVATAR = 32f
 private const val SELECT_TEXT_LINE = 1.45f
-private const val COMPOSER_LINES = 4
 private const val TRAY_MAX_FRACTION = 0.48f
 private const val TRAY_MIN_HEIGHT = 160f
 private const val MESSAGE_SPACE = .625f

@@ -19,6 +19,8 @@ data class StagedMedia(
     val durationMs: Long? = null,
     val animated: Boolean? = null,
     val thumbnail: MediaThumbnail? = null,
+    val voiceNote: Boolean = false,
+    val waveform: List<Int>? = null,
 ) {
     /** Bytes of the staged file, read once when it was staged. */
     val size: Long = file.length()

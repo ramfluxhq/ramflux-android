@@ -224,4 +224,37 @@ class ContactsScreenTest {
         compose.onNodeWithTag("contacts-call").performClick()
         compose.runOnIdle { assertEquals(listOf(ContactsAction.Message, ContactsAction.Call), actions) }
     }
+
+    @Test fun aiContactProfileHidesCallWhenNotVoiceCapableAndShowsCallWhenVoiceCapable() {
+        val actions = mutableListOf<ContactsAction>()
+        val silentAi = PersonItem(
+            id = "link-ai-silent",
+            principal = "principal-silent",
+            label = "Silent Bot",
+            status = uiText(org.ramflux.feature.contacts.impl.R.string.contacts_accepted),
+            request = false,
+            root = "root-silent",
+            ai = true,
+            voiceCallCapable = false
+        )
+        var selected by androidx.compose.runtime.mutableStateOf(silentAi)
+        compose.setContent {
+            RamfluxTheme {
+                ContactsScreen(
+                    ContactsState(page = ContactsPage.DETAIL, selected = selected, loaded = true),
+                    actions::add,
+                    onCall = { _, _ -> }
+                )
+            }
+        }
+        // Negative control: AI contact without voice_call_capable hides the audio call row.
+        compose.onNodeWithTag("contacts-message").assertExists()
+        compose.onNodeWithTag("contacts-call").assertDoesNotExist()
+
+        // Positive control: AI contact with voice_call_capable = true renders and dispatches contacts-call.
+        selected = silentAi.copy(label = "QA-Bot-R4", voiceCallCapable = true)
+        compose.waitForIdle()
+        compose.onNodeWithTag("contacts-call").performClick()
+        compose.runOnIdle { assertEquals(listOf(ContactsAction.Call), actions) }
+    }
 }

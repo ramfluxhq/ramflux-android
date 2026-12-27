@@ -415,4 +415,22 @@
     <string name="chat_task_outcome_pending">請求已送出，正在等待確認。</string>
     <string name="chat_task_outcome_unknown">結果未知，請重新整理後再試。</string>
     <string name="chat_task_unavailable">目前版本尚不支援任務功能。</string>
+    <string name="chat_voice_record">錄製語音訊息</string>
+    <string name="chat_voice_slide_to_cancel">滑動取消</string>
+    <string name="chat_voice_lock">鎖定錄音</string>
+    <string name="chat_voice_hold_hint">按住以錄製語音訊息</string>
+    <string name="chat_voice_pause_recording">暫停錄音</string>
+    <string name="chat_voice_resume_recording">繼續錄音</string>
+    <string name="chat_voice_delete_recording">捨棄語音訊息</string>
+    <string name="chat_voice_preview_play">試聽錄音</string>
+    <string name="chat_voice_preview_pause">暫停試聽</string>
+    <string name="chat_voice_play">播放語音訊息</string>
+    <string name="chat_voice_pause">暫停語音訊息</string>
+    <string name="chat_voice_scrub">語音訊息播放進度</string>
+    <string name="chat_voice_speed">播放倍速 %1$s</string>
+    <string name="chat_voice_unheard">未播放語音訊息</string>
+    <string name="chat_voice_mic_permission_needed">錄製語音訊息需要麥克風權限。</string>
+    <string name="chat_voice_call_active">請先結束目前通話再錄製語音訊息。</string>
+    <string name="chat_voice_recorder_failed">無法啟動麥克風錄音。</string>
+    <string name="chat_voice_message">語音訊息</string>
 </resources>

@@ -25,6 +25,7 @@ interface ConversationsRepository {
     suspend fun messageRead(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun messageReceiptDelivered(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageReceiptRead(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun messageVoice_played(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageReceive(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageSubmit(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationSend(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -101,6 +102,9 @@ class DefaultConversationsRepository(transport: RepositoryTransport) : SdkReposi
 
     override suspend fun messageReceiptRead(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("message.receipt.read", "message", context, body)
+
+    override suspend fun messageVoice_played(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("message.voice_played", "message", context, body)
 
     override suspend fun messageReceive(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("message.receive", "message", context, body)

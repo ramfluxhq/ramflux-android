@@ -74,6 +74,7 @@ object SdkMethodPolicy {
         "agent.group.leave" to MethodPolicy(true, true, false, false, true, "agent"),
         "agent.get" to MethodPolicy(false, false, false, false, true, "agent"),
         "agent.host.manage" to MethodPolicy(false, false, false, false, true, "agent"),
+        "aura.host.manage" to MethodPolicy(false, false, false, false, true, "aura"),
         "agent.list" to MethodPolicy(false, false, false, false, true, "agent"),
         "agent.operation.get" to MethodPolicy(false, false, false, false, true, "agent"),
         "agent.pause" to MethodPolicy(false, false, false, false, true, "agent"),
@@ -115,6 +116,7 @@ object SdkMethodPolicy {
         "call.media.close" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.open" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.set_muted" to MethodPolicy(true, true, false, false, true, "call"),
+        "call.media.set_translation" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.set_video" to MethodPolicy(true, true, false, false, true, "call"),
         "call.media.status" to MethodPolicy(true, true, false, false, true, "call"),
         "call.reject" to MethodPolicy(true, true, false, false, true, "call"),
@@ -224,6 +226,7 @@ object SdkMethodPolicy {
         "group.leave" to MethodPolicy(true, true, false, false, true, "group"),
         "group.list" to MethodPolicy(false, true, false, false, true, "group"),
         "group.mark_read" to MethodPolicy(true, true, false, false, true, "group"),
+        "group.voice_played" to MethodPolicy(true, true, false, false, true, "group"),
         "group.member.ban" to MethodPolicy(true, true, false, false, true, "group"),
         "group.member.remove" to MethodPolicy(true, true, false, false, true, "group"),
         "group.member.unban" to MethodPolicy(true, true, false, false, true, "group"),
@@ -258,6 +261,7 @@ object SdkMethodPolicy {
         "message.read" to MethodPolicy(false, true, false, false, true, "message"),
         "message.receipt.delivered" to MethodPolicy(true, true, false, false, true, "message"),
         "message.receipt.read" to MethodPolicy(true, true, false, false, true, "message"),
+        "message.voice_played" to MethodPolicy(true, true, false, false, true, "message"),
         "message.receive" to MethodPolicy(true, true, false, false, true, "message"),
         "message.submit" to MethodPolicy(true, true, false, false, true, "raw_message"),
         "conversation.send" to MethodPolicy(true, true, false, false, true, "conversation"),
@@ -338,6 +342,6 @@ object ContactVerifyCas {
     const val CONTRACT = "CONTACT-VERIFY-CAS-01"
     const val REQUEST_TYPE = "ramflux.message.v1.ContactSafetyVerifyRequest"
     const val RESPONSE_TYPE = "ramflux.message.v1.ContactSafetyVerifyResult"
-    const val MESSAGE_DESCRIPTOR = "4aefdd7925ec36548184d3533c2225b2858831ae90a183a18dd016f4feff1e7b"
-    const val PRODUCT_PIN = "e5341cd53cfbfa05763519154444cd8666270e7d"
+    const val MESSAGE_DESCRIPTOR = "259d7ae9b7a927f3d4ca1c200a23b275cdc8eb913ba7f17e5fff6bf3cfefe622"
+    const val PRODUCT_PIN = "6ad6dc634d80910de62657e0d9a160b8782e2af8"
 }

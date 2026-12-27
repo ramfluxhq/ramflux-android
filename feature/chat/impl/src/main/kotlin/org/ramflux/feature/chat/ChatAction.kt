@@ -45,6 +45,23 @@ sealed interface ChatAction {
 
     /** Sends a curated bundled sticker immediately without opening a caption preview sheet. */
     data class SendSticker(val packId: String, val stickerId: String) : ChatAction
+
+    /** Sends a recorded `.m4a` voice note from app-private cache with normalized 64-bar waveform. */
+    data class SendVoiceNote(
+        val path: String,
+        val fileName: String,
+        val mime: String,
+        val durationMs: Long,
+        val waveform: List<Int>
+    ) : ChatAction {
+        override fun toString() = "SendVoiceNote(<redacted>)"
+    }
+
+    /** Downloads/decrypts an uncached voice note into app-private storage without launching an external app chooser. */
+    data class FetchVoiceNote(val key: String) : ChatAction
+
+    /** Marks an incoming voice note as played locally and dispatches `message.voice_played` / `group.voice_played`. */
+    data class MarkVoicePlayed(val messageId: String) : ChatAction
     data object Back : ChatAction
     data class Select(val id: String) : ChatAction
     data object Dismiss : ChatAction

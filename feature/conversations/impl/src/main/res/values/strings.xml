@@ -48,4 +48,7 @@
     <string name="conversations_agent_restarted">Agent engine restarted before the reply finished.</string>
     <string name="conversations_agent_bridge_lost">Agent connection interrupted.</string>
     <string name="conversations_agent_approval_unavailable">Approval was no longer available.</string>
+    <string name="ui_voice_message">Voice message</string>
+    <string name="ui_voice_message_duration">Voice message (%1$s)</string>
+    <string name="ui_group_preview_author">%1$s: %2$s</string>
 </resources>

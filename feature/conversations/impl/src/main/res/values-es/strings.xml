@@ -37,4 +37,7 @@
     <string name="conversations_agent_restarted">El motor del agente se reinició antes de terminar la respuesta.</string>
     <string name="conversations_agent_bridge_lost">Se interrumpió la conexión del agente.</string>
     <string name="conversations_agent_approval_unavailable">La solicitud de aprobación ya no está disponible.</string>
+    <string name="ui_voice_message">Mensaje de voz</string>
+    <string name="ui_voice_message_duration">Mensaje de voz (%1$s)</string>
+    <string name="ui_group_preview_author">%1$s: %2$s</string>
 </resources>

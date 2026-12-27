@@ -2273,6 +2273,509 @@ class MlsGroupSessionTest {
         runCurrent()
         assertEquals(listOf(10L, 9L, 10L), calls)
     }
+
+    @Test fun sendAttachmentAndRefreshGroupPullHostUnthrottledBeforeHydratingOpenTimeline() = runTest {
+        val meAuthor = MlsGroupAuthor("a-me", "Sam", aiFlag = false, isMe = true)
+        val peerAuthor = MlsGroupAuthor("a-peer", "Dana", aiFlag = false, isMe = false)
+        // Crucial ordering oracle: sendWithPrepares commits onto remote host (`hostNewestSeq`), while local SQLite
+        // (`localSyncedSeq`) only sees the new `log_seq` AFTER `repository.refresh` completes!
+        var hostNewestSeq = 1L
+        var localSyncedSeq = 1L
+        var hostPreview: MlsGroupLastPost? = MlsGroupLastPost(1L, MlsGroupPostKind.TEXT, meAuthor, "hello", 1_000L)
+        var failSend = false
+        val postSendTrace = mutableListOf<String>()
+        var recordTrace = false
+        val voicePost = MlsGroupPost(
+            logSeq = 2L,
+            postId = "post-vn-2",
+            author = meAuthor,
+            appendedAt = 2_000L,
+            kind = MlsGroupPostKind.ATTACHMENT,
+            text = null,
+            replyTo = null,
+            mentions = emptyList(),
+            state = MlsGroupPostState.Sent(2L),
+            changes = emptyList(),
+            settingsName = null,
+            settingsApproval = null,
+            by = null,
+            attachments = listOf(
+                MlsGroupAttachment(
+                    attachmentId = "obj-vn-2",
+                    name = "voice.m4a",
+                    mime = "audio/mp4",
+                    size = 4_096L,
+                    expired = false,
+                    durationMs = 2_400L,
+                    durationText = "0:03",
+                    voiceNote = true,
+                    voicePlayed = true,
+                    waveform = List(64) { 42 }
+                )
+            )
+        )
+        val peerVoicePost = MlsGroupPost(
+            logSeq = 3L,
+            postId = "post-vn-3",
+            author = peerAuthor,
+            appendedAt = 3_000L,
+            kind = MlsGroupPostKind.ATTACHMENT,
+            text = null,
+            replyTo = null,
+            mentions = emptyList(),
+            state = MlsGroupPostState.Sent(3L),
+            changes = emptyList(),
+            settingsName = null,
+            settingsApproval = null,
+            by = null,
+            attachments = listOf(
+                MlsGroupAttachment(
+                    attachmentId = "obj-vn-3",
+                    name = "peer.ogg",
+                    mime = "audio/ogg",
+                    size = 3_072L,
+                    expired = false,
+                    durationMs = 950L,
+                    durationText = "0:01",
+                    voiceNote = true,
+                    voicePlayed = false,
+                    waveform = List(64) { 30 }
+                )
+            )
+        )
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override fun events(account: String) = MutableSharedFlow<MlsGroupSignal>()
+
+            override suspend fun list(account: String, cursor: String?) = ClientResult.Ready(
+                MlsGroupPage(
+                    listOf(testGroup(group).copy(lastLogSeq = localSyncedSeq, lastPost = hostPreview)),
+                    null
+                )
+            )
+
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(
+                testGroup(group).copy(lastLogSeq = localSyncedSeq, lastPost = hostPreview)
+            )
+
+            override suspend fun pendingJoins(account: String) = ClientResult.Ready(emptyList<MlsGroupPending>())
+
+            override suspend fun history(
+                account: String,
+                groupId: String,
+                afterLogSeq: Long?,
+                beforeLogSeq: Long?,
+                limit: Int
+            ): ClientResult<MlsGroupHistory> {
+                if (recordTrace) postSendTrace += "history"
+                // Local storage only knows rows up to `localSyncedSeq` (updated exclusively by `refresh`).
+                val all = buildList {
+                    add(post(1, id = "p1", me = true))
+                    if (localSyncedSeq >= 2L) add(voicePost)
+                    if (localSyncedSeq >= 3L) add(peerVoicePost)
+                }
+                val filtered = when {
+                    afterLogSeq != null -> all.filter { (it.logSeq ?: 0L) > afterLogSeq }
+                    beforeLogSeq != null -> all.filter { (it.logSeq ?: 0L) < beforeLogSeq }
+                    else -> all
+                }
+                return ClientResult.Ready(MlsGroupHistory(filtered, 1L, localSyncedSeq, false))
+            }
+
+            override suspend fun prepareGroupFile(
+                account: String,
+                groupId: String,
+                fileName: String,
+                mime: String,
+                bytes: ByteArray,
+                width: Int?,
+                height: Int?,
+                animated: Boolean?,
+                thumbnail: MediaThumbnail?,
+                durationMs: Long?,
+                voiceNote: Boolean,
+                waveform: List<Int>?
+            ): ClientResult<String> = ClientResult.Ready("prep-vn-2")
+
+            override suspend fun sendWithPrepares(
+                account: String,
+                groupId: String,
+                prepareIds: List<String>,
+                text: String?,
+                replyTo: String?,
+                mentions: List<String>
+            ): ClientResult<MlsGroupSend> {
+                if (failSend) {
+                    return ClientResult.Failed(
+                        ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.REFUSED, statusName = "file_too_large")
+                    )
+                }
+                if (recordTrace) postSendTrace += "send"
+                // Remote host commits log_seq 2, but `localSyncedSeq` remains 1 until `refresh` runs!
+                hostNewestSeq = 2L
+                hostPreview = MlsGroupLastPost(
+                    logSeq = 2L,
+                    kind = MlsGroupPostKind.ATTACHMENT,
+                    author = meAuthor,
+                    snippet = null,
+                    appendedAt = 2_000L,
+                    voiceNote = true,
+                    durationMs = 2_400L,
+                    durationText = "0:03"
+                )
+                return ClientResult.Ready(MlsGroupSend("post-vn-2", MlsGroupPostState.Sent(null)))
+            }
+
+            override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> {
+                if (recordTrace) postSendTrace += "refresh"
+                localSyncedSeq = hostNewestSeq
+                return ClientResult.Ready(Unit)
+            }
+        }
+
+        val s = MlsGroupSession(repo, scope(this), { 10_000L + testScheduler.currentTime })
+        s.loadGroups(account)
+        s.openGroup(account, group)
+        runCurrent()
+        assertEquals(1L, s.timelineNow().window.newest)
+        assertFalse(s.groups(account).first().rows.single().lastPost?.voiceNote == true)
+
+        // Advance only 400 ms (< 5,000 ms REFRESH_MIN_GAP) to prove unthrottled host refresh right after openGroup!
+        advanceTimeBy(400L)
+
+        // Negative control 1: failed sendAttachment neither refreshes host nor mutates timeline/preview.
+        failSend = true
+        recordTrace = true
+        val failed = s.sendAttachment(
+            account = account,
+            groupId = group,
+            fileName = "voice.m4a",
+            mime = "audio/mp4",
+            bytes = byteArrayOf(1, 2, 3),
+            durationMs = 2_400L,
+            voiceNote = true,
+            waveform = List(64) { 42 }
+        )
+        runCurrent()
+        assertTrue(failed is ClientResult.Failed)
+        assertTrue(postSendTrace.isEmpty())
+        assertEquals(1L, s.timelineNow().window.newest)
+
+        // Positive control A: successful sendAttachment within REFRESH_MIN_GAP forces `refresh` BEFORE `history` reads,
+        // hydrating `post-vn-2` into the open untrimmed window in-place and updating the group list preview.
+        failSend = false
+        postSendTrace.clear()
+        val ready = s.sendAttachment(
+            account = account,
+            groupId = group,
+            fileName = "voice.m4a",
+            mime = "audio/mp4",
+            bytes = byteArrayOf(1, 2, 3),
+            durationMs = 2_400L,
+            voiceNote = true,
+            waveform = List(64) { 42 }
+        )
+        runCurrent()
+        val refreshIdx = postSendTrace.indexOf("refresh")
+        val firstHistoryIdx = postSendTrace.indexOf("history")
+        assertTrue("refresh must execute after sendWithPrepares, trace=$postSendTrace", refreshIdx > 0)
+        assertTrue("history read must run strictly AFTER refresh pulls committed log_seq, trace=$postSendTrace", firstHistoryIdx > refreshIdx)
+        assertTrue(ready is ClientResult.Ready)
+        assertEquals("live open timeline must advance in-place without leaving group", 2L, s.timelineNow().window.newest)
+        assertTrue(s.timelineNow().window.posts.any { it.postId == "post-vn-2" && it.attachments.single().voiceNote })
+
+        advanceTimeBy(1_100L)
+        runCurrent()
+        val updatedRow = s.groups(account).first().rows.single()
+        assertTrue(updatedRow.lastPost?.voiceNote == true)
+        assertEquals("0:03", updatedRow.lastPost?.durationText)
+
+        // Negative control 2 -> Positive control B: remote host commits `log_seq = 3` only 300 ms later (< REFRESH_MIN_GAP).
+        // Before `refreshGroup`, local timeline stays at 2L; calling `refreshGroup` forces `refresh` first and hydrates 3L!
+        advanceTimeBy(300L)
+        hostNewestSeq = 3L
+        hostPreview = MlsGroupLastPost(
+            logSeq = 3L,
+            kind = MlsGroupPostKind.ATTACHMENT,
+            author = peerAuthor,
+            snippet = null,
+            appendedAt = 3_000L,
+            voiceNote = true,
+            durationMs = 950L,
+            durationText = "0:01"
+        )
+        assertEquals("before refreshGroup, unpulled remote log_seq 3 must not appear", 2L, s.timelineNow().window.newest)
+
+        postSendTrace.clear()
+        s.refreshGroup(account, group)
+        runCurrent()
+        assertTrue(
+            "refreshGroup within REFRESH_MIN_GAP must run refresh strictly before history, trace=$postSendTrace",
+            postSendTrace.indexOf("refresh") in 0 until postSendTrace.indexOf("history")
+        )
+        assertEquals("refreshGroup must hydrate log_seq 3 in-place", 3L, s.timelineNow().window.newest)
+        assertTrue(s.timelineNow().window.posts.any { it.postId == "post-vn-3" })
+    }
+
+    @Test fun refreshGroupPullsNewestLoadedAndGapFillWhenWindowIsUntrimmed() = runTest {
+        val fake = Fake()
+        var includeSecond = false
+        fake.history = { after, _ ->
+            val all = buildList {
+                add(post(1, id = "p1"))
+                if (includeSecond) add(post(2, id = "p2"))
+            }
+            val rows = if (after != null) all.filter { (it.logSeq ?: 0L) > after } else all
+            page(*rows.toTypedArray())
+        }
+        val s = MlsGroupSession(fake, scope(this))
+        s.watch(account)
+        s.openGroup(account, group)
+        runCurrent()
+        assertFalse(s.timelineNow().window.trimmedNewest)
+        assertEquals(1L, s.timelineNow().window.newest)
+
+        includeSecond = true
+        s.refreshGroup(account, group)
+        runCurrent()
+        assertEquals("untrimmed refreshGroup must immediately ingest new post(2)", 2L, s.timelineNow().window.newest)
+    }
+
+    @Test fun asyncPostStateSentForQueuedAttachmentHydratesOpenTimelineInPlace() = runTest {
+        val ownAuthor = MlsGroupAuthor("a-me", "Me", aiFlag = false, isMe = true)
+        var hostCommitted296 = false
+        var hostCommitted297 = false
+        var localSynced296 = false
+        var localSynced297 = false
+        var exposeQueued297BeforeCommit = false
+        val callTrace = mutableListOf<String>()
+        val signalBus = MutableSharedFlow<MlsGroupSignal>(extraBufferCapacity = 8)
+
+        fun voiceAttachmentPost(seq: Long?, postId: String, durMs: Long, durText: String) = MlsGroupPost(
+            logSeq = seq,
+            postId = postId,
+            author = ownAuthor,
+            appendedAt = (seq ?: 297L) * 1_000L,
+            kind = MlsGroupPostKind.ATTACHMENT,
+            text = null,
+            replyTo = null,
+            mentions = emptyList(),
+            state = if (seq != null) {
+                MlsGroupPostState.Sent(seq)
+            } else {
+                MlsGroupPostState.Queued(MlsGroupQueuedReason.UNKNOWN)
+            },
+            changes = emptyList(),
+            settingsName = null,
+            settingsApproval = null,
+            by = null,
+            attachments = listOf(
+                MlsGroupAttachment(
+                    attachmentId = "obj-$postId",
+                    name = "voice.m4a",
+                    mime = "audio/mp4",
+                    size = 4_096L,
+                    expired = false,
+                    durationMs = durMs,
+                    durationText = durText,
+                    voiceNote = true,
+                    voicePlayed = true,
+                    waveform = List(64) { 38 }
+                )
+            )
+        )
+
+        var nextQueuedPostId = "p-296"
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override fun events(account: String) = signalBus
+
+            private fun currentGroupRow(): MlsGroup {
+                val last = when {
+                    localSynced297 -> MlsGroupLastPost(
+                        297L,
+                        MlsGroupPostKind.ATTACHMENT,
+                        ownAuthor,
+                        null,
+                        297_000L,
+                        voiceNote = true,
+                        durationMs = 1_500L,
+                        durationText = "0:02"
+                    )
+                    localSynced296 -> MlsGroupLastPost(
+                        296L,
+                        MlsGroupPostKind.ATTACHMENT,
+                        ownAuthor,
+                        null,
+                        296_000L,
+                        voiceNote = true,
+                        durationMs = 3_000L,
+                        durationText = "0:03"
+                    )
+                    else -> null
+                }
+                val seq = when {
+                    localSynced297 -> 297L
+                    localSynced296 -> 296L
+                    else -> 295L
+                }
+                return testGroup(group).copy(lastLogSeq = seq, readLogSeq = seq, lastPost = last)
+            }
+
+            override suspend fun list(account: String, cursor: String?) =
+                ClientResult.Ready(MlsGroupPage(listOf(currentGroupRow()), null))
+
+            override suspend fun info(account: String, groupId: String) = ClientResult.Ready(currentGroupRow())
+
+            override suspend fun pendingJoins(account: String) = ClientResult.Ready(emptyList<MlsGroupPending>())
+
+            override suspend fun history(
+                account: String,
+                groupId: String,
+                afterLogSeq: Long?,
+                beforeLogSeq: Long?,
+                limit: Int
+            ): ClientResult<MlsGroupHistory> {
+                callTrace += "history"
+                val committed = buildList {
+                    add(post(295, id = "p-295"))
+                    if (localSynced296) add(voiceAttachmentPost(296L, "p-296", 3_000L, "0:03"))
+                    if (localSynced297) {
+                        add(voiceAttachmentPost(297L, "p-297", 1_500L, "0:02"))
+                    } else if (exposeQueued297BeforeCommit) {
+                        add(voiceAttachmentPost(null, "p-297", 1_500L, "0:02"))
+                    }
+                }
+                val filtered = committed.filter { row ->
+                    val seq = row.logSeq
+                    if (seq == null) {
+                        afterLogSeq == null && beforeLogSeq == null
+                    } else {
+                        (afterLogSeq == null || seq > afterLogSeq) && (beforeLogSeq == null || seq < beforeLogSeq)
+                    }
+                }
+                val lastSeq = when {
+                    localSynced297 -> 297L
+                    localSynced296 -> 296L
+                    else -> 295L
+                }
+                return ClientResult.Ready(MlsGroupHistory(filtered, 295L, lastSeq, false))
+            }
+
+            override suspend fun prepareGroupFile(
+                account: String,
+                groupId: String,
+                fileName: String,
+                mime: String,
+                bytes: ByteArray,
+                width: Int?,
+                height: Int?,
+                animated: Boolean?,
+                thumbnail: MediaThumbnail?,
+                durationMs: Long?,
+                voiceNote: Boolean,
+                waveform: List<Int>?
+            ): ClientResult<String> = ClientResult.Ready("prep-$nextQueuedPostId")
+
+            override suspend fun sendWithPrepares(
+                account: String,
+                groupId: String,
+                prepareIds: List<String>,
+                text: String?,
+                replyTo: String?,
+                mentions: List<String>
+            ): ClientResult<MlsGroupSend> = ClientResult.Ready(
+                MlsGroupSend(nextQueuedPostId, MlsGroupPostState.Queued(MlsGroupQueuedReason.UNKNOWN))
+            )
+
+            override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> {
+                callTrace += "refresh"
+                if (hostCommitted296) localSynced296 = true
+                if (hostCommitted297) localSynced297 = true
+                return ClientResult.Ready(Unit)
+            }
+        }
+
+        val s = MlsGroupSession(repo, scope(this), { 20_000L + testScheduler.currentTime })
+        s.watch(account)
+        s.loadGroups(account)
+        s.openGroup(account, group)
+        runCurrent()
+        assertEquals(295L, s.timelineNow().window.newest)
+
+        // Case A: sendAttachment returns Queued (`logSeq = null`, not yet in history).
+        advanceTimeBy(300L)
+        val queuedSend = s.sendAttachment(
+            account = account,
+            groupId = group,
+            fileName = "voice.m4a",
+            mime = "audio/mp4",
+            bytes = byteArrayOf(9, 8, 7),
+            durationMs = 3_000L,
+            voiceNote = true,
+            waveform = List(64) { 38 }
+        )
+        runCurrent()
+        assertTrue(queuedSend is ClientResult.Ready)
+        // Negative control: before Core commits `log_seq = 296`, open timeline stays at 295L.
+        assertEquals(295L, s.timelineNow().window.newest)
+        assertFalse(s.timelineNow().window.contains("p-296"))
+
+        // 1.2s later (< REFRESH_MIN_GAP), Core commits `log_seq = 296` and emits `PostState(Sent(296))`.
+        advanceTimeBy(1_200L)
+        hostCommitted296 = true
+        callTrace.clear()
+        signalBus.tryEmit(
+            MlsGroupSignal.PostState(
+                groupId = group,
+                postId = "p-296",
+                logSeq = 296L,
+                state = MlsGroupPostState.Sent(296L)
+            )
+        )
+        runCurrent()
+        assertTrue(
+            "async PostState(Sent) must run unthrottled refresh before history, trace=$callTrace",
+            callTrace.indexOf("refresh") in 0 until callTrace.indexOf("history")
+        )
+        assertEquals("open timeline must hydrate log_seq 296 in-place without leaving screen", 296L, s.timelineNow().window.newest)
+        val hydrated296 = s.timelineNow().window.posts.single { it.postId == "p-296" }
+        assertEquals(MlsGroupPostKind.ATTACHMENT, hydrated296.kind)
+        assertTrue(hydrated296.attachments.single().voiceNote)
+
+        // Case B: history initially exposes queued `logSeq = null` row (creating `post:p-297` in `locals`),
+        // then `PostState(Sent(297))` arrives within REFRESH_MIN_GAP — must hydrate the real ATTACHMENT voice bubble!
+        advanceTimeBy(500L)
+        nextQueuedPostId = "p-297"
+        exposeQueued297BeforeCommit = true
+        s.sendAttachment(
+            account = account,
+            groupId = group,
+            fileName = "voice2.m4a",
+            mime = "audio/mp4",
+            bytes = byteArrayOf(4, 5, 6),
+            durationMs = 1_500L,
+            voiceNote = true,
+            waveform = List(64) { 50 }
+        )
+        runCurrent()
+        assertTrue(s.timelineNow().locals.any { it.localId == "post:p-297" })
+
+        advanceTimeBy(800L)
+        hostCommitted297 = true
+        callTrace.clear()
+        signalBus.tryEmit(
+            MlsGroupSignal.PostState(
+                groupId = group,
+                postId = "p-297",
+                logSeq = 297L,
+                state = MlsGroupPostState.Sent(297L)
+            )
+        )
+        runCurrent()
+        assertEquals(297L, s.timelineNow().window.newest)
+        val hydrated297 = s.timelineNow().window.posts.single { it.postId == "p-297" }
+        assertEquals("must replace synthetic local stub with real ATTACHMENT voice post", MlsGroupPostKind.ATTACHMENT, hydrated297.kind)
+        assertEquals("0:02", hydrated297.attachments.single().durationText)
+    }
 }
 
 /** A group row of [id]: an owner of an approval group unless told otherwise. */

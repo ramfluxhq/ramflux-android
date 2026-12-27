@@ -544,6 +544,20 @@ class ConversationsViewModel private constructor(
             when (val preview = row.preview) {
                 is ConversationPreview.Text -> localizeAgentBridgePreview(row.ai, preview.text)
                     ?: UiText.Untrusted(preview.text, UntrustedKind.Excerpt)
+                is ConversationPreview.VoiceNote -> {
+                    val duration = preview.durationText
+                    val voiceText = if (duration != null) {
+                        uiText(R.string.ui_voice_message_duration, UiText.Code(duration))
+                    } else {
+                        uiText(R.string.ui_voice_message)
+                    }
+                    val author = preview.author?.takeIf { it.isNotBlank() }
+                    if (author != null) {
+                        uiText(R.string.ui_group_preview_author, UiText.Untrusted(author, UntrustedKind.Name), voiceText)
+                    } else {
+                        voiceText
+                    }
+                }
                 ConversationPreview.Attachment -> uiText(R.string.ui_attachment)
                 ConversationPreview.None -> if (row.archived) uiText(R.string.ui_archived) else UiText.Empty
             },

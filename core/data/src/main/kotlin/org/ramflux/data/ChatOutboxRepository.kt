@@ -34,6 +34,8 @@ data class QueuedMedia(
     val thumbnail: MediaThumbnail? = null,
     /** Bytes of the staged file, kept for the row after the file itself is erased (a delete for everyone). */
     val size: Long? = null,
+    val voiceNote: Boolean = false,
+    val waveform: List<Int>? = null,
 ) {
     override fun toString() = "QueuedMedia(<redacted>)"
 }
@@ -503,6 +505,10 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                     item.durationMs?.let { put("duration_ms", JsonPrimitive(it)) }
                     item.animated?.let { put("animated", JsonPrimitive(it)) }
                     item.size?.let { put("size", JsonPrimitive(it)) }
+                    if (item.voiceNote) put("voice_note", JsonPrimitive(true))
+                    item.waveform?.takeIf { it.isNotEmpty() }?.let { bars ->
+                        put("waveform", buildJsonArray { bars.forEach { add(JsonPrimitive(it.coerceIn(0, 100))) } })
+                    }
                     item.thumbnail?.let { thumb ->
                         put(
                             "thumbnail",
@@ -542,7 +548,10 @@ class EncryptedChatOutboxRepository(private val root: File, private val cipher: 
                     java.util.Base64.getDecoder().decode(string(thumb, "bytes"))
                 )
             },
-            number("size")?.takeIf { it >= 0 }
+            number("size")?.takeIf { it >= 0 },
+            (item["voice_note"] as? JsonPrimitive)?.booleanOrNull == true,
+            (item["waveform"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.longOrNull?.coerceIn(0L, 100L)?.toInt() }
+                ?.takeIf { it.isNotEmpty() }
         )
     }
 

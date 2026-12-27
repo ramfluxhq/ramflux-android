@@ -219,6 +219,8 @@ enum class GroupReason {
     val title: UiText? = null,
     /** The direct peer is an SDK-verified AI agent (the header shows the AI marker). */
     val titleAi: Boolean = false,
+    /** True when an AI agent direct peer supports 1:1 realtime voice calls (`voice_call_capable`). */
+    val agentVoiceCallCapable: Boolean = false,
     val peerAvatarPath: String? = null,
     val headerProblem: UiText? = null,
     val rows: ImmutableList<TimelineItem> = persistentListOf(),
@@ -489,11 +491,20 @@ enum class AttachmentStatus {
     /** Explicit animation flag from message metadata (`false` for static WebP stickers). */
     val animatedFlag: Boolean? = null,
     /** Optional inline thumbnail bytes carried by the message (e.g. 192x192 transparent WebP). */
-    val thumbnail: org.ramflux.data.MediaThumbnail? = null
+    val thumbnail: org.ramflux.data.MediaThumbnail? = null,
+    /** True when this attachment is a dedicated voice note. */
+    val voiceNote: Boolean = false,
+    /** Monotonic local/device-synced played flag for incoming voice notes. */
+    val voicePlayed: Boolean = false,
+    /** Normalized `0..=100` waveform bars (up to 64 bars when rendered). */
+    val waveform: ImmutableList<Int> = persistentListOf()
 ) {
     val key: String get() = messageId + "/" + index
     override fun toString() = "AttachmentItem(<redacted>)"
 }
+
+/** True when [item] renders through the dedicated voice-note bubble instead of generic file rows. */
+fun isVoiceNoteAttachment(item: AttachmentItem): Boolean = item.voiceNote
 
 /** Strict attachment check for chromeless sticker rendering (STICKER-MEDIA-SPEC-01 section 3). */
 fun isStickerAttachment(item: AttachmentItem): Boolean = org.ramflux.data.StickerGuard.isStickerAttachment(

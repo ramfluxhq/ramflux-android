@@ -64,6 +64,7 @@ import org.ramflux.data.downloadAttachment
 import org.ramflux.data.epoch
 import org.ramflux.data.hideWarning
 import org.ramflux.data.loadAvatar
+import org.ramflux.data.markVoicePlayed
 import org.ramflux.data.ownedActiveAnchors
 import org.ramflux.data.resetGroupAgent
 import org.ramflux.data.sendAttachment
@@ -438,6 +439,9 @@ class MlsGroupChatViewModel(
             }
             ChatAction.Send -> send(target)
             is ChatAction.SendSticker -> sendSticker(target, action.packId, action.stickerId)
+            is ChatAction.SendVoiceNote -> sendVoiceNote(target, action)
+            is ChatAction.FetchVoiceNote -> fetchVoiceNote(target, action.key)
+            is ChatAction.MarkVoicePlayed -> markVoicePlayed(target, action.messageId)
             // A service row cannot be selected, except the head commit's row (its one action is "Undo this change").
             is ChatAction.Select -> if (rowOf(action.id)?.line == null || action.id == state.value.mls?.voidableRowId) {
                 local.value = local.value.copy(selectedId = action.id)
@@ -676,10 +680,7 @@ class MlsGroupChatViewModel(
         val target = ids.value ?: return@withLock
         if (!canSendNow()) return@withLock
         when (val res = session.sendAttachment(target.account, target.group, fileName, mime, bytes, caption, mentions)) {
-            is ClientResult.Ready -> {
-                clearTransientMlsNotices(target)
-                session.refreshGroup(target.account, target.group)
-            }
+            is ClientResult.Ready -> clearTransientMlsNotices(target)
             is ClientResult.Failed -> if (ids.value == target) {
                 val now = local.value
                 local.value = now.copy(
@@ -740,7 +741,7 @@ class MlsGroupChatViewModel(
                     thumbnail = staged.thumbnail
                 )
             ) {
-                is ClientResult.Ready -> session.refreshGroup(target.account, target.group)
+                is ClientResult.Ready -> clearTransientMlsNotices(target)
                 is ClientResult.Failed -> if (ids.value == target) {
                     local.value = local.value.copy(
                         attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
@@ -751,6 +752,148 @@ class MlsGroupChatViewModel(
                 }
             }
         }
+    }
+
+    /** Sends a recorded `.m4a` voice note via `attachment.prepare.*` (`voice_note: true`, `duration_ms`, `waveform`) and `group.send`. */
+    private fun sendVoiceNote(target: Ids?, action: ChatAction.SendVoiceNote) {
+        val file = File(action.path)
+        if (target == null || !canSendNow() || action.durationMs < org.ramflux.data.VoiceNoteSpec.MIN_DURATION_MS) {
+            viewModelScope.launch(Dispatchers.IO) { file.delete() }
+            return
+        }
+        val cur = local.value
+        val replyTo = if (cur.composer == ComposerMode.REPLY) postIdOf(cur.actionTarget) else null
+        local.value = cur.copy(
+            composer = if (cur.composer == ComposerMode.REPLY) ComposerMode.SEND else cur.composer,
+            actionTarget = if (cur.composer == ComposerMode.REPLY) null else cur.actionTarget,
+            attachmentError = null
+        )
+        viewModelScope.launch {
+            val bytes = try {
+                withContext(Dispatchers.IO) { file.takeIf { it.isFile && it.length() > 0L }?.readBytes() }
+            } catch (_: Exception) {
+                null
+            } finally {
+                withContext(Dispatchers.IO) { file.delete() }
+            }
+            if (bytes == null || bytes.isEmpty()) {
+                if (ids.value == target) {
+                    local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed))
+                }
+                return@launch
+            }
+            attachmentSendMutex.withLock {
+                if (ids.value != target || !canSendNow()) return@withLock
+                val waveform = org.ramflux.data.VoiceNoteSpec.sanitizeWireWaveform(action.waveform)
+                when (
+                    val res = session.sendAttachment(
+                        account = target.account,
+                        groupId = target.group,
+                        fileName = action.fileName,
+                        mime = action.mime,
+                        bytes = bytes,
+                        caption = null,
+                        replyTo = replyTo,
+                        durationMs = action.durationMs,
+                        voiceNote = true,
+                        waveform = waveform
+                    )
+                ) {
+                    is ClientResult.Ready -> clearTransientMlsNotices(target)
+                    is ClientResult.Failed -> if (ids.value == target) {
+                        local.value = local.value.copy(
+                            attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                        )
+                    }
+                    is ClientResult.Unavailable -> if (ids.value == target) {
+                        local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_error_unavailable))
+                    }
+                }
+            }
+        }
+    }
+
+    /** Downloads a voice note into app-private storage for inline bubble playback without opening any external viewer. */
+    private fun fetchVoiceNote(target: Ids?, key: String) {
+        if (target == null) return
+        val rowId = key.substringBeforeLast('/', "")
+        val index = key.substringAfterLast('/', "").toIntOrNull() ?: return
+        val post = postOf(rowId) ?: return
+        val att = post.attachments.getOrNull(index) ?: return
+        if (att.expired || post.postId.isEmpty() || key in local.value.downloading) return
+        viewModelScope.launch {
+            val existing = local.value.downloads[key]
+            if (existing != null) {
+                val exists = withContext(Dispatchers.IO) { File(existing).isFile }
+                if (ids.value != target) return@launch
+                if (exists) return@launch
+                local.value = local.value.copy(downloads = local.value.downloads - key)
+            }
+            local.value = local.value.copy(downloading = local.value.downloading + key, attachmentError = null)
+            val res = try {
+                session.downloadAttachment(
+                    account = target.account,
+                    groupId = target.group,
+                    postId = post.postId,
+                    index = index,
+                    fileName = att.name,
+                    mime = att.mime,
+                    expectedSize = att.size.takeIf { it > 0L }
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (ids.value == target) {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloading = cur.downloading - key,
+                        attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed)
+                    )
+                }
+                return@launch
+            }
+            if (ids.value != target) return@launch
+            when (res) {
+                is ClientResult.Ready -> {
+                    val verified = withContext(Dispatchers.IO) { res.value.takeIf { File(it).isFile } }
+                    if (ids.value != target) return@launch
+                    val cur = local.value
+                    if (verified != null) {
+                        local.value = cur.copy(
+                            downloading = cur.downloading - key,
+                            downloads = cur.downloads + (key to verified),
+                            attachmentError = null
+                        )
+                    } else {
+                        local.value = cur.copy(
+                            downloading = cur.downloading - key,
+                            attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed)
+                        )
+                    }
+                }
+                is ClientResult.Failed -> {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloading = cur.downloading - key,
+                        attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                    )
+                }
+                is ClientResult.Unavailable -> {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloading = cur.downloading - key,
+                        attachmentError = UiText.Resource(R.string.group_chat_error_unavailable)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun markVoicePlayed(target: Ids?, rowId: String) {
+        if (target == null) return
+        val post = postOf(rowId) ?: return
+        if (post.author?.isMe == true || post.postId.isEmpty()) return
+        viewModelScope.launch { session.markVoicePlayed(target.account, target.group, post.postId) }
     }
 
     /** Reports that a picked attachment exceeded the local group attachment size limit. */
@@ -770,6 +913,10 @@ class MlsGroupChatViewModel(
         val post = postOf(rowId) ?: return
         val att = post.attachments.getOrNull(index) ?: return
         if (att.expired) return
+        if (att.voiceNote) {
+            fetchVoiceNote(target, key)
+            return
+        }
         val sticker = StickerGuard.isStickerMessage(
             text = post.text,
             attachmentCount = post.attachments.size,

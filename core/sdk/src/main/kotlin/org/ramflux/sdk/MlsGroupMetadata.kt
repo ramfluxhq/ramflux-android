@@ -178,6 +178,11 @@ data class MlsAttachmentMetadata(
     val width: Int? = null,
     val height: Int? = null,
     val animated: Boolean? = null,
+    val durationMs: Long? = null,
+    val durationText: String? = null,
+    val voiceNote: Boolean = false,
+    val voicePlayed: Boolean = false,
+    val waveform: List<Int>? = null,
 ) {
     override fun toString() = "MlsAttachmentMetadata(size=$size, expired=$expired)"
 }
@@ -342,8 +347,17 @@ data class MlsGroupInfoMetadata(
     override fun toString() = "MlsGroupInfoMetadata(<redacted>)"
 }
 
-/** The preview of a group's newest post (text only, at most 100 characters). */
-data class MlsLastPost(val logSeq: Long?, val kind: MlsPostKind, val author: MlsAuthor?, val snippet: String?, val appendedAt: Long?) {
+/** The preview of a group's newest post (text only, at most 100 characters, or voice-note summary). */
+data class MlsLastPost(
+    val logSeq: Long?,
+    val kind: MlsPostKind,
+    val author: MlsAuthor?,
+    val snippet: String?,
+    val appendedAt: Long?,
+    val voiceNote: Boolean = false,
+    val durationMs: Long? = null,
+    val durationText: String? = null,
+) {
     override fun toString() = "MlsLastPost(<redacted>)"
 }
 
@@ -1084,10 +1098,17 @@ object MlsGroupMetadataReader {
             unreadMentions = f.optionalUnsigned(row, "unread_mentions") ?: 0L,
             readLogSeq = f.optionalUnsigned(row, "read_log_seq") ?: 0L,
             lastPost = obj(f, row, "last_post")?.let { last ->
+                val rawLastKind = token(text(f, last, "kind", 64))
+                val isVoice = rawLastKind == "voice_note" || (runCatching { f.optionalBoolean(last, "voice_note") }.getOrNull() == true)
                 MlsLastPost(
-                    f.optionalUnsigned(last, "log_seq"), postKind(token(text(f, last, "kind", 64))),
-                    obj(f, last, "author")?.let { authorOptionalAnchor(f, it, "anchor") },
-                    text(f, last, "snippet", 400)?.take(100), f.optionalUnsigned(last, "appended_at"),
+                    logSeq = f.optionalUnsigned(last, "log_seq"),
+                    kind = postKind(rawLastKind),
+                    author = obj(f, last, "author")?.let { authorOptionalAnchor(f, it, "anchor") },
+                    snippet = text(f, last, "snippet", 400)?.take(100),
+                    appendedAt = f.optionalUnsigned(last, "appended_at"),
+                    voiceNote = isVoice,
+                    durationMs = f.optionalUnsigned(last, "duration_ms")?.takeIf { it in 1L..MAX_DURATION_MS },
+                    durationText = text(f, last, "duration_text", 32)?.takeIf { it.isNotEmpty() },
                 )
             },
             warnings = warnings.mapNotNull { warning(f, it) },
@@ -1298,6 +1319,7 @@ object MlsGroupMetadataReader {
     private fun attachments(f: DisplayFields, row: ByteJson.Node): List<MlsAttachmentMetadata> {
         val array = f.field(row, "attachments")?.takeIf { it.kind == 91 } ?: return emptyList()
         require(array.children.size <= 16)
+        val rowVoicePlayed = runCatching { f.optionalBoolean(row, "voice_played") }.getOrNull() == true
         return array.children.mapNotNull { item ->
             if (item.kind != 123) return@mapNotNull null
             val id = text(f, item, "attachment_id", BOUND)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
@@ -1305,18 +1327,43 @@ object MlsGroupMetadataReader {
             val height = f.optionalUnsigned(item, "height")?.takeIf { it in 1L..16_384L }?.toInt()
             val sized = width != null && height != null
             val animated = runCatching { f.optionalBoolean(item, "animated") }.getOrNull()
+            val voiceNote = runCatching { f.optionalBoolean(item, "voice_note") }.getOrNull() == true
+            val voicePlayed = rowVoicePlayed || (runCatching { f.optionalBoolean(item, "voice_played") }.getOrNull() == true)
+            val durationMs = f.optionalUnsigned(item, "duration_ms")?.takeIf { it in 1L..MAX_DURATION_MS }
+            val durationText = text(f, item, "duration_text", 32)?.takeIf { it.isNotEmpty() }
+            val waveform = waveformOf(f, item)
             MlsAttachmentMetadata(
                 attachmentId = id,
                 name = text(f, item, "name", NAME).orEmpty(),
-                mime = text(f, item, "mime", 128).orEmpty(),
+                mime = (text(f, item, "mime", 128) ?: text(f, item, "mime_type", 128)).orEmpty(),
                 size = f.optionalUnsigned(item, "size") ?: 0L,
                 expired = token(text(f, item, "state", 64)) == "expired",
-                width = width.takeIf { sized },
-                height = height.takeIf { sized },
-                animated = animated,
+                width = width.takeIf { sized && !voiceNote },
+                height = height.takeIf { sized && !voiceNote },
+                animated = animated.takeUnless { voiceNote },
+                durationMs = durationMs,
+                durationText = durationText,
+                voiceNote = voiceNote,
+                voicePlayed = voicePlayed,
+                waveform = waveform,
             )
         }
     }
+
+    private fun waveformOf(f: DisplayFields, item: ByteJson.Node): List<Int>? {
+        val array = f.field(item, "waveform")?.takeIf { it.kind == 91 } ?: return null
+        if (array.children.isEmpty() || array.children.size > MAX_WAVEFORM_SAMPLES) return null
+        val out = ArrayList<Int>(array.children.size)
+        for (child in array.children) {
+            if (child.kind !in 48..57) return null
+            val parsed = f.raw(child).toLongOrNull() ?: return null
+            out += parsed.coerceIn(0L, 100L).toInt()
+        }
+        return out
+    }
+
+    private const val MAX_DURATION_MS = 86_400_000L
+    private const val MAX_WAVEFORM_SAMPLES = 100
 
     /** `by`: an author object (or `{pseudonym}` when the original signer left before join), or a bare anchor. */
     private fun by(f: DisplayFields, body: ByteJson.Node): MlsAuthor? {
@@ -1389,7 +1436,7 @@ object MlsGroupMetadataReader {
 
     private fun postKind(raw: String?) = when (raw) {
         "text" -> MlsPostKind.TEXT
-        "attachment" -> MlsPostKind.ATTACHMENT
+        "attachment", "voice_note" -> MlsPostKind.ATTACHMENT
         "card" -> MlsPostKind.CARD
         "membership" -> MlsPostKind.MEMBERSHIP
         "settings" -> MlsPostKind.SETTINGS

@@ -30,10 +30,16 @@ data class MediaAttachment(
     /** Pixel size the sender declared for a picture or video (both or neither). */
     val width: Int? = null,
     val height: Int? = null,
-    /** Video length the sender declared, in milliseconds. */
+    /** Video or voice-note length the sender declared, in milliseconds. */
     val durationMs: Long? = null,
-    /** True for an animated image, false for a still one; null for video, files and older senders. */
+    /** True for an animated image, false for a still one; null for video, voice notes, files and older senders. */
     val animated: Boolean? = null,
+    /** True when this attachment is a voice message (`voice_note: true`). */
+    val voiceNote: Boolean = false,
+    /** Monotonic played state for incoming voice messages (`voice_played`). */
+    val voicePlayed: Boolean = false,
+    /** Normalized `0..=100` waveform bars (canonically 64). */
+    val waveform: List<Int>? = null,
 ) {
     /**
      * Width over height from data in the message only, clamped so a row never jumps (design 5.9): the declared size,
@@ -201,11 +207,44 @@ object MediaPolicy {
     fun showThumbnail(trust: MediaTrust): Boolean = trust != MediaTrust.UNTRUSTED
 }
 
+private val GENERIC_SDK_STATUS_TOKENS = setOf(
+    "invalidargument",
+    "failedprecondition",
+    "permissiondenied",
+    "notfound",
+    "alreadyexists",
+    "resourceexhausted",
+    "aborted",
+    "outofrange",
+    "unimplemented",
+    "internal",
+    "internalerror",
+    "unknown"
+)
+
+private fun normalizeRefusalToken(raw: String): String {
+    return raw.trim().lowercase(java.util.Locale.ROOT).replace("_", "")
+}
+
+/**
+ * Extracts the specific refusal token from [problem]. When the C-ABI envelope sets a generic SDK status name
+ * (`InvalidArgument`, `FailedPrecondition`, `PermissionDenied`, etc.) alongside a specific `reason_code` in
+ * [ClientProblem.check] (`conversation_absent`, `contact_request_pending`, `file_too_large`, etc.), the specific
+ * `reason_code` wins while preserving [MediaTransfers.STOPPED_HERE] and specific status tokens.
+ */
+private fun specificRefusalCode(problem: ClientProblem): String? {
+    val status = problem.statusName?.takeIf { it.isNotEmpty() }
+    val check = problem.check?.takeIf { it.isNotEmpty() }
+    if (status == MediaTransfers.STOPPED_HERE) return status
+    if (status != null && normalizeRefusalToken(status) !in GENERIC_SDK_STATUS_TOKENS) return status
+    return check ?: status
+}
+
 /** Stable refusal codes from the SDK mapped to download states. */
 object MediaRefusals {
-    fun code(problem: ClientProblem): String? = problem.statusName ?: problem.check
+    fun code(problem: ClientProblem): String? = specificRefusalCode(problem)
 
-    fun stateFor(problem: ClientProblem): TransferState = when (val code = code(problem)) {
+    fun stateFor(problem: ClientProblem): TransferState = when (val code = code(problem)?.lowercase(java.util.Locale.ROOT)) {
         "expired" -> TransferState.Expired
         "attachment_deleted", "retirement_pending" -> TransferState.Revoked
         "not_grantee" -> TransferState.NotGrantee
@@ -380,7 +419,12 @@ object SendRefusals {
     val DEFINITE = setOf(
         "peer_upgrade_required", "recipient_limit", "file_too_large", "manifest_too_large", "quota_exceeded", "disk_full",
         "expired", "upload_rejected", "large_attachments", "layout_invalid", "stream_closed", "authority_unavailable", "cancelled",
+        "conversation_absent", "contact_request_pending", "reach_closed", "recipient_blocked", "not_a_contact"
     )
+
+    private val DEFINITE_NORMALIZED = DEFINITE.mapTo(HashSet()) { normalizeRefusalToken(it) }
+
+    fun isDefinite(code: String?): Boolean = code != null && normalizeRefusalToken(code) in DEFINITE_NORMALIZED
 
     /** The bus name of the refusal that means another run of the same operation is still admitted. */
     const val RECONCILE = "OperationReconciliationRequired"
@@ -397,7 +441,7 @@ object SendRefusals {
     /** SDK status codes that mean "no answer now" whatever the name: unavailable, deadline, busy, shutdown, suspended. */
     private val NO_ANSWER_CODES = setOf(4, 9, 10, 18, 24, 25, 26, 30)
 
-    fun code(problem: ClientProblem): String? = problem.statusName ?: problem.check
+    fun code(problem: ClientProblem): String? = specificRefusalCode(problem)
 
     /** Only the error's `reason_code` (the problem's [ClientProblem.check]) tells it; names and messages never do. */
     fun reconcile(problem: ClientProblem) = problem.check == RECONCILE

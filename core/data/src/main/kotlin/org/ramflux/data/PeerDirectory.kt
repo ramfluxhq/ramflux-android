@@ -3,14 +3,15 @@
 
 package org.ramflux.data
 
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.ramflux.sdk.ConversationDirectoryEntry
 
-/** A person as the contact list knows them: display name and the SDK-verified AI marker. */
-data class Peer(val name: String?, val ai: Boolean) {
+/** A person as the contact list knows them: display name, the SDK-verified AI marker, and live voice-call capability. */
+data class Peer(val name: String?, val ai: Boolean, val voiceCallCapable: Boolean = false) {
     override fun toString() = "Peer(<redacted>)"
 }
 
@@ -24,51 +25,57 @@ data class Peer(val name: String?, val ai: Boolean) {
 internal class PeerDirectory(
     private val contacts: ContactDirectoryRepository,
     private val agents: AgentDirectoryRepository? = null,
+    private val identities: IdentityDirectoryRepository? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val freshForMillis: Long = 60_000,
     private val missRetryMillis: Long = 5_000
 ) {
-    private class Entry(val peers: Map<String, Peer>, val readAt: Long)
+    private class Entry(val peers: Map<String, Peer>, val readAt: Long, val stamp: Long)
 
     private val gate = Mutex()
     private val cache = HashMap<String, Entry>()
+    private val invalidation = AtomicLong(0L)
+
+    fun invalidate() {
+        invalidation.incrementAndGet()
+    }
 
     suspend fun peers(account: String, wanted: Set<String>): Map<String, Peer> {
         if (wanted.isEmpty()) return emptyMap()
         return gate.withLock {
             val current = now()
+            val stamp = invalidation.get()
             val entry = cache[account]
-            if (entry != null) {
+            if (entry != null && entry.stamp == stamp) {
                 val age = current - entry.readAt
                 val missing = !entry.peers.keys.containsAll(wanted)
                 if (age < freshForMillis && (!missing || age < missRetryMillis)) return@withLock entry.peers
             }
             val listedContacts = contacts.contacts(account) as? ClientResult.Ready
             val listedAgents = readAgents(account)
-            if (listedContacts == null && listedAgents.isEmpty()) {
+            val listedIdentities = readIdentities(account)
+            if (listedContacts == null && listedAgents.isEmpty() && listedIdentities.isEmpty()) {
                 return@withLock entry?.peers ?: emptyMap()
             }
             val peers = withContext(Dispatchers.Default) {
-                HashMap<String, Peer>().apply {
-                    for (agent in listedAgents) {
-                        val peer = Peer(agent.persona.name.takeIf { it.isNotBlank() }, ai = true)
-                        put(agent.anchor, peer)
-                        put("principal-" + agent.anchor, peer)
-                    }
-                    for (row in listedContacts?.value.orEmpty()) {
-                        val hosted = this[row.principal] ?: row.root?.takeIf { it.isNotBlank() }?.let { this[it] }
-                        val peer = Peer(
-                            name = row.name?.takeIf { it.isNotBlank() } ?: hosted?.name,
-                            ai = row.ai || hosted?.ai == true
+                val excluded = selfKeysOf(account = account)
+                mergePeerRecords(
+                    excludedSelfKeys = excluded,
+                    contactRows = listedContacts?.value.orEmpty().map { row ->
+                        PeerFactInput(
+                            keys = expandPeerKeySet(listOf(row.principal, row.root), excluded),
+                            contactName = row.name?.takeIf { it.isNotBlank() },
+                            ai = row.ai,
+                            voiceCallCapable = row.voiceCallCapable
                         )
-                        put(row.principal, peer)
-                        row.root?.takeIf { it.isNotBlank() }?.let { put(it, peer) }
-                    }
-                }
+                    },
+                    agents = listedAgents,
+                    identities = listedIdentities
+                )
             }
             // Only the active account's map is kept.
             cache.clear()
-            cache[account] = Entry(peers, current)
+            cache[account] = Entry(peers, current, stamp)
             peers
         }
     }
@@ -87,8 +94,159 @@ internal class PeerDirectory(
         return out
     }
 
+    private suspend fun readIdentities(account: String): List<IdentitySummary> {
+        val repo = identities ?: return emptyList()
+        val out = ArrayList<IdentitySummary>()
+        var cursor: String? = null
+        val seen = HashSet<String>()
+        repeat(MAX_AGENT_PAGES) {
+            val page = (repo.page(account, cursor) as? ClientResult.Ready)?.value ?: return out
+            out.addAll(page.rows)
+            val next = page.nextCursor?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return out
+            cursor = next
+        }
+        return out
+    }
+
     companion object {
         private const val MAX_AGENT_PAGES = 8
+
+        internal data class PeerFactInput(
+            val keys: List<String>,
+            val contactName: String? = null,
+            val agentName: String? = null,
+            val identityName: String? = null,
+            val ai: Boolean = false,
+            val voiceCallCapable: Boolean = false
+        )
+
+        /** Expands raw peer identifiers (`principal-*`, bare principal, or `root_commitment` / `agent_anchor`) excluding self aliases. */
+        internal fun expandPeerKeySet(rawValues: Iterable<String?>, excluded: Set<String> = emptySet()): List<String> {
+            val out = LinkedHashSet<String>()
+            for (raw in rawValues) {
+                val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                if (trimmed !in excluded) out.add(trimmed)
+                val bare = trimmed.removePrefix("principal-")
+                if (bare.isNotEmpty()) {
+                    if (bare !in excluded) out.add(bare)
+                    val prefixed = "principal-$bare"
+                    if (prefixed !in excluded) out.add(prefixed)
+                }
+            }
+            return out.toList()
+        }
+
+        /**
+         * Order-independent equivalence-class merge bridging `principal-*` <-> `root_commitment`
+         * (`contact_identity_commitment` / `root`) <-> [AgentSummary.anchor] across contacts, agents, and
+         * identity directory rows so every alias of a peer shares the union of `ai` and `voiceCallCapable`.
+         */
+        internal fun mergePeerRecords(
+            excludedSelfKeys: Set<String>,
+            contactRows: List<PeerFactInput>,
+            agents: List<AgentSummary>,
+            identities: List<IdentitySummary>
+        ): Map<String, Peer> {
+            val records = ArrayList<PeerFactInput>(contactRows.size + agents.size + identities.size)
+            records.addAll(contactRows)
+            for (agent in agents) {
+                val keys = expandPeerKeySet(listOf(agent.anchor), excludedSelfKeys)
+                if (keys.isNotEmpty()) {
+                    records.add(
+                        PeerFactInput(
+                            keys = keys,
+                            agentName = agent.persona.name.takeIf { it.isNotBlank() },
+                            ai = true,
+                            voiceCallCapable = agent.voiceCallCapable && agent.lifecycle != AgentLifecycle.RETIRED
+                        )
+                    )
+                }
+            }
+            for (identityRow in identities) {
+                val keys = expandPeerKeySet(
+                    listOf(identityRow.id, identityRow.principal, identityRow.root),
+                    excludedSelfKeys
+                )
+                if (keys.isNotEmpty()) {
+                    records.add(
+                        PeerFactInput(
+                            keys = keys,
+                            identityName = identityRow.name?.takeIf { it.isNotBlank() },
+                            ai = identityRow.ai,
+                            voiceCallCapable = identityRow.voiceCallCapable
+                        )
+                    )
+                }
+            }
+            if (records.isEmpty()) return emptyMap()
+
+            val parent = LinkedHashMap<String, String>()
+            fun find(x: String): String {
+                var root = x
+                while (true) {
+                    val p = parent[root] ?: break
+                    if (p == root) break
+                    root = p
+                }
+                var cur = x
+                while (cur != root) {
+                    val next = parent[cur] ?: break
+                    parent[cur] = root
+                    cur = next
+                }
+                return root
+            }
+            fun union(a: String, b: String) {
+                val ra = find(a)
+                val rb = find(b)
+                if (ra != rb) parent[rb] = ra
+            }
+
+            for (record in records) {
+                val first = record.keys.firstOrNull() ?: continue
+                if (first !in parent) parent[first] = first
+                for (i in 1 until record.keys.size) {
+                    val k = record.keys[i]
+                    if (k !in parent) parent[k] = k
+                    union(first, k)
+                }
+            }
+
+            class Accumulator {
+                var contactName: String? = null
+                var agentName: String? = null
+                var identityName: String? = null
+                var ai: Boolean = false
+                var voiceCallCapable: Boolean = false
+            }
+
+            val byRoot = HashMap<String, Accumulator>()
+            for (record in records) {
+                val first = record.keys.firstOrNull() ?: continue
+                val acc = byRoot.getOrPut(find(first)) { Accumulator() }
+                if (acc.contactName == null && record.contactName != null) acc.contactName = record.contactName
+                if (acc.agentName == null && record.agentName != null) acc.agentName = record.agentName
+                if (acc.identityName == null && record.identityName != null) acc.identityName = record.identityName
+                if (record.ai) acc.ai = true
+                if (record.voiceCallCapable) acc.voiceCallCapable = true
+            }
+
+            val resolvedByRoot = HashMap<String, Peer>(byRoot.size)
+            for ((root, acc) in byRoot) {
+                resolvedByRoot[root] = Peer(
+                    name = acc.contactName ?: acc.agentName ?: acc.identityName,
+                    ai = acc.ai,
+                    voiceCallCapable = acc.voiceCallCapable
+                )
+            }
+
+            val out = HashMap<String, Peer>(parent.size)
+            for (key in parent.keys) {
+                resolvedByRoot[find(key)]?.let { peer -> out[key] = peer }
+            }
+            return out
+        }
+
         /** The peer keys of a direct row: the route's root commitment, then the participants. */
         fun peers(peer: String?, participants: List<String>): List<String> =
             buildList {
@@ -114,9 +272,31 @@ internal class PeerDirectory(
 /** A conversation row that is not a group. */
 internal fun ConversationDirectoryEntry.isDirect(): Boolean = kind != "group" && groupId == null
 
+/** Identifiers belonging to the local account (`account` or `self_principal_id`) that must never match a direct peer. */
+internal fun selfKeysOf(account: String? = null, selfPrincipalId: String? = null): Set<String> = buildSet {
+    for (raw in listOf(account, selfPrincipalId)) {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        add(trimmed)
+        val bare = trimmed.removePrefix("principal-")
+        if (bare.isNotEmpty()) {
+            add(bare)
+            add("principal-$bare")
+        }
+    }
+}
+
 /**
  * The peer keys the conversation list and the chat header resolve a direct row's name through (see
  * [PeerDirectory.peers]); empty for a group, whose names come from the group directory.
  */
-internal fun ConversationDirectoryEntry.directPeerKeys(): List<String> =
-    if (isDirect()) PeerDirectory.peers(peer, participants) else emptyList()
+internal fun ConversationDirectoryEntry.directPeerKeys(account: String? = null): List<String> =
+    if (isDirect()) {
+        val excluded = selfKeysOf(account, selfPrincipalId)
+        val directRoot = peer?.takeIf { it.isNotBlank() && it !in excluded }
+        val principalId = peerPrincipalId?.takeIf { it.isNotBlank() && it !in excluded }
+        val filteredParticipants = participants.filter { it.isNotBlank() && it !in excluded }
+        val candidates = if (principalId == null) filteredParticipants else listOf(principalId) + filteredParticipants
+        PeerDirectory.peers(directRoot, candidates)
+    } else {
+        emptyList()
+    }

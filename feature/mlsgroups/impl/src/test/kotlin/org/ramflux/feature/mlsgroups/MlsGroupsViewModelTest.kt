@@ -175,4 +175,53 @@ class MlsGroupsViewModelTest {
         assertNull("resume must clear prior error and reload automatically", vm.state.value.failure)
         assertEquals(listOf("g1", "g2"), vm.state.value.rows.map { it.id })
     }
+
+    @Test fun lastPostProjectsVoiceNoteDurationAndKeepsRegularAttachmentDistinct() = runTest(timeout = 5.seconds) {
+        val voiceGroup = group("g-voice", "Voice Group").copy(
+            lastPost = org.ramflux.data.MlsGroupLastPost(
+                logSeq = 5L,
+                kind = org.ramflux.data.MlsGroupPostKind.ATTACHMENT,
+                author = null,
+                snippet = null,
+                appendedAt = 1_700_000_000L,
+                voiceNote = true,
+                durationMs = 450L,
+                durationText = null
+            )
+        )
+        val fileGroup = group("g-file", "File Group").copy(
+            lastPost = org.ramflux.data.MlsGroupLastPost(
+                logSeq = 6L,
+                kind = org.ramflux.data.MlsGroupPostKind.ATTACHMENT,
+                author = null,
+                snippet = null,
+                appendedAt = 1_700_000_001L,
+                voiceNote = false
+            )
+        )
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun list(account: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroup>> =
+                ClientResult.Ready(MlsGroupPage(listOf(voiceGroup, fileGroup), null))
+            override suspend fun pendingJoins(account: String): ClientResult<List<MlsGroupPending>> = ClientResult.Ready(emptyList())
+            override fun events(account: String): Flow<MlsGroupSignal> = emptyFlow()
+        }
+        val mlsSession = MlsGroupSession(repo, backgroundScope)
+        val vm = MlsGroupsViewModel(mlsSession)
+        observe(vm)
+        vm.onAction(MlsGroupsAction.Open("a"))
+        runCurrent()
+
+        val byId = vm.state.value.rows.associateBy { it.id }
+        assertEquals(2, byId.size)
+        val voiceRow = byId.getValue("g-voice")
+        assertTrue(voiceRow.voiceNotePreview)
+        assertEquals("0:01", voiceRow.voiceNoteDuration)
+        assertEquals(false, voiceRow.attachmentPreview)
+
+        // Negative control: regular attachment last_post keeps attachmentPreview=true and voiceNotePreview=false.
+        val fileRow = byId.getValue("g-file")
+        assertEquals(false, fileRow.voiceNotePreview)
+        assertNull(fileRow.voiceNoteDuration)
+        assertTrue(fileRow.attachmentPreview)
+    }
 }

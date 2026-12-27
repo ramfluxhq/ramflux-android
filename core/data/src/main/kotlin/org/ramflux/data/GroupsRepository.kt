@@ -27,6 +27,7 @@ interface GroupsRepository {
     suspend fun leave(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun list(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun mark_read(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun voice_played(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun memberBan(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun memberRemove(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun memberUnban(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -97,6 +98,9 @@ class DefaultGroupsRepository(transport: RepositoryTransport) : SdkRepository(tr
 
     override suspend fun mark_read(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("group.mark_read", "group", context, body)
+
+    override suspend fun voice_played(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("group.voice_played", "group", context, body)
 
     override suspend fun memberBan(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("group.member.ban", "group", context, body)

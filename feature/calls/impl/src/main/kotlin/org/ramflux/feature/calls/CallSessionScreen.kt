@@ -816,7 +816,7 @@ private fun VoiceAndStageControls(state: CallSessionState, onAction: (CallSessio
         }
         CallStage.INCOMING -> {
             CallIncomingDock(
-                videoOffered = state.videoOffered || state.videoNegotiated,
+                videoOffered = !state.peerAi && (state.videoOffered || state.videoNegotiated),
                 busy = state.busy,
                 onDecline = { onAction(CallSessionAction.Decline) },
                 onAnswerAudio = { onAction(CallSessionAction.Answer) },
@@ -964,19 +964,21 @@ private fun CallVoiceDock(
             onClick = onSpeakerClick,
             modifier = Modifier.weight(1f)
         )
-        val videoDeclined = state.stage == CallStage.IN_CALL && state.isVideoDeclined
-        CallVoiceDockButton(
-            icon = if (state.localVideoEnabled) "video" else "video-off",
-            caption = stringResource(R.string.call_caption_video),
-            accessibilityLabel = videoA11y,
-            accessibilityHint = if (videoDeclined) voiceOnlyHint else null,
-            active = state.localVideoEnabled,
-            enabled = mediaReady && !state.isVideoDeclined,
-            toggleable = true,
-            tag = "call-camera",
-            onClick = { onAction(CallSessionAction.ToggleCamera) },
-            modifier = Modifier.weight(1f)
-        )
+        if (!state.peerAi) {
+            val videoDeclined = state.stage == CallStage.IN_CALL && state.isVideoDeclined
+            CallVoiceDockButton(
+                icon = if (state.localVideoEnabled) "video" else "video-off",
+                caption = stringResource(R.string.call_caption_video),
+                accessibilityLabel = videoA11y,
+                accessibilityHint = if (videoDeclined) voiceOnlyHint else null,
+                active = state.localVideoEnabled,
+                enabled = mediaReady && !state.isVideoDeclined,
+                toggleable = true,
+                tag = "call-camera",
+                onClick = { onAction(CallSessionAction.ToggleCamera) },
+                modifier = Modifier.weight(1f)
+            )
+        }
         CallVoiceDockButton(
             icon = if (state.muted) "mic-off" else "mic",
             caption = muteCaption,
@@ -1084,28 +1086,30 @@ private fun CallVideoCapsule(state: CallSessionState, onAction: (CallSessionActi
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(dpToken(CallVisualTokens.VIDEO_CAPSULE_GAP_VALUE))
     ) {
-        if (state.localVideoEnabled && mediaReady) {
+        if (!state.peerAi) {
+            if (state.localVideoEnabled && mediaReady) {
+                CallCapsuleButton(
+                    icon = "switch-camera",
+                    accessibilityLabel = stringResource(R.string.call_switch_camera),
+                    active = false,
+                    enabled = true,
+                    toggleable = false,
+                    tag = "call-switch-camera",
+                    onClick = { onAction(CallSessionAction.SwitchCamera) }
+                )
+            }
+            val videoDeclined = state.stage == CallStage.IN_CALL && state.isVideoDeclined
             CallCapsuleButton(
-                icon = "switch-camera",
-                accessibilityLabel = stringResource(R.string.call_switch_camera),
-                active = false,
-                enabled = true,
-                toggleable = false,
-                tag = "call-switch-camera",
-                onClick = { onAction(CallSessionAction.SwitchCamera) }
+                icon = if (state.localVideoEnabled) "video" else "video-off",
+                accessibilityLabel = videoA11y,
+                accessibilityHint = if (videoDeclined) voiceOnlyHint else null,
+                active = state.localVideoEnabled,
+                enabled = mediaReady && !state.isVideoDeclined,
+                toggleable = true,
+                tag = "call-camera",
+                onClick = { onAction(CallSessionAction.ToggleCamera) }
             )
         }
-        val videoDeclined = state.stage == CallStage.IN_CALL && state.isVideoDeclined
-        CallCapsuleButton(
-            icon = if (state.localVideoEnabled) "video" else "video-off",
-            accessibilityLabel = videoA11y,
-            accessibilityHint = if (videoDeclined) voiceOnlyHint else null,
-            active = state.localVideoEnabled,
-            enabled = mediaReady && !state.isVideoDeclined,
-            toggleable = true,
-            tag = "call-camera",
-            onClick = { onAction(CallSessionAction.ToggleCamera) }
-        )
         CallCapsuleButton(
             icon = if (state.muted) "mic-off" else "mic",
             accessibilityLabel = muteA11y,

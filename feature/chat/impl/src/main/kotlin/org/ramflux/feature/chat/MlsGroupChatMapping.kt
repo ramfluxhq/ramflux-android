@@ -347,16 +347,20 @@ internal object MlsGroupChatMapping {
                 AttachmentItem(
                     messageId = id,
                     index = index,
-                    kind = kind,
+                    kind = if (att.voiceNote) AttachmentKind.FILE else kind,
                     fileName = att.name.ifBlank { "attachment" },
                     size = att.size,
                     aspect = aspect,
                     status = status,
                     localPath = localPath,
                     mime = att.mime,
+                    durationMs = att.durationMs,
                     width = width,
                     height = height,
-                    animatedFlag = att.animated
+                    animatedFlag = att.animated,
+                    voiceNote = att.voiceNote,
+                    voicePlayed = att.voicePlayed,
+                    waveform = att.waveform.orEmpty().toImmutableList()
                 )
             }
         }
@@ -398,8 +402,13 @@ internal object MlsGroupChatMapping {
                 ?.surfaceRef
                 ?.let { cardStates[it]?.fallback }
                 ?.takeIf { it.isNotBlank() }
-            ?: return null
-        return UiText.Untrusted(excerpt.take(PREVIEW), org.ramflux.designsystem.UntrustedKind.Excerpt)
+        if (excerpt != null) {
+            return UiText.Untrusted(excerpt.take(PREVIEW), org.ramflux.designsystem.UntrustedKind.Excerpt)
+        }
+        if (replied.attachments.any { it.voiceNote }) {
+            return UiText.Resource(org.ramflux.feature.chat.impl.R.string.chat_voice_message)
+        }
+        return null
     }
 
     private fun local(send: MlsLocalSend): MessageItem {

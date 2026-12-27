@@ -87,6 +87,11 @@ internal object MlsGroupMapping {
         value.width,
         value.height,
         value.animated,
+        value.durationMs,
+        value.durationText,
+        value.voiceNote,
+        value.voicePlayed,
+        value.waveform,
     )
 
     fun edit(value: MlsEditResultMetadata) =
@@ -144,7 +149,18 @@ internal object MlsGroupMapping {
         unread = value.unread,
         unreadMentions = value.unreadMentions,
         readLogSeq = value.readLogSeq,
-        lastPost = value.lastPost?.let { MlsGroupLastPost(it.logSeq, kind(it.kind), it.author?.let(::author), it.snippet, it.appendedAt) },
+        lastPost = value.lastPost?.let {
+            MlsGroupLastPost(
+                logSeq = it.logSeq,
+                kind = kind(it.kind),
+                author = it.author?.let(::author),
+                snippet = it.snippet,
+                appendedAt = it.appendedAt,
+                voiceNote = it.voiceNote,
+                durationMs = it.durationMs,
+                durationText = it.durationText,
+            )
+        },
         warnings = value.warnings.filterNot { it.cleared }.map { warning(it.code) },
         dissolved = value.state == "dissolved",
         dissolvedAtLogSeq = value.dissolvedAtLogSeq,

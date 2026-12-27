@@ -253,6 +253,7 @@ class ChatScreenTest {
             loaded = true,
             title = UiText.Data("Sylvode Approval"),
             titleAi = true,
+            agentVoiceCallCapable = false,
             rows = persistentListOf(MessageItem("m", "Sylvode Approval", false, false, UiText.Data("Ready"), stamp))
         )
         compose.setContent {
@@ -260,6 +261,27 @@ class ChatScreenTest {
         }
         compose.onNodeWithContentDescription("Call").assertDoesNotExist()
         compose.onNodeWithContentDescription("Video call").assertDoesNotExist()
+    }
+
+    @Test fun voiceCapableAgentDirectChatShowsAudioCallOnlyAndHidesVideoCall() {
+        val actions = mutableListOf<ChatAction>()
+        val state = ChatState(
+            loaded = true,
+            title = UiText.Data("QA-Bot-R4"),
+            titleAi = true,
+            agentVoiceCallCapable = true,
+            rows = persistentListOf(MessageItem("m", "QA-Bot-R4", false, false, UiText.Data("Ready"), stamp))
+        )
+        compose.setContent {
+            RamfluxTheme {
+                ChatScreen(state, { actions += it }, clock = clock, showDetails = true, showCall = true, showVideoCall = true)
+            }
+        }
+        compose.onNodeWithContentDescription("Video call").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Call").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(ChatAction.Call), actions.filter { it == ChatAction.Call || it == ChatAction.VideoCall })
+        }
     }
 
     @Test fun preHydrationLoadingHeaderSuppressesCallActionsUntilTitleAiResolves() {

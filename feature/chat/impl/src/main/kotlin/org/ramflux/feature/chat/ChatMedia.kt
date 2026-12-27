@@ -97,17 +97,47 @@ import org.ramflux.media.rememberVideoDuration
 import org.ramflux.media.rememberVideoPoster
 
 /**
- * Pictures and videos of one message: one box, or an album grid from two items on; files as rows.
+ * Pictures and videos of one message: one box, or an album grid from two items on; voice notes as dedicated
+ * waveform bubbles; files as rows.
  */
 @Composable
-internal fun Attachments(items: List<AttachmentItem>, own: Boolean, time: String?, cap: Dp, onAction: (ChatAction) -> Unit) {
-    val visual = items.filter { it.kind != AttachmentKind.FILE }
+internal fun Attachments(
+    items: List<AttachmentItem>,
+    own: Boolean,
+    time: String?,
+    cap: Dp,
+    onAction: (ChatAction) -> Unit,
+    row: MessageItem? = null,
+    group: Boolean = false,
+    showFooterMeta: Boolean = true,
+    longClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null
+) {
+    val voiceNotes = items.filter { it.voiceNote }
+    if (voiceNotes.isNotEmpty() && row != null) {
+        voiceNotes.forEachIndexed { idx, item ->
+            VoiceNoteBubble(
+                row = row,
+                item = item,
+                own = own,
+                group = group,
+                time = time,
+                cap = cap,
+                showFooterMeta = showFooterMeta && idx == voiceNotes.lastIndex && items.size == voiceNotes.size,
+                longClickLabel = longClickLabel,
+                onLongClick = onLongClick,
+                onAction = onAction
+            )
+        }
+    }
+    val nonVoice = items.filter { !it.voiceNote }
+    val visual = nonVoice.filter { it.kind != AttachmentKind.FILE }
     if (visual.size >= 2) {
         Album(visual, own, time, cap, onAction)
     } else {
         visual.firstOrNull()?.let { MediaBox(it, own, time, cap, onAction) }
     }
-    items.filter { it.kind == AttachmentKind.FILE }.forEach { FileAttachment(it, time, cap, onAction) }
+    nonVoice.filter { it.kind == AttachmentKind.FILE }.forEach { FileAttachment(it, time, cap, onAction) }
 }
 
 /**

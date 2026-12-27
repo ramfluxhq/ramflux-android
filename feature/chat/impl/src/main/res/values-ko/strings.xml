@@ -415,4 +415,22 @@
     <string name="chat_task_outcome_pending">요청을 보냈습니다. 확인을 기다리는 중입니다.</string>
     <string name="chat_task_outcome_unknown">결과를 알 수 없습니다. 새로 고친 후 다시 시도하세요.</string>
     <string name="chat_task_unavailable">이 빌드에서는 작업 기능을 사용할 수 없습니다.</string>
+    <string name="chat_voice_record">음성 메시지 녹음</string>
+    <string name="chat_voice_slide_to_cancel">밀어서 취소</string>
+    <string name="chat_voice_lock">녹음 잠금</string>
+    <string name="chat_voice_hold_hint">길게 눌러 음성 메시지 녹음</string>
+    <string name="chat_voice_pause_recording">녹음 일시정지</string>
+    <string name="chat_voice_resume_recording">녹음 계속</string>
+    <string name="chat_voice_delete_recording">음성 메시지 삭제</string>
+    <string name="chat_voice_preview_play">미리 듣기 재생</string>
+    <string name="chat_voice_preview_pause">미리 듣기 일시정지</string>
+    <string name="chat_voice_play">음성 메시지 재생</string>
+    <string name="chat_voice_pause">음성 메시지 일시정지</string>
+    <string name="chat_voice_scrub">음성 메시지 재생 위치</string>
+    <string name="chat_voice_speed">재생 속도 %1$s</string>
+    <string name="chat_voice_unheard">재생하지 않은 음성 메시지</string>
+    <string name="chat_voice_mic_permission_needed">음성 메시지를 녹음하려면 마이크 권한이 필요합니다.</string>
+    <string name="chat_voice_call_active">통화를 마친 후 음성 메시지를 녹음하세요.</string>
+    <string name="chat_voice_recorder_failed">마이크 녹음을 시작할 수 없습니다.</string>
+    <string name="chat_voice_message">음성 메시지</string>
 </resources>

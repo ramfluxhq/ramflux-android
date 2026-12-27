@@ -40,8 +40,24 @@ data class MessageHistoryEntry(
     val serviceAction: String? = null,
     /** Millisecond hybrid logical clock timestamp from `hlc_ms`, when present. */
     override val hlcMs: Long? = null,
+    /** Top-level or media-derived voice note metadata. */
+    val voiceNote: TimelineVoiceNote? = null,
+    /** Monotonic played marker from `voice_played` on the read-model row. */
+    val voicePlayed: Boolean = false,
 ) : TimelineMetadata {
     override fun toString() = "MessageHistoryEntry(<redacted>)"
+}
+
+/** Top-level `voice_note` projection on a `message.read` row. */
+data class TimelineVoiceNote(
+    val objectId: String? = null,
+    val mimeType: String,
+    val size: Long,
+    val durationMs: Long? = null,
+    val durationText: String? = null,
+    val waveform: List<Int> = emptyList(),
+) {
+    override fun toString() = "TimelineVoiceNote(<redacted>)"
 }
 
 /** An inline preview carried in the read model; at most 64 KiB, 1..4096 px per side. */
@@ -60,10 +76,14 @@ data class TimelineAttachment(
     /** Pixel size of the sent picture or video, when the sender declared it (both or neither). */
     val width: Int? = null,
     val height: Int? = null,
-    /** Video length in milliseconds, when the sender declared it. */
+    /** Video or voice-note length in milliseconds, when the sender declared it. */
     val durationMs: Long? = null,
-    /** True for an animated image, false for a still one; absent for video and files. */
+    /** True for an animated image, false for a still one; absent for video, voice notes, and files. */
     val animated: Boolean? = null,
+    /** True when this media entry is a voice message (`voice_note: true`). */
+    val voiceNote: Boolean = false,
+    /** Normalized `0..=100` waveform bars (`1..=100` samples, canonically 64). */
+    val waveform: List<Int>? = null,
 ) {
     override fun toString() = "TimelineAttachment(<redacted>)"
 }
@@ -517,16 +537,42 @@ object MessageHistoryMetadataReader {
         }
         val shown = resolved?.takeUnless { it.toByteArray(Charsets.UTF_8).size > 65536 }
         val action = if (kind == "service") serviceAction(fields, row) else null
-        // A service row needs no text: the client words it from its action (member added, name changed, ...).
-        val usable = shown != null || action != null
+        val topVoiceNote = voiceNoteOf(fields, row)
+        val rawAttachments = attachments(fields, row)
+        val mergedAttachments = mergeVoiceNoteAttachments(rawAttachments, topVoiceNote)
+        val resolvedVoiceNote = topVoiceNote ?: mergedAttachments.firstOrNull { it.voiceNote }?.let { att ->
+            TimelineVoiceNote(
+                objectId = null,
+                mimeType = att.mimeType,
+                size = att.size,
+                durationMs = att.durationMs,
+                durationText = null,
+                waveform = att.waveform.orEmpty(),
+            )
+        }
+        val voicePlayed = try {
+            fields.optionalBoolean(row, "voice_played") == true
+        } catch (_: IllegalArgumentException) {
+            false
+        } || fields.field(row, "voice_note")?.takeIf { it.kind == 123 }?.let { vn ->
+            try {
+                fields.optionalBoolean(vn, "voice_played") == true
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        } == true
+        // A service row or media/voice-note row needs no text caption to be a valid non-placeholder row.
+        val usable = shown != null || action != null || mergedAttachments.isNotEmpty() || resolvedVoiceNote != null
         return MessageHistoryEntry(
             id, conversation, if (usable) sender(fields, row) else null, own, deleted = false,
             shown, createdAt, revision, edited,
             reactions(fields, row), if (own) receipts(fields, row) else emptyList(),
             replyTo = replyTo(fields, row), placeholder = !usable, service = kind == "service",
-            attachments = attachments(fields, row), senderRoot = if (usable) senderRoot(fields, row) else null,
+            attachments = mergedAttachments, senderRoot = if (usable) senderRoot(fields, row) else null,
             serviceAction = action,
             hlcMs = hlcMs,
+            voiceNote = resolvedVoiceNote,
+            voicePlayed = voicePlayed,
         )
     }
 
@@ -540,9 +586,10 @@ object MessageHistoryMetadataReader {
     }
 
     private fun attachments(fields: DisplayFields, row: ByteJson.Node): List<TimelineAttachment> {
-        val content = fields.field(row, "content")?.takeIf { it.kind == 123 } ?: return emptyList()
-        val message = fields.field(content, "message")?.takeIf { it.kind == 123 } ?: return emptyList()
-        val list = fields.field(message, "media")?.takeIf { it.kind == 91 } ?: return emptyList()
+        val nestedMedia = fields.field(row, "content")?.takeIf { it.kind == 123 }
+            ?.let { fields.field(it, "message") }?.takeIf { it.kind == 123 }
+            ?.let { fields.field(it, "media") }?.takeIf { it.kind == 91 }
+        val list = nestedMedia ?: fields.field(row, "media")?.takeIf { it.kind == 91 } ?: return emptyList()
         return list.children.take(MAX_ATTACHMENTS).mapIndexedNotNull { index, item ->
             if (item.kind != 123) return@mapIndexedNotNull null
             val mime = textOf(fields, item, "mimeType", "mime_type")?.takeIf { it.length in 1..256 } ?: "application/octet-stream"
@@ -562,12 +609,98 @@ object MessageHistoryMetadataReader {
             } catch (_: IllegalArgumentException) {
                 null
             }
+            val voiceNote = try {
+                fields.optionalBoolean(item, "voice_note") ?: fields.optionalBoolean(item, "voiceNote")
+            } catch (_: IllegalArgumentException) {
+                null
+            } == true
+            val waveform = waveformOf(fields, item)
             TimelineAttachment(
-                index, mime, name, size, thumbnail, expires,
-                width.takeIf { sized }, height.takeIf { sized }, duration, animated,
+                index, mime, name, size, thumbnail.takeUnless { voiceNote }, expires,
+                width.takeIf { sized && !voiceNote }, height.takeIf { sized && !voiceNote }, duration,
+                animated.takeUnless { voiceNote },
+                voiceNote = voiceNote,
+                waveform = waveform,
             )
         }
     }
+
+    private fun voiceNoteOf(fields: DisplayFields, row: ByteJson.Node): TimelineVoiceNote? {
+        val node = fields.field(row, "voice_note")?.takeIf { it.kind == 123 } ?: return null
+        val mime = textOf(fields, node, "mime_type", "mimeType")?.takeIf { it.length in 1..256 } ?: "audio/mp4"
+        val size = numberOf(fields, node, "size")?.takeIf { it >= 0L } ?: 0L
+        val objectId = textOf(fields, node, "object_id", "objectId")?.takeIf { it.length in 1..256 }
+        val durationMs = numberOf(fields, node, "duration_ms", "durationMs")?.takeIf { it in 1..MAX_DURATION_MS }
+        val durationText = textOf(fields, node, "duration_text", "durationText")?.takeIf { it.length in 1..32 }
+        val waveform = waveformOf(fields, node).orEmpty()
+        return TimelineVoiceNote(
+            objectId = objectId,
+            mimeType = mime,
+            size = size,
+            durationMs = durationMs,
+            durationText = durationText,
+            waveform = waveform,
+        )
+    }
+
+    private fun waveformOf(fields: DisplayFields, node: ByteJson.Node): List<Int>? {
+        val array = fields.field(node, "waveform")?.takeIf { it.kind == 91 } ?: return null
+        if (array.children.isEmpty() || array.children.size > MAX_WAVEFORM_SAMPLES) return null
+        val out = ArrayList<Int>(array.children.size)
+        for (child in array.children) {
+            if (child.kind !in 48..57) return null
+            val parsed = fields.raw(child).toLongOrNull() ?: return null
+            out += parsed.coerceIn(0L, 100L).toInt()
+        }
+        return out
+    }
+
+    private fun mergeVoiceNoteAttachments(
+        items: List<TimelineAttachment>,
+        topVoiceNote: TimelineVoiceNote?,
+    ): List<TimelineAttachment> {
+        if (topVoiceNote == null) return items
+        if (items.isEmpty()) {
+            val ext = when (topVoiceNote.mimeType.substringBefore(';').trim().lowercase(java.util.Locale.ROOT)) {
+                "audio/ogg", "audio/opus" -> ".ogg"
+                "audio/aac" -> ".aac"
+                else -> ".m4a"
+            }
+            return listOf(
+                TimelineAttachment(
+                    index = 0,
+                    mimeType = topVoiceNote.mimeType,
+                    fileName = "voice$ext",
+                    size = topVoiceNote.size,
+                    thumbnail = null,
+                    expiresAt = null,
+                    durationMs = topVoiceNote.durationMs,
+                    voiceNote = true,
+                    waveform = topVoiceNote.waveform.takeIf { it.isNotEmpty() },
+                ),
+            )
+        }
+        val targetIndex = items.indexOfFirst { it.voiceNote }.takeIf { it >= 0 } ?: 0
+        return items.mapIndexed { idx, att ->
+            if (idx != targetIndex) {
+                att
+            } else {
+                att.copy(
+                    mimeType = att.mimeType.takeUnless { it == "application/octet-stream" } ?: topVoiceNote.mimeType,
+                    size = if (att.size > 0L) att.size else topVoiceNote.size,
+                    thumbnail = null,
+                    width = null,
+                    height = null,
+                    durationMs = att.durationMs ?: topVoiceNote.durationMs,
+                    animated = null,
+                    voiceNote = true,
+                    waveform = att.waveform?.takeIf { it.isNotEmpty() } ?: topVoiceNote.waveform.takeIf { it.isNotEmpty() },
+                )
+            }
+        }
+    }
+
+    private const val MAX_WAVEFORM_SAMPLES = 100
 
     private fun thumbnail(fields: DisplayFields, node: ByteJson.Node): TimelineThumbnail? {
         val mime = textOf(fields, node, "mimeType", "mime_type")?.takeIf { it.length in 1..256 } ?: return null

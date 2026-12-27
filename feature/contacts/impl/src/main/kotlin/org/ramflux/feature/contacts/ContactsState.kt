@@ -29,7 +29,9 @@ enum class ContactsPage { LIST, DETAIL, ADD, DECLINE, BATCH, MY_CARD }
     /** SDK-verified AI agent: shown with the AI marker, otherwise exactly like a person. */
     val ai: Boolean = false,
     /** True when the contact link represents an unaccepted outgoing contact request (`request_state: "pending"`). */
-    val requestPending: Boolean = false
+    val requestPending: Boolean = false,
+    /** True when the contact supports 1:1 realtime voice calls (`voice_call_capable`). */
+    val voiceCallCapable: Boolean = false
 ) {
     override fun toString() = "PersonItem(<redacted>)"
 }

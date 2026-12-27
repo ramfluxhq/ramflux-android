@@ -24,7 +24,9 @@ data class MlsGroupRowUi(
     val catchUp: Boolean,
     val avatarPath: String? = null,
     val syncing: Boolean = false,
-    val attachmentPreview: Boolean = false
+    val attachmentPreview: Boolean = false,
+    val voiceNotePreview: Boolean = false,
+    val voiceNoteDuration: String? = null
 ) {
     override fun toString() = "MlsGroupRowUi(<redacted>)"
 }

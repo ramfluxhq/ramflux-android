@@ -12,10 +12,11 @@ internal class DefaultConversationDirectoryRepository(
     private val transport: RepositoryTransport,
     private val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(transport),
     agents: AgentDirectoryRepository? = null,
+    identities: IdentityDirectoryRepository? = null,
+    private val directory: PeerDirectory = PeerDirectory(contacts, agents = agents, identities = identities)
 ) : ConversationDirectoryRepository {
     private val source = DefaultConversationsRepository(transport)
     private val groups = DefaultGroupsRepository(transport)
-    private val directory = PeerDirectory(contacts, agents = agents)
     private val localReloads = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
 
     fun notifyLocalReadCommitted(account: String) {
@@ -35,9 +36,9 @@ internal class DefaultConversationDirectoryRepository(
                 is CoreResult.Success -> {
                     val visible = decoded.value.rows.filterNot { it.hidden }
                     // Names come from the SDK; the AI marker of direct peers from one contact lookup per page.
-                    val wanted = visible.filter { it.isDirect() }.flatMapTo(HashSet()) { it.directPeerKeys() }
+                    val wanted = visible.filter { it.isDirect() }.flatMapTo(HashSet()) { it.directPeerKeys(account) }
                     val peers = directory.peers(account, wanted)
-                    val dmRows = visible.map { it.summary(peers) }
+                    val dmRows = visible.map { it.summary(peers, account) }
                     val merged = if (cursor == null) mergeMlsGroups(account, dmRows) else dmRows
                     ClientResult.Ready(ConversationPage(merged, decoded.value.nextCursor))
                 }
@@ -78,11 +79,15 @@ internal class DefaultConversationDirectoryRepository(
 
     private fun MlsGroupInfoMetadata.groupPreview(): ConversationPreview {
         val last = lastPost ?: return ConversationPreview.None
+        val author = last.author?.display?.takeIf { it.isNotBlank() }
+        if (last.voiceNote) {
+            val dur = VoiceNoteSpec.resolvePreviewDuration(last.durationMs, last.durationText)
+            return ConversationPreview.VoiceNote(durationText = dur, durationMs = last.durationMs, author = author)
+        }
         val snippet = last.snippet?.takeIf { it.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(it) }
         if (snippet == null) {
             return if (last.kind == MlsPostKind.ATTACHMENT) ConversationPreview.Attachment else ConversationPreview.None
         }
-        val author = last.author?.display?.takeIf { it.isNotBlank() }
         return ConversationPreview.Text(if (author != null) "$author: $snippet" else snippet)
     }
 
@@ -105,7 +110,7 @@ internal class DefaultConversationDirectoryRepository(
             transport.updates(filter).collect { update ->
                 when (update) {
                     is CoreUpdate.Events -> emit(
-                        ClientResult.Ready(named(account, change(ConversationDirectoryMetadataReader.change(update.body))))
+                        ClientResult.Ready(named(account, change(ConversationDirectoryMetadataReader.change(update.body), account)))
                     )
                     is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
                     // The shared event hub has already reset the native queue: reload the window.
@@ -130,15 +135,15 @@ internal class DefaultConversationDirectoryRepository(
     }
 
     /** The topic decides the change; the row is read by the bounded SDK reader, never as a JSON tree. */
-    internal fun change(event: ConversationDirectoryEvent): ConversationChange {
+    internal fun change(event: ConversationDirectoryEvent, account: String? = null): ConversationChange {
         if (event.topic in REQUEST_TOPICS) return ConversationChange.Requests
         val row = event.row ?: return ConversationChange.Reload
         if (row.hidden) return ConversationChange.Remove(row.id)
         synchronized(pendingPeers) {
             pendingPeers.remove(row.id)
-            if (row.isDirect()) pendingPeers[row.id] = row.directPeerKeys()
+            if (row.isDirect()) pendingPeers[row.id] = row.directPeerKeys(account)
         }
-        return ConversationChange.Upsert(row.summary(emptyMap()), row.title != null || row.peerName != null)
+        return ConversationChange.Upsert(row.summary(emptyMap(), account), row.title != null || row.peerName != null)
     }
 
     /** Peer keys of the direct rows of recent events, read by [named]; bounded. */
@@ -148,13 +153,23 @@ internal class DefaultConversationDirectoryRepository(
 
     /** A direct row from an event takes its peer's AI marker (and, without an SDK name, the contact name). */
     private suspend fun named(account: String, change: ConversationChange): ConversationChange {
+        if (change is ConversationChange.Reload) {
+            directory.invalidate()
+            return change
+        }
         val pending = change as? ConversationChange.Upsert ?: return change
+        directory.invalidate()
         val keys = synchronized(pendingPeers) { pendingPeers[pending.row.id] } ?: return change
         val peers = directory.peers(account, keys.toSet())
         val peer = keys.firstNotNullOfOrNull { peers[it] } ?: return change
         val name = peer.name?.takeIf { pending.row.titleIsIdentifier }
         return ConversationChange.Upsert(
-            pending.row.copy(title = name ?: pending.row.title, titleIsIdentifier = pending.row.titleIsIdentifier && name == null, ai = peer.ai),
+            pending.row.copy(
+                title = name ?: pending.row.title,
+                titleIsIdentifier = pending.row.titleIsIdentifier && name == null,
+                ai = peer.ai,
+                voiceCallCapable = pending.row.voiceCallCapable || peer.voiceCallCapable
+            ),
             titled = pending.titled || name != null
         )
     }
@@ -165,9 +180,9 @@ internal class DefaultConversationDirectoryRepository(
         else ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
 
     /** The SDK's title, else its name of the direct peer; a contact name only when the SDK has none; else a short id. */
-    private fun ConversationDirectoryEntry.summary(peers: Map<String, Peer>): ConversationSummary {
+    private fun ConversationDirectoryEntry.summary(peers: Map<String, Peer>, account: String? = null): ConversationSummary {
         val group = kind == "group"
-        val known = directPeerKeys().firstNotNullOfOrNull { peers[it] }
+        val known = directPeerKeys(account).firstNotNullOfOrNull { peers[it] }
         val sdkTitle = title?.takeIf { it.isNotBlank() } ?: peerName.takeIf { isDirect() }
         val named = if (sdkTitle == null) known?.name else null
         val identifier = sdkTitle == null && named == null && !group
@@ -184,17 +199,24 @@ internal class DefaultConversationDirectoryRepository(
             groupId.takeIf { group },
             titleIsIdentifier = identifier,
             ai = known?.ai == true,
+            voiceCallCapable = peerVoiceCallCapable || known?.voiceCallCapable == true,
             peer = peer.takeIf { isDirect() },
             preview = preview()
         )
     }
 
-    /** Text rows show their text, attachment rows say so; system, unsupported, invite-link and empty rows have no preview line. */
-    private fun ConversationDirectoryEntry.preview(): ConversationPreview = when (previewKind) {
-        "text" -> previewText?.takeIf { it.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(it) }
-            ?.let { ConversationPreview.Text(it) } ?: ConversationPreview.None
-        "attachment" -> ConversationPreview.Attachment
-        else -> ConversationPreview.None
+    /** Text rows show their text, voice-note and attachment rows say so; system, unsupported, invite-link and empty rows have no preview line. */
+    private fun ConversationDirectoryEntry.preview(): ConversationPreview {
+        if (previewVoiceNote || previewKind == "voice_note") {
+            val dur = VoiceNoteSpec.resolvePreviewDuration(previewDurationMs, previewDurationText)
+            return ConversationPreview.VoiceNote(durationText = dur, durationMs = previewDurationMs)
+        }
+        return when (previewKind) {
+            "text" -> previewText?.takeIf { it.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(it) }
+                ?.let { ConversationPreview.Text(it) } ?: ConversationPreview.None
+            "attachment" -> ConversationPreview.Attachment
+            else -> ConversationPreview.None
+        }
     }
 
     companion object {
@@ -206,8 +228,16 @@ internal class DefaultConversationDirectoryRepository(
         private fun normalizeEpochSeconds(value: Long): Long =
             if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value
 
-        /** Journal topics of the pinned SDK (`bus/journal/project.rs`): rows, new messages, MLS group events and inbound requests. */
+        /** Journal topics of the pinned SDK (`bus/journal/project.rs`): rows, new messages, MLS group events, peer/agent facts, and inbound requests. */
         private val REQUEST_TOPICS = setOf("contact.requested", "contact.accepted", "contact.declined", "contact.blocked", "contact.request.expired")
-        val TOPICS = listOf("conversation.changed", "message.received", SendChanged.TOPIC, "group.event") + REQUEST_TOPICS
+        val TOPICS = listOf(
+            "conversation.changed",
+            "contact.changed",
+            "agent.changed",
+            "identity.changed",
+            "message.received",
+            SendChanged.TOPIC,
+            "group.event"
+        ) + REQUEST_TOPICS
     }
 }

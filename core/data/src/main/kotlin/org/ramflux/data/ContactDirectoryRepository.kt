@@ -16,6 +16,7 @@ data class ContactSummary(
     val ai: Boolean = false,
     val requestState: ContactRequestStatus? = null,
     val requestId: String? = null,
+    val voiceCallCapable: Boolean = false
 ) {
     /** True when Core returned a contact link whose outgoing contact request is still pending peer acceptance. */
     val requestPending: Boolean
@@ -25,7 +26,19 @@ data class ContactSummary(
 }
 enum class RequestDirection { INBOUND, OUTBOUND }
 enum class ContactRequestStatus { PENDING, ACCEPTED, DECLINED, BLOCKED, EXPIRED, UNKNOWN }
-data class ContactRequestSummary(val id: String, val principal: String, val name: String?, val direction: RequestDirection, val status: ContactRequestStatus, val note: String?, val messageCount: ULong, val expiresAt: Long, val root: String? = null, val ai: Boolean = false) {
+data class ContactRequestSummary(
+    val id: String,
+    val principal: String,
+    val name: String?,
+    val direction: RequestDirection,
+    val status: ContactRequestStatus,
+    val note: String?,
+    val messageCount: ULong,
+    val expiresAt: Long,
+    val root: String? = null,
+    val ai: Boolean = false,
+    val voiceCallCapable: Boolean = false
+) {
     override fun toString() = "ContactRequestSummary(<redacted>)"
 }
 /**
@@ -87,6 +100,16 @@ interface ContactDirectoryRepository {
     fun attempts(account: String): List<ContactAttempt>
     /** Reports SDK support; does not execute or grant consent. */
     suspend fun availability(operation: ContactOperation): ClientResult<Unit>
+}
+
+/** Fallback repository for tests and previews that do not wire a contact directory. */
+object UnavailableContactDirectory : ContactDirectoryRepository {
+    private fun unavailable() = ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun contacts(account: String): ClientResult<List<ContactSummary>> = unavailable()
+    override suspend fun requests(account: String): ClientResult<List<ContactRequestSummary>> = unavailable()
+    override suspend fun submit(command: ContactCommand, confirmed: Boolean): ClientResult<Unit> = unavailable()
+    override fun attempts(account: String): List<ContactAttempt> = emptyList()
+    override suspend fun availability(operation: ContactOperation): ClientResult<Unit> = unavailable()
 }
 
 data class ContactCommand(val account: String, val operationId: String, val operation: ContactOperation, val target: String, val principal: String) {

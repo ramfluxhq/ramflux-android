@@ -57,6 +57,7 @@ class ContactsViewModel @Inject constructor(
     private var watchedAccount: String? = null
     private var visible = false
     private var needsResumeRefresh = false
+    private var pendingWatchReload = false
     private var ticket = 0L
     private var activeAccount: String? = null
     private var commands: List<ContactCommand> = emptyList()
@@ -298,6 +299,7 @@ class ContactsViewModel @Inject constructor(
         val row = local.value.selected ?: return
         val root = row.root ?: return
         if (row.request || row.blocked || row.requestPending) return
+        if (call && row.ai && !row.voiceCallCapable) return
         val owner = activeAccount ?: return
         request?.cancel()
         val expected = ++ticket
@@ -498,7 +500,9 @@ class ContactsViewModel @Inject constructor(
                         window.reset(result.value)
                         val rows = window.rows().toPersistentList()
                         local.update {
-                            val updatedSelected = it.selected?.let { sel -> rows.find { row -> row.id == sel.id } ?: sel }
+                            val updatedSelected = it.selected?.let { sel ->
+                                rows.find { row -> row.id == sel.id || row.principal == sel.principal } ?: sel
+                            }
                             it.copy(
                                 loaded = true, accountLabel = selected.label, uncertain = uncertain,
                                 rows = rows,
@@ -512,7 +516,15 @@ class ContactsViewModel @Inject constructor(
                     is ClientResult.Unavailable -> local.update { it.copy(uncertain = uncertain, unavailable = result.reason.message()) }
                 }
             } finally {
-                if (expected == ticket) local.update { it.copy(loading = false) }
+                if (expected == ticket) {
+                    local.update { it.copy(loading = false) }
+                    if (pendingWatchReload) {
+                        pendingWatchReload = false
+                        if (visible && local.value.approval == null) {
+                            read()
+                        }
+                    }
+                }
             }
         }
     }
@@ -591,9 +603,15 @@ class ContactsViewModel @Inject constructor(
                     ContactChange.CONTACTS -> state.tab == ContactsTab.CONTACTS || state.tab == ContactsTab.BLOCKED
                     ContactChange.REQUESTS -> state.tab != ContactsTab.BLOCKED
                 }
-                if (!affects || request?.isActive == true || state.approval != null) return@collect
-                if (state.page == ContactsPage.LIST || (state.page == ContactsPage.DETAIL && state.selected?.requestPending == true)) {
-                    read()
+                if (!affects || state.approval != null) return@collect
+                val refreshDetail = state.page == ContactsPage.DETAIL &&
+                    (state.selected?.requestPending == true || state.selected?.ai == true)
+                if (state.page == ContactsPage.LIST || refreshDetail) {
+                    if (request?.isActive == true) {
+                        pendingWatchReload = true
+                    } else {
+                        read()
+                    }
                 }
             }
         }
@@ -959,7 +977,8 @@ private fun ContactSummary.person(blocked: Boolean): PersonItem {
         root = root,
         blocked = blocked,
         ai = ai,
-        requestPending = pending
+        requestPending = pending,
+        voiceCallCapable = !blocked && voiceCallCapable
     )
 }
 
@@ -968,7 +987,8 @@ private fun ContactRequestSummary.person() = PersonItem(
     direction == RequestDirection.INBOUND, note,
     UiText.Quantity(R.plurals.contacts_messages, messageCount), UiText.DateTime(expiresAt),
     root = root,
-    ai = ai
+    ai = ai,
+    voiceCallCapable = voiceCallCapable
 )
 
 private fun ClientProblem.message() = failureSentence(code, statusName, check)

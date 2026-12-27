@@ -422,4 +422,22 @@
     <string name="chat_task_outcome_pending">Solicitud enviada. Esperando confirmación.</string>
     <string name="chat_task_outcome_unknown">El resultado es desconocido. Actualiza antes de volver a intentarlo.</string>
     <string name="chat_task_unavailable">Las tareas no están disponibles en esta compilación.</string>
+    <string name="chat_voice_record">Grabar mensaje de voz</string>
+    <string name="chat_voice_slide_to_cancel">Desliza para cancelar</string>
+    <string name="chat_voice_lock">Bloquear grabación</string>
+    <string name="chat_voice_hold_hint">Mantén pulsado para grabar un mensaje de voz</string>
+    <string name="chat_voice_pause_recording">Pausar grabación</string>
+    <string name="chat_voice_resume_recording">Reanudar grabación</string>
+    <string name="chat_voice_delete_recording">Descartar mensaje de voz</string>
+    <string name="chat_voice_preview_play">Reproducir vista previa</string>
+    <string name="chat_voice_preview_pause">Pausar vista previa</string>
+    <string name="chat_voice_play">Reproducir mensaje de voz</string>
+    <string name="chat_voice_pause">Pausar mensaje de voz</string>
+    <string name="chat_voice_scrub">Posición del mensaje de voz</string>
+    <string name="chat_voice_speed">Velocidad de reproducción %1$s</string>
+    <string name="chat_voice_unheard">Mensaje de voz no reproducido</string>
+    <string name="chat_voice_mic_permission_needed">Se requiere acceso al micrófono para grabar mensajes de voz.</string>
+    <string name="chat_voice_call_active">Finaliza la llamada activa antes de grabar un mensaje de voz.</string>
+    <string name="chat_voice_recorder_failed">No se pudo iniciar la grabación del micrófono.</string>
+    <string name="chat_voice_message">Mensaje de voz</string>
 </resources>

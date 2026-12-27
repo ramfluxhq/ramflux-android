@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
@@ -290,12 +291,15 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
                 access?.let { text(it, "groupInviters") }.orEmpty(),
                 (access?.let { it["allowedHumans"] ?: it["allowed_humans"] } as? JsonArray)?.size ?: 0
             ),
-            text(row, "cleanup").orEmpty()
+            text(row, "cleanup").orEmpty(),
+            voiceCallCapable = flag(row, "voiceCallCapable")
         )
     }
 
     /** ProtoJSON writes lowerCamelCase names; the snake_case spelling is accepted as well. */
     private fun field(row: JsonObject, camel: String): JsonElement? = row[camel] ?: row[camel.replace(Regex("[A-Z]")) { "_" + it.value.lowercase() }]
+
+    private fun flag(row: JsonObject, camel: String): Boolean = (field(row, camel) as? JsonPrimitive)?.booleanOrNull == true
 
     private fun text(row: JsonObject, camel: String): String? = (field(row, camel) as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 

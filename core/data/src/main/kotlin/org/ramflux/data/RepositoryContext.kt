@@ -211,5 +211,38 @@ abstract class SdkRepository(private val transport: RepositoryTransport) {
     ): CoreResult<SecretReply> = transport.executeSecret(
         SecretRequest(method, sdkApi, context.accountId, context.operationId, body, context.deadlineUnixMs),
     )
+
+    /**
+     * Dispatches [method] using its generated [org.ramflux.sdk.SdkMethodPolicy] classification once the pinned Core
+     * table carries it (or when [hasMethod] enables it in tests), returning `null` while the method is not yet in
+     * the pinned table so optimistic local state works before and after `sync-sdk-policy.py` runs.
+     */
+    internal suspend fun executeOptionalClassified(
+        method: String,
+        sdkApi: String,
+        context: RepositoryContext,
+        body: JsonObject,
+        hasMethod: (String) -> Boolean = { org.ramflux.sdk.SdkMethodPolicy.methods.containsKey(it) },
+    ): CoreResult<Unit>? {
+        val policy = org.ramflux.sdk.SdkMethodPolicy.methods[method]
+        if (policy == null && !hasMethod(method)) return null
+        val useSecret = policy == null || policy.secretInput || policy.secretOutput
+        return if (useSecret) {
+            val secretBody = SecretBody.takeJson(body.toString().toByteArray(Charsets.UTF_8))
+            when (val res = executeSecret(method, sdkApi, context, secretBody)) {
+                is CoreResult.Success -> {
+                    res.value.close()
+                    CoreResult.Success(Unit)
+                }
+                is CoreResult.Failure -> res
+            }
+        } else {
+            when (val res = execute(method, sdkApi, context, body)) {
+                is CoreResult.Success -> CoreResult.Success(Unit)
+                is CoreResult.Failure -> res
+            }
+        }
+    }
+
     fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = transport.updates(filter)
 }

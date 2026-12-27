@@ -46,6 +46,8 @@
     <string name="group_list_refresh">Refresh</string>
     <string name="group_list_mention">Mentions you</string>
     <string name="group_list_attachment">Attachment</string>
+    <string name="group_list_voice_message">Voice message</string>
+    <string name="group_list_voice_message_duration">Voice message (%1$s)</string>
     <string name="group_list_back">Back</string>
     <string name="group_create_title">New group</string>
     <string name="group_create_name">Group name</string>

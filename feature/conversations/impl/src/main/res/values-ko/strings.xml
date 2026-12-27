@@ -37,4 +37,7 @@
     <string name="conversations_agent_restarted">응답이 완료되기 전에 에이전트 엔진이 재시작되었어요.</string>
     <string name="conversations_agent_bridge_lost">에이전트 연결이 중단되었어요.</string>
     <string name="conversations_agent_approval_unavailable">승인 요청을 더 이상 사용할 수 없어요.</string>
+    <string name="ui_voice_message">음성 메시지</string>
+    <string name="ui_voice_message_duration">음성 메시지 (%1$s)</string>
+    <string name="ui_group_preview_author">%1$s: %2$s</string>
 </resources>

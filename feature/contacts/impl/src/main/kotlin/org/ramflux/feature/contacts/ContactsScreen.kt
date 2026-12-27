@@ -650,14 +650,15 @@ private fun LazyListScope.profile(
                         }
                     }
                     if (canMessage) {
+                        val showAudioCall = canCall && (!row.ai || row.voiceCallCapable)
                         KitRow(
                             stringResource(R.string.contacts_message),
                             { onAction(ContactsAction.Message) },
                             icon = "message-square",
-                            divider = canCall,
+                            divider = showAudioCall,
                             testTag = "contacts-message"
                         )
-                        if (canCall) {
+                        if (showAudioCall) {
                             KitRow(
                                 stringResource(R.string.contacts_call),
                                 { onAction(ContactsAction.Call) },

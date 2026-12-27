@@ -17,10 +17,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.ramflux.data.ActiveCallGuard
+import org.ramflux.data.AgentDirectoryRepository
 import org.ramflux.data.CallPhase
 import org.ramflux.data.CallRecord
 import org.ramflux.data.CallSignal
 import org.ramflux.data.ClientResult
+import org.ramflux.data.ContactDirectoryRepository
+import org.ramflux.data.IdentityDirectoryRepository
+import org.ramflux.data.MessageHistoryRepository
 
 /** Process-wide snapshot of the currently live 1:1 call, surviving ViewModel destruction and back navigation. */
 data class ActiveCallSnapshot(
@@ -35,7 +39,9 @@ data class ActiveCallSnapshot(
     val speaker: Boolean = false,
     val localVideoEnabled: Boolean = false,
     val mediaStarted: Boolean = false,
-    val answeredAtMonotonicMs: Long? = null
+    val answeredAtMonotonicMs: Long? = null,
+    val peerAi: Boolean = false,
+    val rawPeer: String = ""
 ) {
     val showReturnBar: Boolean
         get() = stage in RETURN_TO_CALL_STAGES
@@ -62,9 +68,26 @@ class CallManager internal constructor(
     private val engine: CallMediaEngine,
     private val system: CallSystemController,
     private val scope: CoroutineScope,
-    private val monotonicMs: () -> Long = { System.nanoTime() / NANOS_PER_MS }
+    private val monotonicMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
+    private val peerLookup: CallPeerLookup = CallPeerLookup()
 ) {
     @Inject constructor(
+        calls: org.ramflux.data.CallDirectoryRepository,
+        engine: CallMediaEngine,
+        system: CallSystemController,
+        contacts: ContactDirectoryRepository,
+        agents: AgentDirectoryRepository,
+        identities: IdentityDirectoryRepository,
+        history: MessageHistoryRepository
+    ) : this(
+        calls,
+        engine,
+        system,
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        peerLookup = CallPeerLookup(contacts, agents, identities, history)
+    )
+
+    constructor(
         calls: org.ramflux.data.CallDirectoryRepository,
         engine: CallMediaEngine,
         system: CallSystemController
@@ -166,9 +189,22 @@ class CallManager internal constructor(
             peer = record.peer,
             stage = CallStage.INCOMING,
             videoOffered = record.video.offered,
-            videoNegotiated = record.video.negotiated
+            videoNegotiated = record.video.negotiated,
+            rawPeer = record.peer
         )
         _activeCall.value = snapshot
+        if (peerLookup.hasSources) {
+            scope.launch {
+                val resolved = peerLookup.resolve(accountId, record.peer, record.conversation)
+                val current = _activeCall.value ?: return@launch
+                if (current.accountId == accountId && current.callId == record.id) {
+                    _activeCall.value = current.copy(
+                        peer = resolved.displayName ?: current.peer,
+                        peerAi = current.peerAi || resolved.isAi
+                    )
+                }
+            }
+        }
         system.onCallState(
             accountId = accountId,
             callId = record.id,
@@ -291,12 +327,24 @@ class CallManager internal constructor(
             }
             val remoteVideoActive = nextStage == CallStage.IN_CALL && row.video.negotiated && row.video.peerEnabled
             engine.setPeerVideoEnabled(remoteVideoActive)
+            val resolved = if (peerLookup.hasSources &&
+                (previous == null || previous.peer.isBlank() || CallPeerLookup.isRawCallIdentifier(previous.peer))
+            ) {
+                peerLookup.resolve(accountId, row.peer, row.conversation ?: previous?.conversationId)
+            } else {
+                ResolvedCallPeer()
+            }
+            val nextPeer = resolved.displayName
+                ?: previous?.peer?.takeIf { it.isNotBlank() && !CallPeerLookup.isRawCallIdentifier(it) }
+                ?: row.peer.ifBlank { previous?.peer.orEmpty() }
             _activeCall.value = previous?.copy(
                 stage = nextStage,
-                peer = row.peer.ifBlank { previous.peer },
+                peer = nextPeer,
                 videoOffered = row.video.offered,
                 videoNegotiated = row.video.negotiated,
-                answeredAtMonotonicMs = anchor
+                answeredAtMonotonicMs = anchor,
+                peerAi = previous.peerAi || resolved.isAi,
+                rawPeer = row.peer.ifBlank { previous.rawPeer }
             )
             system.onCallState(
                 accountId = accountId,

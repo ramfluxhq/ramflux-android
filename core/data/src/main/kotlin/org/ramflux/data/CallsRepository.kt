@@ -19,6 +19,7 @@ interface CallsRepository {
     suspend fun mediaClose(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun mediaOpen(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun mediaSet_muted(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun mediaSet_translation(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun mediaSet_video(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun mediaStatus(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun reject(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -61,6 +62,9 @@ class DefaultCallsRepository(transport: RepositoryTransport) : SdkRepository(tra
 
     override suspend fun mediaSet_muted(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("call.media.set_muted", "call", context, body)
+
+    override suspend fun mediaSet_translation(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("call.media.set_translation", "call", context, body)
 
     override suspend fun mediaSet_video(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("call.media.set_video", "call", context, body)

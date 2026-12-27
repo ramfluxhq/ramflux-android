@@ -68,6 +68,7 @@ fun MlsGroupChatNavigation(
     title: String? = null,
     rooted: Boolean = false,
     onCameraPermission: (() -> Unit)? = null,
+    onMicrophonePermission: (() -> Unit)? = null,
     bottomInset: WindowInsets = WindowInsets(0)
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -202,7 +203,8 @@ fun MlsGroupChatNavigation(
             rooted = rooted,
             showDetails = true,
             showCamera = hasCamera && (onCameraPermission != null || cameraGranted()),
-            bottomInset = bottomInset
+            bottomInset = bottomInset,
+            onMicrophonePermission = onMicrophonePermission
         )
         notice?.let { text ->
             KitTipBar(

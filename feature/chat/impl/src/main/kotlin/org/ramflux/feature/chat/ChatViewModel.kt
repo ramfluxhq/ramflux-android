@@ -45,7 +45,9 @@ class ChatViewModel @Inject constructor(
     private val avatars: AvatarRepository = NoOpAvatarRepository,
     private val agents: AgentDirectoryRepository = UnavailableAgentDirectory,
     private val network: NetworkConnectivity = NetworkConnectivity { false },
-    private val tasks: TaskDirectoryRepository = UnavailableTaskDirectory
+    private val tasks: TaskDirectoryRepository = UnavailableTaskDirectory,
+    private val contacts: ContactDirectoryRepository = UnavailableContactDirectory,
+    private val identities: IdentityDirectoryRepository = UnavailableIdentityDirectory
 ) : ViewModel() {
     /**
      * The outbox and the one gate of its sends. The application hands its process-wide gate; a host that hands a bare store
@@ -269,6 +271,7 @@ class ChatViewModel @Inject constructor(
     /** The last message this chat deleted for everyone, which a PRX history erase retry deletes again. */
     private var lastErased: Pair<Target, String>? = null
     private var needsRefresh = false
+    private var needsHeaderRefresh = false
     private var ticket = 0L
 
     /**
@@ -426,7 +429,7 @@ class ChatViewModel @Inject constructor(
             }
             ChatAction.Refresh -> if (request?.isActive != true) {
                 needsResumeRefresh = false
-                read()
+                read(forceHeaderRefresh = true)
             }
             ChatAction.Resume -> {
                 if (!session.status.value.isLive()) {
@@ -441,8 +444,9 @@ class ChatViewModel @Inject constructor(
                         request?.isActive != true &&
                         (!local.value.loaded || local.value.problem != null || watch?.isActive != true || needsResumeRefresh)
                     ) {
+                        val forceHeader = needsResumeRefresh
                         needsResumeRefresh = false
-                        read()
+                        read(forceHeaderRefresh = forceHeader)
                     }
                     if (currentTarget != null) {
                         reconcileInFlightSends(currentTarget)
@@ -469,6 +473,9 @@ class ChatViewModel @Inject constructor(
                 }
             }
             is ChatAction.SendSticker -> sendSticker(action.packId, action.stickerId)
+            is ChatAction.SendVoiceNote -> sendVoiceNote(action)
+            is ChatAction.FetchVoiceNote -> fetchVoiceNote(action.key)
+            is ChatAction.MarkVoicePlayed -> markVoicePlayed(action.messageId)
             ChatAction.Back -> {
                 sealDraft()
                 request?.cancel()
@@ -594,7 +601,11 @@ class ChatViewModel @Inject constructor(
             ChatAction.ConfirmRemove -> confirmRemove()
             ChatAction.DismissRemove -> local.update { it.copy(removeSend = null) }
             ChatAction.Details -> if (target != null) viewModelScope.launch { channel.send(ChatEvent.Details) }
-            ChatAction.Call -> if (target != null && local.value.groupId == null && !local.value.titleAi) {
+            ChatAction.Call -> if (
+                target != null &&
+                local.value.groupId == null &&
+                (!local.value.titleAi || local.value.agentVoiceCallCapable)
+            ) {
                 viewModelScope.launch { channel.send(ChatEvent.Call) }
             }
             ChatAction.VideoCall -> if (target != null && local.value.groupId == null && !local.value.titleAi) {
@@ -734,7 +745,7 @@ class ChatViewModel @Inject constructor(
         }
         return valid
     }
-    private fun read() {
+    private fun read(forceHeaderRefresh: Boolean = false) {
         val currentTarget = target ?: return
         if (!session.status.value.isLive()) return
         val expected = ++ticket
@@ -757,15 +768,28 @@ class ChatViewModel @Inject constructor(
                 }
                 val result = history.page(currentTarget.account, currentTarget.conversation, null)
                 current(expected, generation, currentTarget)
-                val header = groupHeader ?: history.header(currentTarget.account, currentTarget.conversation)
+                val header = groupHeader ?: if (forceHeaderRefresh) {
+                    history.refreshHeader(currentTarget.account, currentTarget.conversation)
+                } else {
+                    history.header(currentTarget.account, currentTarget.conversation)
+                }
+                current(expected, generation, currentTarget)
+                val facts = (header as? ClientResult.Ready)?.value
+                val peerAgentFacts = if (currentTarget.group == null) {
+                    resolvePeerAgentFacts(currentTarget.account, facts)
+                } else {
+                    ResolvedPeerAgentFacts()
+                }
+                val hostedAgent = peerAgentFacts.agent
                 current(expected, generation, currentTarget)
                 if (!validate(expected, generation, currentTarget)) return@launch
-                if (!dividerPlaced) unreadAtOpen = (header as? ClientResult.Ready)?.value?.unread ?: 0L
-                val named = (header as? ClientResult.Ready)?.value?.title?.takeIf { title -> title.isNotBlank() }?.let { title ->
-                    UiText.Data(title)
-                }
+                if (!dividerPlaced) unreadAtOpen = facts?.unread ?: 0L
+                val named = (
+                    facts?.title?.takeIf { title -> title.isNotBlank() }
+                        ?: hostedAgent?.persona?.name?.takeIf { title -> title.isNotBlank() }
+                        ?: peerAgentFacts.fallbackName?.takeIf { title -> title.isNotBlank() }
+                    )?.let { title -> UiText.Data(title) }
                 named?.let { namedHeader = currentTarget to it }
-                val facts = (header as? ClientResult.Ready)?.value
                 if (currentTarget.group == null) {
                     peerRoot = facts?.peer
                     pendingRetry?.let { waiting ->
@@ -782,12 +806,15 @@ class ChatViewModel @Inject constructor(
                         }
                     }
                 }
+                val resolvedAi = facts?.ai == true || peerAgentFacts.ai
+                val resolvedVoiceCapable = facts?.voiceCallCapable == true || peerAgentFacts.voiceCallCapable
                 local.update {
                     it.copy(
                         peerName = named?.value ?: it.peerName,
                         groupId = (groupHeader as? ClientResult.Ready)?.value?.groupId,
                         title = named ?: it.title,
-                        titleAi = (header as? ClientResult.Ready)?.value?.ai == true,
+                        titleAi = resolvedAi,
+                        agentVoiceCallCapable = resolvedAi && resolvedVoiceCapable,
                         headerProblem = when (header) {
                             is ClientResult.Ready -> null
                             is ClientResult.Failed, is ClientResult.Unavailable -> uiText(R.string.ui_conversation_details_unavailable)
@@ -1127,7 +1154,7 @@ class ChatViewModel @Inject constructor(
                     val certain = if (staged.isEmpty()) {
                         deterministic || sent.problem.outcome != ClientOutcome.UNKNOWN
                     } else {
-                        code in SendRefusals.DEFINITE && !busy
+                        SendRefusals.isDefinite(code) && !busy
                     }
                     if (staged.isNotEmpty() && !certain) outgoing.uncertain = true
                     outgoing.definite = !(offline && staged.isNotEmpty()) && certain
@@ -1354,13 +1381,14 @@ class ChatViewModel @Inject constructor(
                     }
                     val status = history.sendStatus(currentTarget.account, operation)
                     if (target != currentTarget || generation != session.status.value.generation) return@launch
-                    val info = (status as? ClientResult.Ready)?.value ?: return@launch
+                    if (status is ClientResult.Unavailable) return@launch
+                    val info = (status as? ClientResult.Ready)?.value ?: continue
                     val currentRow = outbox[id]
                     if (currentRow == null || currentRow.operation != operation || currentRow.delivered || currentRow.asyncSettled) {
                         return@launch
                     }
                     when {
-                        info.phase == "failed" -> {
+                        info.phase == "failed" || (info.cancelled && info.delivered != true) -> {
                             applySendChanged(
                                 currentTarget,
                                 SendChangedSignal(
@@ -1369,7 +1397,7 @@ class ChatViewModel @Inject constructor(
                                     conversationId = currentTarget.conversation,
                                     deliveryState = SendDeliveryState.FAILED,
                                     messageId = info.messageId,
-                                    errorCode = info.errorCode
+                                    errorCode = info.errorCode ?: if (info.cancelled) "cancelled" else null
                                 )
                             )
                             return@launch
@@ -2151,10 +2179,26 @@ class ChatViewModel @Inject constructor(
             }
             val attachments = outgoing.staged.mapIndexed { index, staged ->
                 AttachmentItem(
-                    publishedId, index, kindOf(staged.mime, staged.fileName), staged.fileName, staged.size,
-                    stagedAspect(staged), status, staged.file.path, staged.mime,
-                    progress = progress, durationMs = staged.durationMs, note = note, issued = outgoing.issued,
-                    width = staged.width, height = staged.height, animatedFlag = staged.animated, thumbnail = staged.thumbnail
+                    publishedId,
+                    index,
+                    if (staged.voiceNote) AttachmentKind.FILE else kindOf(staged.mime, staged.fileName),
+                    staged.fileName,
+                    staged.size,
+                    stagedAspect(staged),
+                    status,
+                    staged.file.path,
+                    staged.mime,
+                    progress = progress,
+                    durationMs = staged.durationMs,
+                    note = note,
+                    issued = outgoing.issued,
+                    width = staged.width,
+                    height = staged.height,
+                    animatedFlag = staged.animated,
+                    thumbnail = staged.thumbnail,
+                    voiceNote = staged.voiceNote,
+                    voicePlayed = true,
+                    waveform = staged.waveform.orEmpty().toPersistentList()
                 )
             }.toPersistentList()
             val item = MessageItem(
@@ -2290,7 +2334,18 @@ class ChatViewModel @Inject constructor(
                     continue
                 }
                 val staged = send.media.map { File(it.path) to it }.filter { it.first.isFile }.map { (file, item) ->
-                    StagedMedia(file, item.fileName, item.mime, item.width, item.height, item.durationMs, item.animated, item.thumbnail)
+                    StagedMedia(
+                        file = file,
+                        fileName = item.fileName,
+                        mime = item.mime,
+                        width = item.width,
+                        height = item.height,
+                        durationMs = item.durationMs,
+                        animated = item.animated,
+                        thumbnail = item.thumbnail,
+                        voiceNote = item.voiceNote,
+                        waveform = item.waveform
+                    )
                 }
                 val complete = staged.size == send.media.size
                 // Staged files lost on a send never issued: inert, dropped with no SDK call (its prepares expire). One
@@ -2565,8 +2620,10 @@ class ChatViewModel @Inject constructor(
         if (expected != ticket) return
         local.update { it.copy(loading = false, sending = false) }
         if (needsRefresh) {
+            val forceHeader = needsHeaderRefresh
             needsRefresh = false
-            read()
+            needsHeaderRefresh = false
+            read(forceHeaderRefresh = forceHeader)
         }
     }
 
@@ -2728,7 +2785,13 @@ class ChatViewModel @Inject constructor(
                             val matchesConversation = result.value.conversationId == null ||
                                 result.value.conversationId == current.conversation
                             if (result.value.refresh && matchesConversation) {
-                                if (request?.isActive == true) needsRefresh = true else read()
+                                val forceHeader = result.value.conversationId == null
+                                if (request?.isActive == true) {
+                                    needsRefresh = true
+                                    if (forceHeader) needsHeaderRefresh = true
+                                } else {
+                                    read(forceHeaderRefresh = forceHeader)
+                                }
                             }
                             if (result.value.resubscribe) immediate = true
                         }
@@ -2836,7 +2899,7 @@ class ChatViewModel @Inject constructor(
                 outgoing.definite = when {
                     update.retryableSameKey -> false
                     isTextOnly -> true
-                    else -> code in SendRefusals.DEFINITE
+                    else -> SendRefusals.isDefinite(code)
                 }
                 if (staged.isNotEmpty() && !outgoing.definite) outgoing.uncertain = true
                 outgoing.blocked = block != null
@@ -3000,6 +3063,7 @@ class ChatViewModel @Inject constructor(
             row.deleted -> uiText(if (row.own) R.string.ui_message_deleted_own else R.string.ui_message_deleted)
             row.service && row.text == null -> uiText(serviceLine(row.serviceAction))
             row.placeholder -> uiText(R.string.ui_message_placeholder)
+            row.text == null && row.attachments.isNotEmpty() -> UiText.Data("")
             else -> row.text?.let { UiText.Data(it) } ?: uiText(R.string.ui_message_content_is_unavailable)
         }
         return MessageItem(
@@ -3130,7 +3194,7 @@ class ChatViewModel @Inject constructor(
         return AttachmentItem(
             attachment.messageId,
             attachment.index,
-            kindOf(attachment.declaredMime, attachment.fileName),
+            if (attachment.voiceNote) AttachmentKind.FILE else kindOf(attachment.declaredMime, attachment.fileName),
             attachment.fileName,
             attachment.size,
             attachment.aspectRatio,
@@ -3144,7 +3208,10 @@ class ChatViewModel @Inject constructor(
             width = attachment.width,
             height = attachment.height,
             animatedFlag = attachment.animated,
-            thumbnail = attachment.thumbnail
+            thumbnail = attachment.thumbnail,
+            voiceNote = attachment.voiceNote,
+            voicePlayed = own || attachment.voicePlayed,
+            waveform = attachment.waveform.orEmpty().toPersistentList()
         )
     }
 
@@ -3203,7 +3270,7 @@ class ChatViewModel @Inject constructor(
         return AttachmentItem(
             messageId = messageId,
             index = index,
-            kind = kindOf(staged.mime, staged.fileName),
+            kind = if (staged.voiceNote) AttachmentKind.FILE else kindOf(staged.mime, staged.fileName),
             fileName = staged.fileName,
             size = staged.size,
             aspect = stagedAspect(staged),
@@ -3214,7 +3281,10 @@ class ChatViewModel @Inject constructor(
             width = staged.width,
             height = staged.height,
             animatedFlag = staged.animated,
-            thumbnail = staged.thumbnail
+            thumbnail = staged.thumbnail,
+            voiceNote = staged.voiceNote,
+            voicePlayed = true,
+            waveform = staged.waveform.orEmpty().toPersistentList()
         )
     }
 
@@ -3223,6 +3293,7 @@ class ChatViewModel @Inject constructor(
         val attachment = refOf(key)
         if (attachment == null) {
             val localItem = outboxAttachment(key) ?: return
+            if (localItem.voiceNote) return
             val path = localItem.localPath ?: return
             pendingViewerKey = null
             if (localItem.kind != AttachmentKind.FILE) {
@@ -3233,6 +3304,10 @@ class ChatViewModel @Inject constructor(
             return
         }
         val item = attachmentItem(attachment, false)
+        if (item.voiceNote) {
+            fetchVoiceNote(key)
+            return
+        }
         when (item.status) {
             AttachmentStatus.READY -> {
                 pendingViewerKey = null
@@ -3455,13 +3530,29 @@ class ChatViewModel @Inject constructor(
                             item.height,
                             item.durationMs,
                             item.animated,
-                            item.thumbnail
+                            item.thumbnail,
+                            item.voiceNote,
+                            item.waveform
                         )
                     // The person's own staged copy, kept until the delete ends or they remove it: the row shows what it is about.
                     AttachmentItem(
-                        job.id, index, kindOf(item.mime, item.fileName), item.fileName, item.size ?: 0L,
-                        stagedAspect(staged), status, item.path, item.mime, durationMs = item.durationMs,
-                        width = item.width, height = item.height, animatedFlag = item.animated, thumbnail = item.thumbnail
+                        job.id,
+                        index,
+                        if (item.voiceNote) AttachmentKind.FILE else kindOf(item.mime, item.fileName),
+                        item.fileName,
+                        item.size ?: 0L,
+                        stagedAspect(staged),
+                        status,
+                        item.path,
+                        item.mime,
+                        durationMs = item.durationMs,
+                        width = item.width,
+                        height = item.height,
+                        animatedFlag = item.animated,
+                        thumbnail = item.thumbnail,
+                        voiceNote = item.voiceNote,
+                        voicePlayed = true,
+                        waveform = item.waveform.orEmpty().toPersistentList()
                     )
                 }.toPersistentList()
                 MessageItem(
@@ -3677,6 +3768,104 @@ class ChatViewModel @Inject constructor(
             local.update { it.copy(problem = null) }
             publish()
             deliver(currentTarget, id)
+        }
+    }
+
+    /**
+     * Moves a recorded `.m4a` voice note into the account's managed outbox and submits it immediately
+     * with `voiceNote = true`, integer `durationMs`, and normalized 64-bar `waveform`.
+     */
+    private fun sendVoiceNote(action: ChatAction.SendVoiceNote) {
+        val source = File(action.path)
+        val currentTarget = target
+        if (currentTarget == null ||
+            !local.value.canSend ||
+            session.status.value.phase != ClientPhase.OPEN ||
+            outbox.size >= OUTBOX_LIMIT ||
+            action.durationMs < VoiceNoteSpec.MIN_DURATION_MS
+        ) {
+            viewModelScope.launch(Dispatchers.IO) { source.delete() }
+            return
+        }
+        val generation = session.status.value.generation
+        viewModelScope.launch {
+            if (!source.isFile || source.length() <= 0L) {
+                withContext(Dispatchers.IO) { source.delete() }
+                return@launch
+            }
+            val outboxCopy = media.copyToOutbox(currentTarget.account, source, action.fileName, action.mime)
+            val copied = if (outboxCopy != null && outboxCopy.file.isFile) {
+                withContext(Dispatchers.IO) { source.delete() }
+                outboxCopy
+            } else {
+                StagedMedia(file = source, fileName = action.fileName, mime = action.mime)
+            }
+            if (target != currentTarget || generation != session.status.value.generation || outbox.size >= OUTBOX_LIMIT) {
+                withContext(Dispatchers.IO) { copied.file.delete() }
+                return@launch
+            }
+            val staged = copied.copy(
+                width = null,
+                height = null,
+                durationMs = action.durationMs.coerceIn(VoiceNoteSpec.MIN_DURATION_MS, VoiceNoteSpec.MAX_WIRE_DURATION_MS),
+                animated = null,
+                thumbnail = null,
+                voiceNote = true,
+                waveform = VoiceNoteSpec.sanitizeWireWaveform(action.waveform)
+            )
+            val operation = UUID.randomUUID().toString()
+            val id = LOCAL_PREFIX + operation
+            val nowMs = clockMs()
+            outbox[id] = Outgoing(
+                operation = operation,
+                text = "",
+                sentAt = nowMs / 1000L,
+                delivery = LocalDelivery.SENDING,
+                staged = listOf(staged),
+                baselineOwnIds = currentOwnIds(),
+                sentAtMs = nowMs,
+                anchorId = window.lastOrNull()?.id
+            )
+            local.update {
+                it.copy(
+                    problem = null,
+                    composer = if (it.composer == ComposerMode.REPLY) ComposerMode.SEND else it.composer,
+                    actionTarget = if (it.composer == ComposerMode.REPLY) null else it.actionTarget,
+                    expectedRevision = if (it.composer == ComposerMode.REPLY) 0 else it.expectedRevision
+                )
+            }
+            publish()
+            deliver(currentTarget, id)
+        }
+    }
+
+    /** Downloads/decrypts a voice note into app-private media storage without opening an external viewer. */
+    private fun fetchVoiceNote(key: String) {
+        val currentTarget = target ?: return
+        val attachment = refOf(key) ?: return
+        val item = attachmentItem(attachment, false)
+        when (item.status) {
+            AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED, AttachmentStatus.HIDDEN -> download(currentTarget, attachment)
+            AttachmentStatus.PAUSED -> resumeTransfer(key)
+            else -> Unit
+        }
+    }
+
+    /** Monotonically marks an incoming voice note as played locally and dispatches `message.voice_played`. */
+    private fun markVoicePlayed(messageId: String) {
+        val currentTarget = target ?: return
+        var changed = false
+        references.entries.forEach { (key, ref) ->
+            if (ref.messageId == messageId && ref.voiceNote && !ref.voicePlayed) {
+                references[key] = ref.copy(voicePlayed = true)
+                changed = true
+            }
+        }
+        if (changed) {
+            refreshAttachments(setOf(messageId))
+        }
+        viewModelScope.launch {
+            history.markVoicePlayed(currentTarget.account, currentTarget.conversation, messageId)
         }
     }
 
@@ -4010,6 +4199,7 @@ class ChatViewModel @Inject constructor(
                                 delivered = true
                                 backoffMs = WATCH_RETRY_INITIAL_MS
                                 loadTasks(current)
+                                if (request?.isActive == true) needsRefresh = true else read()
                             }
                             is ClientResult.Unavailable -> unavailable = true
                             is ClientResult.Failed -> failed = true
@@ -4534,7 +4724,19 @@ class ChatViewModel @Inject constructor(
                     failure = ClientProblem(ClientFailureKind.FAILED, 16, ClientOutcome.NONE)
                     break
                 }
-                staged += copy
+                staged += if (item.voiceNote) {
+                    copy.copy(
+                        width = null,
+                        height = null,
+                        durationMs = item.durationMs,
+                        animated = null,
+                        thumbnail = null,
+                        voiceNote = true,
+                        waveform = VoiceNoteSpec.sanitizeWireWaveform(item.waveform)
+                    )
+                } else {
+                    copy
+                }
             }
             val operation = UUID.randomUUID().toString()
             val sent = when {
@@ -4565,6 +4767,134 @@ class ChatViewModel @Inject constructor(
         if (local.value.forward?.sending != true) forwardJob?.cancel()
         forwarding = null
         local.update { it.copy(forward = null) }
+    }
+
+    private data class ResolvedPeerAgentFacts(
+        val agent: AgentSummary? = null,
+        val fallbackName: String? = null,
+        val ai: Boolean = false,
+        val voiceCallCapable: Boolean = false
+    )
+
+    /**
+     * Bridges a direct peer's identifiers across `facts.peer` / `facts.peerPrincipalId` (`principal-*` or
+     * `root_commitment`), `contact.list` (`principal_id` <-> `root_commitment`), `identity.directory`
+     * (`id` / `principal_id` <-> `contact_identity_commitment`), and `agent.list` / `agent.get`
+     * (`AgentSummary.anchor` == `root_commitment`), unioning `ai` and `voiceCallCapable` regardless of
+     * which directory holds the bridge on a paired secondary device.
+     */
+    private suspend fun resolvePeerAgentFacts(account: String, facts: ConversationHeader?): ResolvedPeerAgentFacts {
+        val candidateKeys = LinkedHashSet<String>()
+        fun addKeyAliases(raw: String?) {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            candidateKeys.add(trimmed)
+            val bare = trimmed.removePrefix("principal-")
+            if (bare.isNotEmpty()) {
+                candidateKeys.add(bare)
+                candidateKeys.add("principal-$bare")
+            }
+        }
+        addKeyAliases(facts?.peer)
+        addKeyAliases(facts?.peerPrincipalId)
+        if (candidateKeys.isEmpty()) return ResolvedPeerAgentFacts()
+
+        val contactRows = if (contacts !== UnavailableContactDirectory) {
+            (contacts.contacts(account) as? ClientResult.Ready)?.value.orEmpty()
+        } else {
+            emptyList()
+        }
+        val identityRows = if (identities !== UnavailableIdentityDirectory) {
+            readIdentityPages(account)
+        } else {
+            emptyList()
+        }
+
+        var contactAi = false
+        var contactVoice = false
+        var contactName: String? = null
+        var identityAi = false
+        var identityVoice = false
+        var identityName: String? = null
+
+        repeat(2) {
+            for (row in contactRows) {
+                val matches = row.principal in candidateKeys ||
+                    row.principal.removePrefix("principal-") in candidateKeys ||
+                    (row.root != null && row.root in candidateKeys)
+                if (matches) {
+                    addKeyAliases(row.principal)
+                    addKeyAliases(row.root)
+                    if (row.ai) contactAi = true
+                    if (row.voiceCallCapable) contactVoice = true
+                    if (contactName == null && !row.name.isNullOrBlank()) contactName = row.name
+                }
+            }
+            for (row in identityRows) {
+                val principal = row.principal
+                val matches = row.id in candidateKeys ||
+                    row.id.removePrefix("principal-") in candidateKeys ||
+                    (principal != null && (principal in candidateKeys || principal.removePrefix("principal-") in candidateKeys)) ||
+                    (row.root != null && row.root in candidateKeys)
+                if (matches) {
+                    addKeyAliases(row.id)
+                    addKeyAliases(row.principal)
+                    addKeyAliases(row.root)
+                    if (row.ai) identityAi = true
+                    if (row.voiceCallCapable) identityVoice = true
+                    if (identityName == null && !row.name.isNullOrBlank()) identityName = row.name
+                }
+            }
+        }
+
+        val hostedAgent = findHostedAgentByKeys(account, candidateKeys)
+        val agentVoice = hostedAgent != null &&
+            hostedAgent.voiceCallCapable &&
+            hostedAgent.lifecycle != AgentLifecycle.RETIRED
+        return ResolvedPeerAgentFacts(
+            agent = hostedAgent,
+            fallbackName = contactName ?: hostedAgent?.persona?.name ?: identityName,
+            ai = hostedAgent != null || contactAi || identityAi,
+            voiceCallCapable = agentVoice || contactVoice || identityVoice
+        )
+    }
+
+    private suspend fun readIdentityPages(account: String): List<IdentitySummary> {
+        val out = ArrayList<IdentitySummary>()
+        var cursor: String? = null
+        val seen = HashSet<String>()
+        repeat(4) {
+            val page = (identities.page(account, cursor) as? ClientResult.Ready)?.value ?: return out
+            out.addAll(page.rows)
+            val next = page.nextCursor?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return out
+            cursor = next
+        }
+        return out
+    }
+
+    private suspend fun findHostedAgentByKeys(account: String, candidateKeys: Set<String>): AgentSummary? {
+        if (agents === UnavailableAgentDirectory || candidateKeys.isEmpty()) return null
+        val orderedAnchors = LinkedHashSet<String>()
+        for (key in candidateKeys) {
+            if (!key.startsWith("principal-")) orderedAnchors.add(key)
+        }
+        for (key in candidateKeys) {
+            val bare = key.removePrefix("principal-")
+            if (bare.isNotEmpty()) orderedAnchors.add(bare)
+        }
+        for (anchor in orderedAnchors) {
+            (agents.agent(account, anchor) as? ClientResult.Ready)?.value?.let { return it }
+        }
+        var cursor: String? = null
+        val seen = HashSet<String>()
+        repeat(8) {
+            val page = (agents.agentPage(account, cursor) as? ClientResult.Ready)?.value?.page ?: return null
+            page.rows.firstOrNull { row ->
+                row.anchor in candidateKeys || ("principal-" + row.anchor) in candidateKeys
+            }?.let { return it }
+            val next = page.next?.takeIf { it.isNotEmpty() && seen.add(it) } ?: return null
+            cursor = next
+        }
+        return null
     }
 
     private suspend fun current(expected: Long, generation: Long, expectedTarget: Target) {
@@ -4662,7 +4992,19 @@ private data class Outgoing(
         media
     } else {
         staged.map {
-            QueuedMedia(it.file.path, it.fileName, it.mime, it.width, it.height, it.durationMs, it.animated, it.thumbnail, it.size)
+            QueuedMedia(
+                path = it.file.path,
+                fileName = it.fileName,
+                mime = it.mime,
+                width = it.width,
+                height = it.height,
+                durationMs = it.durationMs,
+                animated = it.animated,
+                thumbnail = it.thumbnail,
+                size = it.size,
+                voiceNote = it.voiceNote,
+                waveform = it.waveform
+            )
         }
     }
 
@@ -4740,18 +5082,20 @@ private val TRANSIENT_TEXT_RETRY = setOf(
 )
 
 /** Deterministic send refusals that must immediately settle to failed and never enter automatic online retry. */
-private val DETERMINISTIC_SEND_REFUSALS = setOf(
-    "contact_request_pending",
+private val DETERMINISTIC_SEND_REFUSAL_TOKENS = setOf(
     "contactrequestpending",
-    "reach_closed",
-    "recipient_blocked",
-    "conversation_absent",
-    "peer_upgrade_required",
-    "not_a_contact"
+    "reachclosed",
+    "recipientblocked",
+    "conversationabsent",
+    "peerupgraderequired",
+    "notacontact"
 )
 
-private fun isDeterministicSendRefusal(problem: ClientProblem): Boolean =
-    listOfNotNull(problem.statusName, problem.check).any { it.lowercase() in DETERMINISTIC_SEND_REFUSALS }
+internal fun isDeterministicSendRefusal(problem: ClientProblem): Boolean {
+    return listOfNotNull(problem.statusName, problem.check).any { token ->
+        token.trim().lowercase(java.util.Locale.ROOT).replace("_", "") in DETERMINISTIC_SEND_REFUSAL_TOKENS
+    }
+}
 
 /** Bounded automatic online retry schedule (2s, 5s, 10s) before settling a transient text failure. */
 private val ONLINE_RETRY_DELAYS_MS = listOf(2_000L, 5_000L, 10_000L)
@@ -4807,18 +5151,22 @@ private const val GALLERY_BATCH = 30
 private const val GALLERY_PAGES_PER_LOAD = 5
 
 /** Send refusals in the person's words; null leaves the generic sentence. [peer] names the other person when known. */
-private fun mediaFailure(problem: ClientProblem, maxDevices: Int, peer: UiText?): UiText? = when (problem.statusName ?: problem.check) {
-    AUTHORITY_UNAVAILABLE -> uiText(R.string.chat_send_needs_card)
-    "recipient_limit" -> uiText(R.string.chat_media_recipient_limit_count, UiText.Number(maxDevices.toLong()))
-    "peer_upgrade_required" -> peer?.let { uiText(R.string.chat_media_peer_upgrade_named, it) } ?: uiText(R.string.chat_media_peer_upgrade)
-    "file_too_large" -> uiText(R.string.chat_media_file_too_large)
-    "manifest_too_large" -> uiText(R.string.chat_media_manifest_too_large)
-    "quota_exceeded" -> uiText(R.string.chat_media_quota_exceeded)
-    "disk_full" -> uiText(R.string.chat_media_disk_full)
-    "expired" -> uiText(R.string.chat_media_expired)
-    "large_attachments" -> uiText(R.string.chat_media_not_enabled)
-    "integrity_failed" -> uiText(R.string.chat_media_integrity_failed)
-    else -> null
+private fun mediaFailure(problem: ClientProblem, maxDevices: Int, peer: UiText?): UiText? {
+    val raw = MediaRefusals.code(problem) ?: return null
+    return when (raw.trim().lowercase(java.util.Locale.ROOT)) {
+        AUTHORITY_UNAVAILABLE -> uiText(R.string.chat_send_needs_card)
+        "recipient_limit", "recipientlimit" -> uiText(R.string.chat_media_recipient_limit_count, UiText.Number(maxDevices.toLong()))
+        "peer_upgrade_required", "peerupgraderequired" ->
+            peer?.let { uiText(R.string.chat_media_peer_upgrade_named, it) } ?: uiText(R.string.chat_media_peer_upgrade)
+        "file_too_large", "filetoolarge" -> uiText(R.string.chat_media_file_too_large)
+        "manifest_too_large", "manifesttoolarge" -> uiText(R.string.chat_media_manifest_too_large)
+        "quota_exceeded", "quotaexceeded" -> uiText(R.string.chat_media_quota_exceeded)
+        "disk_full", "diskfull" -> uiText(R.string.chat_media_disk_full)
+        "expired" -> uiText(R.string.chat_media_expired)
+        "large_attachments", "largeattachments" -> uiText(R.string.chat_media_not_enabled)
+        "integrity_failed", "integrityfailed" -> uiText(R.string.chat_media_integrity_failed)
+        else -> org.ramflux.designsystem.failureWords(raw)
+    }
 }
 
 /** Download refusals in the person's words; the state's own text covers the rest. */

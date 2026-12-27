@@ -578,4 +578,100 @@ class ChatTaskViewModelTest {
         runCurrent()
         assertEquals(listOf("hidden-unsupported-tail", "msg-200"), markedIds)
     }
+
+    @Test
+    fun liveTrailingTaskWatchUpdateRefreshesTrailingWatermarkAndPreservesUnseenNegativeControl() = runTest {
+        val m1 = org.ramflux.data.MessageSummary(
+            id = "msg-100",
+            sender = "bot-dev",
+            own = false,
+            deleted = false,
+            text = "First turn",
+            createdAt = 1_798_198_700L
+        )
+        val m2 = org.ramflux.data.MessageSummary(
+            id = "msg-200",
+            sender = "bot-dev",
+            own = false,
+            deleted = false,
+            text = "Second turn",
+            createdAt = 1_798_198_710L
+        )
+        val m3 = org.ramflux.data.MessageSummary(
+            id = "msg-300",
+            sender = "bot-dev",
+            own = false,
+            deleted = false,
+            text = "Unseen newer turn",
+            createdAt = 1_798_198_730L
+        )
+        var currentPage = org.ramflux.data.TimelinePage(
+            rows = listOf(m1, m2),
+            older = null,
+            trailingPeerReadId = null,
+            allVisibleIncomingRead = false
+        )
+        val markedIds = mutableListOf<String>()
+        val history = FakeChatHistory().apply {
+            paging = { ClientResult.Ready(currentPage) }
+        }
+        val wrappedHistory = object : org.ramflux.data.MessageHistoryRepository by history {
+            override suspend fun markRead(account: String, conversation: String, message: String): ClientResult<Unit> {
+                markedIds += message
+                return ClientResult.Ready(Unit)
+            }
+        }
+        val tasks = FakeTaskDirectory().apply {
+            tasksByConversation["c"] = mutableListOf(
+                proposedTask(id = "task-live").copy(state = "running", createdAt = 1_798_198_715L)
+            )
+        }
+        val media = FakeChatMedia()
+        val session = FakeChatSession()
+        val vm = ChatViewModel(
+            history = wrappedHistory,
+            accounts = FakeChatAccounts(),
+            session = session,
+            drafts = FakeChatDrafts(),
+            media = media,
+            stager = NoMediaStager,
+            queue = MediaTransfers(media, session, backgroundScope),
+            cards = UnavailableCardSessionRepository(),
+            store = FakeChatOutbox(),
+            tasks = tasks
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        vm.onAction(ChatAction.Load("a", "c"))
+        runCurrent()
+
+        vm.onAction(ChatAction.Shown("msg-200"))
+        runCurrent()
+        assertEquals(listOf("msg-200"), markedIds)
+
+        // Positive control: a live task.changed arrives without message.received, adding a trailing hidden task row.
+        currentPage = org.ramflux.data.TimelinePage(
+            rows = listOf(m1, m2),
+            older = null,
+            trailingPeerReadId = "hidden-live-task-tail-1",
+            allVisibleIncomingRead = true
+        )
+        tasks.tasksByConversation["c"] = mutableListOf(
+            proposedTask(id = "task-live").copy(state = "done", version = 2uL, createdAt = 1_798_198_715L)
+        )
+        tasks.emitUpdate()
+        runCurrent()
+        assertEquals(listOf("msg-200", "hidden-live-task-tail-1"), markedIds)
+
+        // Negative control: when an unseen newer visible message (msg-300) also arrived and reader is still at msg-200,
+        // task.changed must NOT mark msg-300 or a subsequent trailing hidden row prematurely.
+        currentPage = org.ramflux.data.TimelinePage(
+            rows = listOf(m1, m2, m3),
+            older = null,
+            trailingPeerReadId = "hidden-live-task-tail-2",
+            allVisibleIncomingRead = false
+        )
+        tasks.emitUpdate()
+        runCurrent()
+        assertEquals(listOf("msg-200", "hidden-live-task-tail-1"), markedIds)
+    }
 }

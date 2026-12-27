@@ -119,6 +119,11 @@ data class MlsGroupAttachment(
     val width: Int? = null,
     val height: Int? = null,
     val animated: Boolean? = null,
+    val durationMs: Long? = null,
+    val durationText: String? = null,
+    val voiceNote: Boolean = false,
+    val voicePlayed: Boolean = false,
+    val waveform: List<Int>? = null,
 ) {
     override fun toString() = "MlsGroupAttachment(size=$size, expired=$expired)"
 }
@@ -195,7 +200,16 @@ sealed interface MlsCatchUpResult {
     data class Running(val done: Long, val total: Long) : MlsCatchUpResult
 }
 
-data class MlsGroupLastPost(val logSeq: Long?, val kind: MlsGroupPostKind, val author: MlsGroupAuthor?, val snippet: String?, val appendedAt: Long?) {
+data class MlsGroupLastPost(
+    val logSeq: Long?,
+    val kind: MlsGroupPostKind,
+    val author: MlsGroupAuthor?,
+    val snippet: String?,
+    val appendedAt: Long?,
+    val voiceNote: Boolean = false,
+    val durationMs: Long? = null,
+    val durationText: String? = null,
+) {
     override fun toString() = "MlsGroupLastPost(<redacted>)"
 }
 
@@ -626,6 +640,25 @@ interface MlsGroupRepository {
         animated: Boolean? = null,
         thumbnail: MediaThumbnail? = null,
     ): ClientResult<String> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Uploads a group file or voice note (`voiceNote = true`, `durationMs`, `waveform`) via `attachment.prepare.*`. */
+    suspend fun prepareGroupFile(
+        account: String,
+        groupId: String,
+        fileName: String,
+        mime: String,
+        bytes: ByteArray,
+        width: Int?,
+        height: Int?,
+        animated: Boolean?,
+        thumbnail: MediaThumbnail?,
+        durationMs: Long?,
+        voiceNote: Boolean,
+        waveform: List<Int>?,
+    ): ClientResult<String> = prepareGroupFile(account, groupId, fileName, mime, bytes, width, height, animated, thumbnail)
+
+    /** Marks an incoming group voice-note post played monotonically (`group.voice_played`). */
+    suspend fun markVoicePlayed(account: String, groupId: String, postId: String): ClientResult<Unit> = ClientResult.Ready(Unit)
 
     /** `group.send` with prepared attachment ids (`prepares: [{prepare_id}]`) and optional text/reply/mentions. */
     suspend fun sendWithPrepares(

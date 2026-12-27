@@ -37,4 +37,7 @@
     <string name="conversations_agent_restarted">応答が完了する前にエージェントが再起動しました。</string>
     <string name="conversations_agent_bridge_lost">エージェントとの接続が中断されました。</string>
     <string name="conversations_agent_approval_unavailable">承認リクエストは利用できなくなりました。</string>
+    <string name="ui_voice_message">音声メッセージ</string>
+    <string name="ui_voice_message_duration">音声メッセージ (%1$s)</string>
+    <string name="ui_group_preview_author">%1$s: %2$s</string>
 </resources>

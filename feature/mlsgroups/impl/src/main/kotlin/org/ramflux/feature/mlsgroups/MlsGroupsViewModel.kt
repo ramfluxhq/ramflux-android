@@ -138,15 +138,27 @@ class MlsGroupsViewModel(
         return MlsGroupsState(
             rows = list.rows.map {
                 val last = it.lastPost
-                val snippet = last?.snippet?.takeIf { text ->
-                    text.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(text)
+                val isVoice = last?.voiceNote == true
+                val voiceDuration = if (isVoice && last != null) {
+                    org.ramflux.data.VoiceNoteSpec.resolvePreviewDuration(last.durationMs, last.durationText)
+                } else {
+                    null
+                }
+                val snippet = if (isVoice) {
+                    null
+                } else {
+                    last?.snippet?.takeIf { text ->
+                        text.isNotBlank() && !MlsGroupDeepLink.startsWithJoinLink(text)
+                    }
                 }
                 MlsGroupRowUi(
                     it.groupId, it.name, it.members, it.agents, it.lastActivityAt, it.unread, it.unreadMentions,
                     snippet, it.catchUp != org.ramflux.data.MlsGroupCatchUp.IDLE,
                     avatarPath = avatars[it.groupId],
                     syncing = it.isSyncing,
-                    attachmentPreview = snippet == null && last?.kind == MlsGroupPostKind.ATTACHMENT
+                    attachmentPreview = !isVoice && snippet == null && last?.kind == MlsGroupPostKind.ATTACHMENT,
+                    voiceNotePreview = isVoice,
+                    voiceNoteDuration = voiceDuration
                 )
             }.toImmutableList(),
             pending = join.pending.filter { (it.expiresAt ?: Long.MAX_VALUE) > now }

@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.ramflux.data.AgentDirectoryRepository
 import org.ramflux.data.AvatarRepository
 import org.ramflux.data.CallDirection
 import org.ramflux.data.CallDirectoryRepository
@@ -39,6 +40,9 @@ import org.ramflux.data.ClientFailureKind
 import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
+import org.ramflux.data.ContactDirectoryRepository
+import org.ramflux.data.IdentityDirectoryRepository
+import org.ramflux.data.MessageHistoryRepository
 import org.ramflux.data.NoOpAvatarRepository
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.failureSentence
@@ -77,15 +81,17 @@ enum class CallStage { PERMISSION, STARTING, OUTGOING, INCOMING, CONNECTING, IN_
     val signalQuality: CallSignalQuality = CallSignalQuality.GOOD,
     val availableAudioRoutes: List<CallAudioDeviceOption> = emptyList(),
     val activeAudioRoute: CallAudioDeviceOption? = null,
-    val endedDurationSeconds: Long? = null
+    val endedDurationSeconds: Long? = null,
+    /** True when the remote call peer is a verified AI agent (audio-only call; camera controls are hidden and refused). */
+    val peerAi: Boolean = false
 ) {
     /** True when video was offered on the invite but explicitly declined (e.g., audio-only answer). */
     val isVideoDeclined: Boolean
         get() = videoOffered && !videoNegotiated
 
-    /** True when toggling local video is allowed in an active call (supports mid-call voice-to-video upgrade). */
+    /** True when toggling local video is allowed in an active call (supports mid-call voice-to-video upgrade for human peers). */
     val canToggleVideo: Boolean
-        get() = stage == CallStage.IN_CALL && !mediaUnavailable && !isVideoDeclined
+        get() = stage == CallStage.IN_CALL && !mediaUnavailable && !isVideoDeclined && !peerAi
 
     override fun toString() = "CallSessionState(<redacted>)"
 }
@@ -133,14 +139,45 @@ sealed interface CallSessionEvent {
  * Peer signaling (`peerVideoEnabled`) NEVER activates the local camera.
  */
 @HiltViewModel
-class CallSessionViewModel @Inject constructor(
+class CallSessionViewModel private constructor(
     private val calls: CallDirectoryRepository,
     private val session: ClientSessionRepository,
     private val engine: CallMediaEngine,
     private val avatars: AvatarRepository,
     private val system: CallSystemController,
-    private val callManager: CallManager
+    private val callManager: CallManager,
+    private val peerLookup: CallPeerLookup
 ) : ViewModel() {
+    @Inject constructor(
+        calls: CallDirectoryRepository,
+        session: ClientSessionRepository,
+        engine: CallMediaEngine,
+        avatars: AvatarRepository,
+        system: CallSystemController,
+        callManager: CallManager,
+        contacts: ContactDirectoryRepository,
+        agents: AgentDirectoryRepository,
+        identities: IdentityDirectoryRepository,
+        history: MessageHistoryRepository
+    ) : this(
+        calls = calls,
+        session = session,
+        engine = engine,
+        avatars = avatars,
+        system = system,
+        callManager = callManager,
+        peerLookup = CallPeerLookup(contacts, agents, identities, history)
+    )
+
+    constructor(
+        calls: CallDirectoryRepository,
+        session: ClientSessionRepository,
+        engine: CallMediaEngine,
+        avatars: AvatarRepository,
+        system: CallSystemController,
+        callManager: CallManager
+    ) : this(calls, session, engine, avatars, system, callManager, CallPeerLookup())
+
     constructor(
         calls: CallDirectoryRepository,
         session: ClientSessionRepository,
@@ -167,6 +204,8 @@ class CallSessionViewModel @Inject constructor(
     private var conversation: String? = null
     private var callId: String? = null
     private var record: CallRecord? = null
+    private var cachedPeerKey: Triple<String, String?, String?>? = null
+    private var cachedPeerProfile: ResolvedCallPeer = ResolvedCallPeer()
     private var microphone = false
     private var cameraGranted = false
     private var videoRequested = false
@@ -378,19 +417,27 @@ class CallSessionViewModel @Inject constructor(
                     teardownRequested = false
                     val existingLive = callManager.activeCall.value?.takeIf {
                         it.accountId == action.accountId &&
-                            action.callId != null &&
-                            it.callId == action.callId &&
-                            it.stage in ACTIVE_CALL_STAGES
+                            it.stage in ACTIVE_CALL_STAGES &&
+                            (
+                                (action.callId != null && it.callId == action.callId) ||
+                                    (
+                                        action.callId == null &&
+                                            action.conversationId != null &&
+                                            it.conversationId == action.conversationId
+                                        )
+                                )
                     }
                     mediaStarted = existingLive?.mediaStarted == true
                     account = action.accountId
                     conversation = action.conversationId ?: existingLive?.conversationId
-                    callId = action.callId
+                    callId = action.callId ?: existingLive?.callId
                     record = null
                     videoRequested = action.videoRequested
                     localVideoWanted = (action.videoRequested && action.callId == null) || existingLive?.localVideoEnabled == true
                     pendingAnswerVideo = null
                     pendingOutgoingVideoPermission = false
+                    cachedPeerKey = null
+                    cachedPeerProfile = ResolvedCallPeer()
                     avatarJob?.cancel()
                     loadedAvatarPeer = null
                     val anchor = existingLive?.answeredAtMonotonicMs
@@ -406,9 +453,10 @@ class CallSessionViewModel @Inject constructor(
                             peer = existingLive.peer,
                             muted = existingLive.muted,
                             speaker = existingLive.speaker,
-                            videoOffered = existingLive.videoOffered,
-                            videoNegotiated = existingLive.videoNegotiated,
-                            localVideoEnabled = existingLive.localVideoEnabled
+                            videoOffered = existingLive.videoOffered && !existingLive.peerAi,
+                            videoNegotiated = existingLive.videoNegotiated && !existingLive.peerAi,
+                            localVideoEnabled = existingLive.localVideoEnabled && !existingLive.peerAi,
+                            peerAi = existingLive.peerAi
                         )
                     }
                     start()
@@ -440,7 +488,7 @@ class CallSessionViewModel @Inject constructor(
             CallSessionAction.AskPermission -> viewModelScope.launch { channel.send(CallSessionEvent.Permission) }
             CallSessionAction.OpenCameraPermission -> viewModelScope.launch { channel.send(CallSessionEvent.CameraPermission) }
             CallSessionAction.Answer -> answer(withVideo = false)
-            CallSessionAction.AnswerWithVideo -> answer(withVideo = true)
+            CallSessionAction.AnswerWithVideo -> if (!local.value.peerAi) answer(withVideo = true) else answer(withVideo = false)
             CallSessionAction.Decline -> end(decline = true)
             CallSessionAction.HangUp -> end(decline = false)
             CallSessionAction.ToggleMute -> {
@@ -480,7 +528,11 @@ class CallSessionViewModel @Inject constructor(
                     pendingAnswerVideo = null
                     pendingOutgoingVideoPermission = false
                     localVideoWanted = false
-                    callManager.teardown()
+                    val currentCallId = callId ?: record?.id
+                    val tracked = callManager.activeCall.value
+                    if (tracked == null || (currentCallId != null && tracked.callId == currentCallId)) {
+                        callManager.teardown()
+                    }
                     viewModelScope.launch { channel.send(CallSessionEvent.Close) }
                 }
             }
@@ -489,7 +541,7 @@ class CallSessionViewModel @Inject constructor(
 
     private fun toggleCamera() {
         val current = local.value
-        if (current.stage != CallStage.IN_CALL || current.mediaUnavailable || engine.mediaFailed.value) return
+        if (current.peerAi || current.stage != CallStage.IN_CALL || current.mediaUnavailable || engine.mediaFailed.value) return
         if (!current.localVideoEnabled && current.isVideoDeclined) return
         val id = account ?: return
         val activeCallId = callId ?: record?.id ?: return
@@ -573,24 +625,50 @@ class CallSessionViewModel @Inject constructor(
             return
         }
         pendingOutgoingVideoPermission = false
-        local.value = CallSessionState(stage = CallStage.STARTING, busy = true)
+        val previousPeer = local.value.peer
+        val previousPeerAi = local.value.peerAi
+        local.value = CallSessionState(
+            stage = CallStage.STARTING,
+            peer = previousPeer,
+            peerAi = previousPeerAi,
+            busy = true
+        )
         viewModelScope.launch {
+            if (existing == null && conversation != null && peerLookup.hasSources) {
+                val preResolved = resolvePeerCached(id, rawPeer = null, conversationId = conversation)
+                if (preResolved.displayName != null || preResolved.isAi) {
+                    if (preResolved.isAi) {
+                        videoRequested = false
+                        localVideoWanted = false
+                    }
+                    local.update { state ->
+                        state.copy(
+                            peer = preResolved.displayName ?: state.peer,
+                            peerAi = state.peerAi || preResolved.isAi
+                        )
+                    }
+                }
+            }
             if (existing != null) {
                 watch(id)
                 refresh(id)
             } else {
                 val target = conversation ?: return@launch
-                when (val result = calls.invite(id, target, UUID.randomUUID().toString(), video = videoRequested)) {
+                when (val result = calls.invite(id, target, UUID.randomUUID().toString(), video = videoRequested && !local.value.peerAi)) {
                     is ClientResult.Ready -> {
                         watch(id)
                         apply(id, result.value)
                     }
                     is ClientResult.Failed -> local.value = CallSessionState(
                         stage = if (result.problem.kind == ClientFailureKind.UNAVAILABLE) CallStage.OFFLINE else CallStage.FAILED,
+                        peer = local.value.peer,
+                        peerAi = local.value.peerAi,
                         problem = failure(result.problem.code, result.problem.statusName, result.problem.check)
                     )
                     is ClientResult.Unavailable -> local.value = CallSessionState(
                         stage = CallStage.FAILED,
+                        peer = local.value.peer,
+                        peerAi = local.value.peerAi,
                         problem = uiText(R.string.call_unavailable)
                     )
                 }
@@ -639,6 +717,15 @@ class CallSessionViewModel @Inject constructor(
         val previous = currentRecord?.phase
         record = effective
         callId = effective.id
+        val resolvedPeer = resolvePeerCached(id, effective.peer, effective.conversation ?: conversation)
+        val isPeerAi = local.value.peerAi || resolvedPeer.isAi
+        val shownPeer = resolvedPeer.displayName
+            ?: local.value.peer.takeIf { it.isNotBlank() && !CallPeerLookup.isRawCallIdentifier(it) }
+            ?: effective.peer
+        if (isPeerAi) {
+            videoRequested = false
+            localVideoWanted = false
+        }
         val stage = stageFor(effective.phase)
         var unavailable = local.value.mediaUnavailable || engine.mediaFailed.value
         val joining = stage == CallStage.CONNECTING || stage == CallStage.IN_CALL
@@ -730,7 +817,8 @@ class CallSessionViewModel @Inject constructor(
             if (effective.endReason == "answered_elsewhere") {
                 local.value = CallSessionState(
                     stage = CallStage.ENDED,
-                    peer = effective.peer,
+                    peer = shownPeer,
+                    peerAi = isPeerAi,
                     incoming = effective.direction == CallDirection.INCOMING,
                     avatarPath = local.value.avatarPath,
                     elapsedSeconds = null,
@@ -740,23 +828,25 @@ class CallSessionViewModel @Inject constructor(
                 return
             }
         } else {
-            val offeredForSystem = effective.video.offered ||
-                (finalStage in setOf(CallStage.STARTING, CallStage.OUTGOING) && videoRequested)
+            val offeredForSystem = !isPeerAi &&
+                (effective.video.offered || (finalStage in setOf(CallStage.STARTING, CallStage.OUTGOING) && videoRequested))
             system.onCallState(id, effective.id, finalStage, localVideoActive = localVideoOn, videoOffered = offeredForSystem)
             callManager.syncFromSession(
                 ActiveCallSnapshot(
                     accountId = id,
                     callId = effective.id,
-                    conversationId = effective.conversation,
-                    peer = effective.peer,
+                    conversationId = effective.conversation ?: conversation,
+                    peer = shownPeer,
                     stage = finalStage,
                     videoOffered = offeredForSystem,
-                    videoNegotiated = effective.video.negotiated,
+                    videoNegotiated = !isPeerAi && effective.video.negotiated,
                     muted = local.value.muted,
                     speaker = local.value.speaker,
-                    localVideoEnabled = localVideoOn,
+                    localVideoEnabled = !isPeerAi && localVideoOn,
                     mediaStarted = mediaStarted,
-                    answeredAtMonotonicMs = answeredAtMonotonicMs
+                    answeredAtMonotonicMs = answeredAtMonotonicMs,
+                    peerAi = isPeerAi,
+                    rawPeer = effective.peer
                 )
             )
         }
@@ -765,21 +855,27 @@ class CallSessionViewModel @Inject constructor(
         } else {
             null
         }
-        val offered = effective.video.offered || (finalStage in setOf(CallStage.STARTING, CallStage.OUTGOING) && videoRequested)
+        val offered = !isPeerAi &&
+            (effective.video.offered || (finalStage in setOf(CallStage.STARTING, CallStage.OUTGOING) && videoRequested))
         local.value = CallSessionState(
             stage = finalStage,
-            peer = effective.peer,
+            peer = shownPeer,
+            peerAi = isPeerAi,
             incoming = effective.direction == CallDirection.INCOMING,
             mediaUnavailable = unavailable,
             muted = if (finalStage == CallStage.ENDED) false else local.value.muted,
             speaker = if (finalStage == CallStage.ENDED) false else local.value.speaker,
             videoOffered = if (finalStage == CallStage.ENDED) false else offered,
-            videoNegotiated = if (finalStage == CallStage.ENDED) false else effective.video.negotiated,
-            localVideoEnabled = if (finalStage == CallStage.ENDED) false else localVideoOn,
+            videoNegotiated = if (finalStage == CallStage.ENDED || isPeerAi) false else effective.video.negotiated,
+            localVideoEnabled = if (finalStage == CallStage.ENDED || isPeerAi) false else localVideoOn,
             // Peer video state only affects remote rendering; never triggers local camera.
-            peerVideoEnabled = if (finalStage == CallStage.ENDED) false else (effective.video.negotiated && effective.video.peerEnabled),
+            peerVideoEnabled = if (finalStage == CallStage.ENDED || isPeerAi) {
+                false
+            } else {
+                effective.video.negotiated && effective.video.peerEnabled
+            },
             remoteRotation = local.value.remoteRotation,
-            cameraPermissionDenied = if (finalStage == CallStage.ENDED) false else camDenied,
+            cameraPermissionDenied = if (finalStage == CallStage.ENDED || isPeerAi) false else camDenied,
             avatarPath = local.value.avatarPath,
             endNotice = endNotice,
             problem = effective.failure?.let(::localizedCallReason),
@@ -800,6 +896,18 @@ class CallSessionViewModel @Inject constructor(
         call.video.negotiated &&
         call.video.localEnabled &&
         call.video.peerReceiveEnabled
+
+    private suspend fun resolvePeerCached(accountId: String, rawPeer: String?, conversationId: String?): ResolvedCallPeer {
+        if (!peerLookup.hasSources) return ResolvedCallPeer()
+        val key = Triple(accountId, rawPeer?.takeIf { it.isNotBlank() }, conversationId?.takeIf { it.isNotBlank() })
+        if (cachedPeerKey == key && (cachedPeerProfile.displayName != null || cachedPeerProfile.isAi)) {
+            return cachedPeerProfile
+        }
+        val resolved = peerLookup.resolve(accountId, rawPeer, conversationId)
+        cachedPeerKey = key
+        cachedPeerProfile = resolved
+        return resolved
+    }
 
     private fun loadPeerAvatarIfNeeded(accountId: String, peer: String) {
         if (peer.isBlank()) return
@@ -896,14 +1004,19 @@ class CallSessionViewModel @Inject constructor(
                     speaker = stateNow.speaker,
                     localVideoEnabled = false,
                     mediaStarted = mediaStarted,
-                    answeredAtMonotonicMs = answeredAtMonotonicMs
+                    answeredAtMonotonicMs = answeredAtMonotonicMs,
+                    peerAi = stateNow.peerAi,
+                    rawPeer = record?.peer.orEmpty()
                 ),
                 hadLocalVideo = stateNow.localVideoEnabled
             )
         } else {
             teardownRequested = true
             localVideoWanted = false
-            callManager.teardown()
+            val tracked = callManager.activeCall.value
+            if (tracked == null || (currentCallId != null && tracked.callId == currentCallId)) {
+                callManager.teardown()
+            }
         }
     }
 }

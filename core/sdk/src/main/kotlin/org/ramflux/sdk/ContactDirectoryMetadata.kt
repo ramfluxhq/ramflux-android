@@ -18,10 +18,23 @@ data class ContactDisplayEntry(
     val ai: Boolean = false,
     val requestState: String? = null,
     val requestId: String? = null,
+    val voiceCallCapable: Boolean = false
 ) {
     override fun toString() = "ContactDisplayEntry(<redacted>)"
 }
-data class ContactRequestDisplayEntry(val id: String, val principal: String, val name: String?, val direction: String, val state: String, val note: String?, val count: ULong, val expiresAt: Long, val root: String? = null, val ai: Boolean = false) {
+data class ContactRequestDisplayEntry(
+    val id: String,
+    val principal: String,
+    val name: String?,
+    val direction: String,
+    val state: String,
+    val note: String?,
+    val count: ULong,
+    val expiresAt: Long,
+    val root: String? = null,
+    val ai: Boolean = false,
+    val voiceCallCapable: Boolean = false
+) {
     override fun toString() = "ContactRequestDisplayEntry(<redacted>)"
 }
 object ContactDirectoryMetadataReader {
@@ -44,6 +57,7 @@ object ContactDirectoryMetadataReader {
                 ai = aiMarker(fields, row),
                 requestState = fields.text(row, "request_state"),
                 requestId = fields.text(row, "request_id"),
+                voiceCallCapable = runCatching { fields.optionalBoolean(row, "voice_call_capable") }.getOrNull() == true
             )
         }.also { rows -> require(rows.map { it.id }.distinct().size == rows.size) }
     }
@@ -51,10 +65,19 @@ object ContactDirectoryMetadataReader {
         chunks.map(fields.rows("requests", MAX_ROWS)) { row ->
             val direction = requireNotNull(fields.text(row, "direction", true))
             require(direction in setOf("inbound", "outbound"))
-            ContactRequestDisplayEntry(requireNotNull(fields.text(row, "request_id", true)), requireNotNull(fields.text(row, "principal_id", true)),
-                fields.text(row, "display_name"), direction, requireNotNull(fields.text(row, "state", true)), fields.text(row, "note"),
-                fields.unsigned(row, "message_count"), requireNotNull(fields.optionalSigned(row, "expires_at")), fields.text(row, "root_commitment"),
-                aiMarker(fields, row))
+            ContactRequestDisplayEntry(
+                requireNotNull(fields.text(row, "request_id", true)),
+                requireNotNull(fields.text(row, "principal_id", true)),
+                fields.text(row, "display_name"),
+                direction,
+                requireNotNull(fields.text(row, "state", true)),
+                fields.text(row, "note"),
+                fields.unsigned(row, "message_count"),
+                requireNotNull(fields.optionalSigned(row, "expires_at")),
+                fields.text(row, "root_commitment"),
+                aiMarker(fields, row),
+                runCatching { fields.optionalBoolean(row, "voice_call_capable") }.getOrNull() == true
+            )
         }.also { rows -> require(rows.map { it.id to it.direction }.distinct().size == rows.size) }
     }
 }

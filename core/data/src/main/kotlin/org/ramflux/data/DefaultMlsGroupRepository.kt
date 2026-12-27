@@ -46,6 +46,8 @@ internal class DefaultMlsGroupRepository(
     private val newOpId: () -> String = { UUID.randomUUID().toString() },
     private val downloadRoot: File = File(System.getProperty("java.io.tmpdir", "/tmp"), "ramflux-mls-attachments"),
     private val pause: suspend (Long) -> Unit = { delay(it) },
+    private val voicePlayedStore: LocalVoicePlayedStore = LocalVoicePlayedStore(),
+    private val hasMethod: (String) -> Boolean = { SdkMethodPolicy.methods.containsKey(it) },
 ) : MlsGroupRepository, AccountScopedStore {
     private val groups = DefaultGroupsRepository(transport)
     private val agents = DefaultAgentsRepository(transport)
@@ -162,7 +164,21 @@ internal class DefaultMlsGroupRepository(
             beforeLogSeq?.let { put("before_log_seq", it) }
             put("limit", limit)
         }
-        return runDecoded(groups.history(RepositoryContext(account), body), MlsGroupMetadataReader::history, MlsGroupMapping::history)
+        return runDecoded(groups.history(RepositoryContext(account), body), MlsGroupMetadataReader::history) { decoded ->
+            val cleanGroup = normalizeGroupId(groupId)
+            val mapped = MlsGroupMapping.history(decoded)
+            mapped.copy(
+                posts = mapped.posts.map { post ->
+                    if (post.attachments.none { it.voiceNote && !it.voicePlayed }) {
+                        post
+                    } else if (post.author?.isMe == true || voicePlayedStore.isPlayed(account, cleanGroup, post.postId)) {
+                        post.copy(attachments = post.attachments.map { if (it.voiceNote) it.copy(voicePlayed = true) else it })
+                    } else {
+                        post
+                    }
+                },
+            )
+        }
     }
 
     override suspend fun send(
@@ -527,6 +543,34 @@ internal class DefaultMlsGroupRepository(
         height: Int?,
         animated: Boolean?,
         thumbnail: MediaThumbnail?,
+    ): ClientResult<String> = prepareGroupFile(
+        account = account,
+        groupId = groupId,
+        fileName = fileName,
+        mime = mime,
+        bytes = bytes,
+        width = width,
+        height = height,
+        animated = animated,
+        thumbnail = thumbnail,
+        durationMs = null,
+        voiceNote = false,
+        waveform = null,
+    )
+
+    override suspend fun prepareGroupFile(
+        account: String,
+        groupId: String,
+        fileName: String,
+        mime: String,
+        bytes: ByteArray,
+        width: Int?,
+        height: Int?,
+        animated: Boolean?,
+        thumbnail: MediaThumbnail?,
+        durationMs: Long?,
+        voiceNote: Boolean,
+        waveform: List<Int>?,
     ): ClientResult<String> {
         val cleanGroup = normalizeGroupId(groupId)
         if (!valid(account) || !valid(cleanGroup) || fileName.isBlank() || mime.isBlank() || bytes.isEmpty()) return invalid()
@@ -602,25 +646,35 @@ internal class DefaultMlsGroupRepository(
             put("generation", begun.generation)
             put("plaintext_length", bytes.size.toLong())
             put("plaintext_digest", digestHex)
-            if (width != null && height != null && width in 1..MAX_DIMENSION && height in 1..MAX_DIMENSION) {
-                put("width", width)
-                put("height", height)
-            }
-            animated?.let { put("animated", it) }
-            thumbnail?.takeIf {
-                (it.mime == "image/jpeg" || it.mime == "image/webp") &&
-                    it.width in 1..THUMBNAIL_EDGE && it.height in 1..THUMBNAIL_EDGE &&
-                    it.bytes.isNotEmpty() && it.bytes.size <= StickerGuard.THUMB_MAX_BYTES
-            }?.let { thumb ->
-                put(
-                    "thumbnail",
-                    buildJsonObject {
-                        put("mime_type", thumb.mime)
-                        put("width", thumb.width)
-                        put("height", thumb.height)
-                        put("encoded_image_base64", Base64.getUrlEncoder().withoutPadding().encodeToString(thumb.bytes))
-                    },
-                )
+            if (voiceNote) {
+                put("voice_note", true)
+                val validDuration = (durationMs ?: VoiceNoteSpec.MIN_DURATION_MS)
+                    .coerceIn(1L, VoiceNoteSpec.MAX_WIRE_DURATION_MS)
+                put("duration_ms", validDuration)
+                val bars = VoiceNoteSpec.sanitizeWireWaveform(waveform)
+                put("waveform", buildJsonArray { bars.forEach { add(it) } })
+            } else {
+                if (width != null && height != null && width in 1..MAX_DIMENSION && height in 1..MAX_DIMENSION) {
+                    put("width", width)
+                    put("height", height)
+                }
+                durationMs?.takeIf { it > 0L }?.let { put("duration_ms", it.toString()) }
+                animated?.let { put("animated", it) }
+                thumbnail?.takeIf {
+                    (it.mime == "image/jpeg" || it.mime == "image/webp") &&
+                        it.width in 1..THUMBNAIL_EDGE && it.height in 1..THUMBNAIL_EDGE &&
+                        it.bytes.isNotEmpty() && it.bytes.size <= StickerGuard.THUMB_MAX_BYTES
+                }?.let { thumb ->
+                    put(
+                        "thumbnail",
+                        buildJsonObject {
+                            put("mime_type", thumb.mime)
+                            put("width", thumb.width)
+                            put("height", thumb.height)
+                            put("encoded_image_base64", Base64.getUrlEncoder().withoutPadding().encodeToString(thumb.bytes))
+                        },
+                    )
+                }
             }
         }
         val finishJsonString = finishJson.toString()
@@ -666,8 +720,34 @@ internal class DefaultMlsGroupRepository(
         return runDecoded(res, MlsGroupMetadataReader::sent, MlsGroupMapping::sent)
     }
 
+    override suspend fun markVoicePlayed(account: String, groupId: String, postId: String): ClientResult<Unit> {
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup) || !valid(postId)) return invalid()
+        voicePlayedStore.markPlayed(account, cleanGroup, postId)
+        val body = buildJsonObject {
+            put("group_id", cleanGroup)
+            put("post_id", postId)
+        }
+        val rpc = groups.executeOptionalClassified(
+            method = GROUP_VOICE_PLAYED_METHOD,
+            sdkApi = "account",
+            context = RepositoryContext(account),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null, is CoreResult.Success -> ClientResult.Ready(Unit)
+            is CoreResult.Failure -> if (rpc.error is CoreError.UnsupportedVersion) {
+                ClientResult.Ready(Unit)
+            } else {
+                failed(rpc)
+            }
+        }
+    }
+
     override suspend fun purgeAccount(account: String) {
         attachmentsEnabled.remove(account)
+        voicePlayedStore.purgeAccount(account)
         if (!valid(account)) return
         withContext(Dispatchers.IO) {
             File(downloadRoot, sha256Hex(account)).deleteRecursively()
@@ -1031,6 +1111,7 @@ internal class DefaultMlsGroupRepository(
 
     companion object {
         const val TOPIC = "group.event"
+        private const val GROUP_VOICE_PLAYED_METHOD = "group.voice_played"
         private const val DEFAULT_TIER = 1000UL
         private const val LIST_LIMIT = 50
         private const val MEMBERS_LIMIT = 100

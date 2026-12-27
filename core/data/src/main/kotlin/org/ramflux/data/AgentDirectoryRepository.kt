@@ -31,7 +31,9 @@ data class AgentSummary(
     val role: String,
     val access: AgentAccess,
     /** `node_record_retained` after a delete: the record published on the home node stays. */
-    val cleanup: String = ""
+    val cleanup: String = "",
+    /** True when Core projects `voice_call_capable` (`voice_enabled` on an operable active agent). */
+    val voiceCallCapable: Boolean = false
 ) {
     override fun toString() = "AgentSummary(<redacted>)"
 }

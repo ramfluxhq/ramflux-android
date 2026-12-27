@@ -36,4 +36,72 @@ class ContactDirectoryMetadataTest {
         assertEquals("contact.changed", EventTopicReader.topic(SecretReply(SecretBytes.take(raw))))
         assertTrue(raw.all { it == 0.toByte() })
     }
+
+    @Test fun voiceCallCapableIsDecodedFromContactListAndIdentityDirectoryWithFalseDefault() = runBlocking {
+        val contactsRaw = (
+            """{"contacts":[""" +
+                """{"link_id":"l1","principal_id":"principal-a1","state":"accepted","blocked":false,"verified":true,""" +
+                """"ai_flag":true,"voice_call_capable":true},""" +
+                """{"link_id":"l2","principal_id":"principal-a2","state":"accepted","blocked":false,"verified":true,""" +
+                """"ai_flag":true,"voice_call_capable":false},""" +
+                """{"link_id":"l3","principal_id":"principal-a3","state":"accepted","blocked":false,"verified":true,""" +
+                """"ai_flag":true}""" +
+                """]}"""
+            ).toByteArray()
+        val contacts = (ContactDirectoryMetadataReader.contacts(SecretReply(SecretBytes.take(contactsRaw))) as CoreResult.Success).value
+        assertEquals(listOf(true, false, false), contacts.map { it.voiceCallCapable })
+        assertEquals(listOf(true, true, true), contacts.map { it.ai })
+        assertTrue(contactsRaw.all { it == 0.toByte() })
+
+        val identityRaw = (
+            """{"identities":[""" +
+                """{"id":"principal-a1","principal_id":"principal-a1","display_name":"Voice Bot",""" +
+                """"root_commitment":"root-a1","verified_classification":"ai_agent","voice_call_capable":true,""" +
+                """"safety_number":"must-not-copy"},""" +
+                """{"id":"principal-a2","principal_id":"principal-a2","display_name":"Silent Bot",""" +
+                """"root_commitment":"root-a2","verified_classification":"ai_agent","voice_call_capable":false}""" +
+                """],"next_cursor":"id-cur-2"}"""
+            ).toByteArray()
+        val identityPage = (IdentityDirectoryMetadataReader.read(SecretReply(SecretBytes.take(identityRaw))) as CoreResult.Success).value
+        assertEquals("id-cur-2", identityPage.nextCursor)
+        assertEquals(listOf(true, false), identityPage.rows.map { it.voiceCallCapable })
+        assertEquals(listOf(true, true), identityPage.rows.map { it.ai })
+        assertFalse(identityPage.rows.toString().contains("must-not-copy"))
+        assertTrue(identityRaw.all { it == 0.toByte() })
+
+        // Negative control: duplicate identity row ids fail closed and wipe frame bytes.
+        val dupRaw = """{"identities":[{"id":"p1","voice_call_capable":true},{"id":"p1","voice_call_capable":true}]}""".toByteArray()
+        assertTrue(IdentityDirectoryMetadataReader.read(SecretReply(SecretBytes.take(dupRaw))) is CoreResult.Failure)
+        assertTrue(dupRaw.all { it == 0.toByte() })
+    }
+
+    @Test fun identityDirectorySkipsSelfRowsAndConversationDirectoryReadsSelfPrincipalId() = runBlocking {
+        val identityRaw = (
+            """{"identities":[""" +
+                """{"id":"principal-self","principal_id":"principal-self","display_name":"QA-iOS-H1",""" +
+                """"is_self":true,"ai_flag":false,"voice_call_capable":true},""" +
+                """{"id":"principal-bot","principal_id":"principal-bot","display_name":"QA-Bot-R4",""" +
+                """"is_self":false,"verified_classification":"ai_agent","voice_call_capable":false}""" +
+                """]}"""
+            ).toByteArray()
+        val identityPage = (IdentityDirectoryMetadataReader.read(SecretReply(SecretBytes.take(identityRaw))) as CoreResult.Success).value
+        assertEquals(1, identityPage.rows.size)
+        val bot = identityPage.rows.single()
+        assertEquals("principal-bot", bot.id)
+        assertEquals("QA-Bot-R4", bot.name)
+        assertTrue(bot.ai)
+        assertFalse(bot.voiceCallCapable)
+        assertTrue(identityRaw.all { it == 0.toByte() })
+
+        val convRaw = (
+            """{"conversations":[{"id":"dm:bot","unread_count":0,"archived":false,"hidden":false,""" +
+                """"is_unread":false,"kind":"direct","self_principal_id":"principal-self",""" +
+                """"participants":["principal-self","principal-bot"]}]}"""
+            ).toByteArray()
+        val conv = (ConversationDirectoryMetadataReader.read(SecretReply(SecretBytes.take(convRaw))) as CoreResult.Success)
+            .value.rows.single()
+        assertEquals("principal-self", conv.selfPrincipalId)
+        assertEquals(listOf("principal-self", "principal-bot"), conv.participants)
+        assertTrue(convRaw.all { it == 0.toByte() })
+    }
 }

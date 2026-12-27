@@ -329,4 +329,44 @@ class CallSessionScreenTest {
         assertTrue("mirrored left should flip to right half", mirroredLeft[0] > 200f)
         assertFalse(unmirroredLeft[0] == mirroredLeft[0])
     }
+
+    @Test fun aiAgentCallDisplaysResolvedPersonaTitleAndHidesCameraControl() {
+        compose.setContent {
+            RamfluxTheme {
+                CallSessionScreen(
+                    CallSessionState(
+                        stage = CallStage.OUTGOING,
+                        peer = "QA-Bot-R4",
+                        peerAi = true
+                    ),
+                    {}
+                )
+            }
+        }
+        compose.onNodeWithText("QA-Bot-R4").assertExists()
+        compose.onNodeWithTag("call-camera").assertDoesNotExist()
+        compose.onNodeWithTag("call-speaker").assertExists()
+        compose.onNodeWithTag("call-mute").assertExists()
+        compose.onNodeWithTag("call-hang-up").assertExists()
+    }
+
+    @Test fun activeAiAgentCallHidesCameraControlWhileKeepingAudioControlsEnabled() {
+        val actions = mutableListOf<CallSessionAction>()
+        compose.setContent {
+            RamfluxTheme {
+                CallSessionScreen(
+                    CallSessionState(
+                        stage = CallStage.IN_CALL,
+                        peer = "QA-Bot-R4",
+                        peerAi = true
+                    ),
+                    { actions.add(it) }
+                )
+            }
+        }
+        compose.onNodeWithText("QA-Bot-R4").assertExists()
+        compose.onNodeWithTag("call-camera").assertDoesNotExist()
+        compose.onNodeWithTag("call-mute").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(listOf(CallSessionAction.ToggleMute), actions) }
+    }
 }

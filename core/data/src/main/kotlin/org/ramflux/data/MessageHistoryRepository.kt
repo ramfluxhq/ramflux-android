@@ -42,6 +42,8 @@ data class MessageSummary(
     val serviceAction: String? = null,
     /** Millisecond hybrid logical clock timestamp from Core, when available. */
     override val hlcMs: Long? = null,
+    /** Monotonic played flag for an incoming voice note (`voice_played`). */
+    val voicePlayed: Boolean = false,
 ) : TimelineSummary {
     override fun toString() = "MessageSummary(<redacted>)"
 }
@@ -68,7 +70,11 @@ data class ConversationHeader(
     val peer: String? = null,
     val muted: Boolean = false,
     /** The direct peer is an SDK-verified AI agent. */
-    val ai: Boolean = false
+    val ai: Boolean = false,
+    /** True when the direct peer supports 1:1 realtime voice calls (`voice_call_capable`). */
+    val voiceCallCapable: Boolean = false,
+    /** Direct peer's `peer_principal_id` when projected separately from [peer] (`root_commitment`). */
+    val peerPrincipalId: String? = null
 ) {
     override fun toString() = "ConversationHeader(<redacted>)"
 }
@@ -226,7 +232,13 @@ interface MessageHistoryRepository {
 
     /** Moves this device's read position to [message] (local projection; see the implementation). */
     suspend fun markRead(account: String, conversation: String, message: String): ClientResult<Unit> = unavailable()
+
+    /** Marks an incoming voice note played monotonically (`message.voice_played`). */
+    suspend fun markVoicePlayed(account: String, conversation: String, message: String): ClientResult<Unit> = ClientResult.Ready(Unit)
     suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader>
+
+    /** Reads [header] bypassing any in-memory directory/header cache (used on explicit user refresh). */
+    suspend fun refreshHeader(account: String, conversation: String): ClientResult<ConversationHeader> = header(account, conversation)
 
     /**
      * Mutes or unmutes the conversation on this account (`conversation.mute`, indefinitely). Returns the muted
