@@ -18,9 +18,12 @@ class ConversationDirectoryDataTest {
         val client = (CoreClient.open(abi, "/test/directory", "a".repeat(64)) as CoreResult.Success).value
         try {
             val repo = DefaultConversationDirectoryRepository(SdkRepositoryTransport { client })
-            val page = (repo.page("account", "opaque-current") as ClientResult.Ready).value
-            assertEquals(listOf(ConversationSummary("visible", "Team", 7u, true, true, 1700000000)), page.rows)
-            assertEquals("opaque-next", page.nextCursor)
+            val activeWhileArchived = (repo.page("account", "opaque-current") as ClientResult.Ready).value
+            assertTrue("primary page excludes archived and hidden rows", activeWhileArchived.rows.isEmpty())
+            assertEquals("opaque-next", activeWhileArchived.nextCursor)
+            val archivedPage = (repo.archivedPage("account", "opaque-current") as ClientResult.Ready).value
+            assertEquals(listOf(ConversationSummary("visible", "Team", 7u, true, true, 1700000000)), archivedPage.rows)
+            assertEquals("opaque-next", archivedPage.nextCursor)
             abi.completionBody = buildJsonObject {
                 put("conversations", buildJsonArray { add(buildJsonObject {
                     put("id", "stale-flag"); put("title", "StaleFlag"); put("unread_count", 0); put("is_unread", true)

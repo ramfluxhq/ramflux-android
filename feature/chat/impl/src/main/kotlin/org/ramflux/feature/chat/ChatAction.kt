@@ -68,8 +68,8 @@ sealed interface ChatAction {
     data object Reply : ChatAction
     data object Edit : ChatAction
 
-    /** Adds [token], one grapheme the SDK accepts, to the selected message. */
-    data class React(val token: String) : ChatAction
+    /** Toggles [token], one grapheme the SDK accepts, on [messageId] (or the currently selected message when null). */
+    data class React(val token: String, val messageId: String? = null) : ChatAction
     data object Copy : ChatAction
 
     /** Asks to delete the selected message from this person's own devices; nothing is deleted until [ConfirmDelete]. */

@@ -100,7 +100,7 @@ class UnreadBaseline {
         val previous = counts
         counts = rows.associate { it.id to it.unread }
         if (previous == null) return emptyList()
-        return rows.filter { !it.muted && it.unread > (previous[it.id] ?: 0uL) }.map { it.id }
+        return rows.filter { !it.archived && !it.hidden && !it.muted && it.unread > (previous[it.id] ?: 0uL) }.map { it.id }
     }
 }
 
@@ -152,7 +152,14 @@ class MessageNotificationDriver(
             clientDebugEvent("notify.driver.page_failed")
             return
         }
-        val grown = baseline.next(page.rows)
+        val archivedRows = (conversations.archivedPage(account, null) as? ClientResult.Ready)?.value?.rows.orEmpty()
+        val trackedRows = if (archivedRows.isEmpty()) {
+            page.rows
+        } else {
+            val visibleIds = page.rows.mapTo(HashSet()) { it.id }
+            page.rows + archivedRows.filterNot { it.id in visibleIds }
+        }
+        val grown = baseline.next(trackedRows)
         if (grown.isEmpty()) return
         val front = foreground()
         clientDebugEvent("notify.driver.grown:" + grown.size + (if (front) ".front" else ".back"))

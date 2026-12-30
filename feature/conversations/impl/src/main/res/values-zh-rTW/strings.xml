@@ -40,4 +40,13 @@
     <string name="ui_voice_message">語音訊息</string>
     <string name="ui_voice_message_duration">語音訊息 (%1$s)</string>
     <string name="ui_group_preview_author">%1$s: %2$s</string>
+    <string name="conversations_archived_folder">已封存</string>
+    <string name="conversations_archived_empty">尚無已封存對話</string>
+    <string name="conversations_action_archive">封存</string>
+    <string name="conversations_action_unarchive">取消封存</string>
+    <string name="conversations_action_hide">隱藏對話</string>
+    <string name="conversations_action_delete">刪除對話</string>
+    <string name="conversations_delete_confirm_title">刪除此對話？</string>
+    <string name="conversations_delete_confirm_body">此對話中的所有訊息和已下載媒體將在此裝置上永久清除。</string>
+    <string name="conversations_action_cancel">取消</string>
 </resources>

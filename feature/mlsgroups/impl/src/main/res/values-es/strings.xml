@@ -312,4 +312,9 @@
     <string name="group_member_block_confirm_body">Se bloqueará localmente en tu cuenta para que no pueda contactarte directamente.</string>
     <string name="group_member_block_confirm_confirm">Bloquear</string>
     <string name="group_member_done_blocked">Se bloqueó a %1$s</string>
+    <string name="group_conversation_archive">Archivar</string>
+    <string name="group_conversation_hide">Ocultar conversación</string>
+    <string name="group_conversation_delete">Eliminar conversación</string>
+    <string name="group_conversation_delete_title">¿Eliminar conversación?</string>
+    <string name="group_conversation_delete_body">Todos los mensajes y archivos multimedia descargados en esta conversación se borrarán permanentemente en este dispositivo.</string>
 </resources>

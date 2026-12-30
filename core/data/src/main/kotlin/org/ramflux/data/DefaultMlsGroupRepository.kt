@@ -745,6 +745,73 @@ internal class DefaultMlsGroupRepository(
         }
     }
 
+    override suspend fun setArchived(account: String, groupId: String, archived: Boolean): ClientResult<Unit> {
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup)) return invalid()
+        val body = buildJsonObject {
+            put("group_id", cleanGroup)
+            put("archived", archived)
+        }
+        val rpc = groups.executeOptionalClassified(
+            method = GROUP_ARCHIVE_METHOD,
+            sdkApi = "group",
+            context = mutatingContext(account),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Success -> ClientResult.Ready(Unit)
+            is CoreResult.Failure -> failed(rpc)
+        }
+    }
+
+    override suspend fun setHidden(account: String, groupId: String, hidden: Boolean): ClientResult<Unit> {
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup)) return invalid()
+        val body = buildJsonObject {
+            put("group_id", cleanGroup)
+            put("hidden", hidden)
+        }
+        val rpc = groups.executeOptionalClassified(
+            method = GROUP_HIDE_METHOD,
+            sdkApi = "group",
+            context = mutatingContext(account),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Success -> ClientResult.Ready(Unit)
+            is CoreResult.Failure -> failed(rpc)
+        }
+    }
+
+    override suspend fun purgeGroup(account: String, groupId: String): ClientResult<Unit> {
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup)) return invalid()
+        val body = buildJsonObject {
+            put("group_id", cleanGroup)
+        }
+        val rpc = groups.executeOptionalClassified(
+            method = GROUP_PURGE_METHOD,
+            sdkApi = "group",
+            context = mutatingContext(account),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Success -> {
+                withContext(Dispatchers.IO) {
+                    runCatching { attachmentGroupDir(account, cleanGroup).deleteRecursively() }
+                }
+                ClientResult.Ready(Unit)
+            }
+            is CoreResult.Failure -> failed(rpc)
+        }
+    }
+
     override suspend fun purgeAccount(account: String) {
         attachmentsEnabled.remove(account)
         voicePlayedStore.purgeAccount(account)
@@ -1112,6 +1179,9 @@ internal class DefaultMlsGroupRepository(
     companion object {
         const val TOPIC = "group.event"
         private const val GROUP_VOICE_PLAYED_METHOD = "group.voice_played"
+        private const val GROUP_ARCHIVE_METHOD = "group.archive"
+        private const val GROUP_HIDE_METHOD = "group.hide"
+        private const val GROUP_PURGE_METHOD = "group.purge"
         private const val DEFAULT_TIER = 1000UL
         private const val LIST_LIMIT = 50
         private const val MEMBERS_LIMIT = 100

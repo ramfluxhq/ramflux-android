@@ -40,4 +40,13 @@
     <string name="ui_voice_message">音声メッセージ</string>
     <string name="ui_voice_message_duration">音声メッセージ (%1$s)</string>
     <string name="ui_group_preview_author">%1$s: %2$s</string>
+    <string name="conversations_archived_folder">アーカイブ済み</string>
+    <string name="conversations_archived_empty">アーカイブされた会話はありません</string>
+    <string name="conversations_action_archive">アーカイブ</string>
+    <string name="conversations_action_unarchive">アーカイブ解除</string>
+    <string name="conversations_action_hide">会話を非表示</string>
+    <string name="conversations_action_delete">会話を削除</string>
+    <string name="conversations_delete_confirm_title">この会話を削除しますか？</string>
+    <string name="conversations_delete_confirm_body">この会話のすべてのメッセージとダウンロード済みメディアがこの端末から完全に消去されます。</string>
+    <string name="conversations_action_cancel">キャンセル</string>
 </resources>

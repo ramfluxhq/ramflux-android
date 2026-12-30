@@ -35,7 +35,13 @@ import org.ramflux.designsystem.UiText
     val staleKey: String? = null,
     val staleSeq: Long = 0,
     /** Where this account's card images are read (the object API); images are unavailable without it. */
-    val images: CardImageSource = CardImageSource.None
+    val images: CardImageSource = CardImageSource.None,
+    /** Confirmed wire `message_id` backing a direct-chat card surface, or null when unbound. */
+    val messageId: String? = null,
+    /** True when this account authored the card surface. */
+    val own: Boolean = false,
+    /** Reactions attached to a direct-chat card surface (`conversation.react`). */
+    val reactions: ImmutableList<ReactionCount> = persistentListOf()
 ) : TimelineItem {
     override fun toString() = "CardItem(<redacted>)"
 }
@@ -111,8 +117,13 @@ enum class LocalDelivery {
     FAILED
 }
 
-/** One reaction token with its count and own-reaction marker; the token is peer-controlled text. */
-@Immutable data class ReactionCount(val token: String, val count: Int, val mine: Boolean = false)
+/** One reaction token with its count, own-reaction marker, and reactor identifiers when supplied by Core. */
+@Immutable data class ReactionCount(
+    val token: String,
+    val count: Int,
+    val mine: Boolean = false,
+    val actors: ImmutableList<String> = persistentListOf()
+)
 
 /** What an MLS group row shows besides its text: a send state (the SDK owns queued and delayed posts) or "Deleting…". */
 enum class GroupDeliveryKind { QUEUED, DELAYED, NOT_SENT, DELETING }

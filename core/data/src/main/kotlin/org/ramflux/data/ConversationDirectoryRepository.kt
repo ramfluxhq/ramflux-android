@@ -35,7 +35,9 @@ data class ConversationSummary(
     /** Confirmed `read_log_seq` for MLS group rows when known from `group.list`. */
     val readLogSeq: Long? = null,
     /** Latest `last_log_seq` for MLS group rows when known from `group.list`. */
-    val lastLogSeq: Long? = null
+    val lastLogSeq: Long? = null,
+    /** True when the conversation is hidden from both primary and archived conversation lists. */
+    val hidden: Boolean = false
 )
 
 /** The last-message line of a conversation row (`preview` of `conversation.directory`); core gives no sender or attachment type. */
@@ -66,6 +68,34 @@ sealed interface ConversationChange {
 
 interface ConversationDirectoryRepository {
     suspend fun page(account: String, cursor: String? = null): ClientResult<ConversationPage>
+
+    /** Archived conversations (`archived && !hidden`) for [account], merging archived 1:1 DMs and archived MLS groups. */
+    suspend fun archivedPage(account: String, cursor: String? = null): ClientResult<ConversationPage> =
+        ClientResult.Ready(ConversationPage(emptyList(), null))
+
+    /** Archives or unarchives a 1:1 conversation (`conversation.archive`) or MLS group (`group.archive`). */
+    suspend fun setArchived(
+        account: String,
+        conversation: String,
+        archived: Boolean,
+        groupId: String? = null,
+    ): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Hides or unhides a 1:1 conversation (`conversation.hide`) or MLS group (`group.hide`) while preserving 100% of history. */
+    suspend fun setHidden(
+        account: String,
+        conversation: String,
+        hidden: Boolean,
+        groupId: String? = null,
+    ): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Permanently erases all stored messages, downloaded media, and search index entries (`conversation.purge` / `group.purge`). */
+    suspend fun purge(
+        account: String,
+        conversation: String,
+        groupId: String? = null,
+    ): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
     suspend fun searchAvailability(): ClientResult<Unit>
     suspend fun openAvailability(account: String, conversation: String): ClientResult<Unit>
 

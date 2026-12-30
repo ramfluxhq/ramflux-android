@@ -453,7 +453,7 @@ class AdversarialMlsAndAgentsMatrixTest {
                 runCurrent()
                 assertEquals(
                     "zero-count reactions must be suppressed while active reaction renders",
-                    listOf(ReactionCount("🔥", 1, mine = true)),
+                    listOf(ReactionCount("🔥", 1, mine = true, kotlinx.collections.immutable.persistentListOf("me-anchor"))),
                     vm.state.value.rows.filterIsInstance<MessageItem>().first { it.id == "l2" }.reactions
                 )
                 vm.onAction(ChatAction.Select("l2"))

@@ -30,7 +30,7 @@
     <string name="ui_edit">编辑</string>
     <string name="ui_react">确认</string>
     <string name="ui_delete_for_me">仅为我删除</string>
-    <string name="ui_delete_for_everyone">为所有人删除</string>
+    <string name="ui_delete_for_everyone">双向删除</string>
     <string name="ui_message_placeholder">无法显示此消息。</string>
     <string name="ui_service_message">群组已更新</string>
     <string name="chat_member_fallback">未命名用户</string>
@@ -294,7 +294,7 @@
     <string name="group_chat_history_unavailable_not_member">你不是此群组的成员，因此无法加载群组消息。</string>
     <string name="group_state_banned">你已被此群组封禁。</string>
     <string name="group_state_left">你已退出此群组。</string>
-    <string name="group_delete_action">为所有人删除</string>
+    <string name="group_delete_action">全员删除</string>
     <string name="group_delete_title">要为所有人删除这条消息吗？</string>
     <string name="group_delete_confirm">删除</string>
     <string name="group_delete_cancel">取消</string>
@@ -439,8 +439,8 @@
     <string name="chat_cancel_send_confirm">为所有人删除</string>
     <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
     <string name="chat_cancel_send_keep">继续发送</string>
-    <string name="chat_delete_everyone_title">要为所有人删除吗？</string>
-    <string name="chat_delete_everyone_body">这将为聊天中的所有人移除该消息。</string>
+    <string name="chat_delete_everyone_title">双向删除此消息？</string>
+    <string name="chat_delete_everyone_body">此操作将永久删除双方设备上的这条消息及其附件。</string>
     <string name="chat_delete_me_title">要从你自己的设备中删除吗？</string>
     <string name="chat_delete_me_body">此操作不会删除他人设备上的副本。</string>
     <!-- Shown over the video while it waits for data, as after a seek. -->
@@ -569,4 +569,5 @@
     <string name="chat_voice_call_active">请先结束当前通话再录制语音消息。</string>
     <string name="chat_voice_recorder_failed">无法启动麦克风录音。</string>
     <string name="chat_voice_message">语音消息</string>
+    <string name="chat_like">点赞</string>
 </resources>

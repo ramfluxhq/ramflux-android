@@ -78,7 +78,13 @@ data class MlsGroupsState(
     /** The join sheet, while it is open. */
     val join: MlsJoinSheetUi? = null,
     /** Pending join request awaiting cancel confirmation (`group.join.cancel`). */
-    val confirmCancelRequestId: String? = null
+    val confirmCancelRequestId: String? = null,
+    /** Group row whose long-press action sheet is open on the Groups tab; null when closed. */
+    val menuGroup: MlsGroupRowUi? = null,
+    /** Group row awaiting destructive Delete Conversation confirmation (`group.purge`); null when closed. */
+    val confirmDeleteGroup: MlsGroupRowUi? = null,
+    /** True while `group.purge` is in flight. */
+    val deletingGroup: Boolean = false
 ) {
     override fun toString() = "MlsGroupsState(<redacted>)"
 }
@@ -110,6 +116,13 @@ sealed interface MlsGroupsAction {
     data class AskCancelPending(val requestId: String) : MlsGroupsAction
     data object DismissCancelPending : MlsGroupsAction
     data object ConfirmCancelPending : MlsGroupsAction
+    data class OpenRowMenu(val groupId: String) : MlsGroupsAction
+    data object DismissRowMenu : MlsGroupsAction
+    data class ArchiveGroup(val groupId: String) : MlsGroupsAction
+    data class HideGroup(val groupId: String) : MlsGroupsAction
+    data class AskDeleteGroup(val groupId: String) : MlsGroupsAction
+    data object ConfirmDeleteGroup : MlsGroupsAction
+    data object DismissDeleteGroup : MlsGroupsAction
     data object Back : MlsGroupsAction
 }
 

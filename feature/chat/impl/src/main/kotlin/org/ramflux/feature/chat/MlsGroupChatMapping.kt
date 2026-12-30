@@ -292,7 +292,7 @@ internal object MlsGroupChatMapping {
                     replyPreview = replyPreviewOf(post, byPost, cardStates),
                     reactions = post.reactions
                         .filter { it.count > 0L }
-                        .map { ReactionCount(it.token, it.count.toInt(), it.mine) }
+                        .map { ReactionCount(it.token, it.count.toInt(), it.mine, it.by.toImmutableList()) }
                         .toImmutableList(),
                     senderAi = author?.aiFlag == true,
                     groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
@@ -385,7 +385,7 @@ internal object MlsGroupChatMapping {
             replyPreview = replyPreviewOf(post, byPost, cardStates),
             reactions = post.reactions
                 .filter { it.count > 0L }
-                .map { ReactionCount(it.token, it.count.toInt(), it.mine) }
+                .map { ReactionCount(it.token, it.count.toInt(), it.mine, it.by.toImmutableList()) }
                 .toImmutableList(),
             attachments = attachments.toImmutableList(),
             senderAi = author?.aiFlag == true,

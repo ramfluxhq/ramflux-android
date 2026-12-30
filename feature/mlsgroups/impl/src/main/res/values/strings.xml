@@ -318,4 +318,9 @@
     <string name="group_member_block_confirm_body">They will be blocked locally on your account so they cannot reach you directly.</string>
     <string name="group_member_block_confirm_confirm">Block</string>
     <string name="group_member_done_blocked">%1$s was blocked</string>
+    <string name="group_conversation_archive">Archive</string>
+    <string name="group_conversation_hide">Hide conversation</string>
+    <string name="group_conversation_delete">Delete conversation</string>
+    <string name="group_conversation_delete_title">Delete conversation?</string>
+    <string name="group_conversation_delete_body">All messages and downloaded media in this conversation will be permanently erased on this device.</string>
 </resources>

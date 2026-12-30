@@ -51,4 +51,13 @@
     <string name="ui_voice_message">Voice message</string>
     <string name="ui_voice_message_duration">Voice message (%1$s)</string>
     <string name="ui_group_preview_author">%1$s: %2$s</string>
+    <string name="conversations_archived_folder">Archived</string>
+    <string name="conversations_archived_empty">No archived conversations</string>
+    <string name="conversations_action_archive">Archive</string>
+    <string name="conversations_action_unarchive">Unarchive</string>
+    <string name="conversations_action_hide">Hide conversation</string>
+    <string name="conversations_action_delete">Delete conversation</string>
+    <string name="conversations_delete_confirm_title">Delete conversation?</string>
+    <string name="conversations_delete_confirm_body">All messages and downloaded media in this conversation will be permanently erased on this device.</string>
+    <string name="conversations_action_cancel">Cancel</string>
 </resources>

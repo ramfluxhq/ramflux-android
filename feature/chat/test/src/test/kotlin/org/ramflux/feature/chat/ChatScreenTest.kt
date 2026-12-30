@@ -169,8 +169,8 @@ class ChatScreenTest {
         compose.runOnIdle { state.value = state.value.copy(selectedId = "one") }
         compose.onNodeWithTag("message-menu").assertExists()
         compose.onNodeWithText("Edit").assertDoesNotExist()
-        // Erase for everyone is the author's action only.
-        compose.onNodeWithText("Delete for everyone").assertDoesNotExist()
+        // Anytime bidirectional 1:1 delete: either participant can delete peer-authored messages for everyone, while Edit stays own-only.
+        compose.onNodeWithText("Delete for everyone").assertExists()
         compose.onNodeWithText("Delete for me").assertExists()
         compose.onNodeWithContentDescription("Reply").performClick()
         compose.runOnIdle { assertEquals(ChatAction.Reply, actions.last()) }
@@ -487,8 +487,8 @@ class ChatScreenTest {
 
         state = state.copy(cancelSend = null, confirmDelete = DeleteConfirm("m", org.ramflux.data.MessageDeleteScope.EVERYONE))
         compose.waitForIdle()
-        compose.onNodeWithText("Delete for everyone?").assertExists()
-        compose.onNodeWithText("This removes the message for everyone in the chat.").assertExists()
+        compose.onNodeWithText("Delete message for everyone?").assertExists()
+        compose.onNodeWithText("This permanently removes the message and any attachments for both sides.").assertExists()
         compose.onNodeWithTag("delete-message-confirm", useUnmergedTree = true).assertExists()
         state = state.copy(confirmDelete = DeleteConfirm("m", org.ramflux.data.MessageDeleteScope.LOCAL))
         compose.waitForIdle()

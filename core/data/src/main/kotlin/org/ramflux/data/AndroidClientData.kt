@@ -81,7 +81,9 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
         contacts = contacts,
         agents = agents,
         identities = identities,
-        directory = peerDirectory
+        directory = peerDirectory,
+        mlsRepository = mlsGroupRepository,
+        hasMethod = { org.ramflux.sdk.SdkMethodPolicy.methods.containsKey(it) }
     )
     val conversations: ConversationDirectoryRepository = conversationDirectory
     val history: MessageHistoryRepository = DefaultMessageHistoryRepository(
@@ -92,6 +94,7 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
         voicePlayedStore = voicePlayedStore,
         hasMethod = { org.ramflux.sdk.SdkMethodPolicy.methods.containsKey(it) }
     ).also { repo ->
+        conversationDirectory.onConversationMutated = repo::clearCachedHeader
         accountStores.register { account -> repo.clearPendingReads(account) }
     }
     val calls: CallDirectoryRepository = DefaultCallDirectoryRepository(driver.transport)

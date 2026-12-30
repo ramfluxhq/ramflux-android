@@ -250,6 +250,8 @@ data class MlsGroup(
     val avatar: MlsGroupAvatar? = null,
     val rosterReady: Boolean = true,
     val readiness: MlsGroupReadiness? = null,
+    val archived: Boolean = false,
+    val hidden: Boolean = false,
 ) {
     /** True while the SDK is still joining, catching up, or resolving initial group state. */
     val isSyncing: Boolean get() = !rosterReady || readiness?.ready == false
@@ -659,6 +661,18 @@ interface MlsGroupRepository {
 
     /** Marks an incoming group voice-note post played monotonically (`group.voice_played`). */
     suspend fun markVoicePlayed(account: String, groupId: String, postId: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+
+    /** Archives or unarchives [groupId] (`group.archive`). */
+    suspend fun setArchived(account: String, groupId: String, archived: Boolean): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Hides or unhides [groupId] (`group.hide`) while preserving 100% of stored group history. */
+    suspend fun setHidden(account: String, groupId: String, hidden: Boolean): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Permanently erases local group history, media cache, and search index (`group.purge`). */
+    suspend fun purgeGroup(account: String, groupId: String): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** `group.send` with prepared attachment ids (`prepares: [{prepare_id}]`) and optional text/reply/mentions. */
     suspend fun sendWithPrepares(

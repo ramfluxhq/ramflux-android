@@ -14,4 +14,13 @@ sealed interface ConversationsAction {
     /** The list is on screen (subscribe to changes) or not (cancel the subscription). */
     data class Visible(val visible: Boolean) : ConversationsAction
     data class Open(val id: String) : ConversationsAction
+    data object OpenArchived : ConversationsAction
+    data object CloseArchived : ConversationsAction
+    data class OpenRowMenu(val id: String) : ConversationsAction
+    data object DismissRowMenu : ConversationsAction
+    data class ToggleArchive(val id: String) : ConversationsAction
+    data class HideConversation(val id: String) : ConversationsAction
+    data class AskDeleteConversation(val id: String) : ConversationsAction
+    data object ConfirmDeleteConversation : ConversationsAction
+    data object DismissDeleteConversation : ConversationsAction
 }

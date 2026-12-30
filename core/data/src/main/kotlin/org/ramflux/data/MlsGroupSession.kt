@@ -128,6 +128,8 @@ class MlsGroupSession(
                                 muted = base.push == MlsGroupPush.NONE,
                                 dissolved = base.dissolved,
                                 revision = rev,
+                                archived = base.archived,
+                                hidden = base.hidden,
                             ),
                         )
                     } else if (confirmedRead != null) {
@@ -565,6 +567,7 @@ class MlsGroupSession(
         } ?: return@launchFor
         val result = repository.info(account, group)
         var rejoined = false
+        var unhideOpened = false
         val moves = mutableListOf<MlsMembershipMove>()
         update(account, epoch) { a ->
             when {
@@ -574,20 +577,23 @@ class MlsGroupSession(
                     if (promoted.groups[group]?.membership != MlsMembership.MEMBER) {
                         return@update promoted.withGroup(group) { it.copy(info = it.info.copy(loading = false)) }
                     }
+                    if (result.value.hidden && group in promoted.opened) {
+                        unhideOpened = true
+                    }
                     val rev = promoted.stateRevision + 1L
                     var reconciledInfo = result.value
                     promoted.withGroup(group) {
                         val (adjusted, nextConfirmed) = reconcileRead(result.value, it.confirmedRead)
-                        reconciledInfo = adjusted
-                        val base = if (adjusted.dissolved) {
+                        reconciledInfo = if (unhideOpened) adjusted.copy(hidden = false) else adjusted
+                        val base = if (reconciledInfo.dissolved) {
                             it.copy(timeline = it.timeline.copy(readOnly = MlsReadOnly.DISSOLVED))
                         } else {
                             it
                         }
-                        val read = adminReadInfo(base, adjusted, issued.first, issued.second)
+                        val read = adminReadInfo(base, reconciledInfo, issued.first, issued.second)
                         rejoined = read.second
                         read.first.copy(
-                            info = it.info.copy(group = adjusted, loading = false, failure = null),
+                            info = it.info.copy(group = reconciledInfo, loading = false, failure = null),
                             confirmedRead = nextConfirmed,
                             summaryRevision = rev,
                         )
@@ -611,6 +617,9 @@ class MlsGroupSession(
             }
         }
         afterMembership(account, epoch, moves)
+        if (unhideOpened) {
+            hideGroup(account, group, hidden = false)
+        }
         if (rejoined) reloadAfterRejoin(account, epoch, group)
         armAdminTimer(account, epoch, group)
     }
@@ -842,7 +851,10 @@ class MlsGroupSession(
      * newest row; a window that was trimmed at the newest end is loaded again.
      */
     fun openGroup(account: String, group: String) = launchFor(account) { epoch ->
+        var wasHidden = false
         val first = txn(account, epoch) { a ->
+            wasHidden = a.groups[group]?.info?.group?.hidden == true ||
+                a.list.rows.firstOrNull { it.groupId == group }?.hidden == true
             val opened = (listOf(group) + a.opened.filterNot { it == group })
             val evicted = opened.drop(KEPT_WINDOWS)
             var next = a.copy(opened = opened.take(KEPT_WINDOWS))
@@ -863,6 +875,9 @@ class MlsGroupSession(
             }
         }
         if (first == null) return@launchFor
+        if (wasHidden) {
+            hideGroup(account, group, hidden = false)
+        }
         if (first) {
             loadNewest(account, epoch, group)
         } else {
@@ -1368,12 +1383,15 @@ class MlsGroupSession(
         return if (window.trimmedNewest) window.restartAt(row) else window.merge(listOf(row))
     }
 
-    /** One tap on the confirmed "Delete for everyone" of an own posted row. "Deleting…" until the reply or `post_deleted` (S6). */
+    /** One tap on the confirmed "Delete for everyone" of an own posted row (or any posted row when owner/admin). "Deleting…" until the reply or `post_deleted` (S6). */
     fun deletePost(account: String, group: String, postId: String) = launchFor(account) { epoch ->
         val go = txn(account, epoch) { a ->
-            val t = (a.groups[group] ?: MlsGroupData()).timeline
+            val g = a.groups[group] ?: MlsGroupData()
+            val t = g.timeline
             val row = t.window.posts.firstOrNull { it.postId == postId }
-            if (a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || postId in t.deleting || row?.logSeq == null || row.author?.isMe != true || row.state == MlsGroupPostState.Deleted) {
+            val myRole = g.info.group?.myRole ?: a.list.rows.firstOrNull { it.groupId == group }?.myRole
+            val canDelete = row?.author?.isMe == true || (myRole != null && MlsAdminRules.isAdmin(myRole))
+            if (a.gate(group, MlsGroupCall.SEND) != MlsGate.ALLOW || postId in t.deleting || row?.logSeq == null || !canDelete || row.state == MlsGroupPostState.Deleted) {
                 a to false
             } else {
                 a.withGroup(group) { it.copy(timeline = it.timeline.copy(deleting = it.timeline.deleting + postId, deleteFailure = null)) } to true
@@ -2103,6 +2121,92 @@ class MlsGroupSession(
     /** Clears the subtle mutation refusal notice once shown or superseded. */
     fun mutationNoticeShown(account: String, group: String) = launchFor(account) { epoch ->
         update(account, epoch) { a -> a.withGroup(group) { it.copy(timeline = it.timeline.copy(mutationNotice = null)) } }
+    }
+
+    /** `group.archive`: archives or unarchives [group] and updates live session list/info state. */
+    suspend fun archiveGroup(account: String, group: String, archived: Boolean): ClientResult<Unit> {
+        val epoch = epochOf(account)
+        val result = repository.setArchived(account, group, archived)
+        if (result is ClientResult.Ready) {
+            update(account, epoch) { a ->
+                val rev = a.stateRevision + 1L
+                a.withGroup(group) { g ->
+                    g.copy(
+                        info = g.info.copy(group = g.info.group?.copy(archived = archived)),
+                        summaryRevision = rev,
+                    )
+                }.copy(
+                    list = a.list.copy(
+                        rows = a.list.rows.map { if (it.groupId == group) it.copy(archived = archived) else it }
+                    ),
+                    stateRevision = rev,
+                )
+            }
+        }
+        return result
+    }
+
+    /** `group.hide`: hides or unhides [group] while preserving 100% of stored group history. */
+    suspend fun hideGroup(account: String, group: String, hidden: Boolean): ClientResult<Unit> {
+        val epoch = epochOf(account)
+        val result = repository.setHidden(account, group, hidden)
+        if (result is ClientResult.Ready) {
+            update(account, epoch) { a ->
+                val rev = a.stateRevision + 1L
+                a.withGroup(group) { g ->
+                    g.copy(
+                        info = g.info.copy(group = g.info.group?.copy(hidden = hidden)),
+                        summaryRevision = rev,
+                    )
+                }.copy(
+                    list = a.list.copy(
+                        rows = a.list.rows.map { if (it.groupId == group) it.copy(hidden = hidden) else it }
+                    ),
+                    stateRevision = rev,
+                )
+            }
+        }
+        return result
+    }
+
+    /** `group.purge`: permanently erases local group history/media cache and marks [group] hidden in list state. */
+    suspend fun purgeGroup(account: String, group: String): ClientResult<Unit> {
+        val epoch = epochOf(account)
+        val result = repository.purgeGroup(account, group)
+        if (result is ClientResult.Ready) {
+            update(account, epoch) { a ->
+                val rev = a.stateRevision + 1L
+                a.withGroup(group) { g ->
+                    g.copy(
+                        info = g.info.copy(
+                            group = g.info.group?.copy(
+                                hidden = true,
+                                archived = false,
+                                unread = 0L,
+                                unreadMentions = 0L,
+                                lastPost = null,
+                            )
+                        ),
+                        timeline = MlsTimelineState(readOnly = g.timeline.readOnly),
+                        confirmedRead = null,
+                        summaryRevision = rev,
+                    )
+                }.copy(
+                    list = a.list.copy(
+                        rows = a.list.rows.map {
+                            if (it.groupId == group) {
+                                it.copy(hidden = true, archived = false, unread = 0L, unreadMentions = 0L, lastPost = null)
+                            } else {
+                                it
+                            }
+                        }
+                    ),
+                    opened = a.opened.filterNot { it == group },
+                    stateRevision = rev,
+                )
+            }
+        }
+        return result
     }
 
     companion object {

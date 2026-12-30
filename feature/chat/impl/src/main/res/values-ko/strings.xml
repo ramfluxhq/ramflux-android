@@ -29,7 +29,7 @@
     <string name="ui_edit">수정</string>
     <string name="ui_react">확인</string>
     <string name="ui_delete_for_me">나만 삭제</string>
-    <string name="ui_delete_for_everyone">모두에게서 삭제</string>
+    <string name="ui_delete_for_everyone">양쪽 모두에서 삭제</string>
     <string name="ui_message_placeholder">이 메시지는 표시할 수 없어요.</string>
     <string name="ui_service_message">그룹이 업데이트되었어요</string>
     <string name="chat_member_fallback">멤버</string>
@@ -181,8 +181,8 @@
     <string name="chat_cancel_send_body">업로드가 멈추고 채팅의 모든 사람에게서 메시지가 삭제돼요.</string>
     <string name="chat_cancel_send_confirm">모두에게서 삭제</string>
     <string name="chat_cancel_send_keep">계속 보내기</string>
-    <string name="chat_delete_everyone_title">모두에게서 삭제할까요?</string>
-    <string name="chat_delete_everyone_body">채팅의 모든 사람에게서 이 메시지가 삭제돼요.</string>
+    <string name="chat_delete_everyone_title">이 메시지를 양쪽 모두에서 삭제하시겠습니까?</string>
+    <string name="chat_delete_everyone_body">양쪽 기기에서 이 메시지와 첨부 파일이 영구적으로 삭제됩니다.</string>
     <string name="chat_delete_me_title">내 기기에서만 삭제할까요?</string>
     <string name="chat_delete_me_body">다른 사람 기기에 있는 복사본은 지워지지 않아요.</string>
     <string name="chat_viewer_buffering">불러오는 중…</string>
@@ -260,7 +260,7 @@
     <string name="group_dm_invite_title">그룹 초대</string>
     <string name="group_dm_invite_join">그룹 가입</string>
     <string name="group_state_left">이 그룹에서 나갔어요.</string>
-    <string name="group_delete_action">모두에게서 삭제</string>
+    <string name="group_delete_action">모든 사람에게서 삭제</string>
     <string name="group_delete_title">이 메시지를 모두에게서 삭제할까요?</string>
     <string name="group_delete_confirm">삭제</string>
     <string name="group_delete_cancel">취소</string>
@@ -433,4 +433,5 @@
     <string name="chat_voice_call_active">통화를 마친 후 음성 메시지를 녹음하세요.</string>
     <string name="chat_voice_recorder_failed">마이크 녹음을 시작할 수 없습니다.</string>
     <string name="chat_voice_message">음성 메시지</string>
+    <string name="chat_like">좋아요</string>
 </resources>

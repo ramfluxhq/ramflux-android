@@ -123,6 +123,11 @@ class DefaultMessageHistoryRepository internal constructor(
                             page.nextBefore,
                             page.trailingPeerReadId,
                             page.allVisibleIncomingRead,
+                            surfaceReactions = page.surfaceReactions.mapValues { (_, list) ->
+                                list.map { MessageReaction(it.token, it.count, it.mine, it.actors) }
+                            },
+                            surfaceOwn = page.surfaceOwn,
+                            tombstonedSurfaceMessageIds = page.tombstonedSurfaceMessageIds,
                         ),
                     )
                 }
@@ -332,7 +337,7 @@ class DefaultMessageHistoryRepository internal constructor(
             val played = row.own || row.voicePlayed || voicePlayedStore.isPlayed(account, row.conversationId, row.id)
             MessageSummary(
                 row.id, row.sender, row.own, row.deleted, row.text, row.createdAt, row.revision, row.edited,
-                row.reactions.map { MessageReaction(it.token, it.count, it.mine) },
+                row.reactions.map { MessageReaction(it.token, it.count, it.mine, it.actors) },
                 row.receipts.map { MessageReceipt(it.deviceId, it.state) },
                 row.replyPreview, row.placeholder, row.service,
                 if (row.deleted) emptyList() else row.attachments.map { attachment(row, it, played) },
@@ -380,7 +385,11 @@ class DefaultMessageHistoryRepository internal constructor(
                 is CoreResult.Failure -> return ClientResult.Failed(result.error.appProblem())
                 is CoreResult.Success -> result.value
             }
-            page.rows.firstOrNull { it.id == conversation && !it.hidden }?.let {
+            page.rows.firstOrNull { it.id == conversation }?.let {
+                val wasHidden = it.hidden
+                if (wasHidden) {
+                    unhideDirectConversation(account, conversation)
+                }
                 val unread = it.unread.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
                 // The same peer keys the conversation list resolves a direct row's name through.
                 val keys = it.directPeerKeys(account)
@@ -393,7 +402,9 @@ class DefaultMessageHistoryRepository internal constructor(
                     muted = it.muted,
                     ai = known?.ai == true,
                     voiceCallCapable = it.peerVoiceCallCapable || known?.voiceCallCapable == true,
-                    peerPrincipalId = it.peerPrincipalId
+                    peerPrincipalId = it.peerPrincipalId,
+                    archived = it.archived,
+                    hidden = false
                 )
                 putCachedHeader(cacheKey, resolved)
                 return ClientResult.Ready(resolved)
@@ -417,6 +428,42 @@ class DefaultMessageHistoryRepository internal constructor(
     override suspend fun refreshHeader(account: String, conversation: String): ClientResult<ConversationHeader> {
         invalidateHeader(account, conversation, refreshPeers = true)
         return header(account, conversation)
+    }
+
+    override suspend fun ensureUnhidden(account: String, conversation: String): ClientResult<Unit> {
+        if (!identity(account) || !identity(conversation)) return invalid()
+        return unhideDirectConversation(account, conversation)
+    }
+
+    private suspend fun unhideDirectConversation(account: String, conversation: String): ClientResult<Unit> {
+        val body = buildJsonObject {
+            put("conversation_id", conversation)
+            put("hidden", false)
+        }
+        val rpc = source.executeOptionalClassified(
+            method = CONVERSATION_HIDE_METHOD,
+            sdkApi = "conversation",
+            context = RepositoryContext(account, UUID.randomUUID().toString()),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Ready(Unit)
+            is CoreResult.Success -> {
+                invalidateHeader(account, conversation)
+                onReadCommitted?.invoke(account)
+                ClientResult.Ready(Unit)
+            }
+            is CoreResult.Failure -> if (rpc.error is CoreError.UnsupportedVersion) {
+                ClientResult.Ready(Unit)
+            } else {
+                ClientResult.Failed(rpc.error.appProblem())
+            }
+        }
+    }
+
+    internal fun clearCachedHeader(account: String, conversation: String) {
+        invalidateHeader(account, conversation)
     }
 
     private fun invalidateHeader(account: String, conversation: String?, refreshPeers: Boolean = false) {
@@ -920,6 +967,7 @@ class DefaultMessageHistoryRepository internal constructor(
         private const val HEADER_CACHE_LIMIT = 128
         private const val HEADER_CACHE_TTL_MS = 30_000L
         private const val VOICE_PLAYED_METHOD = "message.voice_played"
+        private const val CONVERSATION_HIDE_METHOD = "conversation.hide"
         private val MARK_READ_REPO_RETRY_DELAYS_MS = listOf(800L, 1_600L, 3_200L, 6_000L, 10_000L, 15_000L, 20_000L)
 
         /**

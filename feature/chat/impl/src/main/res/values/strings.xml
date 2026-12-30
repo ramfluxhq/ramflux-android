@@ -453,9 +453,9 @@
     <!-- Dismiss button of the cancel-send confirmation: the send continues. -->
     <string name="chat_cancel_send_keep">Keep sending</string>
     <!-- Title of the confirmation before a message is deleted for everyone. -->
-    <string name="chat_delete_everyone_title">Delete for everyone?</string>
+    <string name="chat_delete_everyone_title">Delete message for everyone?</string>
     <!-- Body of the delete-for-everyone confirmation. -->
-    <string name="chat_delete_everyone_body">This removes the message for everyone in the chat.</string>
+    <string name="chat_delete_everyone_body">This permanently removes the message and any attachments for both sides.</string>
     <!-- Title of the confirmation before a message is deleted from the person's own devices. -->
     <string name="chat_delete_me_title">Delete from your own devices?</string>
     <!-- Body of the delete-for-me confirmation. -->
@@ -593,4 +593,5 @@
     <string name="chat_voice_call_active">Finish the active call before recording a voice message.</string>
     <string name="chat_voice_recorder_failed">Could not start microphone recording.</string>
     <string name="chat_voice_message">Voice message</string>
+    <string name="chat_like">Like</string>
 </resources>

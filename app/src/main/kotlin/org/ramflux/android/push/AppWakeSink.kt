@@ -154,11 +154,11 @@ class AppWakeSink internal constructor(
     private fun handleMessageWake(signal: WakeSignal, deadlineMs: Long) {
         clientDebugEvent("push.wake.message")
         if (isUiForeground()) return
-        // Post the generic privacy-safe wake notification immediately so lock-screen / OEM background
-        // restrictions or slow network sync never suppress or delay the user alert.
-        platform.postGenericMessage(signal.routeTag)
+        if (signal.wakeClass == WakeClass.TEST) {
+            platform.postGenericMessage(signal.routeTag)
+        }
         val budgetMs = (deadlineMs - platform.nowMs()).coerceIn(MIN_WAKE_MS, MESSAGE_DRAIN_MS)
-        runBlocking {
+        val shouldPost = runBlocking {
             val lifecycle = sessionLifecycle
             if (lifecycle != null) {
                 lifecycle.withBackgroundWake(
@@ -171,7 +171,7 @@ class AppWakeSink internal constructor(
                             lifecycle.ensureForegroundForWake()
                             drainActiveAccount(signal.routeTag, budgetMs)
                         }
-                    }
+                    }.getOrNull() ?: true
                 }
             } else {
                 val wasSuspendedOrClosed = session.status.value.suspended || session.status.value.phase != ClientPhase.OPEN
@@ -181,7 +181,7 @@ class AppWakeSink internal constructor(
                             session.foreground()
                             drainActiveAccount(signal.routeTag, budgetMs)
                         }
-                    }
+                    }.getOrNull() ?: true
                 } finally {
                     if (wasSuspendedOrClosed && !platform.isForeground() && !ActiveCallGuard.isActive) {
                         runCatching { session.background() }
@@ -189,9 +189,12 @@ class AppWakeSink internal constructor(
                 }
             }
         }
+        if (signal.wakeClass != WakeClass.TEST && shouldPost && !isUiForeground()) {
+            platform.postGenericMessage(signal.routeTag)
+        }
     }
 
-    private suspend fun drainActiveAccount(routeTag: String, budgetMs: Long) {
+    private suspend fun drainActiveAccount(routeTag: String, budgetMs: Long): Boolean {
         val catalog = (accounts.list() as? ClientResult.Ready)?.value
         val unlocked = catalog?.accounts?.filter { it.unlocked }.orEmpty()
         val matched = routeTags?.findAccount(routeTag, unlocked.map { it.id })
@@ -199,14 +202,41 @@ class AppWakeSink internal constructor(
         val target = matched
             ?: unlocked.firstOrNull { it.id == catalog?.activeId }
             ?: unlocked.firstOrNull()
-        if (target != null) {
-            // Trigger a short pull/drain pass for both direct conversations and MLS groups.
-            conversations.page(target.id, null)
-            mlsGroups?.loadGroups(target.id)
-            delay(DRAIN_SETTLE_MS.coerceAtMost(budgetMs / 2L))
-            conversations.page(target.id, null)
-            mlsGroups?.loadGroups(target.id)
+            ?: return true
+        // Trigger a short pull/drain pass for both direct conversations and MLS groups, suppressing wake alerts
+        // when the wake belongs exclusively to archived or muted threads.
+        val beforeVisible = (conversations.page(target.id, null) as? ClientResult.Ready)?.value?.rows
+        val beforeArchived = (conversations.archivedPage(target.id, null) as? ClientResult.Ready)?.value?.rows
+        mlsGroups?.loadGroups(target.id)
+        delay(DRAIN_SETTLE_MS.coerceAtMost(budgetMs / 2L))
+        val afterVisible = (conversations.page(target.id, null) as? ClientResult.Ready)?.value?.rows
+        val afterArchived = (conversations.archivedPage(target.id, null) as? ClientResult.Ready)?.value?.rows
+        mlsGroups?.loadGroups(target.id)
+
+        val visible = afterVisible ?: beforeVisible ?: return true
+        val archived = afterArchived ?: beforeArchived.orEmpty()
+        if (beforeVisible != null && afterVisible != null) {
+            val prevVisibleUnread = beforeVisible.associate { it.id to it.unread }
+            val visibleGrew = afterVisible.any {
+                !it.archived && !it.hidden && !it.muted && it.unread > (prevVisibleUnread[it.id] ?: 0uL)
+            }
+            if (visibleGrew) return true
+            if (beforeArchived != null && afterArchived != null) {
+                val prevArchivedUnread = beforeArchived.associate { it.id to it.unread }
+                val archivedGrew = afterArchived.any { it.unread > (prevArchivedUnread[it.id] ?: 0uL) }
+                if (archivedGrew) {
+                    clientDebugEvent("push.wake.message.suppressed.archived")
+                    return false
+                }
+            }
         }
+        val hasActiveUnmutedUnread = visible.any { !it.archived && !it.hidden && !it.muted && (it.unread > 0uL || it.isUnread) }
+        if (hasActiveUnmutedUnread) return true
+        if (archived.isNotEmpty() || visible.isNotEmpty()) {
+            clientDebugEvent("push.wake.message.suppressed.quiet")
+            return false
+        }
+        return true
     }
 
     private fun handleCallWake(signal: WakeSignal, deadlineMs: Long) {

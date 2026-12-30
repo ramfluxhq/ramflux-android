@@ -64,8 +64,10 @@ internal fun computeShellBadges(
             .fold(0uL) { acc, row ->
                 val live = mlsLiveStates[row.groupId]
                 val useLive = live != null && live.readLogSeq > row.readLogSeq && live.lastLogSeq >= row.lastLogSeq
+                val archived = live?.archived ?: row.archived
+                val hidden = live?.hidden ?: row.hidden
                 val muted = live?.muted ?: (row.push == MlsGroupPush.NONE)
-                if (muted) {
+                if (archived || hidden || muted) {
                     acc
                 } else {
                     val unread = if (useLive) live.unread else row.unread
@@ -74,7 +76,7 @@ internal fun computeShellBadges(
             }
     } else {
         directoryRows.asSequence()
-            .filter { it.group && !it.archived }
+            .filter { it.group && !it.archived && !it.hidden }
             .fold(0uL) { acc, row ->
                 val live = row.groupId?.let { mlsLiveStates[it] }
                 val liveActivitySec = live?.lastActivityAt?.let(::normalizeEpochSeconds)
@@ -85,7 +87,7 @@ internal fun computeShellBadges(
                     )
                 if (useLive) {
                     val muted = live.muted ?: row.muted
-                    if (muted) acc else saturatingAdd(acc, live.unread.coerceAtLeast(0L).toULong())
+                    if (live.archived || live.hidden || muted) acc else saturatingAdd(acc, live.unread.coerceAtLeast(0L).toULong())
                 } else if (!row.muted) {
                     saturatingAdd(acc, unreadContribution(row))
                 } else {
@@ -94,7 +96,7 @@ internal fun computeShellBadges(
             }
     }
     val directUnread = directoryRows.asSequence()
-        .filter { !it.group && !it.archived && !it.muted }
+        .filter { !it.group && !it.archived && !it.hidden && !it.muted }
         .fold(0uL) { acc, row -> saturatingAdd(acc, unreadContribution(row)) }
     return ShellBadges(
         messages = saturatingAdd(directUnread, groupsUnread),

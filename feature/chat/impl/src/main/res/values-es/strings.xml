@@ -29,7 +29,7 @@
     <string name="ui_edit">Editar</string>
     <string name="ui_react">Confirmar</string>
     <string name="ui_delete_for_me">Eliminar para mí</string>
-    <string name="ui_delete_for_everyone">Eliminar para todos</string>
+    <string name="ui_delete_for_everyone">Eliminar para ambos</string>
     <string name="ui_message_placeholder">Este mensaje no se puede mostrar.</string>
     <string name="ui_service_message">Grupo actualizado</string>
     <string name="chat_member_fallback">Miembro</string>
@@ -182,8 +182,8 @@
     <string name="chat_cancel_send_body">La subida se detiene y el mensaje se elimina para todos en el chat.</string>
     <string name="chat_cancel_send_confirm">Eliminar para todos</string>
     <string name="chat_cancel_send_keep">Seguir enviando</string>
-    <string name="chat_delete_everyone_title">¿Eliminar para todos?</string>
-    <string name="chat_delete_everyone_body">Esto elimina el mensaje para todos en el chat.</string>
+    <string name="chat_delete_everyone_title">¿Eliminar mensaje para ambos?</string>
+    <string name="chat_delete_everyone_body">Esto eliminará permanentemente el mensaje y sus archivos adjuntos para ambas partes.</string>
     <string name="chat_delete_me_title">¿Eliminar de tus propios dispositivos?</string>
     <string name="chat_delete_me_body">Esto no borra las copias de los dispositivos de otras personas.</string>
     <string name="chat_viewer_buffering">Cargando…</string>
@@ -440,4 +440,5 @@
     <string name="chat_voice_call_active">Finaliza la llamada activa antes de grabar un mensaje de voz.</string>
     <string name="chat_voice_recorder_failed">No se pudo iniciar la grabación del micrófono.</string>
     <string name="chat_voice_message">Mensaje de voz</string>
+    <string name="chat_like">Me gusta</string>
 </resources>

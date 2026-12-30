@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -154,6 +155,9 @@ fun ChatScreen(
     val gap = theme.gap
     val stamps = rememberStamps(clock)
     val selected = state.selectedId?.let { id -> state.rows.firstOrNull { it.id == id } as? MessageItem }
+    val selectedCard = state.selectedId?.let { id ->
+        (state.rows.firstOrNull { it.id == id } as? CardItem)?.takeIf { state.mls == null && !it.messageId.isNullOrBlank() }
+    }
     // Bubble bounds relative to this box, captured on long press so the actions attach to the pressed bubble.
     val anchors = remember { BubbleAnchors() }
     var attachMenu by remember { mutableStateOf(false) }
@@ -175,6 +179,7 @@ fun ChatScreen(
         }
     }
     val overlayBlocksInput = selected != null ||
+        selectedCard != null ||
         state.mls?.confirmDelete == true ||
         state.mls?.confirmSkip == true ||
         state.mls?.confirmVoid == true ||
@@ -343,6 +348,10 @@ fun ChatScreen(
                 MessageActions(selected, state, stamps, anchors.pressed, bubbleCap, bottomInset, onAction) { text ->
                     selectTextContent = text
                 }
+            }
+            if (selectedCard != null) {
+                val bubbleCap = kitBubbleCap(maxWidth)
+                CardMessageActions(selectedCard, anchors.pressed, bubbleCap, bottomInset, onAction)
             }
             if (attachMenu) {
                 AttachMenu(showCamera, onAction) { attachMenu = false }
@@ -825,7 +834,7 @@ private fun TimelineList(
                     } else {
                         Message(row, state, stamps, cap, padded, actionsLabel, anchors, onAction)
                     }
-                    is CardItem -> CardView(row, cap, padded, onAction)
+                    is CardItem -> DirectCardMessage(row, state, cap, padded, actionsLabel, anchors, onAction)
                     is TaskItem -> ChatTaskCard(row, cap, padded, onAction)
                 }
             }
@@ -935,7 +944,17 @@ private fun Message(
                     }
                 }
             }
-            if (row.reactions.isNotEmpty()) Reactions(row.reactions)
+            if (row.reactions.isNotEmpty()) {
+                val canReact = !row.deleted &&
+                    !row.placeholder &&
+                    !row.service &&
+                    row.delivery == null &&
+                    row.groupDelivery == null &&
+                    row.line == null &&
+                    !row.id.startsWith(IDENTITY_LINE) &&
+                    state.mls?.readOnly == null
+                Reactions(row.id, row.reactions, canReact, onAction)
+            }
             if (row.groupDelivery != null) {
                 GroupStateLine(row, state.mls?.limitedUntil != null, onAction)
             } else if (row.delivery == LocalDelivery.FAILED) {
@@ -1030,17 +1049,123 @@ private fun GroupStateLine(row: MessageItem, locked: Boolean, onAction: (ChatAct
 }
 
 @Composable
-private fun Reactions(reactions: List<ReactionCount>) {
+private fun DirectCardMessage(
+    card: CardItem,
+    state: ChatState,
+    cap: Dp,
+    modifier: Modifier,
+    actionsLabel: String,
+    anchors: BubbleAnchors,
+    onAction: (ChatAction) -> Unit
+) {
+    val canAct = state.mls == null && !card.messageId.isNullOrBlank()
+    val bubble = remember(card.id) { arrayOfNulls<LayoutCoordinates>(1) }
+    val select = {
+        anchors.capture(bubble[0])
+        onAction(ChatAction.Select(card.id))
+    }
+    val press = Modifier.onGloballyPositioned { bubble[0] = it }.then(
+        if (canAct) {
+            Modifier
+                .pointerInput(card.id) { detectTapGestures(onLongPress = { select() }) }
+                .semantics {
+                    onLongClick(actionsLabel) {
+                        select()
+                        true
+                    }
+                }
+        } else {
+            Modifier
+        }
+    )
+    Box(modifier, contentAlignment = if (card.own) Alignment.CenterEnd else Alignment.CenterStart) {
+        Column(horizontalAlignment = if (card.own) Alignment.End else Alignment.Start) {
+            CardView(card, cap, press.widthIn(max = cap).testTag(card.id), onAction)
+            if (card.reactions.isNotEmpty()) {
+                Reactions(card.id, card.reactions, canAct, onAction)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Reactions(rowId: String, reactions: List<ReactionCount>, canReact: Boolean, onAction: (ChatAction) -> Unit) {
+    val theme = LocalRFTheme.current
     val ack = stringResource(R.string.ui_reaction_ack)
-    Row(
-        Modifier.testTag("message-reaction-counts"),
-        horizontalArrangement = Arrangement.spacedBy((LocalRFTheme.current.gap * .5f).dp)
+    val likeLabel = stringResource(R.string.chat_like)
+    FlowRow(
+        Modifier
+            .padding(top = (theme.gap * QUARTER).dp)
+            .testTag("message-reaction-counts"),
+        horizontalArrangement = Arrangement.spacedBy((theme.gap * REACTION_PILL_GAP_SCALE).dp),
+        verticalArrangement = Arrangement.spacedBy((theme.gap * QUARTER).dp)
     ) {
         reactions.forEach { reaction ->
-            val token = if (reaction.token == ChatReaction.ACK) ack else Bidi.sanitize(reaction.token, UntrustedKind.Excerpt)
-            KitMeta(
-                if (reaction.count > 1) stringResource(R.string.chat_reaction_count, token, reaction.count) else token
-            )
+            val token = if (reaction.token == ChatReaction.ACK) {
+                ack
+            } else {
+                Bidi.sanitize(reaction.token, UntrustedKind.Excerpt)
+            }
+            val label = if (reaction.count > 1) {
+                stringResource(R.string.chat_reaction_count, token, reaction.count)
+            } else {
+                token
+            }
+            val clickLabel = if (reaction.token == LIKE_EMOJI && !reaction.mine) {
+                likeLabel
+            } else {
+                stringResource(R.string.chat_react_with, token)
+            }
+            val shape = RoundedCornerShape(theme.radius_chip.dp)
+            val fill = if (reaction.mine) theme.selected else theme.surface
+            val strokeWidth = if (reaction.mine) REACTION_PILL_STROKE_MINE.dp else Dp.Hairline
+            val strokeColor = if (reaction.mine) theme.primary else theme.line
+            val textColor = if (reaction.mine) theme.primary else theme.secondary
+            val weight = if (reaction.mine) {
+                androidx.compose.ui.text.font.FontWeight.SemiBold
+            } else {
+                androidx.compose.ui.text.font.FontWeight.Medium
+            }
+            Row(
+                Modifier
+                    .heightIn(min = REACTION_PILL_MIN_HEIGHT.dp)
+                    .widthIn(min = REACTION_PILL_MIN_WIDTH.dp)
+                    .clip(shape)
+                    .background(fill, shape)
+                    .border(strokeWidth, strokeColor, shape)
+                    .then(
+                        if (canReact) {
+                            Modifier
+                                .semantics {
+                                    role = Role.Checkbox
+                                    selected = reaction.mine
+                                }
+                                .clickable(onClickLabel = clickLabel) {
+                                    onAction(ChatAction.React(reaction.token, rowId))
+                                }
+                        } else {
+                            Modifier.semantics {
+                                selected = reaction.mine
+                            }
+                        }
+                    )
+                    .padding(
+                        horizontal = (theme.gap * REACTION_PILL_H_PAD_SCALE).dp,
+                        vertical = (theme.gap * REACTION_PILL_V_PAD_SCALE).dp
+                    )
+                    .testTag("reaction-pill-" + rowId + "-" + reaction.token),
+                horizontalArrangement = Arrangement.spacedBy(
+                    (theme.gap * REACTION_PILL_INNER_GAP_SCALE).dp,
+                    Alignment.CenterHorizontally
+                ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KitText(
+                    label,
+                    style = kitStyle(theme.size_meta, weight, textColor, SELECT_TEXT_LINE)
+                )
+            }
         }
     }
 }
@@ -1477,22 +1602,105 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
     if (row.own && !row.deleted && !row.placeholder && !row.service && (row.content as? UiText.Data)?.value?.isNotBlank() == true) {
         add(MessageAction.EDIT)
     }
-    if (!row.deleted) {
+    if (!row.deleted && !row.service && !row.id.startsWith(IDENTITY_LINE)) {
         add(MessageAction.DELETE_FOR_ME)
-        // Only the author can erase a message for everyone.
-        if (row.own) add(MessageAction.DELETE_FOR_EVERYONE)
+        if (!row.placeholder) {
+            add(MessageAction.DELETE_FOR_EVERYONE)
+        }
     }
 }
 
-/** Quick reactions shown on board MOB-B03; the SDK accepts any single grapheme. */
-private val QUICK_REACTIONS = listOf(
+private val LIKE_EMOJI = String(intArrayOf(0x1F44D), 0, 1)
+
+/** Canonical quick reactions (`CONVERSATION-AND-MESSAGE-CONTROLS-SPEC-01`); `"+"` opens the full emoji picker. */
+internal val QUICK_REACTIONS = listOf(
     intArrayOf(0x1F44D),
     intArrayOf(0x2764, 0xFE0F),
     intArrayOf(0x1F602),
-    intArrayOf(0x1F62E),
-    intArrayOf(0x1F622),
-    intArrayOf(0x1F64F)
+    intArrayOf(0x1F389),
+    intArrayOf(0x1F440),
+    intArrayOf(0x1F525)
 ).map { String(it, 0, it.size) }
+
+private fun cardActionsFor(card: CardItem): List<MessageAction> = if (card.messageId.isNullOrBlank()) {
+    emptyList()
+} else {
+    listOf(MessageAction.REPLY, MessageAction.DELETE_FOR_ME, MessageAction.DELETE_FOR_EVERYONE)
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.CardMessageActions(
+    card: CardItem,
+    anchor: Rect?,
+    cap: Dp,
+    bottomInset: WindowInsets,
+    onAction: (ChatAction) -> Unit
+) {
+    val actions = cardActionsFor(card)
+    if (actions.isEmpty()) return
+    val theme = LocalRFTheme.current
+    BackHandler { onAction(ChatAction.Dismiss) }
+    val gap = theme.gap
+    val entries = actions.map { action ->
+        when (action) {
+            MessageAction.REPLY -> KitMenuEntry(stringResource(R.string.ui_reply), "reply")
+            MessageAction.DELETE_FOR_ME -> KitMenuEntry(
+                stringResource(R.string.ui_delete_for_me),
+                "trash-2",
+                danger = true,
+                groupBefore = true
+            )
+            else -> KitMenuEntry(
+                stringResource(R.string.ui_delete_for_everyone),
+                "trash-2",
+                danger = true
+            )
+        }
+    }
+    val reactionLabels = QUICK_REACTIONS.map { stringResource(R.string.chat_react_with, it) }
+    Box(
+        Modifier
+            .matchParentSize()
+            .background(theme.scrim)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onAction(ChatAction.Dismiss) }
+            .testTag("message-actions-scrim")
+    )
+    var picker by remember(card.id) { mutableStateOf(false) }
+    val covered = LocalAppLockCovered.current
+    LaunchedEffect(covered) { if (covered) picker = false }
+    if (picker && !covered) {
+        EmojiSheet(bottomInset, { onAction(ChatAction.React(it)) }, { picker = false })
+        return
+    }
+    AnchoredActions(
+        anchor,
+        card.own,
+        gap.dp,
+        Modifier.matchParentSize().windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom)).testTag("message-actions")
+    ) {
+        KitReactionBar(
+            QUICK_REACTIONS.mapIndexed { index, glyph -> KitReaction(reactionLabels[index], glyph) },
+            { index -> onAction(ChatAction.React(QUICK_REACTIONS[index])) },
+            { picker = true },
+            moreLabel = stringResource(R.string.chat_react_more),
+            tag = "message-reactions"
+        )
+        CardView(card, cap, Modifier.widthIn(max = cap), onAction = {})
+        KitContextMenu(
+            entries,
+            { index ->
+                onAction(
+                    when (actions[index]) {
+                        MessageAction.REPLY -> ChatAction.Reply
+                        MessageAction.DELETE_FOR_ME -> ChatAction.DeleteForMe
+                        else -> ChatAction.DeleteForEveryone
+                    }
+                )
+            },
+            tag = "message-menu"
+        )
+    }
+}
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
@@ -1716,6 +1924,13 @@ private const val MENTION_OVERLAY_MAX_HEIGHT = 224f
 private const val MENTION_OVERLAY_ELEVATION_SCALE = 0.25f
 private const val MENTION_AVATAR = 32f
 private const val SELECT_TEXT_LINE = 1.45f
+private const val REACTION_PILL_MIN_HEIGHT = 28f
+private const val REACTION_PILL_MIN_WIDTH = 36f
+private const val REACTION_PILL_STROKE_MINE = 1.25f
+private const val REACTION_PILL_H_PAD_SCALE = 0.625f
+private const val REACTION_PILL_V_PAD_SCALE = 0.25f
+private const val REACTION_PILL_GAP_SCALE = 0.375f
+private const val REACTION_PILL_INNER_GAP_SCALE = 0.25f
 private const val TRAY_MAX_FRACTION = 0.48f
 private const val TRAY_MIN_HEIGHT = 160f
 private const val MESSAGE_SPACE = .625f

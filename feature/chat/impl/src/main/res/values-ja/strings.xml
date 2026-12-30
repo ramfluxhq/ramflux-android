@@ -29,7 +29,7 @@
     <string name="ui_edit">編集</string>
     <string name="ui_react">了解</string>
     <string name="ui_delete_for_me">自分のために削除</string>
-    <string name="ui_delete_for_everyone">全員の端末から削除</string>
+    <string name="ui_delete_for_everyone">双方向で削除</string>
     <string name="ui_message_placeholder">このメッセージは表示できません。</string>
     <string name="ui_service_message">グループが更新されました</string>
     <string name="chat_member_fallback">メンバー</string>
@@ -181,8 +181,8 @@
     <string name="chat_cancel_send_body">アップロードを停止し、チャットの全員からメッセージを削除します。</string>
     <string name="chat_cancel_send_confirm">全員の端末から削除</string>
     <string name="chat_cancel_send_keep">送信を続ける</string>
-    <string name="chat_delete_everyone_title">全員の端末から削除しますか？</string>
-    <string name="chat_delete_everyone_body">チャットの全員からこのメッセージを削除します。</string>
+    <string name="chat_delete_everyone_title">このメッセージを双方向で削除しますか？</string>
+    <string name="chat_delete_everyone_body">お互いの端末からこのメッセージと添付ファイルを完全に削除します。</string>
     <string name="chat_delete_me_title">自分の端末から削除しますか？</string>
     <string name="chat_delete_me_body">他の人の端末にあるコピーは消えません。</string>
     <string name="chat_viewer_buffering">読み込み中…</string>
@@ -433,4 +433,5 @@
     <string name="chat_voice_call_active">通話終了後に音声メッセージを録音してください。</string>
     <string name="chat_voice_recorder_failed">マイク録音を開始できませんでした。</string>
     <string name="chat_voice_message">音声メッセージ</string>
+    <string name="chat_like">いいね</string>
 </resources>

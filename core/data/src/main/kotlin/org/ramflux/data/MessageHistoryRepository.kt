@@ -12,7 +12,12 @@ sealed interface TimelineSummary {
     val createdAt: Long?
     val hlcMs: Long? get() = null
 }
-data class MessageReaction(val token: String, val count: Int, val mine: Boolean = false) {
+data class MessageReaction(
+    val token: String,
+    val count: Int,
+    val mine: Boolean = false,
+    val actors: List<String> = emptyList(),
+) {
     override fun toString() = "MessageReaction(<redacted>)"
 }
 data class MessageReceipt(val deviceId: String, val state: String) {
@@ -74,7 +79,9 @@ data class ConversationHeader(
     /** True when the direct peer supports 1:1 realtime voice calls (`voice_call_capable`). */
     val voiceCallCapable: Boolean = false,
     /** Direct peer's `peer_principal_id` when projected separately from [peer] (`root_commitment`). */
-    val peerPrincipalId: String? = null
+    val peerPrincipalId: String? = null,
+    val archived: Boolean = false,
+    val hidden: Boolean = false
 ) {
     override fun toString() = "ConversationHeader(<redacted>)"
 }
@@ -202,6 +209,9 @@ data class TimelinePage(
     val older: String?,
     val trailingPeerReadId: String? = null,
     val allVisibleIncomingRead: Boolean = false,
+    val surfaceReactions: Map<String, List<MessageReaction>> = emptyMap(),
+    val surfaceOwn: Map<String, Boolean> = emptyMap(),
+    val tombstonedSurfaceMessageIds: Set<String> = emptySet(),
 ) {
     override fun toString() = "TimelinePage(<redacted>)"
 }
@@ -239,6 +249,9 @@ interface MessageHistoryRepository {
 
     /** Reads [header] bypassing any in-memory directory/header cache (used on explicit user refresh). */
     suspend fun refreshHeader(account: String, conversation: String): ClientResult<ConversationHeader> = header(account, conversation)
+
+    /** Unhides [conversation] when hidden (`conversation.hide` `{hidden: false}`), preserving 100% of message history. */
+    suspend fun ensureUnhidden(account: String, conversation: String): ClientResult<Unit> = ClientResult.Ready(Unit)
 
     /**
      * Mutes or unmutes the conversation on this account (`conversation.mute`, indefinitely). Returns the muted

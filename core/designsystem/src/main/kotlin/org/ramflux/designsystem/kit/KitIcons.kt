@@ -9,6 +9,8 @@ internal object KitIcons {
     val ids = mapOf(
         "activity" to R.drawable.ic_kit_activity,
         "app-window" to R.drawable.ic_kit_app_window,
+        "archive" to R.drawable.ic_kit_archive,
+        "archive-restore" to R.drawable.ic_kit_archive_restore,
         "arrow-down" to R.drawable.ic_kit_arrow_down,
         "arrow-up" to R.drawable.ic_kit_arrow_up,
         "at-sign" to R.drawable.ic_kit_at_sign,
@@ -45,6 +47,7 @@ internal object KitIcons {
         "download" to R.drawable.ic_kit_download,
         "ellipsis" to R.drawable.ic_kit_ellipsis,
         "eye" to R.drawable.ic_kit_eye,
+        "eye-off" to R.drawable.ic_kit_eye_off,
         "file-check" to R.drawable.ic_kit_file_check,
         "file-code" to R.drawable.ic_kit_file_code,
         "file-text" to R.drawable.ic_kit_file_text,

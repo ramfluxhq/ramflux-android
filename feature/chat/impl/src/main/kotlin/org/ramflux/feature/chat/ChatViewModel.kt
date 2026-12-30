@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
 import java.util.UUID
 import javax.inject.Inject
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.*
@@ -154,6 +155,9 @@ class ChatViewModel @Inject constructor(
 
     /** Agent surfaces of the conversation by reference, in page order; each card's state is held by the card runtime. */
     private val cardRefs = LinkedHashMap<String, CardSurfaceRef>()
+    private val surfaceReactions = HashMap<String, List<MessageReaction>>()
+    private val surfaceOwn = HashMap<String, Boolean>()
+    private val tombstonedSurfaceIds = HashSet<String>()
     private var cardJob: Job? = null
 
     /** The last control per card whose event the runtime dropped as stale; the renderer reverts that field. */
@@ -496,9 +500,17 @@ class ChatViewModel @Inject constructor(
                 local.update { it.copy(selectedId = action.id) }
             }
             ChatAction.Dismiss -> local.update { it.copy(selectedId = null) }
-            ChatAction.Reply -> selected()?.let { row ->
-                if (row.delivery == null && isConfirmedWireId(row.id) && !row.deleted && !row.placeholder && !row.service) {
-                    local.update { it.copy(composer = ComposerMode.REPLY, actionTarget = row.id, expectedRevision = 0, selectedId = null) }
+            ChatAction.Reply -> {
+                val actionable = resolveActionableTarget()
+                if (actionable != null) {
+                    local.update {
+                        it.copy(
+                            composer = ComposerMode.REPLY,
+                            actionTarget = actionable.wireMessageId,
+                            expectedRevision = 0,
+                            selectedId = null
+                        )
+                    }
                 } else {
                     local.update { it.copy(selectedId = null) }
                 }
@@ -522,15 +534,13 @@ class ChatViewModel @Inject constructor(
                 }
             }
             is ChatAction.React -> {
-                val row = selected()
-                if (row != null && row.delivery == null && isConfirmedWireId(row.id) &&
-                    !row.deleted && !row.placeholder && !row.service && ChatReaction.accepts(action.token)
-                ) {
-                    val existing = row.reactions.firstOrNull { it.token == action.token }
+                val actionable = resolveActionableTarget(action.messageId ?: local.value.selectedId)
+                if (actionable != null && ChatReaction.accepts(action.token)) {
+                    val existing = actionable.reactions.firstOrNull { it.token == action.token }
                     val remove = existing?.mine == true
                     val baselineCount = existing?.count ?: 0
                     val baselineMine = existing?.mine == true
-                    val targetId = row.id
+                    val targetId = actionable.wireMessageId
                     val token = action.token
                     mutate(targetId) { account, conversation, id, operation ->
                         history.react(account, conversation, id, token, remove, operation).also { res ->
@@ -701,9 +711,37 @@ class ChatViewModel @Inject constructor(
             }
         }
     }
+    private data class ActionableTarget(
+        val rowId: String,
+        val wireMessageId: String,
+        val own: Boolean,
+        val reactions: ImmutableList<ReactionCount>
+    )
+
     private fun selected(): MessageItem? {
         val id = local.value.selectedId ?: return null
         return local.value.rows.filterIsInstance<MessageItem>().firstOrNull { it.id == id }
+    }
+
+    private fun resolveActionableTarget(rowId: String? = local.value.selectedId): ActionableTarget? {
+        val id = rowId ?: return null
+        return when (val item = local.value.rows.firstOrNull { it.id == id }) {
+            is MessageItem -> if (
+                item.delivery == null &&
+                isConfirmedWireId(item.id) &&
+                !item.deleted &&
+                !item.placeholder &&
+                !item.service
+            ) {
+                ActionableTarget(item.id, item.id, item.own, item.reactions)
+            } else {
+                null
+            }
+            is CardItem -> item.messageId?.takeIf(::isConfirmedWireId)?.let { wireId ->
+                ActionableTarget(item.id, wireId, item.own, item.reactions)
+            }
+            else -> null
+        }
     }
     private suspend fun validate(expected: Long, generation: Long, expectedTarget: Target): Boolean {
         current(expected, generation, expectedTarget)
@@ -775,6 +813,9 @@ class ChatViewModel @Inject constructor(
                 }
                 current(expected, generation, currentTarget)
                 val facts = (header as? ClientResult.Ready)?.value
+                if (currentTarget.group == null && facts?.hidden == true) {
+                    history.ensureUnhidden(currentTarget.account, currentTarget.conversation)
+                }
                 val peerAgentFacts = if (currentTarget.group == null) {
                     resolvePeerAgentFacts(currentTarget.account, facts)
                 } else {
@@ -1748,6 +1789,7 @@ class ChatViewModel @Inject constructor(
         } else {
             emptySet()
         }
+        recordSurfaceFacts(page)
         remember(page.rows)
         val mapped = page.rows.map(::itemOf)
         if (hadWindow) {
@@ -1901,6 +1943,7 @@ class ChatViewModel @Inject constructor(
                 if (target != currentTarget || generation != session.status.value.generation) return@launch
                 when (result) {
                     is ClientResult.Ready -> {
+                        recordSurfaceFacts(result.value)
                         val known = window.mapTo(HashSet(window.size)) { it.id }
                         remember(result.value.rows)
                         window.addAll(0, result.value.rows.map(::itemOf).filter { it.id !in known })
@@ -2442,6 +2485,9 @@ class ChatViewModel @Inject constructor(
         val leaving = target?.account
         val held = cardRefs.keys.toList()
         cardRefs.clear()
+        surfaceReactions.clear()
+        surfaceOwn.clear()
+        tombstonedSurfaceIds.clear()
         if (leaving != null && held.isNotEmpty()) viewModelScope.launch { held.forEach { cards.dispose(leaving, it) } }
         cardStale.clear()
         inputNoticeAt.clear()
@@ -2528,34 +2574,52 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** Asks to confirm a delete of the selected message; the actions sheet closes and nothing is deleted yet. */
+    /** Asks to confirm a delete of the selected message or direct card; the actions sheet closes and nothing is deleted yet. */
     private fun askDelete(scope: MessageDeleteScope) {
-        val row = selected()
-        if (row == null || row.delivery != null || !isConfirmedWireId(row.id) || row.deleted || row.service ||
-            (scope == MessageDeleteScope.EVERYONE && !row.own)
-        ) {
+        val actionable = resolveActionableTarget()
+        if (actionable == null) {
             local.update { it.copy(selectedId = null) }
             return
         }
-        local.update { it.copy(selectedId = null, confirmDelete = DeleteConfirm(row.id, scope)) }
+        local.update { it.copy(selectedId = null, confirmDelete = DeleteConfirm(actionable.wireMessageId, scope)) }
+    }
+
+    private fun disposeDeletedCardSurface(account: String, messageId: String) {
+        val matchingRefs = cardRefs.values.filter { it.messageId == messageId }.map { it.ref }
+        if (matchingRefs.isEmpty()) return
+        tombstonedSurfaceIds.add(messageId)
+        matchingRefs.forEach { ref -> cardRefs.remove(ref) }
+        viewModelScope.launch { matchingRefs.forEach { ref -> cards.dispose(account, ref) } }
     }
 
     private fun deleteForMe(messageId: String) = mutate(messageId) { account, conversation, id, operation ->
         history.delete(account, conversation, id, MessageDeleteScope.LOCAL, operation).also {
-            if (it is ClientResult.Ready) media.purge(account, id)
+            if (it is ClientResult.Ready) {
+                disposeDeletedCardSurface(account, id)
+                media.purge(account, id)
+            }
         }
     }
 
     private fun deleteForEveryone(messageId: String) = mutate(messageId) { account, conversation, id, operation ->
         val hasMedia = references.values.any { it.messageId == id }
+        val isOwnAuthor = window.asSequence().filterIsInstance<MessageItem>().firstOrNull { it.id == id }?.own
+            ?: surfaceOwn[id]
+            ?: cardRefs.values.firstOrNull { it.messageId == id }?.own
+            ?: false
         history.delete(account, conversation, id, MessageDeleteScope.EVERYONE, operation).also {
             // A delete for everyone in an agent conversation also erases the agent's history; Retry repeats it.
             val now = target
             if (it is ClientResult.Ready && now?.account == account && now.conversation == conversation) lastErased = now to id
-            if (it is ClientResult.Ready && hasMedia) {
-                // The author also revokes the relay grants of the erased message.
-                media.revoke(account, id)
-                media.purge(account, id)
+            if (it is ClientResult.Ready) {
+                disposeDeletedCardSurface(account, id)
+                if (hasMedia) {
+                    // The author revokes relay grants of an own message; peer delete purges local cache.
+                    if (isOwnAuthor) {
+                        media.revoke(account, id)
+                    }
+                    media.purge(account, id)
+                }
             }
         }
     }
@@ -3081,7 +3145,7 @@ class ChatViewModel @Inject constructor(
             receiptLabel(row.receipts),
             reconcileDmReactions(
                 row.id,
-                row.reactions.map { ReactionCount(it.token, it.count, it.mine) }
+                row.reactions.map { ReactionCount(it.token, it.count, it.mine, it.actors.toPersistentList()) }
             ).toPersistentList(),
             attachments = if (row.deleted) persistentListOf() else row.attachments.map { attachmentItem(it, row.own) }.toPersistentList(),
             senderAi = row.senderAi
@@ -3114,7 +3178,7 @@ class ChatViewModel @Inject constructor(
                         if (nextCount == 0) {
                             merged.removeAt(idx)
                         } else {
-                            merged[idx] = ReactionCount(cur.token, nextCount, mine = false)
+                            merged[idx] = cur.copy(count = nextCount, mine = false)
                         }
                     }
                 } else {
@@ -3126,7 +3190,7 @@ class ChatViewModel @Inject constructor(
                     pendingDmReactions.remove(key)
                 } else {
                     val nextCount = if (pending.baselineMine) cur.count else maxOf(cur.count, pending.baselineCount + 1)
-                    merged[idx] = ReactionCount(cur.token, nextCount, mine = true)
+                    merged[idx] = cur.copy(count = nextCount, mine = true)
                 }
             } else {
                 merged += ReactionCount(pending.token, maxOf(1, pending.baselineCount + 1), mine = true)
@@ -3971,6 +4035,28 @@ class ChatViewModel @Inject constructor(
         if (local.value.gallery != null) local.update { it.copy(gallery = null) }
     }
 
+    private fun recordSurfaceFacts(page: TimelinePage) {
+        if (page.surfaceReactions.isNotEmpty()) {
+            surfaceReactions.putAll(page.surfaceReactions)
+        }
+        if (page.surfaceOwn.isNotEmpty()) {
+            surfaceOwn.putAll(page.surfaceOwn)
+        }
+        if (page.tombstonedSurfaceMessageIds.isNotEmpty()) {
+            tombstonedSurfaceIds.addAll(page.tombstonedSurfaceMessageIds)
+            val currentAccount = target?.account
+            val removedRefs = cardRefs.values
+                .filter { meta -> meta.messageId != null && meta.messageId in tombstonedSurfaceIds }
+                .map { it.ref }
+            if (removedRefs.isNotEmpty()) {
+                removedRefs.forEach { ref -> cardRefs.remove(ref) }
+                if (currentAccount != null) {
+                    viewModelScope.launch { removedRefs.forEach { ref -> cards.dispose(currentAccount, ref) } }
+                }
+            }
+        }
+    }
+
     /**
      * Reads the conversation's agent surfaces (`surface.list`, following its cursor) and shows each card the runtime
      * does not hold yet. The runtime keeps every held card current and reports changes through [CardSessionRepository.revision].
@@ -3984,6 +4070,7 @@ class ChatViewModel @Inject constructor(
                 val listed = cards.page(currentTarget.account, currentTarget.conversation, cursor)
                 val page = (listed as? ClientResult.Ready)?.value ?: return@repeat
                 for (meta in page.rows) {
+                    if (meta.messageId != null && meta.messageId in tombstonedSurfaceIds) continue
                     if (cardRefs[meta.ref] != meta) {
                         cardRefs[meta.ref] = meta
                         changed = true
@@ -4030,6 +4117,16 @@ class ChatViewModel @Inject constructor(
     private fun cardItem(meta: CardSurfaceRef, state: CardState): CardItem {
         val stale = cardStale[meta.ref]
         val images = cards.images(target?.account.orEmpty())
+        val wireMessageId = meta.messageId?.takeIf(::isConfirmedWireId)
+        val authoritativeReactions = wireMessageId?.let { id ->
+            surfaceReactions[id]?.map { ReactionCount(it.token, it.count, it.mine, it.actors.toPersistentList()) }
+        }.orEmpty()
+        val mergedReactions = if (wireMessageId != null) {
+            reconcileDmReactions(wireMessageId, authoritativeReactions).toPersistentList()
+        } else {
+            persistentListOf()
+        }
+        val own = (wireMessageId?.let { surfaceOwn[it] } ?: meta.own) == true
         return CardItem(
             "card:" + meta.ref,
             normalizeTimelineSeconds(meta.createdAt),
@@ -4037,7 +4134,10 @@ class ChatViewModel @Inject constructor(
             state,
             stale?.first,
             stale?.second ?: 0,
-            images
+            images,
+            wireMessageId,
+            own,
+            mergedReactions
         )
     }
 

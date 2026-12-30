@@ -299,4 +299,9 @@
     <string name="group_member_block_confirm_body">あなたのアカウントでローカルにブロックされ、直接連絡できなくなります。</string>
     <string name="group_member_block_confirm_confirm">ブロック</string>
     <string name="group_member_done_blocked">%1$s をブロックしました</string>
+    <string name="group_conversation_archive">アーカイブ</string>
+    <string name="group_conversation_hide">会話を非表示</string>
+    <string name="group_conversation_delete">会話を削除</string>
+    <string name="group_conversation_delete_title">この会話を削除しますか？</string>
+    <string name="group_conversation_delete_body">この会話のすべてのメッセージとダウンロード済みメディアがこの端末から完全に消去されます。</string>
 </resources>

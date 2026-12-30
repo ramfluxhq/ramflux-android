@@ -33,7 +33,9 @@ import org.ramflux.designsystem.UiText
     /** Confirmed read position for MLS group rows when known from live session state. */
     val readLogSeq: Long? = null,
     /** Latest log sequence for MLS group rows when known from `group.list` or live session state. */
-    val lastLogSeq: Long? = null
+    val lastLogSeq: Long? = null,
+    /** True when the conversation is archived (lives under the Archived folder rather than the primary list). */
+    val archived: Boolean = false
 ) {
     /** The title as drawn: identifiers through the left-to-right identifier primitive. */
     val shownTitle: String get() = if (identifier) Bidi.ltr(title) else title
@@ -63,5 +65,17 @@ import org.ramflux.designsystem.UiText
     /** Cached local PNG paths for direct contact avatars, keyed by peer principal. */
     val avatarPaths: ImmutableMap<String, String> = persistentMapOf(),
     /** Cached local PNG paths for MLS group avatars, keyed by group id. */
-    val groupAvatarPaths: ImmutableMap<String, String> = persistentMapOf()
+    val groupAvatarPaths: ImmutableMap<String, String> = persistentMapOf(),
+    /** Archived conversations (`archived && !hidden`), merging archived 1:1 DMs and archived MLS groups. */
+    val archivedRows: ImmutableList<ConversationItem> = persistentListOf(),
+    /** Total visible archived conversations (`archivedRows.size`); `0` hides the Archived entry row on the main list. */
+    val archivedCount: Int = 0,
+    /** True while the user is viewing the Archived conversations folder screen. */
+    val viewingArchived: Boolean = false,
+    /** Row whose long-press action sheet is open; null when closed. */
+    val menuTarget: ConversationItem? = null,
+    /** Row awaiting destructive Delete Conversation confirmation; null when closed. */
+    val confirmDeleteTarget: ConversationItem? = null,
+    /** True while a conversation delete/purge request is in flight. */
+    val mutatingConversation: Boolean = false
 )

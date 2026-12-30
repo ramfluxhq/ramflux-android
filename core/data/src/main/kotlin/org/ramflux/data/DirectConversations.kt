@@ -92,7 +92,7 @@ class DirectConversations(transport: RepositoryTransport) {
                     is CoreResult.Success -> decoded.value
                 }
             }
-            page.rows.firstOrNull { !it.hidden && it.kind != "group" && it.peer == peer }?.let { return ClientResult.Ready(it.id) }
+            page.rows.firstOrNull { it.kind != "group" && it.peer == peer }?.let { return ClientResult.Ready(it.id) }
             cursor = page.nextCursor?.takeIf { it.isNotEmpty() && it.length <= 8192 && seen.add(it) }
         } while (cursor != null)
         return ClientResult.Ready(null)

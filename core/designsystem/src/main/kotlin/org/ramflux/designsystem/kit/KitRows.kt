@@ -3,9 +3,11 @@
 
 package org.ramflux.designsystem.kit
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -408,6 +410,7 @@ private const val TEXT_SHARE_BESIDE_ACTION = 0.4f
 /** From this font scale a single-line row label may take a second line. */
 private const val LABEL_TWO_LINE_SCALE = 1.3f
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KitConversationRow(
     title: String,
@@ -427,12 +430,33 @@ fun KitConversationRow(
     tag: String? = null,
     ai: Boolean = false,
     /** The accessibility text of a warning glyph beside the title (a contact whose identity changed); null shows none. */
-    warning: String? = null
+    warning: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    longClickLabel: String? = null
 ) {
     val theme = LocalRFTheme.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val hasUnread = !badge.isNullOrEmpty() || unreadDot
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = ripple(bounded = true, color = theme.primary),
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = longClickLabel
+        )
+    } else {
+        Modifier.clickable(
+            interactionSource = interaction,
+            indication = ripple(bounded = true, color = theme.primary),
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick
+        )
+    }
     Row(
         modifier
             .fillMaxWidth()
@@ -450,13 +474,7 @@ fun KitConversationRow(
                 }
             )
             .kitTag(tag)
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(bounded = true, color = theme.primary),
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick
-            )
+            .then(clickModifier)
             .padding(start = dp(RfMetrics.gutter)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.avatarGap))

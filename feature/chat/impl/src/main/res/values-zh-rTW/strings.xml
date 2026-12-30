@@ -29,7 +29,7 @@
     <string name="ui_edit">編輯</string>
     <string name="ui_react">收到</string>
     <string name="ui_delete_for_me">為我刪除</string>
-    <string name="ui_delete_for_everyone">為所有人刪除</string>
+    <string name="ui_delete_for_everyone">雙向刪除</string>
     <string name="ui_message_placeholder">無法顯示此訊息。</string>
     <string name="ui_service_message">群組已更新</string>
     <string name="chat_member_fallback">成員</string>
@@ -181,8 +181,8 @@
     <string name="chat_cancel_send_body">上傳會停止，訊息會從聊天中為所有人移除。</string>
     <string name="chat_cancel_send_confirm">為所有人刪除</string>
     <string name="chat_cancel_send_keep">繼續傳送</string>
-    <string name="chat_delete_everyone_title">要為所有人刪除嗎？</string>
-    <string name="chat_delete_everyone_body">這會為聊天中的所有人移除此訊息。</string>
+    <string name="chat_delete_everyone_title">雙向刪除此訊息？</string>
+    <string name="chat_delete_everyone_body">此操作將永久刪除雙方裝置上的這則訊息及其附件。</string>
     <string name="chat_delete_me_title">要從你自己的裝置刪除嗎？</string>
     <string name="chat_delete_me_body">這不會刪除其他人裝置上的副本。</string>
     <string name="chat_viewer_buffering">載入中…</string>
@@ -260,7 +260,7 @@
     <string name="group_dm_invite_title">群組邀請</string>
     <string name="group_dm_invite_join">加入群組</string>
     <string name="group_state_left">你已退出此群組。</string>
-    <string name="group_delete_action">為所有人刪除</string>
+    <string name="group_delete_action">全員刪除</string>
     <string name="group_delete_title">要為所有人刪除此訊息嗎？</string>
     <string name="group_delete_confirm">刪除</string>
     <string name="group_delete_cancel">取消</string>
@@ -433,4 +433,5 @@
     <string name="chat_voice_call_active">請先結束目前通話再錄製語音訊息。</string>
     <string name="chat_voice_recorder_failed">無法啟動麥克風錄音。</string>
     <string name="chat_voice_message">語音訊息</string>
+    <string name="chat_like">按讚</string>
 </resources>

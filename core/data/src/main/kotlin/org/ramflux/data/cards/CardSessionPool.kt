@@ -76,7 +76,16 @@ data class CardState(
 }
 
 /** One agent surface of a conversation (`surface.list`). [createdAt] places the card in the timeline. */
-data class CardSurfaceRef(val ref: String, val version: Long, val hash: String, val closed: Boolean, val outOfSync: Boolean, val createdAt: Long?) {
+data class CardSurfaceRef(
+    val ref: String,
+    val version: Long,
+    val hash: String,
+    val closed: Boolean,
+    val outOfSync: Boolean,
+    val createdAt: Long?,
+    val messageId: String? = null,
+    val own: Boolean = false,
+) {
     override fun toString() = "CardSurfaceRef(<redacted>)"
 }
 
@@ -300,6 +309,8 @@ internal class CardSessionPool(
                 closed = item.flag("closed") == true,
                 outOfSync = item.flag("out_of_sync") == true,
                 createdAt = item.long("created_at"),
+                messageId = item.text("message_id")?.takeIf { it.isNotBlank() },
+                own = item.flag("is_own") == true,
             )
         }
         return ClientResult.Ready(CardSurfacePage(rows, root.text("next_cursor")?.takeIf { it.length <= MAX_CURSOR }))

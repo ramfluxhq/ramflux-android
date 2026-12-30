@@ -305,4 +305,9 @@
     <string name="group_member_block_confirm_body">将在你的账号上本地屏蔽该成员，阻止其直接联系你。</string>
     <string name="group_member_block_confirm_confirm">屏蔽</string>
     <string name="group_member_done_blocked">已屏蔽 %1$s</string>
+    <string name="group_conversation_archive">归档</string>
+    <string name="group_conversation_hide">隐藏会话</string>
+    <string name="group_conversation_delete">删除会话</string>
+    <string name="group_conversation_delete_title">删除此会话？</string>
+    <string name="group_conversation_delete_body">此会话中的所有消息和已下载媒体将在此设备上永久清除。</string>
 </resources>

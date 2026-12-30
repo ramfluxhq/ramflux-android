@@ -101,7 +101,9 @@ class ShellBadgeModelTest {
             rows = listOf(
                 mlsGroup("g-1", unread = 1L),
                 mlsGroup("g-2", unread = 2L),
-                mlsGroup("g-muted", unread = 9L, push = MlsGroupPush.NONE)
+                mlsGroup("g-muted", unread = 9L, push = MlsGroupPush.NONE),
+                mlsGroup("g-archived", unread = 11L).copy(archived = true, unreadMentions = 4L),
+                mlsGroup("g-hidden", unread = 7L).copy(hidden = true, unreadMentions = 2L)
             ),
             loaded = true
         )

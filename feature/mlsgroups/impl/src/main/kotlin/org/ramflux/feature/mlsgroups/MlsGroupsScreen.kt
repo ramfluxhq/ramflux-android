@@ -3,8 +3,9 @@
 
 package org.ramflux.feature.mlsgroups
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,15 +42,20 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.designsystem.kit.KitAiMarker
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitHeaderAction
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitModalSheet
 import org.ramflux.designsystem.kit.KitPageHeader
+import org.ramflux.designsystem.kit.KitRow
+import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.LocalKitFloatingBarClearance
@@ -82,6 +88,13 @@ fun MlsGroupsScreen(
     rooted: Boolean = false
 ) {
     val theme = LocalRFTheme.current
+    val appLockCovered = LocalAppLockCovered.current
+    LaunchedEffect(appLockCovered) {
+        if (appLockCovered) {
+            if (state.menuGroup != null) onAction(MlsGroupsAction.DismissRowMenu)
+            if (state.confirmDeleteGroup != null) onAction(MlsGroupsAction.DismissDeleteGroup)
+        }
+    }
     Box(modifier.fillMaxSize().background(theme.bg)) {
         Column(Modifier.fillMaxSize()) {
             val createLabel = stringResource(R.string.group_list_create)
@@ -116,6 +129,65 @@ fun MlsGroupsScreen(
                 "mls-join-cancel-confirm"
             )
         }
+        state.menuGroup?.let { target ->
+            MlsGroupRowActionSheet(target, onAction)
+        }
+        state.confirmDeleteGroup?.let {
+            KitConfirmDialog(
+                title = stringResource(R.string.group_conversation_delete_title),
+                body = stringResource(R.string.group_conversation_delete_body),
+                confirm = stringResource(R.string.group_conversation_delete),
+                dismiss = stringResource(R.string.group_invite_cancel),
+                onConfirm = { onAction(MlsGroupsAction.ConfirmDeleteGroup) },
+                onDismiss = { onAction(MlsGroupsAction.DismissDeleteGroup) },
+                tag = "mls-group-delete-confirm",
+                destructive = true,
+                busy = state.deletingGroup
+            )
+        }
+    }
+}
+
+@Composable
+private fun MlsGroupRowActionSheet(target: MlsGroupRowUi, onAction: (MlsGroupsAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    KitModalSheet(
+        onDismissRequest = { onAction(MlsGroupsAction.DismissRowMenu) },
+        tag = "mls-group-actions-sheet",
+        title = untrustedDisplay(target.name, UntrustedKind.Name)
+    ) {
+        KitRow(
+            label = stringResource(R.string.group_conversation_archive),
+            onClick = { onAction(MlsGroupsAction.ArchiveGroup(target.id)) },
+            icon = "archive",
+            trailing = KitRowTrailing.None,
+            divider = true,
+            testTag = "mls-group-action-archive"
+        )
+        KitRow(
+            label = stringResource(R.string.group_conversation_hide),
+            onClick = { onAction(MlsGroupsAction.HideGroup(target.id)) },
+            icon = "eye-off",
+            trailing = KitRowTrailing.None,
+            divider = true,
+            testTag = "mls-group-action-hide"
+        )
+        KitRow(
+            label = stringResource(R.string.group_conversation_delete),
+            onClick = { onAction(MlsGroupsAction.AskDeleteGroup(target.id)) },
+            icon = "trash-2",
+            trailing = KitRowTrailing.None,
+            divider = false,
+            labelTone = theme.danger,
+            testTag = "mls-group-action-delete"
+        )
+        KitButton(
+            stringResource(R.string.group_invite_cancel),
+            { onAction(MlsGroupsAction.DismissRowMenu) },
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Secondary,
+            tag = "mls-group-action-cancel"
+        )
     }
 }
 
@@ -233,6 +305,7 @@ private fun GroupList(state: MlsGroupsState, onAction: (MlsGroupsAction) -> Unit
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MlsGroupListRow(row: MlsGroupRowUi, onAction: (MlsGroupsAction) -> Unit) {
     val theme = LocalRFTheme.current
@@ -249,11 +322,12 @@ private fun MlsGroupListRow(row: MlsGroupRowUi, onAction: (MlsGroupsAction) -> U
         Modifier
             .fillMaxWidth()
             .heightIn(min = ROW_MIN_HEIGHT.dp)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = ripple(bounded = true, color = theme.primary),
                 role = Role.Button,
-                onClick = { onAction(MlsGroupsAction.OpenGroup(row.id, row.name)) }
+                onClick = { onAction(MlsGroupsAction.OpenGroup(row.id, row.name)) },
+                onLongClick = { onAction(MlsGroupsAction.OpenRowMenu(row.id)) }
             )
             .testTag("mls-group-row-" + row.id)
             .padding(start = theme.gap.dp),

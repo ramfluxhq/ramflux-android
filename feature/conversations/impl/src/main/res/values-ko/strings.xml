@@ -40,4 +40,13 @@
     <string name="ui_voice_message">음성 메시지</string>
     <string name="ui_voice_message_duration">음성 메시지 (%1$s)</string>
     <string name="ui_group_preview_author">%1$s: %2$s</string>
+    <string name="conversations_archived_folder">보관됨</string>
+    <string name="conversations_archived_empty">보관된 대화가 없습니다</string>
+    <string name="conversations_action_archive">보관</string>
+    <string name="conversations_action_unarchive">보관 해제</string>
+    <string name="conversations_action_hide">대화 숨기기</string>
+    <string name="conversations_action_delete">대화 삭제</string>
+    <string name="conversations_delete_confirm_title">이 대화를 삭제하시겠습니까?</string>
+    <string name="conversations_delete_confirm_body">이 대화의 모든 메시지와 다운로드한 미디어가 이 기기에서 영구적으로 삭제됩니다.</string>
+    <string name="conversations_action_cancel">취소</string>
 </resources>

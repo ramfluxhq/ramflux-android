@@ -10,9 +10,11 @@ import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.SecretReply
 
 interface GroupsRepository {
+    suspend fun archive(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun bansList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun catch_up(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun create(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun hide(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun history(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun avatarGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun avatarSet(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -35,6 +37,7 @@ interface GroupsRepository {
     suspend fun messageDelete(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageEdit(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageReact(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun purge(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun refresh(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun requestsApprove(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun requestsDecline(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -48,6 +51,9 @@ interface GroupsRepository {
 }
 
 class DefaultGroupsRepository(transport: RepositoryTransport) : SdkRepository(transport), GroupsRepository {
+    override suspend fun archive(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("group.archive", "group", context, body)
+
     override suspend fun bansList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
         executeSecret("group.bans.list", "group", context, SecretBody.publicJson("group.bans.list", body))
 
@@ -56,6 +62,9 @@ class DefaultGroupsRepository(transport: RepositoryTransport) : SdkRepository(tr
 
     override suspend fun create(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("group.create", "group", context, body)
+
+    override suspend fun hide(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("group.hide", "group", context, body)
 
     override suspend fun history(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
         executeSecret("group.history", "group", context, SecretBody.publicJson("group.history", body))
@@ -122,6 +131,9 @@ class DefaultGroupsRepository(transport: RepositoryTransport) : SdkRepository(tr
 
     override suspend fun messageReact(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("group.message.react", "group", context, body)
+
+    override suspend fun purge(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("group.purge", "group", context, body)
 
     override suspend fun refresh(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
         executeSecret("group.refresh", "group", context, SecretBody.publicJson("group.refresh", body))

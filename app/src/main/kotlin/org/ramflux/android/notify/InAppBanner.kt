@@ -128,8 +128,15 @@ class InAppBanners @Inject constructor(
             clientDebugEvent("banner.skip.locked")
             return
         }
-        if (row.muted || openChat.value == account to row.id) {
-            clientDebugEvent("banner.skip." + (if (row.muted) "muted" else "open"))
+        if (row.archived || row.hidden || row.muted || openChat.value == account to row.id) {
+            clientDebugEvent(
+                "banner.skip." + when {
+                    row.archived -> "archived"
+                    row.hidden -> "hidden"
+                    row.muted -> "muted"
+                    else -> "open"
+                }
+            )
             return
         }
         val newest = (history.page(account, row.id) as? ClientResult.Ready)?.value?.rows?.lastOrNull()

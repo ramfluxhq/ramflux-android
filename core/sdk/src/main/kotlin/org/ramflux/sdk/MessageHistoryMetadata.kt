@@ -11,7 +11,12 @@ sealed interface TimelineMetadata {
     val createdAt: Long?
     val hlcMs: Long? get() = null
 }
-data class TimelineReaction(val token: String, val count: Int, val mine: Boolean = false) {
+data class TimelineReaction(
+    val token: String,
+    val count: Int,
+    val mine: Boolean = false,
+    val actors: List<String> = emptyList(),
+) {
     override fun toString() = "TimelineReaction(<redacted>)"
 }
 data class TimelineReceipt(val deviceId: String, val state: String) {
@@ -98,6 +103,9 @@ data class MessageHistoryPage(
     val nextBefore: String?,
     val trailingPeerReadId: String? = null,
     val allVisibleIncomingRead: Boolean = false,
+    val surfaceReactions: Map<String, List<TimelineReaction>> = emptyMap(),
+    val surfaceOwn: Map<String, Boolean> = emptyMap(),
+    val tombstonedSurfaceMessageIds: Set<String> = emptySet(),
 ) {
     override fun toString() = "MessageHistoryPage(<redacted>)"
 }
@@ -250,6 +258,9 @@ object MessageHistoryMetadataReader {
             require(normalized.distinct().size == normalized.size)
             val overlays = overlays(fields, rows)
             val visible = ArrayList<TimelineMetadata>(rows.size)
+            val surfaceReactions = LinkedHashMap<String, List<TimelineReaction>>()
+            val surfaceOwn = LinkedHashMap<String, Boolean>()
+            val tombstonedSurfaces = LinkedHashSet<String>()
             val readThroughId = fields.text(fields.root, "read_through_message_id")?.takeIf { it.isNotEmpty() }
             var seenReadThrough = false
             var hasVisibleIncoming = false
@@ -267,6 +278,15 @@ object MessageHistoryMetadataReader {
                 val own = fields.optionalBoolean(row, "is_own") == true
                 val tombstone = state == "tombstone" ||
                     fields.field(row, "erasure")?.kind == 123
+                if (kind == "surface") {
+                    if (tombstone) {
+                        tombstonedSurfaces += rowId
+                    } else {
+                        surfaceOwn[rowId] = own
+                        val rx = reactions(fields, row)
+                        if (rx.isNotEmpty()) surfaceReactions[rowId] = rx
+                    }
+                }
                 val hidden = kind in HIDDEN || state == "unsupported"
                 if (newestCountedPeerId == null && !own && !tombstone) {
                     newestCountedPeerId = rowId
@@ -287,6 +307,9 @@ object MessageHistoryMetadataReader {
                     nextBefore(fields),
                     trailingPeerReadId,
                     allVisibleIncomingRead,
+                    surfaceReactions = surfaceReactions,
+                    surfaceOwn = surfaceOwn,
+                    tombstonedSurfaceMessageIds = tombstonedSurfaces,
                 ),
             )
         }
@@ -835,7 +858,24 @@ object MessageHistoryMetadataReader {
                     fields.optionalBoolean(entry, "is_me") == true ||
                     fields.optionalBoolean(entry, "me") == true ||
                     fields.optionalBoolean(entry, "reacted_by_me") == true
-                TimelineReaction(token, count.toInt(), mine)
+                TimelineReaction(token, count.toInt(), mine, reactionActors(fields, entry))
+            }
+        }
+    }
+
+    private fun reactionActors(fields: DisplayFields, entry: ByteJson.Node): List<String> {
+        val listNode = (fields.field(entry, "actors") ?: fields.field(entry, "by"))
+            ?.takeIf { it.kind == 91 } ?: return emptyList()
+        return listNode.children.take(64).mapNotNull { item ->
+            when (item.kind) {
+                34 -> runCatching { fields.raw(item).removeSurrounding("\"") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() && it.length <= 256 }
+                123 -> (
+                    fields.text(item, "display")
+                        ?: fields.text(item, "anchor")
+                        ?: fields.text(item, "principal_id")
+                    )?.takeIf { it.isNotBlank() && it.length <= 256 }
+                else -> null
             }
         }
     }

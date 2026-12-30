@@ -40,4 +40,13 @@
     <string name="ui_voice_message">Mensaje de voz</string>
     <string name="ui_voice_message_duration">Mensaje de voz (%1$s)</string>
     <string name="ui_group_preview_author">%1$s: %2$s</string>
+    <string name="conversations_archived_folder">Archivados</string>
+    <string name="conversations_archived_empty">No hay conversaciones archivadas</string>
+    <string name="conversations_action_archive">Archivar</string>
+    <string name="conversations_action_unarchive">Desarchivar</string>
+    <string name="conversations_action_hide">Ocultar conversación</string>
+    <string name="conversations_action_delete">Eliminar conversación</string>
+    <string name="conversations_delete_confirm_title">¿Eliminar conversación?</string>
+    <string name="conversations_delete_confirm_body">Todos los mensajes y archivos multimedia descargados en esta conversación se borrarán permanentemente en este dispositivo.</string>
+    <string name="conversations_action_cancel">Cancelar</string>
 </resources>

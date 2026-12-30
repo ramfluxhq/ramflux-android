@@ -224,4 +224,79 @@ class MlsGroupsViewModelTest {
         assertNull(fileRow.voiceNoteDuration)
         assertTrue(fileRow.attachmentPreview)
     }
+
+    @Test
+    fun filtersArchivedAndHiddenGroupsAndDispatchesArchiveHideAndConfirmedPurge() = runTest(timeout = 5.seconds) {
+        val archivedCalls = mutableListOf<Pair<String, Boolean>>()
+        val hiddenCalls = mutableListOf<Pair<String, Boolean>>()
+        val purgedCalls = mutableListOf<String>()
+        val activeGroup = group("g-active", "Active Group")
+        val archivedGroup = group("g-arch", "Archived Group").copy(archived = true)
+        val hiddenGroup = group("g-hid", "Hidden Group").copy(hidden = true)
+        val repo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun list(account: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroup>> =
+                ClientResult.Ready(MlsGroupPage(listOf(activeGroup, archivedGroup, hiddenGroup), null))
+
+            override suspend fun pendingJoins(account: String): ClientResult<List<MlsGroupPending>> = ClientResult.Ready(emptyList())
+
+            override suspend fun setArchived(account: String, groupId: String, archived: Boolean): ClientResult<Unit> {
+                archivedCalls += groupId to archived
+                return ClientResult.Ready(Unit)
+            }
+
+            override suspend fun setHidden(account: String, groupId: String, hidden: Boolean): ClientResult<Unit> {
+                hiddenCalls += groupId to hidden
+                return ClientResult.Ready(Unit)
+            }
+
+            override suspend fun purgeGroup(account: String, groupId: String): ClientResult<Unit> {
+                purgedCalls += groupId
+                return ClientResult.Ready(Unit)
+            }
+
+            override fun events(account: String): Flow<MlsGroupSignal> = emptyFlow()
+        }
+        val mlsSession = MlsGroupSession(repo, backgroundScope)
+        val vm = MlsGroupsViewModel(mlsSession)
+        observe(vm)
+        vm.onAction(MlsGroupsAction.Open("a"))
+        runCurrent()
+
+        // Groups tab renders ONLY active (!archived && !hidden) groups.
+        assertEquals(listOf("g-active"), vm.state.value.rows.map { it.id })
+
+        // AskDeleteGroup opens confirmation dialog without calling purgeGroup yet (negative control).
+        vm.onAction(MlsGroupsAction.AskDeleteGroup("g-active"))
+        runCurrent()
+        assertEquals("g-active", vm.state.value.confirmDeleteGroup?.id)
+        assertTrue(purgedCalls.isEmpty())
+        vm.onAction(MlsGroupsAction.DismissDeleteGroup)
+        runCurrent()
+        assertNull(vm.state.value.confirmDeleteGroup)
+        assertTrue(purgedCalls.isEmpty())
+
+        // ArchiveGroup removes row from active list and calls setArchived(true).
+        vm.onAction(MlsGroupsAction.ArchiveGroup("g-active"))
+        runCurrent()
+        assertEquals(listOf("g-active" to true), archivedCalls)
+        assertTrue(vm.state.value.rows.isEmpty())
+
+        // Reload, then HideGroup removes row and calls setHidden(true).
+        vm.onAction(MlsGroupsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("g-active"), vm.state.value.rows.map { it.id })
+        vm.onAction(MlsGroupsAction.HideGroup("g-active"))
+        runCurrent()
+        assertEquals(listOf("g-active" to true), hiddenCalls)
+        assertTrue(vm.state.value.rows.isEmpty())
+
+        // Reload, then ConfirmDeleteGroup calls purgeGroup and removes row.
+        vm.onAction(MlsGroupsAction.Refresh)
+        runCurrent()
+        vm.onAction(MlsGroupsAction.AskDeleteGroup("g-active"))
+        vm.onAction(MlsGroupsAction.ConfirmDeleteGroup)
+        runCurrent()
+        assertEquals(listOf("g-active"), purgedCalls)
+        assertTrue(vm.state.value.rows.isEmpty())
+    }
 }

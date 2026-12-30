@@ -52,7 +52,9 @@ data class MlsGroupLiveState(
     val lastActivityAt: Long?,
     val muted: Boolean?,
     val dissolved: Boolean,
-    val revision: Long
+    val revision: Long,
+    val archived: Boolean = false,
+    val hidden: Boolean = false
 ) {
     override fun toString() = "MlsGroupLiveState(unread=$unread, unreadMentions=$unreadMentions, rev=$revision)"
 }

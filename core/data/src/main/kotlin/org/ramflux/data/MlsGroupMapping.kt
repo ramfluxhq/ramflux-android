@@ -171,6 +171,8 @@ internal object MlsGroupMapping {
         avatar = value.avatar?.let(::avatar),
         rosterReady = value.rosterReady,
         readiness = value.readiness?.let { MlsGroupReadiness(it.ready, it.reasons) },
+        archived = value.archived,
+        hidden = value.hidden,
     )
 
     fun warning(code: MlsWarningCode): MlsGroupWarning = when (code) {

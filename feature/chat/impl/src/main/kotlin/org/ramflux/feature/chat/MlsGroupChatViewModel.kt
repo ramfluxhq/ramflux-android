@@ -481,7 +481,7 @@ class MlsGroupChatViewModel(
                     cur.copy(selectedId = null)
                 }
             }
-            is ChatAction.React -> react(target, action.token)
+            is ChatAction.React -> react(target, action.token, action.messageId)
             ChatAction.CancelComposer -> local.value = local.value.let { cur ->
                 val editing = cur.composer == ComposerMode.EDIT
                 cur.copy(
@@ -1226,12 +1226,12 @@ class MlsGroupChatViewModel(
         )
     }
 
-    private fun react(target: Ids?, token: String) {
-        val id = local.value.selectedId
+    private fun react(target: Ids?, token: String, messageId: String? = null) {
+        val id = messageId ?: local.value.selectedId
         local.value = local.value.copy(selectedId = null)
         if (!ChatReaction.accepts(token)) return
         val post = postOf(id) ?: return
-        if (target == null || post.postId.isEmpty() || state.value.mls?.readOnly != null) return
+        if (target == null || post.postId.isEmpty() || post.state == MlsGroupPostState.Deleted || state.value.mls?.readOnly != null) return
         val remove = post.reactions.any { it.token == token && it.mine }
         viewModelScope.launch { session.reactPost(target.account, target.group, post.postId, token, remove) }
     }

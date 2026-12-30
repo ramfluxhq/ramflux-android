@@ -269,6 +269,104 @@ class PushRouteAndWakeTest {
         assertEquals(4, hooks.wakeLocksReleased)
     }
 
+    @Test
+    fun archivedAndHiddenContactsSuppressMessageWakesWhileIncomingOneToOneCallsStillRing() = runTest(timeout = 5.seconds) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test-wake-archived-call", Context.MODE_PRIVATE).apply { edit().clear().commit() }
+        val routeTags = RouteTagStore(prefs)
+        val tag = routeTags.getOrCreate("acct-1")
+        val session = FakePushSession(
+            ClientSnapshot(phase = ClientPhase.OPEN, suspended = true, appLock = AppLockPhase.OPEN, shownAccount = "acct-1")
+        )
+        val accounts = FakePushAccounts(listOf(AccountSummary("acct-1", "Alice", unlocked = true, state = "unlocked")))
+        val archivedContactDm = org.ramflux.data.ConversationSummary(
+            id = "conv-archived",
+            title = "Archived Contact",
+            unread = 4uL,
+            archived = true,
+            isUnread = true,
+            unreadMentions = 2L
+        )
+        val conversations = object : ConversationDirectoryRepository {
+            override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> =
+                ClientResult.Ready(ConversationPage(emptyList(), null))
+
+            override suspend fun archivedPage(account: String, cursor: String?): ClientResult<ConversationPage> =
+                ClientResult.Ready(ConversationPage(listOf(archivedContactDm), null))
+
+            override suspend fun searchAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun openAvailability(account: String, conversation: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+        }
+        val calls = FakePushCalls()
+        val callManager = CallManager(calls, RefusingCallMediaEngine(), NoOpCallSystemController)
+        val coordinator = PushRouteCoordinator(
+            appId = "org.ramflux.android",
+            session = session,
+            accounts = accounts,
+            devices = RecordingPushDevices(),
+            provider = FakePushProvider("tok-arch"),
+            routeTags = routeTags,
+            scope = backgroundScope
+        )
+        val hooks = FakeWakeHooks()
+        val sink = AppWakeSink(session, accounts, conversations, calls, callManager, coordinator, null, hooks, routeTags = routeTags)
+
+        // Negative control: message wake when all unread messages belong to archived conversations posts 0 notifications.
+        sink.onWake(WakeSignal(WakeClass.MESSAGE, tag, "wake-arch-msg", highPriority = true, downgraded = false), hooks.now + 5_000L)
+        assertTrue("message wake for archived conversation must post 0 notifications", hooks.postedMessages.isEmpty())
+
+        // Positive control (1:1 Private Call Exception): incoming 1:1 voice/video call from archived contact still rings.
+        calls.records = listOf(
+            CallRecord(
+                id = "call-archived-peer",
+                conversation = "conv-archived",
+                peer = "Archived Contact",
+                direction = CallDirection.INCOMING,
+                phase = CallPhase.INCOMING_RINGING,
+                sequence = 1uL,
+                mediaGeneration = 1uL,
+                created = 200L,
+                answered = null,
+                ended = null,
+                endReason = null,
+                failure = null,
+                peerReason = null,
+                video = CallVideoState(offered = false)
+            )
+        )
+        sink.onWake(WakeSignal(WakeClass.CALL, tag, "wake-arch-call", highPriority = true, downgraded = false), hooks.now + 8_000L)
+        assertEquals(listOf(tag), hooks.startedCallServices)
+        assertNotNull("incoming 1:1 call from archived contact must still ring in CallManager", callManager.activeCall.value)
+        assertEquals("call-archived-peer", callManager.activeCall.value?.callId)
+        assertEquals("conv-archived", callManager.activeCall.value?.conversationId)
+        assertEquals(CallStage.INCOMING, callManager.activeCall.value?.stage)
+
+        // Hidden 1:1 contact incoming video call positive control: also rings normally.
+        callManager.teardown()
+        calls.records = listOf(
+            CallRecord(
+                id = "call-hidden-peer",
+                conversation = "conv-hidden",
+                peer = "Hidden Contact",
+                direction = CallDirection.INCOMING,
+                phase = CallPhase.INCOMING_RINGING,
+                sequence = 2uL,
+                mediaGeneration = 1uL,
+                created = 300L,
+                answered = null,
+                ended = null,
+                endReason = null,
+                failure = null,
+                peerReason = null,
+                video = CallVideoState(offered = true)
+            )
+        )
+        sink.onWake(WakeSignal(WakeClass.CALL, tag, "wake-hidden-call", highPriority = true, downgraded = false), hooks.now + 8_000L)
+        assertEquals(2, hooks.startedCallServices.size)
+        assertEquals("call-hidden-peer", callManager.activeCall.value?.callId)
+        assertEquals(CallStage.INCOMING, callManager.activeCall.value?.stage)
+    }
+
     @Test fun notificationTapRacingWithMessageWakeFinallyNeverBackgroundsForegroundSession() = runTest(timeout = 5.seconds) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {

@@ -51,4 +51,13 @@
     <string name="ui_voice_message">语音消息</string>
     <string name="ui_voice_message_duration">语音消息 (%1$s)</string>
     <string name="ui_group_preview_author">%1$s: %2$s</string>
+    <string name="conversations_archived_folder">已归档</string>
+    <string name="conversations_archived_empty">暂无已归档会话</string>
+    <string name="conversations_action_archive">归档</string>
+    <string name="conversations_action_unarchive">取消归档</string>
+    <string name="conversations_action_hide">隐藏会话</string>
+    <string name="conversations_action_delete">删除会话</string>
+    <string name="conversations_delete_confirm_title">删除此会话？</string>
+    <string name="conversations_delete_confirm_body">此会话中的所有消息和已下载媒体将在此设备上永久清除。</string>
+    <string name="conversations_action_cancel">取消</string>
 </resources>

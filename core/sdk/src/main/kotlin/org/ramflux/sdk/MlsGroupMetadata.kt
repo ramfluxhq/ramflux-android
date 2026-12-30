@@ -343,6 +343,8 @@ data class MlsGroupInfoMetadata(
     val avatar: MlsGroupAvatarMetadata? = null,
     val rosterReady: Boolean = true,
     val readiness: MlsReadinessMetadata? = null,
+    val archived: Boolean = false,
+    val hidden: Boolean = false,
 ) {
     override fun toString() = "MlsGroupInfoMetadata(<redacted>)"
 }
@@ -1121,6 +1123,8 @@ object MlsGroupMetadataReader {
             avatar = avatar(f, row),
             rosterReady = f.optionalBoolean(row, "roster_ready") ?: true,
             readiness = readiness(f, row),
+            archived = f.optionalBoolean(row, "archived") ?: false,
+            hidden = f.optionalBoolean(row, "hidden") ?: false,
         )
     }
 
@@ -1311,7 +1315,7 @@ object MlsGroupMetadataReader {
                 token = tok,
                 count = f.optionalUnsigned(item, "count") ?: 0L,
                 mine = f.optionalBoolean(item, "mine") ?: false,
-                by = strings(f, item, "by", PAGE),
+                by = strings(f, item, "by", PAGE).ifEmpty { strings(f, item, "actors", PAGE) },
             )
         }
     }

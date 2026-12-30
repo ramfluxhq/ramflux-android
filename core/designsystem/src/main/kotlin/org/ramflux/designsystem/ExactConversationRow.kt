@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.designsystem
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -32,6 +34,7 @@ import org.ramflux.designsystem.kit.untrustedDisplay
 /** Conversation row geometry with a host-owned exact count and manual-unread trailing presentation.
  * The generated row accepts UInt, so it cannot represent the SDK's complete unsigned64 domain.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ExactConversationRow(
     id: String,
@@ -43,7 +46,9 @@ fun ExactConversationRow(
     onSelect: (String) -> Unit,
     /** The accessibility text of a warning glyph beside the title (a contact whose identity changed); null shows none. */
     warning: String? = null,
-    ai: Boolean = false
+    ai: Boolean = false,
+    onLongSelect: ((String) -> Unit)? = null,
+    longClickLabel: String? = null
 ) {
     val theme = LocalRFTheme.current
     val layout = LocalRFLayout.current
@@ -52,14 +57,26 @@ fun ExactConversationRow(
     val unreadDescription = UiText.Quantity(R.plurals.unread_messages, unread.toULong()).render()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val clickModifier = if (onLongSelect != null) {
+        Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = ripple(bounded = true, color = theme.primary),
+            role = Role.Button,
+            onClick = { onSelect(id) },
+            onLongClick = { onLongSelect(id) },
+            onLongClickLabel = longClickLabel
+        )
+    } else {
+        Modifier.clickable(
+            interactionSource = interaction,
+            indication = ripple(bounded = true, color = theme.primary),
+            role = Role.Button
+        ) { onSelect(id) }
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = layout.rowHeight.dp)
             .background(if (pressed) theme.primary.copy(alpha = ROW_PRESS_ALPHA) else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(bounded = true, color = theme.primary),
-                role = Role.Button
-            ) { onSelect(id) }
+            .then(clickModifier)
             .semantics(mergeDescendants = true) { testTag = "conversation:$id" }.padding(start = theme.gap.dp),
         horizontalArrangement = Arrangement.spacedBy((theme.gap * .75f).dp),
         verticalAlignment = Alignment.CenterVertically
