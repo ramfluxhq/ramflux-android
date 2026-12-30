@@ -130,6 +130,8 @@ class MlsGroupSession(
                                 revision = rev,
                                 archived = base.archived,
                                 hidden = base.hidden,
+                                pinned = base.pinned,
+                                pinOrder = base.pinOrder,
                             ),
                         )
                     } else if (confirmedRead != null) {
@@ -2160,7 +2162,7 @@ class MlsGroupSession(
                     )
                 }.copy(
                     list = a.list.copy(
-                        rows = a.list.rows.map { if (it.groupId == group) it.copy(hidden = hidden) else it }
+                        rows = a.list.copy().rows.map { if (it.groupId == group) it.copy(hidden = hidden) else it }
                     ),
                     stateRevision = rev,
                 )
@@ -2168,6 +2170,51 @@ class MlsGroupSession(
         }
         return result
     }
+
+    /** `group.pin`: pins or unpins [group] and resorts live session list/info state. */
+    suspend fun pinGroup(account: String, group: String, pinned: Boolean): ClientResult<Unit> {
+        val epoch = epochOf(account)
+        val result = repository.setPinned(account, group, pinned)
+        if (result is ClientResult.Ready) {
+            val order = if (pinned) clock() else null
+            update(account, epoch) { a ->
+                val rev = a.stateRevision + 1L
+                val updatedRows = sortRows(
+                    a.list.rows.map {
+                        if (it.groupId == group) it.copy(pinned = pinned, pinOrder = if (pinned) (it.pinOrder ?: order) else null) else it
+                    }
+                )
+                a.withGroup(group) { g ->
+                    g.copy(
+                        info = g.info.copy(
+                            group = g.info.group?.let { info ->
+                                info.copy(pinned = pinned, pinOrder = if (pinned) (info.pinOrder ?: order) else null)
+                            }
+                        ),
+                        summaryRevision = rev,
+                    )
+                }.copy(
+                    list = a.list.copy(rows = updatedRows),
+                    stateRevision = rev,
+                )
+            }
+        }
+        return result
+    }
+
+    /** `conversation.save_to_notepad` from an MLS group post. */
+    suspend fun savePostToNotepad(
+        account: String,
+        group: String,
+        postId: String,
+        sourceLabel: String?,
+    ): ClientResult<SavedNoteReceipt> = repository.savePostToNotepad(
+        account = account,
+        groupId = group,
+        postId = postId,
+        sourceLabel = sourceLabel,
+        operationId = newId(),
+    )
 
     /** `group.purge`: permanently erases local group history/media cache and marks [group] hidden in list state. */
     suspend fun purgeGroup(account: String, group: String): ClientResult<Unit> {
@@ -2238,7 +2285,12 @@ class MlsGroupSession(
         }
 
         fun sortRows(rows: Collection<MlsGroup>): List<MlsGroup> =
-            rows.sortedWith(compareByDescending<MlsGroup> { it.lastActivityAt ?: 0L }.thenBy { it.groupId })
+            rows.sortedWith(
+                compareByDescending<MlsGroup> { it.pinned }
+                    .thenBy { if (it.pinned) (it.pinOrder ?: Long.MAX_VALUE) else 0L }
+                    .thenByDescending { it.lastActivityAt ?: 0L }
+                    .thenBy { it.groupId }
+            )
 
         /**
          * Rows by `group_id`. An incoming row replaces a stored one only when its `last_activity_at` is not older (an event

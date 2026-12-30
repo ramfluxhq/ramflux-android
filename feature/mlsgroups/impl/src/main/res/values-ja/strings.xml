@@ -304,4 +304,6 @@
     <string name="group_conversation_delete">会話を削除</string>
     <string name="group_conversation_delete_title">この会話を削除しますか？</string>
     <string name="group_conversation_delete_body">この会話のすべてのメッセージとダウンロード済みメディアがこの端末から完全に消去されます。</string>
+    <string name="group_conversation_pin">ピン留め</string>
+    <string name="group_conversation_unpin">ピン留めを解除</string>
 </resources>

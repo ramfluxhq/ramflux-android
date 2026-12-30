@@ -8,9 +8,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -91,7 +93,6 @@ import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.UntrustedKind
-import org.ramflux.designsystem.appLockWindowContext
 import org.ramflux.designsystem.kit.KitActionTone
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
@@ -99,7 +100,9 @@ import org.ramflux.designsystem.kit.KitBubble
 import org.ramflux.designsystem.kit.KitBubbleKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitChatHeader
+import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitContextMenu
 import org.ramflux.designsystem.kit.KitDateChip
 import org.ramflux.designsystem.kit.KitEmpty
@@ -110,9 +113,8 @@ import org.ramflux.designsystem.kit.KitIdentityNotice
 import org.ramflux.designsystem.kit.KitMenuEntry
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitModalSheet
+import org.ramflux.designsystem.kit.KitNotepadAvatar
 import org.ramflux.designsystem.kit.KitPageHeader
-import org.ramflux.designsystem.kit.KitReaction
-import org.ramflux.designsystem.kit.KitReactionBar
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSecurityWarning
@@ -121,9 +123,9 @@ import org.ramflux.designsystem.kit.KitTextAction
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.KitUnreadDivider
 import org.ramflux.designsystem.kit.KitWarningTone
+import org.ramflux.designsystem.kit.UntrustedText
 import org.ramflux.designsystem.kit.kitBubbleCap
 import org.ramflux.designsystem.kit.kitStyle
-import org.ramflux.designsystem.rememberAppLockCoveredNow
 import org.ramflux.designsystem.render
 import org.ramflux.designsystem.uiText
 import org.ramflux.feature.chat.impl.R
@@ -162,16 +164,26 @@ fun ChatScreen(
     val anchors = remember { BubbleAnchors() }
     var attachMenu by remember { mutableStateOf(false) }
     var expressionTrayOpen by remember { mutableStateOf(false) }
+    var reactionDetailsTarget by remember { mutableStateOf<List<ReactionCount>?>(null) }
     val appLockCovered = LocalAppLockCovered.current
     // The attach menu and expression tray open at the bottom edge: the keyboard is closed first, or it would cover them.
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    LaunchedEffect(appLockCovered, state.canSend, state.mls?.readOnly, state.mls?.limitedUntil, state.pendingTaskConfirm) {
+    LaunchedEffect(
+        appLockCovered,
+        state.canSend,
+        state.mls?.readOnly,
+        state.mls?.limitedUntil,
+        state.pendingTaskConfirm,
+        state.confirmClearNotepad
+    ) {
         if (appLockCovered || !state.canSend || state.mls?.readOnly != null || state.mls?.limitedUntil != null) {
             expressionTrayOpen = false
         }
-        if (appLockCovered && state.pendingTaskConfirm != null) {
-            onAction(ChatAction.TaskDismissConfirm)
+        if (appLockCovered) {
+            reactionDetailsTarget = null
+            if (state.pendingTaskConfirm != null) onAction(ChatAction.TaskDismissConfirm)
+            if (state.confirmClearNotepad) onAction(ChatAction.DismissClearNotepad)
         }
         if (state.mls?.readOnly != null || state.mls?.limitedUntil != null) {
             keyboard?.hide()
@@ -180,6 +192,8 @@ fun ChatScreen(
     }
     val overlayBlocksInput = selected != null ||
         selectedCard != null ||
+        reactionDetailsTarget != null ||
+        state.confirmClearNotepad ||
         state.mls?.confirmDelete == true ||
         state.mls?.confirmSkip == true ||
         state.mls?.confirmVoid == true ||
@@ -236,7 +250,9 @@ fun ChatScreen(
                     it.rows.isNotEmpty() && mls.readOnly == null && mls.limitedUntil == null && state.canSend
                 }
                 if (mls == null) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) { TimelineBody(state, stamps, anchors, focusSnapToken, onAction) }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        TimelineBody(state, stamps, anchors, focusSnapToken, onAction) { reactionDetailsTarget = it }
+                    }
                 } else {
                     // An MLS group chat: pull to refresh calls `group.refresh`.
                     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -244,7 +260,11 @@ fun ChatScreen(
                             isRefreshing = mls.refreshing,
                             onRefresh = { onAction(ChatAction.Refresh) },
                             modifier = Modifier.fillMaxSize()
-                        ) { Box(Modifier.fillMaxSize()) { TimelineBody(state, stamps, anchors, focusSnapToken, onAction) } }
+                        ) {
+                            Box(Modifier.fillMaxSize()) {
+                                TimelineBody(state, stamps, anchors, focusSnapToken, onAction) { reactionDetailsTarget = it }
+                            }
+                        }
                         if (inlineMention != null) {
                             MlsInlineMentionOverlay(
                                 sheet = inlineMention,
@@ -265,6 +285,9 @@ fun ChatScreen(
                         kind = KitButtonKind.Secondary,
                         tag = "mls-jump-newest"
                     )
+                }
+                if (state.agentApprovals.isNotEmpty()) {
+                    InlineAgentApprovalsSection(state.agentApprovals, onAction)
                 }
                 Notices(state, onAction)
                 mls?.notice?.let {
@@ -343,7 +366,7 @@ fun ChatScreen(
             }
             val undoRow = state.mls?.voidableRowId?.takeIf { it == state.selectedId }
             if (undoRow != null && selected != null) MlsVoidActionSheet(selected, bottomInset, onAction)
-            if (selected != null && undoRow == null && actionsFor(selected, state.mls != null).isNotEmpty()) {
+            if (selected != null && undoRow == null && actionsFor(selected, state.mls != null, state.isNotepad).isNotEmpty()) {
                 val bubbleCap = kitBubbleCap(maxWidth)
                 MessageActions(selected, state, stamps, anchors.pressed, bubbleCap, bottomInset, onAction) { text ->
                     selectTextContent = text
@@ -351,7 +374,15 @@ fun ChatScreen(
             }
             if (selectedCard != null) {
                 val bubbleCap = kitBubbleCap(maxWidth)
-                CardMessageActions(selectedCard, anchors.pressed, bubbleCap, bottomInset, onAction)
+                CardMessageActions(selectedCard, state.isNotepad, anchors.pressed, bubbleCap, bottomInset, onAction)
+            }
+            reactionDetailsTarget?.let { detailsReactions ->
+                ChatReactionDetailsSheet(
+                    reactions = detailsReactions,
+                    reactorDirectory = state.reactorDirectory,
+                    selfPrincipals = state.selfPrincipals,
+                    onDismiss = { reactionDetailsTarget = null }
+                )
             }
             if (attachMenu) {
                 AttachMenu(showCamera, onAction) { attachMenu = false }
@@ -360,6 +391,19 @@ fun ChatScreen(
                 SelectTextSheet(text) { selectTextContent = null }
             }
             state.viewer?.let { Viewer(it, state.viewerPosition, bottomInset, onAction, state.viewerStream) }
+            if (state.confirmClearNotepad) {
+                KitConfirmDialog(
+                    title = stringResource(R.string.notepad_clear_confirm_title),
+                    body = stringResource(R.string.notepad_clear_confirm_body),
+                    confirm = stringResource(R.string.notepad_clear_action),
+                    dismiss = stringResource(R.string.ui_cancel),
+                    onConfirm = { onAction(ChatAction.ConfirmClearNotepad) },
+                    onDismiss = { onAction(ChatAction.DismissClearNotepad) },
+                    tag = "notepad-clear-confirm",
+                    destructive = true,
+                    busy = state.clearingNotepad
+                )
+            }
             if (state.cancelSend != null) {
                 // Cancelling a send the SDK is already uploading deletes it for everyone.
                 org.ramflux.designsystem.kit.KitConfirmDialog(
@@ -400,7 +444,7 @@ fun ChatScreen(
                     destructive = true
                 )
             }
-            if (chatMenu) ChatMenu(showDetails, showStorage, state.mls != null, onAction) { chatMenu = false }
+            if (chatMenu) ChatMenu(showDetails, showStorage, state.mls != null, state.isNotepad, onAction) { chatMenu = false }
             if (state.mls?.confirmDelete == true) GroupDeleteConfirm(bottomInset, onAction)
             if (state.mls?.confirmSkip == true) MlsSkipDialog(bottomInset, onAction)
             if (state.mls?.confirmVoid == true) MlsVoidDialog(bottomInset, onAction)
@@ -448,13 +492,114 @@ private fun androidx.compose.foundation.layout.BoxScope.TimelineBody(
     stamps: Stamps,
     anchors: BubbleAnchors,
     focusSnapToken: Int,
-    onAction: (ChatAction) -> Unit
+    onAction: (ChatAction) -> Unit,
+    onOpenReactionDetails: (List<ReactionCount>) -> Unit
 ) {
     if (state.rows.isEmpty()) {
         EmptyTimeline(state, onAction, Modifier.align(Alignment.Center))
     } else {
         key(state.conversationId) {
-            Timeline(state, stamps, anchors, focusSnapToken, onAction)
+            Timeline(state, stamps, anchors, focusSnapToken, onAction, onOpenReactionDetails)
+        }
+    }
+}
+
+@Composable
+private fun InlineAgentApprovalsSection(approvals: List<InlineAgentApprovalUi>, onAction: (ChatAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    val gap = theme.gap
+    val cardShape = RoundedCornerShape(theme.radius_card.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = gap.dp, vertical = (gap * QUARTER).dp),
+        verticalArrangement = Arrangement.spacedBy((gap * HALF).dp)
+    ) {
+        approvals.forEach { approval ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .border(Dp.Hairline, theme.line, cardShape)
+                    .background(theme.surface_white, cardShape)
+                    .padding((gap * INLINE_APPROVAL_PAD_SCALE).dp)
+                    .testTag("chat-agent-approval-" + approval.approvalId),
+                verticalArrangement = Arrangement.spacedBy((gap * QUARTER).dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy((gap * HALF).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KitText(
+                        stringResource(R.string.chat_task_approval_title),
+                        modifier = Modifier.weight(1f),
+                        style = kitStyle(
+                            theme.size_secondary,
+                            androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            theme.text,
+                            SELECT_TEXT_LINE
+                        )
+                    )
+                    KitMeta(stringResource(R.string.chat_task_approval_status_pending))
+                }
+                if (approval.tool.isNotBlank()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy((gap * QUARTER).dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        KitMeta(stringResource(R.string.chat_task_approval_tool))
+                        UntrustedText(
+                            approval.tool,
+                            kind = UntrustedKind.Name,
+                            style = kitStyle(
+                                theme.size_secondary,
+                                androidx.compose.ui.text.font.FontWeight.Medium,
+                                theme.text,
+                                SELECT_TEXT_LINE
+                            )
+                        )
+                    }
+                }
+                if (approval.preview.isNotBlank()) {
+                    UntrustedText(
+                        approval.preview,
+                        kind = UntrustedKind.Excerpt,
+                        style = kitStyle(
+                            theme.size_secondary,
+                            androidx.compose.ui.text.font.FontWeight.Normal,
+                            theme.secondary,
+                            SELECT_TEXT_LINE
+                        )
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = (gap * QUARTER).dp),
+                    horizontalArrangement = Arrangement.spacedBy((gap * HALF).dp)
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        KitButton(
+                            label = stringResource(R.string.chat_task_approval_approve),
+                            onClick = { onAction(ChatAction.AgentApprovalDecide(approval.approvalId, approve = true)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            kind = KitButtonKind.Primary,
+                            size = KitButtonSize.Compact,
+                            tag = "chat-agent-approval-approve-" + approval.approvalId,
+                            tagTarget = true
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        KitButton(
+                            label = stringResource(R.string.chat_task_approval_deny),
+                            onClick = { onAction(ChatAction.AgentApprovalDecide(approval.approvalId, approve = false)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            kind = KitButtonKind.Secondary,
+                            size = KitButtonSize.Compact,
+                            tag = "chat-agent-approval-deny-" + approval.approvalId,
+                            tagTarget = true
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -528,6 +673,24 @@ private fun ChatHeader(
     showDetails: Boolean,
     onMenu: () -> Unit
 ) {
+    if (state.isNotepad) {
+        KitChatHeader(
+            stringResource(R.string.notepad_title),
+            stringResource(R.string.notepad_subtitle),
+            { KitNotepadAvatar(AVATAR, tag = "chat-header-notepad-avatar") },
+            if (rooted) null else ({ onAction(ChatAction.Back) }),
+            onCall = null,
+            onVideoCall = null,
+            onMore = onMenu,
+            onTitleClick = if (showDetails) ({ onAction(ChatAction.Details) }) else null,
+            callLabel = stringResource(R.string.chat_call),
+            videoCallLabel = stringResource(R.string.chat_video_call),
+            moreLabel = stringResource(R.string.chat_conversation_menu),
+            tag = "chat-header",
+            ai = false
+        )
+        return
+    }
     val peerTitle = state.title?.render()?.let { Bidi.sanitize(it, UntrustedKind.Name) }?.takeIf { it.isNotBlank() }
     val title = peerTitle ?: stringResource(R.string.ui_conversation)
     val locale = LocalConfiguration.current.locales[0]
@@ -596,6 +759,13 @@ private fun EmptyTimeline(state: ChatState, onAction: (ChatAction) -> Unit, modi
             stringResource(R.string.ui_reading_private_data),
             modifier
         )
+        state.loaded && state.isNotepad -> KitEmpty(
+            "bookmark",
+            stringResource(R.string.notepad_empty_title),
+            stringResource(R.string.notepad_empty_body),
+            modifier,
+            tag = "notepad-empty"
+        )
         state.loaded -> KitEmpty(
             "message-square",
             stringResource(R.string.ui_no_messages),
@@ -663,7 +833,14 @@ private fun entries(state: ChatState, zone: ZoneId): List<Entry> {
 }
 
 @Composable
-private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, focusSnapToken: Int, onAction: (ChatAction) -> Unit) {
+private fun Timeline(
+    state: ChatState,
+    stamps: Stamps,
+    anchors: BubbleAnchors,
+    focusSnapToken: Int,
+    onAction: (ChatAction) -> Unit,
+    onOpenReactionDetails: (List<ReactionCount>) -> Unit
+) {
     val list = remember(state.rows, state.firstUnreadId, state.peerTyping, state.loadingOlder, stamps.zone) {
         placed(entries(state, stamps.zone)).asReversed()
     }
@@ -734,7 +911,7 @@ private fun Timeline(state: ChatState, stamps: Stamps, anchors: BubbleAnchors, f
     // The bubble cap follows the whole timeline width, as on the board, not the width inside the gutters.
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cap = kitBubbleCap(maxWidth)
-        TimelineList(list, listState, state, stamps, cap, actionsLabel, anchors, onAction)
+        TimelineList(list, listState, state, stamps, cap, actionsLabel, anchors, onAction, onOpenReactionDetails)
         ScrollToBottomButton(
             visible = showScrollToBottom && state.mls?.trimmed != true,
             onClick = { scrollToBottomToken++ },
@@ -796,7 +973,8 @@ private fun TimelineList(
     cap: Dp,
     actionsLabel: String,
     anchors: BubbleAnchors,
-    onAction: (ChatAction) -> Unit
+    onAction: (ChatAction) -> Unit,
+    onOpenReactionDetails: (List<ReactionCount>) -> Unit
 ) {
     val gap = LocalRFTheme.current.gap
     LazyColumn(
@@ -832,9 +1010,9 @@ private fun TimelineList(
                             }
                         }
                     } else {
-                        Message(row, state, stamps, cap, padded, actionsLabel, anchors, onAction)
+                        Message(row, state, stamps, cap, padded, actionsLabel, anchors, onAction, onOpenReactionDetails)
                     }
-                    is CardItem -> DirectCardMessage(row, state, cap, padded, actionsLabel, anchors, onAction)
+                    is CardItem -> DirectCardMessage(row, state, cap, padded, actionsLabel, anchors, onAction, onOpenReactionDetails)
                     is TaskItem -> ChatTaskCard(row, cap, padded, onAction)
                 }
             }
@@ -851,10 +1029,14 @@ private fun Message(
     modifier: Modifier,
     actionsLabel: String,
     anchors: BubbleAnchors,
-    onAction: (ChatAction) -> Unit
+    onAction: (ChatAction) -> Unit,
+    onOpenReactionDetails: (List<ReactionCount>) -> Unit = {}
 ) {
     val own = row.own
-    val open = actionsFor(row, state.mls != null).isNotEmpty()
+    val open = actionsFor(row, state.mls != null, state.isNotepad).isNotEmpty()
+    val provenance = row.sourceLabel?.takeIf { it.isNotBlank() && !row.deleted }?.let {
+        stringResource(R.string.notepad_saved_from, Bidi.sanitize(it, UntrustedKind.Name))
+    }
     val bubble = remember(row.id) { arrayOfNulls<LayoutCoordinates>(1) }
     val select = {
         anchors.capture(bubble[0])
@@ -933,11 +1115,12 @@ private fun Message(
                             row = row,
                             group = state.groupId != null,
                             showFooterMeta = !hasCaptionBubble,
+                            provenance = if (!hasCaptionBubble) provenance else null,
                             longClickLabel = if (open) actionsLabel else null,
                             onLongClick = if (open) select else null
                         )
                         if (hasCaptionBubble) {
-                            Bubble(row, own, state.groupId != null, stamps, cap, press, onAction)
+                            Bubble(row, own, state.groupId != null, stamps, cap, press, onAction, provenance)
                         } else if (row.attachments.none { it.voiceNote }) {
                             Box(press)
                         }
@@ -953,7 +1136,9 @@ private fun Message(
                     row.line == null &&
                     !row.id.startsWith(IDENTITY_LINE) &&
                     state.mls?.readOnly == null
-                Reactions(row.id, row.reactions, canReact, onAction)
+                Reactions(row.id, row.reactions, canReact, onAction) {
+                    onOpenReactionDetails(row.reactions)
+                }
             }
             if (row.groupDelivery != null) {
                 GroupStateLine(row, state.mls?.limitedUntil != null, onAction)
@@ -1056,7 +1241,8 @@ private fun DirectCardMessage(
     modifier: Modifier,
     actionsLabel: String,
     anchors: BubbleAnchors,
-    onAction: (ChatAction) -> Unit
+    onAction: (ChatAction) -> Unit,
+    onOpenReactionDetails: (List<ReactionCount>) -> Unit = {}
 ) {
     val canAct = state.mls == null && !card.messageId.isNullOrBlank()
     val bubble = remember(card.id) { arrayOfNulls<LayoutCoordinates>(1) }
@@ -1082,18 +1268,27 @@ private fun DirectCardMessage(
         Column(horizontalAlignment = if (card.own) Alignment.End else Alignment.Start) {
             CardView(card, cap, press.widthIn(max = cap).testTag(card.id), onAction)
             if (card.reactions.isNotEmpty()) {
-                Reactions(card.id, card.reactions, canAct, onAction)
+                Reactions(card.id, card.reactions, canAct, onAction) {
+                    onOpenReactionDetails(card.reactions)
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun Reactions(rowId: String, reactions: List<ReactionCount>, canReact: Boolean, onAction: (ChatAction) -> Unit) {
+private fun Reactions(
+    rowId: String,
+    reactions: List<ReactionCount>,
+    canReact: Boolean,
+    onAction: (ChatAction) -> Unit,
+    onOpenDetails: () -> Unit = {}
+) {
     val theme = LocalRFTheme.current
     val ack = stringResource(R.string.ui_reaction_ack)
     val likeLabel = stringResource(R.string.chat_like)
+    val detailsLabel = stringResource(R.string.chat_reactions_sheet_title)
     FlowRow(
         Modifier
             .padding(top = (theme.gap * QUARTER).dp)
@@ -1140,14 +1335,26 @@ private fun Reactions(rowId: String, reactions: List<ReactionCount>, canReact: B
                                 .semantics {
                                     role = Role.Checkbox
                                     selected = reaction.mine
+                                    onLongClick(detailsLabel) {
+                                        onOpenDetails()
+                                        true
+                                    }
                                 }
-                                .clickable(onClickLabel = clickLabel) {
-                                    onAction(ChatAction.React(reaction.token, rowId))
-                                }
+                                .combinedClickable(
+                                    onClickLabel = clickLabel,
+                                    onClick = { onAction(ChatAction.React(reaction.token, rowId)) },
+                                    onLongClickLabel = detailsLabel,
+                                    onLongClick = onOpenDetails
+                                )
                         } else {
-                            Modifier.semantics {
-                                selected = reaction.mine
-                            }
+                            Modifier
+                                .semantics {
+                                    selected = reaction.mine
+                                    onLongClick(detailsLabel) {
+                                        onOpenDetails()
+                                        true
+                                    }
+                                }
                         }
                     )
                     .padding(
@@ -1258,7 +1465,8 @@ private fun Bubble(
     stamps: Stamps,
     cap: Dp?,
     modifier: Modifier = Modifier,
-    onAction: (ChatAction) -> Unit = {}
+    onAction: (ChatAction) -> Unit = {},
+    provenance: String? = null
 ) {
     val paused = row.attachments.isNotEmpty() && row.attachments.all { it.status == AttachmentStatus.PAUSED }
     val status = when {
@@ -1310,6 +1518,7 @@ private fun Bubble(
         read = row.receipt == Receipt.READ,
         sentOnly = row.receipt == Receipt.SENT,
         quote = row.replyPreview?.render(),
+        provenance = provenance,
         // A deleted message is a tombstone: quiet outline, italic text, the time stays, no ticks or edit mark.
         tombstone = row.deleted,
         ticks = row.receipt != null && row.delivery == null && !row.deleted,
@@ -1434,12 +1643,13 @@ private fun SelectTextSheet(text: String, onClose: () -> Unit) {
     }
 }
 
-/** The conversation menu: media and files, storage, and details when the host has a details screen. */
+/** The conversation menu: media and files, storage, details, and Clear Notepad inside Notepad. */
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.ChatMenu(
     showDetails: Boolean,
     showStorage: Boolean,
     group: Boolean,
+    isNotepad: Boolean,
     onAction: (ChatAction) -> Unit,
     onClose: () -> Unit
 ) {
@@ -1456,7 +1666,8 @@ private fun androidx.compose.foundation.layout.BoxScope.ChatMenu(
         ChatAction.OpenGallery.takeIf { !group },
         ChatAction.Refresh.takeIf { group },
         ChatAction.Storage.takeIf { showStorage && !group },
-        ChatAction.Details.takeIf { showDetails }
+        ChatAction.Details.takeIf { showDetails },
+        ChatAction.AskClearNotepad.takeIf { isNotepad }
     )
     KitContextMenu(
         actions.map { action ->
@@ -1464,6 +1675,12 @@ private fun androidx.compose.foundation.layout.BoxScope.ChatMenu(
                 ChatAction.Storage -> KitMenuEntry(stringResource(R.string.storage_title), "hard-drive")
                 ChatAction.Details -> KitMenuEntry(stringResource(R.string.chat_conversation_details), "info")
                 ChatAction.Refresh -> KitMenuEntry(stringResource(R.string.group_chat_refresh), "refresh-cw")
+                ChatAction.AskClearNotepad -> KitMenuEntry(
+                    stringResource(R.string.notepad_clear_action),
+                    "trash-2",
+                    danger = true,
+                    groupBefore = actions.size > 1
+                )
                 else -> KitMenuEntry(stringResource(R.string.gallery_title), "layout-grid")
             }
         },
@@ -1540,6 +1757,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ForwardChooser(
 /** The actions the read model and the SDK support for a message; nothing else is offered. */
 private enum class MessageAction {
     REPLY,
+    SAVE_TO_NOTEPAD,
     FORWARD,
     COPY,
     SELECT_TEXT,
@@ -1551,7 +1769,7 @@ private enum class MessageAction {
     REMOVE
 }
 
-private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAction> = buildList {
+private fun actionsFor(row: MessageItem, group: Boolean = false, isNotepad: Boolean = false): List<MessageAction> = buildList {
     if (group) {
         // An MLS group row: copy for any text; Discard only for a send that was not accepted; "Delete for everyone" for an
         // own posted row. A queued or delayed post belongs to the SDK and can be neither dropped nor deleted here.
@@ -1567,6 +1785,7 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
         }
         if (row.line != null || row.deleted) return@buildList
         add(MessageAction.REPLY)
+        if (!isNotepad) add(MessageAction.SAVE_TO_NOTEPAD)
         if (text) {
             add(MessageAction.COPY)
             add(MessageAction.SELECT_TEXT)
@@ -1593,7 +1812,10 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
         }
         return@buildList
     }
-    if (!row.deleted && !row.placeholder) add(MessageAction.REPLY)
+    if (!row.deleted && !row.placeholder) {
+        add(MessageAction.REPLY)
+        if (!isNotepad) add(MessageAction.SAVE_TO_NOTEPAD)
+    }
     if (forwardable(row)) add(MessageAction.FORWARD)
     if (!row.deleted && !row.placeholder && (row.content as? UiText.Data)?.value?.isNotBlank() == true) {
         add(MessageAction.COPY)
@@ -1603,40 +1825,39 @@ private fun actionsFor(row: MessageItem, group: Boolean = false): List<MessageAc
         add(MessageAction.EDIT)
     }
     if (!row.deleted && !row.service && !row.id.startsWith(IDENTITY_LINE)) {
-        add(MessageAction.DELETE_FOR_ME)
+        if (!isNotepad) add(MessageAction.DELETE_FOR_ME)
         if (!row.placeholder) {
             add(MessageAction.DELETE_FOR_EVERYONE)
         }
     }
 }
 
-private val LIKE_EMOJI = String(intArrayOf(0x1F44D), 0, 1)
+private val LIKE_EMOJI = CHAT_QUICK_REACTIONS.first()
 
-/** Canonical quick reactions (`CONVERSATION-AND-MESSAGE-CONTROLS-SPEC-01`); `"+"` opens the full emoji picker. */
-internal val QUICK_REACTIONS = listOf(
-    intArrayOf(0x1F44D),
-    intArrayOf(0x2764, 0xFE0F),
-    intArrayOf(0x1F602),
-    intArrayOf(0x1F389),
-    intArrayOf(0x1F440),
-    intArrayOf(0x1F525)
-).map { String(it, 0, it.size) }
+/** Canonical 7 quick reactions (`WA-TG-REACTION-BAR-SPEC-01`); `+` opens the full searchable emoji picker. */
+internal val QUICK_REACTIONS = CHAT_QUICK_REACTIONS
 
-private fun cardActionsFor(card: CardItem): List<MessageAction> = if (card.messageId.isNullOrBlank()) {
+private fun cardActionsFor(card: CardItem, isNotepad: Boolean = false): List<MessageAction> = if (card.messageId.isNullOrBlank()) {
     emptyList()
 } else {
-    listOf(MessageAction.REPLY, MessageAction.DELETE_FOR_ME, MessageAction.DELETE_FOR_EVERYONE)
+    buildList {
+        add(MessageAction.REPLY)
+        if (!isNotepad) add(MessageAction.SAVE_TO_NOTEPAD)
+        if (!isNotepad) add(MessageAction.DELETE_FOR_ME)
+        add(MessageAction.DELETE_FOR_EVERYONE)
+    }
 }
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.CardMessageActions(
     card: CardItem,
+    isNotepad: Boolean,
     anchor: Rect?,
     cap: Dp,
     bottomInset: WindowInsets,
     onAction: (ChatAction) -> Unit
 ) {
-    val actions = cardActionsFor(card)
+    val actions = cardActionsFor(card, isNotepad)
     if (actions.isEmpty()) return
     val theme = LocalRFTheme.current
     BackHandler { onAction(ChatAction.Dismiss) }
@@ -1644,6 +1865,7 @@ private fun androidx.compose.foundation.layout.BoxScope.CardMessageActions(
     val entries = actions.map { action ->
         when (action) {
             MessageAction.REPLY -> KitMenuEntry(stringResource(R.string.ui_reply), "reply")
+            MessageAction.SAVE_TO_NOTEPAD -> KitMenuEntry(stringResource(R.string.notepad_save_action), "bookmark")
             MessageAction.DELETE_FOR_ME -> KitMenuEntry(
                 stringResource(R.string.ui_delete_for_me),
                 "trash-2",
@@ -1653,11 +1875,11 @@ private fun androidx.compose.foundation.layout.BoxScope.CardMessageActions(
             else -> KitMenuEntry(
                 stringResource(R.string.ui_delete_for_everyone),
                 "trash-2",
-                danger = true
+                danger = true,
+                groupBefore = isNotepad
             )
         }
     }
-    val reactionLabels = QUICK_REACTIONS.map { stringResource(R.string.chat_react_with, it) }
     Box(
         Modifier
             .matchParentSize()
@@ -1669,7 +1891,15 @@ private fun androidx.compose.foundation.layout.BoxScope.CardMessageActions(
     val covered = LocalAppLockCovered.current
     LaunchedEffect(covered) { if (covered) picker = false }
     if (picker && !covered) {
-        EmojiSheet(bottomInset, { onAction(ChatAction.React(it)) }, { picker = false })
+        ChatEmojiPickerSheet(
+            existingReactions = card.reactions,
+            bottomInset = bottomInset,
+            onPick = {
+                picker = false
+                onAction(ChatAction.React(it, card.id))
+            },
+            onClose = { picker = false }
+        )
         return
     }
     AnchoredActions(
@@ -1678,12 +1908,10 @@ private fun androidx.compose.foundation.layout.BoxScope.CardMessageActions(
         gap.dp,
         Modifier.matchParentSize().windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom)).testTag("message-actions")
     ) {
-        KitReactionBar(
-            QUICK_REACTIONS.mapIndexed { index, glyph -> KitReaction(reactionLabels[index], glyph) },
-            { index -> onAction(ChatAction.React(QUICK_REACTIONS[index])) },
-            { picker = true },
-            moreLabel = stringResource(R.string.chat_react_more),
-            tag = "message-reactions"
+        ChatFloatingReactionPill(
+            existingReactions = card.reactions,
+            onPickEmoji = { onAction(ChatAction.React(it, card.id)) },
+            onOpenPicker = { picker = true }
         )
         CardView(card, cap, Modifier.widthIn(max = cap), onAction = {})
         KitContextMenu(
@@ -1692,6 +1920,7 @@ private fun androidx.compose.foundation.layout.BoxScope.CardMessageActions(
                 onAction(
                     when (actions[index]) {
                         MessageAction.REPLY -> ChatAction.Reply
+                        MessageAction.SAVE_TO_NOTEPAD -> ChatAction.SaveToNotepad(card.id)
                         MessageAction.DELETE_FOR_ME -> ChatAction.DeleteForMe
                         else -> ChatAction.DeleteForEveryone
                     }
@@ -1717,10 +1946,11 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     BackHandler { onAction(ChatAction.Dismiss) }
     val gap = theme.gap
     val own = row.own
-    val actions = actionsFor(row, state.mls != null)
+    val actions = actionsFor(row, state.mls != null, state.isNotepad)
     val entries = actions.map { action ->
         when (action) {
             MessageAction.REPLY -> KitMenuEntry(stringResource(R.string.ui_reply), "reply")
+            MessageAction.SAVE_TO_NOTEPAD -> KitMenuEntry(stringResource(R.string.notepad_save_action), "bookmark")
             MessageAction.FORWARD -> KitMenuEntry(stringResource(R.string.chat_action_forward), "forward")
             MessageAction.COPY -> KitMenuEntry(stringResource(R.string.chat_action_copy), "copy")
             MessageAction.SELECT_TEXT -> KitMenuEntry(stringResource(R.string.chat_action_select_text), "type")
@@ -1732,9 +1962,16 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
                 groupBefore = true
             )
             MessageAction.DELETE_FOR_EVERYONE -> KitMenuEntry(
-                stringResource(if (state.mls != null) R.string.group_delete_action else R.string.ui_delete_for_everyone),
+                stringResource(
+                    when {
+                        state.isNotepad -> R.string.chat_delete
+                        state.mls != null -> R.string.group_delete_action
+                        else -> R.string.ui_delete_for_everyone
+                    }
+                ),
                 "trash-2",
-                danger = true
+                danger = true,
+                groupBefore = state.isNotepad || state.mls != null
             )
             MessageAction.DISCARD -> KitMenuEntry(stringResource(R.string.chat_discard), "trash-2", danger = true, groupBefore = true)
             MessageAction.DELETE_SEND -> KitMenuEntry(
@@ -1751,7 +1988,6 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
             )
         }
     }
-    val reactionLabels = QUICK_REACTIONS.map { stringResource(R.string.chat_react_with, it) }
     Box(
         Modifier
             .matchParentSize()
@@ -1766,8 +2002,19 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     val covered = LocalAppLockCovered.current
     LaunchedEffect(covered) { if (covered) picker = false }
     if (picker && !covered) {
-        EmojiSheet(bottomInset, { onAction(ChatAction.React(it)) }, { picker = false })
+        ChatEmojiPickerSheet(
+            existingReactions = row.reactions,
+            bottomInset = bottomInset,
+            onPick = {
+                picker = false
+                onAction(ChatAction.React(it))
+            },
+            onClose = { picker = false }
+        )
         return
+    }
+    val provenance = row.sourceLabel?.takeIf { it.isNotBlank() && !row.deleted }?.let {
+        stringResource(R.string.notepad_saved_from, Bidi.sanitize(it, UntrustedKind.Name))
     }
     AnchoredActions(
         anchor,
@@ -1776,12 +2023,10 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
         Modifier.matchParentSize().windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom)).testTag("message-actions")
     ) {
         if (reactions) {
-            KitReactionBar(
-                QUICK_REACTIONS.mapIndexed { index, glyph -> KitReaction(reactionLabels[index], glyph) },
-                { index -> onAction(ChatAction.React(QUICK_REACTIONS[index])) },
-                { picker = true },
-                moreLabel = stringResource(R.string.chat_react_more),
-                tag = "message-reactions"
+            ChatFloatingReactionPill(
+                existingReactions = row.reactions,
+                onPickEmoji = { onAction(ChatAction.React(it)) },
+                onOpenPicker = { picker = true }
             )
         } else {
             Spacer(Modifier)
@@ -1790,8 +2035,30 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
             StickerMessage(row, own, state.groupId != null, stamps.time(row.sentAt), onAction = {})
         } else if (row.card != null) {
             GroupCardMessage(row, row.card, own, state.groupId != null, stamps, cap, onAction = {})
+        } else if (row.attachments.isNotEmpty()) {
+            val text = (row.content as? UiText.Data)?.value
+            val hasCaption = !text.isNullOrBlank()
+            Column(
+                horizontalAlignment = if (own) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy((gap * QUARTER).dp)
+            ) {
+                Attachments(
+                    items = row.attachments,
+                    own = own,
+                    time = stamps.time(row.sentAt),
+                    cap = cap,
+                    onAction = {},
+                    row = row,
+                    group = state.groupId != null,
+                    showFooterMeta = !hasCaption,
+                    provenance = if (!hasCaption) provenance else null
+                )
+                if (hasCaption) {
+                    Bubble(row, own, state.groupId != null, stamps, cap, provenance = provenance)
+                }
+            }
         } else {
-            Bubble(row, own, state.groupId != null, stamps, null)
+            Bubble(row, own, state.groupId != null, stamps, null, provenance = provenance)
         }
         KitContextMenu(entries, { index ->
             when (actions[index]) {
@@ -1803,6 +2070,7 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
                 else -> onAction(
                     when (actions[index]) {
                         MessageAction.REPLY -> ChatAction.Reply
+                        MessageAction.SAVE_TO_NOTEPAD -> ChatAction.SaveToNotepad(row.id)
                         MessageAction.FORWARD -> ChatAction.Forward()
                         MessageAction.COPY -> ChatAction.Copy
                         MessageAction.SELECT_TEXT -> ChatAction.Dismiss
@@ -1816,40 +2084,6 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
                 )
             }
         }, tag = "message-menu")
-    }
-}
-
-/**
- * The platform emoji picker (androidx.emoji2) for any reaction; the view model accepts one grapheme the
- * SDK takes. The picker view draws with the system emoji font. A long press opens the library's skin-tone popup, a
- * window of its own: the view is created in an app-lock window context, so that popup is closed when the cover rises
- * (on every API level), and a pick that arrives while the cover is up, from that popup or the grid, is dropped.
- */
-@Composable
-private fun androidx.compose.foundation.layout.BoxScope.EmojiSheet(
-    bottomInset: WindowInsets,
-    onPick: (String) -> Unit,
-    onClose: () -> Unit
-) {
-    val theme = LocalRFTheme.current
-    val coveredNow = rememberAppLockCoveredNow()
-    BackHandler(onBack = onClose)
-    Column(
-        Modifier
-            .matchParentSize()
-            .background(theme.bg)
-            .windowInsetsPadding(bottomInset.only(WindowInsetsSides.Bottom))
-            .testTag("emoji-picker")
-    ) {
-        KitPageHeader(stringResource(R.string.chat_react_more), actionLabel = stringResource(R.string.ui_cancel), onAction = onClose)
-        androidx.compose.ui.viewinterop.AndroidView(
-            factory = { context ->
-                androidx.emoji2.emojipicker.EmojiPickerView(context.appLockWindowContext()).apply {
-                    setOnEmojiPickedListener { picked -> if (!coveredNow()) onPick(picked.emoji) }
-                }
-            },
-            modifier = Modifier.fillMaxWidth().weight(1f)
-        )
     }
 }
 
@@ -1919,6 +2153,7 @@ private const val AVATAR = 36f
 private const val HEADER_HEIGHT = 60f
 private const val HALF = 0.5f
 private const val QUARTER = 0.25f
+private const val INLINE_APPROVAL_PAD_SCALE = 0.75f
 private const val CARD_QUOTE_ICON = 14f
 private const val MENTION_OVERLAY_MAX_HEIGHT = 224f
 private const val MENTION_OVERLAY_ELEVATION_SCALE = 0.25f

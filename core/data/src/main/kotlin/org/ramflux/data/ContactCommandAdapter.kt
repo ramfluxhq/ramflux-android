@@ -30,6 +30,26 @@ internal class ContactCommandAdapter(transport: RepositoryTransport) {
         if (command.operation !in SUPPORTED) {
             return ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
         }
+        if (
+            (command.operation == ContactOperation.BLOCK ||
+                command.operation == ContactOperation.BLOCK_CONTACT ||
+                command.operation == ContactOperation.REMOVE ||
+                command.operation == ContactOperation.ADD) &&
+            (NotepadSpec.isNotepadId(command.target) ||
+                command.target == command.account ||
+                NotepadSpec.isNotepadId(command.principal) ||
+                command.principal == command.account)
+        ) {
+            return ClientResult.Failed(
+                ClientProblem(
+                    ClientFailureKind.FAILED,
+                    1,
+                    ClientOutcome.REFUSED,
+                    statusName = "InvalidTarget",
+                    check = "InvalidTarget",
+                ),
+            )
+        }
         val key = command.account to command.operationId
         val prior = synchronized(journal) { journal[key] }
         if (prior != null) {

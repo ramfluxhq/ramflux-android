@@ -454,6 +454,7 @@ internal fun VoiceNoteBubble(
     cap: Dp,
     showFooterMeta: Boolean,
     modifier: Modifier = Modifier,
+    provenance: String? = null,
     longClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null,
     onAction: (ChatAction) -> Unit = {}
@@ -534,6 +535,21 @@ internal fun VoiceNoteBubble(
             .testTag("voice-bubble-" + item.key),
         verticalArrangement = Arrangement.spacedBy(VOICE_INNER_GAP.dp)
     ) {
+        if (!provenance.isNullOrBlank()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy((theme.gap * QUARTER).dp),
+                modifier = Modifier.testTag("bubble-provenance")
+            ) {
+                KitIcon("forward", RECEIPT_ICON_SIZE, metaInk)
+                KitText(
+                    provenance,
+                    style = kitStyle(theme.size_meta, FontWeight.Medium, metaInk, line = 1.25f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         if (senderName != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1070,7 +1086,7 @@ private fun StandardChatComposer(
     KitComposer(
         state.draft,
         { onAction(ChatAction.Draft(it)) },
-        stringResource(R.string.chat_composer_placeholder),
+        stringResource(if (state.isNotepad) R.string.notepad_composer_placeholder else R.string.chat_composer_placeholder),
         { onAction(ChatAction.Send) },
         onAttach,
         modifier = modifier,

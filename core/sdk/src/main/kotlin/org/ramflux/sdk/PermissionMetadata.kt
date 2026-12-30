@@ -10,7 +10,9 @@ data class PermissionDisplay(val id: String, val reference: String, val kind: Pe
     val decision: String?, val grant: String?, val conversation: String?, val task: String?, val step: String?,
     val openingRevision: ULong?, val requester: String?, val assignee: String?, val executor: String?, val delivery: String?, val reason: String?,
     /** An approval's `confirmation_mode`: `attended_local`, `remote_app` (needs an app-signed grant) or `task_requester`. */
-    val confirmation: String? = null) {
+    val confirmation: String? = null,
+    /** Explicit terminal decision/outcome (`"approved"`, `"denied"`, or `"decided"`) when present on an approval row. */
+    val decisionOutcome: String? = null) {
     override fun toString() = "PermissionDisplay(<redacted>)"
 }
 object PermissionMetadataReader {
@@ -65,6 +67,13 @@ object PermissionMetadataReader {
                     val grantId = safeOptionalString(f, row, "grant_id")
                         ?: safeOptionalString(f, details, "requested_grant_id")
                     val openingRev = safeOptionalUnsigned(f, binding, "opening_revision")
+                    val hasOutcome = try {
+                        f.field(row, "outcome")?.takeIf { it.kind != 110 } != null
+                    } catch (_: Exception) {
+                        false
+                    }
+                    val decisionOutcome = safeOptionalString(f, row, "decision")
+                        ?: if (hasOutcome) "decided" else null
                     PermissionDisplay(
                         "approval:" + ref,
                         ref,
@@ -91,7 +100,8 @@ object PermissionMetadataReader {
                         safeOptionalString(f, binding, "executor_device_id"),
                         null,
                         safeOptionalString(f, row, "reason_code"),
-                        safeOptionalString(f, row, "confirmation_mode")
+                        safeOptionalString(f, row, "confirmation_mode"),
+                        decisionOutcome
                     )
                 }
             }

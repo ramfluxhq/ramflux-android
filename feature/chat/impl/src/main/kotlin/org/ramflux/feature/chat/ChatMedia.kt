@@ -5,9 +5,11 @@ package org.ramflux.feature.chat
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -110,6 +112,7 @@ internal fun Attachments(
     row: MessageItem? = null,
     group: Boolean = false,
     showFooterMeta: Boolean = true,
+    provenance: String? = null,
     longClickLabel: String? = null,
     onLongClick: (() -> Unit)? = null
 ) {
@@ -124,6 +127,7 @@ internal fun Attachments(
                 time = time,
                 cap = cap,
                 showFooterMeta = showFooterMeta && idx == voiceNotes.lastIndex && items.size == voiceNotes.size,
+                provenance = if (idx == 0) provenance else null,
                 longClickLabel = longClickLabel,
                 onLongClick = onLongClick,
                 onAction = onAction
@@ -132,12 +136,45 @@ internal fun Attachments(
     }
     val nonVoice = items.filter { !it.voiceNote }
     val visual = nonVoice.filter { it.kind != AttachmentKind.FILE }
+    val visualProvenance = if (voiceNotes.isEmpty()) provenance else null
     if (visual.size >= 2) {
-        Album(visual, own, time, cap, onAction)
+        Album(
+            items = visual,
+            own = own,
+            time = time,
+            cap = cap,
+            onAction = onAction,
+            provenance = visualProvenance,
+            longClickLabel = longClickLabel,
+            onLongClick = onLongClick
+        )
     } else {
-        visual.firstOrNull()?.let { MediaBox(it, own, time, cap, onAction) }
+        visual.firstOrNull()?.let {
+            MediaBox(
+                item = it,
+                own = own,
+                time = time,
+                cap = cap,
+                onAction = onAction,
+                provenance = visualProvenance,
+                longClickLabel = longClickLabel,
+                onLongClick = onLongClick
+            )
+        }
     }
-    nonVoice.filter { it.kind == AttachmentKind.FILE }.forEach { FileAttachment(it, time, cap, onAction) }
+    val files = nonVoice.filter { it.kind == AttachmentKind.FILE }
+    val fileProvenance = if (voiceNotes.isEmpty() && visual.isEmpty()) provenance else null
+    files.forEachIndexed { idx, item ->
+        FileAttachment(
+            item = item,
+            time = time,
+            cap = cap,
+            onAction = onAction,
+            provenance = if (idx == 0) fileProvenance else null,
+            longClickLabel = longClickLabel,
+            onLongClick = onLongClick
+        )
+    }
 }
 
 /**
@@ -448,8 +485,17 @@ private fun description(item: AttachmentItem) = stringResource(
     }
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onAction: (ChatAction) -> Unit) {
+private fun FileAttachment(
+    item: AttachmentItem,
+    time: String?,
+    cap: Dp,
+    onAction: (ChatAction) -> Unit,
+    provenance: String? = null,
+    longClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null
+) {
     val status = statusText(item)
     val size = sizeText(LocalContext.current, item.size)
     val transferring = item.status in TRANSFERRING
@@ -477,12 +523,22 @@ private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onActio
         status == null -> size
         else -> stringResource(R.string.chat_file_meta, size, status)
     }
+    val tapMod = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            onClick = { onAction(ChatAction.OpenAttachment(item.key)) },
+            onLongClick = onLongClick,
+            onLongClickLabel = longClickLabel
+        )
+    } else {
+        Modifier.clickable { onAction(ChatAction.OpenAttachment(item.key)) }
+    }
     Column(horizontalAlignment = Alignment.End) {
         KitBubble(
             "",
-            Modifier.clickable { onAction(ChatAction.OpenAttachment(item.key)) }.testTag("attachment-" + item.key),
+            tapMod.testTag("attachment-" + item.key),
             kind = KitBubbleKind.File,
             time = time,
+            provenance = provenance,
             fileName = item.fileName.ifEmpty { stringResource(R.string.chat_attach_file) },
             fileMeta = meta,
             fileIcon = statusIcon(item) ?: "file-text",
@@ -515,7 +571,16 @@ private fun FileAttachment(item: AttachmentItem, time: String?, cap: Dp, onActio
 
 /** One picture, animation or video sized from message data; videos never play in the timeline. */
 @Composable
-private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp, onAction: (ChatAction) -> Unit) {
+private fun MediaBox(
+    item: AttachmentItem,
+    own: Boolean,
+    time: String?,
+    cap: Dp,
+    onAction: (ChatAction) -> Unit,
+    provenance: String? = null,
+    longClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null
+) {
     val target = with(LocalDensity.current) { cap.roundToPx() }
     val path = item.decodable
     val video = item.kind == AttachmentKind.VIDEO
@@ -534,60 +599,82 @@ private fun MediaBox(item: AttachmentItem, own: Boolean, time: String?, cap: Dp,
     val dimmed = item.status in DIMMED
     // An own item whose staged copy is gone shows its kind and name, never a blank box.
     val lost = dimmed && path == null && item.outgoing && statusIcon(item) == null
-    KitMediaBubble(
-        image,
-        item.aspect,
-        own,
-        Modifier.onGloballyPositioned { share = visibleShare(it) },
-        icon = when {
-            transferring -> null
-            lost -> kindGlyph(item)
-            else -> statusIcon(item)
-        },
-        status = when {
-            transferring -> null
-            lost -> org.ramflux.designsystem.Bidi.sanitize(
-                item.fileName,
-                org.ramflux.designsystem.UntrustedKind.FileName
-            ).ifEmpty { description(item) }
-            else -> statusText(item)
-        },
-        time = time,
-        badge = duration?.let(::mediaClock),
-        description = description(item),
-        maxWidth = cap,
-        onClick = { onAction(ChatAction.OpenAttachment(item.key)) },
-        tag = "attachment-" + item.key,
-        glyph = if (video) "play" else null,
-        content = if (path != null && item.animated && !video) {
-            // A dimmed own animation holds its first frame.
-            {
-                MediaAnimatedImage(
-                    path,
-                    item.key,
-                    target,
-                    !dimmed && autoplay && share >= MediaMotion.VISIBLE_SHARE,
-                    Modifier.fillMaxSize()
-                )
-            }
-        } else {
-            null
-        },
-        overlay = if (transferring) {
-            {
-                BoxWithConstraints(Modifier.matchParentSize()) {
-                    TransferOverlay(item, compact = false, onAction = onAction, height = maxHeight)
+    Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
+        if (!provenance.isNullOrBlank()) {
+            KitMeta(
+                provenance,
+                Modifier.widthIn(max = cap).padding(bottom = (LocalRFTheme.current.gap * MEDIA_PROVENANCE_GAP).dp),
+                tag = "bubble-provenance"
+            )
+        }
+        KitMediaBubble(
+            image,
+            item.aspect,
+            own,
+            Modifier.onGloballyPositioned { share = visibleShare(it) },
+            icon = when {
+                transferring -> null
+                lost -> kindGlyph(item)
+                else -> statusIcon(item)
+            },
+            status = when {
+                transferring -> null
+                lost -> org.ramflux.designsystem.Bidi.sanitize(
+                    item.fileName,
+                    org.ramflux.designsystem.UntrustedKind.FileName
+                ).ifEmpty { description(item) }
+                else -> statusText(item)
+            },
+            time = time,
+            badge = duration?.let(::mediaClock),
+            description = description(item),
+            maxWidth = cap,
+            onClick = { onAction(ChatAction.OpenAttachment(item.key)) },
+            onLongClick = onLongClick,
+            longClickLabel = longClickLabel,
+            tag = "attachment-" + item.key,
+            glyph = if (video) "play" else null,
+            content = if (path != null && item.animated && !video) {
+                // A dimmed own animation holds its first frame.
+                {
+                    MediaAnimatedImage(
+                        path,
+                        item.key,
+                        target,
+                        !dimmed && autoplay && share >= MediaMotion.VISIBLE_SHARE,
+                        Modifier.fillMaxSize()
+                    )
                 }
-            }
-        } else {
-            null
-        },
-        dimmed = dimmed
-    )
+            } else {
+                null
+            },
+            overlay = if (transferring) {
+                {
+                    BoxWithConstraints(Modifier.matchParentSize()) {
+                        TransferOverlay(item, compact = false, onAction = onAction, height = maxHeight)
+                    }
+                }
+            } else {
+                null
+            },
+            dimmed = dimmed
+        )
+    }
 }
 
+private const val MEDIA_PROVENANCE_GAP = 0.125f
+
 @Composable
-private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap: Dp, onAction: (ChatAction) -> Unit) {
+private fun Album(
+    items: List<AttachmentItem>,
+    own: Boolean,
+    time: String?,
+    cap: Dp,
+    onAction: (ChatAction) -> Unit,
+    provenance: String? = null,
+    longClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null
+) {
     val label = pluralStringResource(R.plurals.chat_media_album, items.size, items.size)
     val extra = items.size - ALBUM_TILES
     var share by remember { mutableFloatStateOf(0f) }
@@ -599,6 +686,13 @@ private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap:
     val moving = items.filter { it.status in TRANSFERRING }
     val deleting = items.any { it.status == AttachmentStatus.DELETING }
     Column(horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
+        if (!provenance.isNullOrBlank()) {
+            KitMeta(
+                provenance,
+                Modifier.widthIn(max = cap).padding(bottom = (LocalRFTheme.current.gap * MEDIA_PROVENANCE_GAP).dp),
+                tag = "bubble-provenance"
+            )
+        }
         KitAlbumGrid(
             items.size,
             own,
@@ -609,7 +703,16 @@ private fun Album(items: List<AttachmentItem>, own: Boolean, time: String?, cap:
             tag = "album-" + items.first().messageId
         ) { index, modifier ->
             val item = items[index]
-            AlbumTile(item, modifier, edge, autoplay && share >= MediaMotion.VISIBLE_SHARE, onAction, progressOnly = outgoing)
+            AlbumTile(
+                item,
+                modifier,
+                edge,
+                autoplay && share >= MediaMotion.VISIBLE_SHARE,
+                onAction,
+                progressOnly = outgoing,
+                longClickLabel = longClickLabel,
+                onLongClick = onLongClick
+            )
         }
         if (moving.isNotEmpty()) AlbumStatus(moving, outgoing, cap, onAction)
         // A delete for everyone of an album says so once, in the album's row, with no controls.
@@ -665,6 +768,7 @@ private fun AlbumStatus(moving: List<AttachmentItem>, outgoing: Boolean, cap: Dp
 /** States of an album tile that can no longer be opened; the tile names them in words where it has room. */
 private val TERMINAL = setOf(AttachmentStatus.EXPIRED, AttachmentStatus.REVOKED, AttachmentStatus.NOT_ON_DEVICE, AttachmentStatus.FAILED)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumTile(
     item: AttachmentItem,
@@ -672,7 +776,9 @@ private fun AlbumTile(
     edge: Dp,
     play: Boolean,
     onAction: (ChatAction) -> Unit,
-    progressOnly: Boolean = false
+    progressOnly: Boolean = false,
+    longClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null
 ) {
     val theme = LocalRFTheme.current
     val target = with(LocalDensity.current) { edge.roundToPx() }
@@ -683,9 +789,18 @@ private fun AlbumTile(
     val label = state?.let { stringResource(R.string.chat_media_tile_state, kind, it) } ?: kind
     val cancelLabel = cancelLabel(item, kind)
     val transferring = item.status in TRANSFERRING
+    val tapMod = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            onClick = { onAction(ChatAction.OpenAttachment(item.key)) },
+            onLongClick = onLongClick,
+            onLongClickLabel = longClickLabel
+        )
+    } else {
+        Modifier.clickable { onAction(ChatAction.OpenAttachment(item.key)) }
+    }
     Box(
         modifier
-            .clickable { onAction(ChatAction.OpenAttachment(item.key)) }
+            .then(tapMod)
             .semantics {
                 contentDescription = label
                 // Cancel of one tile stays reachable with TalkBack when the tile has no room for its own control.

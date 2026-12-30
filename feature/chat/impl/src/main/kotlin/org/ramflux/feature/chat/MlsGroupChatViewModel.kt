@@ -9,6 +9,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
 import javax.inject.Inject
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toPersistentMap
+import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -51,6 +53,7 @@ import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.MlsTimelineState
 import org.ramflux.data.MlsTimelineWindow
 import org.ramflux.data.NoMediaStager
+import org.ramflux.data.NotepadSpec
 import org.ramflux.data.StickerGuard
 import org.ramflux.data.UnavailableAgentDirectory
 import org.ramflux.data.admin
@@ -252,11 +255,33 @@ class MlsGroupChatViewModel(
         } else {
             null
         }
+        val reactorMap = LinkedHashMap<String, ReactorProfile>()
+        val selfSet = linkedSetOf(
+            ids.account,
+            ids.account.removePrefix("principal-"),
+            "principal-" + ids.account.removePrefix("principal-")
+        )
+        for (member in remote.members.rows) {
+            if (member.isMe) {
+                selfSet.add(member.anchor)
+                selfSet.add("principal-" + member.anchor.removePrefix("principal-"))
+            }
+            val display = member.display?.trim()?.takeIf { it.isNotEmpty() }.orEmpty()
+            val profile = ReactorProfile(display, member.aiFlag)
+            reactorMap[member.anchor] = profile
+            val bare = member.anchor.removePrefix("principal-")
+            if (bare.isNotEmpty()) {
+                reactorMap[bare] = profile
+                reactorMap["principal-" + bare] = profile
+            }
+        }
         return ChatState(
             conversationId = ids.group,
             groupId = ids.group,
             title = ids.title?.let { UiText.Data(it) } ?: remote.info.group?.name?.let { UiText.Data(it) },
             peerAvatarPath = avatarPath,
+            reactorDirectory = reactorMap.toPersistentMap(),
+            selfPrincipals = selfSet.toPersistentSet(),
             rows = rows,
             loading = t.loading,
             loaded = t.loaded,
@@ -482,6 +507,7 @@ class MlsGroupChatViewModel(
                 }
             }
             is ChatAction.React -> react(target, action.token, action.messageId)
+            is ChatAction.SaveToNotepad -> saveToNotepad(target, action.messageId)
             ChatAction.CancelComposer -> local.value = local.value.let { cur ->
                 val editing = cur.composer == ComposerMode.EDIT
                 cur.copy(
@@ -1234,6 +1260,31 @@ class MlsGroupChatViewModel(
         if (target == null || post.postId.isEmpty() || post.state == MlsGroupPostState.Deleted || state.value.mls?.readOnly != null) return
         val remove = post.reactions.any { it.token == token && it.mine }
         viewModelScope.launch { session.reactPost(target.account, target.group, post.postId, token, remove) }
+    }
+
+    private fun saveToNotepad(target: Ids?, messageId: String? = null) {
+        val id = messageId ?: local.value.selectedId
+        local.value = local.value.copy(selectedId = null, attachmentError = null)
+        if (target == null) return
+        val item = rowOf(id)
+        val post = postOf(id) ?: return
+        if (post.postId.isEmpty() || post.state == MlsGroupPostState.Deleted || item?.line != null) return
+        val rawGroupName = latestInfo.group?.name?.takeIf { it.isNotBlank() }
+            ?: target.title?.takeIf { it.isNotBlank() }
+        val cleanSourceLabel = NotepadSpec.sanitizeSourceLabel(rawGroupName)
+        viewModelScope.launch {
+            when (val res = session.savePostToNotepad(target.account, target.group, post.postId, cleanSourceLabel)) {
+                is ClientResult.Ready -> if (ids.value == target) channel.send(ChatEvent.SavedToNotepad)
+                is ClientResult.Failed -> if (ids.value == target) {
+                    local.value = local.value.copy(
+                        attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                    )
+                }
+                is ClientResult.Unavailable -> if (ids.value == target) {
+                    local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_error_unavailable))
+                }
+            }
+        }
     }
 
     private fun postOf(rowId: String?) = rowId?.removePrefix(MlsGroupChatMapping.POSTED)?.toLongOrNull()?.let { slot ->

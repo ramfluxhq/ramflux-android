@@ -216,9 +216,27 @@ enum class GroupReason {
     /** For a local row: whether Retry or "Send again" is offered (not when the files to send are gone). */
     val canRetry: Boolean = true,
     /** An MLS group card surface bound to this post via the SDK `card.session.*` pipeline; null for non-card rows. */
-    val card: CardItem? = null
+    val card: CardItem? = null,
+    /** Non-blank raw source display name projected on notes saved via `conversation.save_to_notepad`. */
+    val sourceLabel: String? = null
 ) : TimelineItem {
     override fun toString() = "MessageItem(<redacted>)"
+}
+
+/** Resolved display identity for reactor attribution in the Reaction Details bottom sheet. */
+@Immutable data class ReactorProfile(val name: String, val ai: Boolean = false) {
+    override fun toString() = "ReactorProfile(<redacted>)"
+}
+
+/** Pending PRX agent run approval (`agent.approval.list`) rendered inline inside [ChatScreen] for single-tap decision. */
+@Immutable data class InlineAgentApprovalUi(
+    val approvalId: String,
+    val agentLabel: String,
+    val tool: String,
+    val preview: String,
+    val expiresAt: String
+) {
+    override fun toString() = "InlineAgentApprovalUi(<redacted>)"
 }
 
 /** The PRX history erase of this conversation as shown under the timeline; [retry] offers erasing again. */
@@ -290,7 +308,19 @@ enum class GroupReason {
     /** True while a stop request (`agent.turn.stop`) is in flight for an active agent reply. */
     val stoppingAgentTurn: Boolean = false,
     /** Pending host confirmation for a DM task cancellation or approval decision; null when none is open. */
-    val pendingTaskConfirm: TaskConfirm? = null
+    val pendingTaskConfirm: TaskConfirm? = null,
+    /** True when this conversation is the account's built-in personal E2EE Notepad (`notepad:...`). */
+    val isNotepad: Boolean = false,
+    /** True when the Clear Notepad destructive confirmation dialog is open inside Notepad. */
+    val confirmClearNotepad: Boolean = false,
+    /** True while `conversation.purge` on Notepad is in flight. */
+    val clearingNotepad: Boolean = false,
+    /** Pending `agent.approval.list` requests targeting this conversation (`status == "pending" && decision == null`). */
+    val agentApprovals: ImmutableList<InlineAgentApprovalUi> = persistentListOf(),
+    /** Resolved reactor profiles (human contacts, group members, AI agents) keyed by principal/anchor. */
+    val reactorDirectory: ImmutableMap<String, ReactorProfile> = persistentMapOf(),
+    /** Identifiers belonging to the signed-in account so own actor entries are deduplicated against `mine`. */
+    val selfPrincipals: ImmutableSet<String> = persistentSetOf()
 ) {
     override fun toString() = "ChatState(<redacted>)"
 }

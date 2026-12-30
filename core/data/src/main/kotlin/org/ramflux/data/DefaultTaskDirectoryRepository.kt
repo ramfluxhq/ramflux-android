@@ -73,7 +73,7 @@ internal class DefaultTaskDirectoryRepository(transport: RepositoryTransport) : 
         val body = SecretBody.fields { publicText("approval_id", expected.reference) }
         val context = RepositoryContext(account)
         val first = if (approve) access.grantApprove(context, body) else access.grantDeny(context, body)
-        val reply = if (approve && first is CoreResult.Failure && presence.isPresenceRequired(first)) {
+        val reply = if (first is CoreResult.Failure && presence.isPresenceRequired(first)) {
             when (val proof = presence.mint(account, expected.reference)) {
                 is CoreResult.Failure -> return ClientResult.Failed(proof.appProblem())
                 is CoreResult.Success -> {
@@ -81,7 +81,7 @@ internal class DefaultTaskDirectoryRepository(transport: RepositoryTransport) : 
                         publicText("approval_id", expected.reference)
                         publicText("presence_proof", proof.value)
                     }
-                    access.grantApprove(context, retryBody)
+                    if (approve) access.grantApprove(context, retryBody) else access.grantDeny(context, retryBody)
                 }
             }
         } else {
@@ -97,7 +97,7 @@ internal class DefaultTaskDirectoryRepository(transport: RepositoryTransport) : 
             it.map { row -> TaskPermission(row.id, row.reference, when(row.kind) {
                 PermissionDisplayKind.GRANT -> TaskPermissionKind.GRANT; PermissionDisplayKind.APPROVAL -> TaskPermissionKind.APPROVAL; PermissionDisplayKind.RECEIPT -> TaskPermissionKind.RECEIPT
             }, row.server, row.tool, row.status, row.expires, row.scope, row.revoked, row.fullDelegation, row.capabilities.toList(), row.registryHash, row.manifestHash, row.argumentsHash,
-                row.decision, row.grant, row.conversation, row.task, row.step, row.openingRevision, row.requester, row.assignee, row.executor, row.delivery, row.reason, row.confirmation) }
+                row.decision, row.grant, row.conversation, row.task, row.step, row.openingRevision, row.requester, row.assignee, row.executor, row.delivery, row.reason, row.confirmation, row.decisionOutcome) }
         }
     override suspend fun mutate(account: String, attempt: TaskAttempt): ClientResult<TaskOutcome> {
         if (!valid(account) || !Regex("[a-z0-9-]{1,128}").matches(attempt.operationId)) return invalid()

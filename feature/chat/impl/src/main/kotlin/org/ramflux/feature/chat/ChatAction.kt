@@ -230,4 +230,15 @@ sealed interface ChatAction {
     data class TaskRequestApprovalDecision(val taskId: String, val reference: String, val approve: Boolean) : ChatAction
     data object TaskConfirmAction : ChatAction
     data object TaskDismissConfirm : ChatAction
+
+    /** Saves [messageId] (or the selected message/card when null) to the personal Notepad (`conversation.save_to_notepad`). */
+    data class SaveToNotepad(val messageId: String? = null) : ChatAction
+
+    /** Destructive Clear Notepad (`conversation.purge` on `notepad:...`) confirmation actions. */
+    data object AskClearNotepad : ChatAction
+    data object ConfirmClearNotepad : ChatAction
+    data object DismissClearNotepad : ChatAction
+
+    /** Single-tap direct decision on a pending PRX `agent.approval.list` item (`agent.approval.decide`). */
+    data class AgentApprovalDecide(val approvalId: String, val approve: Boolean) : ChatAction
 }

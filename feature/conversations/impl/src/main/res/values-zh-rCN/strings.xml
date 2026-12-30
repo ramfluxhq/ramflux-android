@@ -60,4 +60,12 @@
     <string name="conversations_delete_confirm_title">删除此会话？</string>
     <string name="conversations_delete_confirm_body">此会话中的所有消息和已下载媒体将在此设备上永久清除。</string>
     <string name="conversations_action_cancel">取消</string>
+    <string name="conversations_action_pin">置顶</string>
+    <string name="conversations_action_unpin">取消置顶</string>
+    <string name="conversations_compose_contacts_subtitle">与联系人开始聊天</string>
+    <string name="notepad_title">记事本</string>
+    <string name="notepad_subtitle">个人端到端加密笔记与跨端传文件</string>
+    <string name="notepad_clear_action">清空记事本</string>
+    <string name="notepad_clear_confirm_title">清空记事本？</string>
+    <string name="notepad_clear_confirm_body">记事本中的所有笔记和附件将在你的各台设备上永久清除。</string>
 </resources>

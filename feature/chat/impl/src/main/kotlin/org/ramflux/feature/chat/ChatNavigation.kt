@@ -203,6 +203,9 @@ fun ChatNavigation(
                     clipboard.setText(AnnotatedString(event.text))
                     notice = R.string.chat_copied
                 }
+                ChatEvent.SavedToNotepad -> {
+                    notice = R.string.notepad_saved_toast
+                }
                 is ChatEvent.OpenUrl -> runCatching {
                     // Only web links leave the app; any other scheme in a card link is dropped.
                     val uri = event.url.toUri()
@@ -226,8 +229,8 @@ fun ChatNavigation(
             Modifier,
             rooted,
             showDetails = onDetails != null || groupId == null,
-            showCall = onCall != null,
-            showVideoCall = onVideoCall != null,
+            showCall = onCall != null && !state.isNotepad,
+            showVideoCall = onVideoCall != null && !state.isNotepad,
             showCamera = hasCamera && (onCameraPermission != null || cameraGranted()),
             bottomInset = bottomInset,
             showStorage = onStorage != null,
@@ -256,14 +259,20 @@ fun ChatNavigation(
             }
         }
         notice?.let { text ->
+            val isCheckNotice = text == R.string.chat_copied || text == R.string.notepad_saved_toast
+            val noticeTag = when (text) {
+                R.string.chat_copied -> "chat-copied-toast"
+                R.string.notepad_saved_toast -> "notepad-saved-toast"
+                else -> null
+            }
             KitTipBar(
                 stringResource(text),
-                if (text == R.string.chat_copied) "check" else "info",
+                if (isCheckNotice) "check" else "info",
                 Modifier.align(Alignment.TopCenter).padding(LocalRFTheme.current.gap.dp),
-                tag = if (text == R.string.chat_copied) "chat-copied-toast" else null
+                tag = noticeTag
             )
             LaunchedEffect(text) {
-                delay(if (text == R.string.chat_copied) COPIED_NOTICE_MS else NOTICE_MS)
+                delay(if (isCheckNotice) COPIED_NOTICE_MS else NOTICE_MS)
                 notice = null
             }
         }

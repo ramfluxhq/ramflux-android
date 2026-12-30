@@ -301,14 +301,10 @@ class ChatTaskViewModelTest {
         assertEquals(TaskDecision.CANCEL, tasks.mutations.last().second.decision)
         assertEquals("cancelled", vm.state.value.rows.filterIsInstance<TaskItem>().first { it.task.id == "task-proposed" }.task.state)
 
-        // Approve requires explicit confirmation before calling grant.approve.
+        // Single-tap direct Approve submits immediately without secondary confirmation dialog (`AGENT-APPROVAL-STUCK-P0-FIX-01`).
         vm.onAction(ChatAction.TaskRequestApprovalDecision("task-needs-me", "appr-local-1", approve = true))
         runCurrent()
-        val approveConfirm = vm.state.value.pendingTaskConfirm as TaskConfirm.DecideApproval
-        assertTrue(approveConfirm.approve)
-        assertTrue(tasks.approvalDecisions.isEmpty())
-        vm.onAction(ChatAction.TaskConfirmAction)
-        runCurrent()
+        assertNull(vm.state.value.pendingTaskConfirm)
         assertEquals(1, tasks.approvalDecisions.size)
         assertEquals("appr-local-1", tasks.approvalDecisions.single().second.reference)
         assertTrue(tasks.approvalDecisions.single().third)
@@ -317,14 +313,13 @@ class ChatTaskViewModelTest {
             vm.state.value.rows.filterIsInstance<TaskItem>().first { it.task.id == "task-needs-me" }.approvals.single().status
         )
 
-        // Deny standalone approval requires confirmation and calls grant.deny.
+        // Single-tap direct Deny on standalone approval submits immediately and evicts the standalone card.
         vm.onAction(ChatAction.TaskRequestApprovalDecision("approval:appr-conv-only", "appr-conv-only", approve = false))
         runCurrent()
-        assertFalse((vm.state.value.pendingTaskConfirm as TaskConfirm.DecideApproval).approve)
-        vm.onAction(ChatAction.TaskConfirmAction)
-        runCurrent()
+        assertNull(vm.state.value.pendingTaskConfirm)
         assertEquals("appr-conv-only", tasks.approvalDecisions.last().second.reference)
         assertFalse(tasks.approvalDecisions.last().third)
+        assertFalse(vm.state.value.rows.filterIsInstance<TaskItem>().any { it.standaloneApproval })
     }
 
     @Test fun negativeControlRemoteAppApprovalRefusesApproveFailClosedAndAllowsOnlyDeny() = runTest(timeout = 5.seconds) {
@@ -348,12 +343,10 @@ class ChatTaskViewModelTest {
         runCurrent()
         assertTrue(tasks.approvalDecisions.isEmpty())
 
-        // Deny IS allowed for remote_app after confirmation.
+        // Single-tap Deny IS allowed directly for remote_app without a secondary confirmation dialog.
         vm.onAction(ChatAction.TaskRequestApprovalDecision("task-needs-me", "appr-remote-1", approve = false))
         runCurrent()
-        assertNotNull(vm.state.value.pendingTaskConfirm)
-        vm.onAction(ChatAction.TaskConfirmAction)
-        runCurrent()
+        assertNull(vm.state.value.pendingTaskConfirm)
         assertEquals(1, tasks.approvalDecisions.size)
         assertFalse(tasks.approvalDecisions.single().third)
     }

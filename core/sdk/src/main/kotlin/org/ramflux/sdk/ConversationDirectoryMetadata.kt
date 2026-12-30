@@ -35,7 +35,21 @@ data class ConversationDirectoryEntry(
     /** True when the conversation row directly advertises `voice_call_capable: true`. */
     val peerVoiceCallCapable: Boolean = false,
     /** Local account's own `self_principal_id` when projected on the conversation row, never treated as a direct peer. */
-    val selfPrincipalId: String? = null
+    val selfPrincipalId: String? = null,
+    /** True when this row is the account's canonical Personal E2EE Notepad (`notepad:<43-char-base64url>`). */
+    val isNotepad: Boolean = false,
+    /** True when this conversation is pinned to the top of the conversation list (`conversation.pin`). */
+    val pinned: Boolean = false,
+    /** Optional sort rank among pinned conversations (`pin_order`). */
+    val pinOrder: Long? = null,
+    /** True when OS/in-app notifications and unread inflation are strictly suppressed for this row/event. */
+    val notificationSuppressed: Boolean = false
+)
+/** Direct lookup payload of `conversation.notepad.get`. */
+data class ConversationNotepadMetadata(
+    val conversationId: String,
+    val isNotepad: Boolean,
+    val row: ConversationDirectoryEntry?
 )
 /** One event of the directory topics; [row] is null when the frame carries no usable row. */
 data class ConversationDirectoryEvent(val topic: String?, val row: ConversationDirectoryEntry?)
@@ -46,23 +60,35 @@ object ConversationDirectoryMetadataReader {
         reply.useOnce { raw ->
             val fields = DisplayFields(raw)
             val rows = fields.rows("conversations").map { row ->
-                val participants = participantNames(fields, row)
-                val preview = previewOf(fields, row)
-                ConversationDirectoryEntry(requireNotNull(fields.text(row, "id", true)), fields.text(row, "title"),
-                    fields.unsigned(row, "unread_count"), fields.boolean(row, "archived"), fields.boolean(row, "hidden"),
-                    fields.boolean(row, "is_unread"),
-                    fields.optionalSigned(row, "last_activity")?.takeIf { it != 0L }?.let(::normalizeEpochSeconds)?.takeIf { it != 0L },
-                    fields.text(row, "kind"), participants, fields.optionalBoolean(row, "muted") == true, directPeer(fields, row),
-                    groupOf(fields, row), peerName(fields, row), preview.kind, preview.text,
-                    previewVoiceNote = preview.voiceNote,
-                    previewDurationMs = preview.durationMs,
-                    previewDurationText = preview.durationText,
-                    peerPrincipalId = peerPrincipal(fields, row),
-                    peerVoiceCallCapable = peerVoiceCapable(fields, row),
-                    selfPrincipalId = selfPrincipal(fields, row))
+                decodeDirectoryRow(fields, row, requireId = true)
             }
             require(rows.map { it.id }.distinct().size == rows.size)
             CoreResult.Success(ConversationDirectoryMetadata(rows, fields.text(fields.root, "next_cursor")))
+        }
+    } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
+    finally { reply.close() }
+
+    /** Reads `conversation.notepad.get` (`{conversation_id, is_notepad, conversation?}`). */
+    fun notepad(reply: SecretReply): CoreResult<ConversationNotepadMetadata> = try {
+        reply.useOnce { raw ->
+            val fields = DisplayFields(raw)
+            val nested = fields.field(fields.root, "conversation")?.takeIf { it.kind == 123 }
+            val conversationId = fields.text(fields.root, "conversation_id")?.takeIf { it.isNotEmpty() && it.length <= 4096 }
+                ?: nested?.let { fields.text(it, "id") }?.takeIf { it.isNotEmpty() && it.length <= 4096 }
+                ?: throw IllegalArgumentException("missing notepad conversation_id")
+            require(conversationId.startsWith(NOTEPAD_ID_PREFIX))
+            val parsedRow = nested?.let {
+                runCatching {
+                    decodeDirectoryRow(fields, it, requireId = false, fallbackId = conversationId, strict = false)
+                }.getOrNull()
+            }
+            CoreResult.Success(
+                ConversationNotepadMetadata(
+                    conversationId = conversationId,
+                    isNotepad = true,
+                    row = parsedRow
+                )
+            )
         }
     } catch (_: Exception) { CoreResult.Failure(CoreError.InvalidResponse()) }
     finally { reply.close() }
@@ -80,6 +106,82 @@ object ConversationDirectoryMetadataReader {
         }
     } catch (_: Exception) { ConversationDirectoryEvent(null, null) }
     finally { reply.close() }
+}
+
+private const val NOTEPAD_ID_PREFIX = "notepad:"
+
+private fun decodeDirectoryRow(
+    fields: DisplayFields,
+    row: ByteJson.Node,
+    requireId: Boolean,
+    fallbackId: String? = null,
+    bodySuppressed: Boolean = false,
+    strict: Boolean = true
+): ConversationDirectoryEntry {
+    val id = if (requireId) {
+        requireNotNull(fields.text(row, "id", true))
+    } else {
+        fields.text(row, "id")?.takeIf { it.isNotEmpty() && it.length <= 4096 } ?: requireNotNull(fallbackId)
+    }
+    val kind = fields.text(row, "kind")
+    val peerKind = runCatching { fields.text(row, "peer_kind") }.getOrNull()
+    val explicitNotepad = runCatching { fields.optionalBoolean(row, "is_notepad") }.getOrNull() == true
+    val isNotepad = id.startsWith(NOTEPAD_ID_PREFIX) || kind == "notepad" || peerKind == "notepad" || explicitNotepad
+    val rowSuppressed = runCatching { fields.optionalBoolean(row, "notification_suppressed") }.getOrNull() == true
+    val suppressed = isNotepad || bodySuppressed || rowSuppressed
+    val parsedUnread = if (strict) {
+        fields.unsigned(row, "unread_count")
+    } else {
+        runCatching { fields.unsigned(row, "unread_count") }.getOrDefault(0uL)
+    }
+    val parsedIsUnread = if (strict) {
+        fields.boolean(row, "is_unread")
+    } else {
+        runCatching { fields.boolean(row, "is_unread") }.getOrDefault(false)
+    }
+    val archived = if (strict) {
+        fields.boolean(row, "archived")
+    } else {
+        runCatching { fields.boolean(row, "archived") }.getOrDefault(false)
+    }
+    val hidden = if (strict) {
+        fields.boolean(row, "hidden")
+    } else {
+        runCatching { fields.boolean(row, "hidden") }.getOrDefault(false)
+    }
+    val rawUnread = if (suppressed) 0uL else parsedUnread
+    val rawIsUnread = if (suppressed) false else parsedIsUnread
+    val pinned = runCatching { fields.optionalBoolean(row, "pinned") }.getOrNull() == true
+    val pinOrder = runCatching { fields.optionalSigned(row, "pin_order") }.getOrNull()
+    val participants = participantNames(fields, row)
+    val preview = previewOf(fields, row)
+    return ConversationDirectoryEntry(
+        id = id,
+        title = fields.text(row, "title"),
+        unread = rawUnread,
+        archived = archived,
+        hidden = hidden,
+        isUnread = rawIsUnread,
+        lastActivity = fields.optionalSigned(row, "last_activity")?.takeIf { it != 0L }?.let(::normalizeEpochSeconds)?.takeIf { it != 0L },
+        kind = if (isNotepad && kind.isNullOrBlank()) "notepad" else kind,
+        participants = participants,
+        muted = runCatching { fields.optionalBoolean(row, "muted") }.getOrNull() == true,
+        peer = if (isNotepad) null else directPeer(fields, row),
+        groupId = if (isNotepad) null else groupOf(fields, row),
+        peerName = if (isNotepad) null else peerName(fields, row),
+        previewKind = preview.kind,
+        previewText = preview.text,
+        previewVoiceNote = preview.voiceNote,
+        previewDurationMs = preview.durationMs,
+        previewDurationText = preview.durationText,
+        peerPrincipalId = if (isNotepad) null else peerPrincipal(fields, row),
+        peerVoiceCallCapable = if (isNotepad) false else peerVoiceCapable(fields, row),
+        selfPrincipalId = selfPrincipal(fields, row),
+        isNotepad = isNotepad,
+        pinned = pinned,
+        pinOrder = pinOrder,
+        notificationSuppressed = suppressed
+    )
 }
 
 /** The recipient commitment of a direct route; a route that does not read is omitted, never a failure. */
@@ -174,6 +276,7 @@ private fun participantNames(fields: DisplayFields, row: ByteJson.Node): List<St
 
 private fun eventRow(fields: DisplayFields, topic: String?): ConversationDirectoryEntry? = try {
     val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 }
+    val bodySuppressed = body?.let { runCatching { fields.optionalBoolean(it, "notification_suppressed") }.getOrNull() } == true
     val row = when (topic) {
         "conversation.changed" -> body
         "message.received" -> body?.let { fields.field(it, "conversation") }?.takeIf { it.kind == 123 }
@@ -183,21 +286,18 @@ private fun eventRow(fields: DisplayFields, topic: String?): ConversationDirecto
     when {
         row == null || id == null -> null
         fields.optionalBoolean(row, "removed") == true ->
-            ConversationDirectoryEntry(id, null, 0uL, archived = false, hidden = true, isUnread = false, lastActivity = null)
-        else -> {
-            val preview = previewOf(fields, row)
-            ConversationDirectoryEntry(id, fields.text(row, "title"), fields.unsigned(row, "unread_count"), fields.boolean(row, "archived"),
-                fields.boolean(row, "hidden"), fields.boolean(row, "is_unread"),
-                fields.optionalSigned(row, "last_activity")?.takeIf { it != 0L }?.let(::normalizeEpochSeconds)?.takeIf { it != 0L },
-                fields.text(row, "kind"), participantNames(fields, row), fields.optionalBoolean(row, "muted") == true,
-                peer = directPeer(fields, row), groupId = groupOf(fields, row), peerName = peerName(fields, row),
-                previewKind = preview.kind, previewText = preview.text,
-                previewVoiceNote = preview.voiceNote, previewDurationMs = preview.durationMs,
-                previewDurationText = preview.durationText,
-                peerPrincipalId = peerPrincipal(fields, row),
-                peerVoiceCallCapable = peerVoiceCapable(fields, row),
-                selfPrincipalId = selfPrincipal(fields, row))
-        }
+            ConversationDirectoryEntry(
+                id,
+                null,
+                0uL,
+                archived = false,
+                hidden = true,
+                isUnread = false,
+                lastActivity = null,
+                isNotepad = id.startsWith(NOTEPAD_ID_PREFIX),
+                notificationSuppressed = id.startsWith(NOTEPAD_ID_PREFIX) || bodySuppressed
+            )
+        else -> decodeDirectoryRow(fields, row, requireId = false, fallbackId = id, bodySuppressed = bodySuppressed)
     }
 } catch (_: Exception) { null }
 

@@ -323,4 +323,6 @@
     <string name="group_conversation_delete">Delete conversation</string>
     <string name="group_conversation_delete_title">Delete conversation?</string>
     <string name="group_conversation_delete_body">All messages and downloaded media in this conversation will be permanently erased on this device.</string>
+    <string name="group_conversation_pin">Pin</string>
+    <string name="group_conversation_unpin">Unpin</string>
 </resources>

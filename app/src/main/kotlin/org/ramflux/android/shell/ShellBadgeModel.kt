@@ -31,6 +31,7 @@ import org.ramflux.data.MlsGroupListState
 import org.ramflux.data.MlsGroupLiveState
 import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupSession
+import org.ramflux.data.NotepadSpec
 import org.ramflux.data.appLockCovers
 import org.ramflux.data.isLive
 
@@ -96,7 +97,10 @@ internal fun computeShellBadges(
             }
     }
     val directUnread = directoryRows.asSequence()
-        .filter { !it.group && !it.archived && !it.hidden && !it.muted }
+        .filter { row ->
+            !row.group && !row.archived && !row.hidden && !row.muted &&
+                !row.isNotepad && !row.notificationSuppressed && !NotepadSpec.isNotepadId(row.id)
+        }
         .fold(0uL) { acc, row -> saturatingAdd(acc, unreadContribution(row)) }
     return ShellBadges(
         messages = saturatingAdd(directUnread, groupsUnread),

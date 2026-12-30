@@ -38,12 +38,31 @@ internal class DefaultConversationDirectoryRepository(
             is CoreResult.Success -> when (val decoded = ConversationDirectoryMetadataReader.read(result.value)) {
                 is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
                 is CoreResult.Success -> {
-                    val visible = decoded.value.rows.filter { !it.archived && !it.hidden }
+                    val visible = decoded.value.rows.filter { row ->
+                        !row.hidden && (row.isNotepad || NotepadSpec.isNotepadId(row.id) || row.kind == "notepad" || !row.archived)
+                    }
                     // Names come from the SDK; the AI marker of direct peers from one contact lookup per page.
                     val wanted = visible.filter { it.isDirect() }.flatMapTo(HashSet()) { it.directPeerKeys(account) }
                     val peers = directory.peers(account, wanted)
                     val dmRows = visible.map { it.summary(peers, account) }
-                    val merged = if (cursor == null) mergeMlsGroups(account, dmRows, archivedWanted = false) else dmRows
+                    val merged = if (cursor == null) {
+                        val withNotepad = if (
+                            decoded.value.nextCursor != null &&
+                            decoded.value.rows.none { it.isNotepad || NotepadSpec.isNotepadId(it.id) || it.kind == "notepad" }
+                        ) {
+                            val notepad = (getNotepad(account) as? ClientResult.Ready)?.value
+                            if (notepad != null && !notepad.hidden && !notepad.archived && dmRows.none { it.id == notepad.id }) {
+                                dmRows + notepad
+                            } else {
+                                dmRows
+                            }
+                        } else {
+                            dmRows
+                        }
+                        mergeMlsGroups(account, withNotepad, archivedWanted = false)
+                    } else {
+                        dmRows.sortedWith(CONVERSATION_SUMMARY_ORDER)
+                    }
                     ClientResult.Ready(ConversationPage(merged, decoded.value.nextCursor))
                 }
             }
@@ -68,7 +87,9 @@ internal class DefaultConversationDirectoryRepository(
                     is CoreResult.Success -> decoded.value
                 }
             }
-            archivedEntries += page.rows.filter { it.archived && !it.hidden }
+            archivedEntries += page.rows.filter { row ->
+                row.archived && !row.hidden && !row.isNotepad && !NotepadSpec.isNotepadId(row.id) && row.kind != "notepad"
+            }
             val candidate = page.nextCursor
             if (candidate == null || candidate.length > 8192 || !seenCursors.add(candidate) || archivedEntries.isNotEmpty()) {
                 nextCursor = candidate?.takeIf { candidate.length <= 8192 }
@@ -79,7 +100,11 @@ internal class DefaultConversationDirectoryRepository(
         val wanted = archivedEntries.filter { it.isDirect() }.flatMapTo(HashSet()) { it.directPeerKeys(account) }
         val peers = directory.peers(account, wanted)
         val dmRows = archivedEntries.map { it.summary(peers, account) }
-        val merged = if (cursor == null) mergeMlsGroups(account, dmRows, archivedWanted = true) else dmRows
+        val merged = if (cursor == null) {
+            mergeMlsGroups(account, dmRows, archivedWanted = true)
+        } else {
+            dmRows.sortedWith(CONVERSATION_SUMMARY_ORDER)
+        }
         return ClientResult.Ready(ConversationPage(merged, nextCursor))
     }
 
@@ -116,6 +141,101 @@ internal class DefaultConversationDirectoryRepository(
             notifyLocalReadCommitted(account)
         }
         return res
+    }
+
+    override suspend fun setPinned(
+        account: String,
+        conversation: String,
+        pinned: Boolean,
+        groupId: String?,
+    ): ClientResult<Unit> {
+        if (account.isBlank() || account.length > 4096 || conversation.isBlank() || conversation.length > 4096) {
+            return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        }
+        val resolvedGroup = resolveGroupId(conversation, groupId)
+        val res = if (resolvedGroup != null) {
+            val mls = mlsRepository
+            if (mls != null) {
+                mls.setPinned(account, resolvedGroup, pinned)
+            } else {
+                val body = buildJsonObject {
+                    put("group_id", resolvedGroup)
+                    put("pinned", pinned)
+                }
+                dispatchOptional(groups, GROUP_PIN_METHOD, "group", account, body)
+            }
+        } else {
+            val body = buildJsonObject {
+                put("conversation_id", conversation)
+                put("pinned", pinned)
+            }
+            dispatchOptional(source, CONVERSATION_PIN_METHOD, "conversation", account, body)
+        }
+        if (res is ClientResult.Ready) {
+            onConversationMutated?.invoke(account, conversation)
+            notifyLocalReadCommitted(account)
+        }
+        return res
+    }
+
+    override suspend fun getNotepad(account: String): ClientResult<ConversationSummary> {
+        if (account.isBlank() || account.length > 4096) {
+            return ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+        }
+        val rpc = source.executeOptionalClassifiedReply(
+            method = CONVERSATION_NOTEPAD_GET_METHOD,
+            sdkApi = "conversation",
+            context = RepositoryContext(account),
+            body = buildJsonObject {},
+            hasMethod = hasMethod,
+        )
+        when (rpc) {
+            is CoreResult.Success -> return when (val decoded = ConversationDirectoryMetadataReader.notepad(rpc.value)) {
+                is CoreResult.Success -> {
+                    val row = decoded.value.row
+                    if (row != null) {
+                        ClientResult.Ready(row.summary(emptyMap(), account).copy(isNotepad = true, unread = 0uL, isUnread = false))
+                    } else {
+                        ClientResult.Ready(
+                            ConversationSummary(
+                                id = decoded.value.conversationId,
+                                title = "",
+                                unread = 0uL,
+                                archived = false,
+                                isUnread = false,
+                                isNotepad = true,
+                                notificationSuppressed = true
+                            )
+                        )
+                    }
+                }
+                is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
+            }
+            is CoreResult.Failure -> if (rpc.error !is CoreError.UnsupportedVersion) {
+                return ClientResult.Failed(rpc.error.appProblem())
+            }
+            null -> Unit
+        }
+        // Fallback: scan directory pages for any materialized `notepad:...` row (including hidden == true).
+        var nextCursor: String? = null
+        val seen = HashSet<String>()
+        repeat(MAX_ARCHIVED_SCAN_PAGES) {
+            val body = buildJsonObject { put("limit", PAGE); nextCursor?.let { put("cursor", it) } }
+            val page = when (val result = source.conversationDirectory(RepositoryContext(account), body)) {
+                is CoreResult.Failure -> return ClientResult.Failed(result.error.appProblem())
+                is CoreResult.Success -> when (val decoded = ConversationDirectoryMetadataReader.read(result.value)) {
+                    is CoreResult.Failure -> return ClientResult.Failed(decoded.error.appProblem())
+                    is CoreResult.Success -> decoded.value
+                }
+            }
+            page.rows.firstOrNull { it.isNotepad || NotepadSpec.isNotepadId(it.id) }?.let { found ->
+                return ClientResult.Ready(found.summary(emptyMap(), account).copy(isNotepad = true, unread = 0uL, isUnread = false))
+            }
+            val candidate = page.nextCursor
+            if (candidate == null || candidate.length > 8192 || !seen.add(candidate)) return@repeat
+            nextCursor = candidate
+        }
+        return ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
     }
 
     override suspend fun setHidden(
@@ -218,9 +338,10 @@ internal class DefaultConversationDirectoryRepository(
         archivedWanted: Boolean,
     ): List<ConversationSummary> {
         val reply = groups.list(RepositoryContext(account), buildJsonObject { put("limit", MLS_GROUP_LIMIT) }) as? CoreResult.Success
-            ?: return dmRows
-        val page = (MlsGroupMetadataReader.list(reply.value) as? CoreResult.Success)?.value ?: return dmRows
-        if (page.groups.isEmpty()) return dmRows
+            ?: return dmRows.sortedWith(CONVERSATION_SUMMARY_ORDER)
+        val page = (MlsGroupMetadataReader.list(reply.value) as? CoreResult.Success)?.value
+            ?: return dmRows.sortedWith(CONVERSATION_SUMMARY_ORDER)
+        if (page.groups.isEmpty()) return dmRows.sortedWith(CONVERSATION_SUMMARY_ORDER)
         val existing = dmRows.mapTo(HashSet()) { it.id }
         val groupRows = page.groups
             .filter { !it.hidden && it.archived == archivedWanted && it.groupId !in existing }
@@ -240,10 +361,12 @@ internal class DefaultConversationDirectoryRepository(
                     dissolved = g.state == "dissolved",
                     readLogSeq = g.readLogSeq,
                     lastLogSeq = g.lastLogSeq,
-                    hidden = g.hidden
+                    hidden = g.hidden,
+                    pinned = g.pinned,
+                    pinOrder = g.pinOrder
                 )
             }
-        return (dmRows + groupRows).sortedWith(compareByDescending<ConversationSummary> { it.lastActivity ?: Long.MIN_VALUE }.thenBy { it.id })
+        return (dmRows + groupRows).sortedWith(CONVERSATION_SUMMARY_ORDER)
     }
 
     private fun MlsGroupInfoMetadata.groupPreview(): ConversationPreview {
@@ -343,35 +466,46 @@ internal class DefaultConversationDirectoryRepository(
         )
     }
 
-    override suspend fun searchAvailability(): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
+    override suspend fun searchAvailability(): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
     override suspend fun openAvailability(account: String, conversation: String): ClientResult<Unit> =
         if (account.isNotBlank() && conversation.isNotBlank()) ClientResult.Ready(Unit)
         else ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
 
     /** The SDK's title, else its name of the direct peer; a contact name only when the SDK has none; else a short id. */
     private fun ConversationDirectoryEntry.summary(peers: Map<String, Peer>, account: String? = null): ConversationSummary {
-        val group = kind == "group"
-        val known = directPeerKeys(account).firstNotNullOfOrNull { peers[it] }
-        val sdkTitle = title?.takeIf { it.isNotBlank() } ?: peerName.takeIf { isDirect() }
+        val notepad = isNotepad || NotepadSpec.isNotepadId(id) || kind == "notepad"
+        val group = !notepad && kind == "group"
+        val known = if (notepad) null else directPeerKeys(account).firstNotNullOfOrNull { peers[it] }
+        val sdkTitle = title?.takeIf { it.isNotBlank() } ?: peerName.takeIf { !notepad && isDirect() }
         val named = if (sdkTitle == null) known?.name else null
-        val identifier = sdkTitle == null && named == null && !group
-        val shown = sdkTitle ?: named ?: if (identifier) PeerDirectory.shortIdentifier(peer, id) else id
+        val identifier = !notepad && sdkTitle == null && named == null && !group
+        val shown = when {
+            notepad -> sdkTitle.orEmpty()
+            else -> sdkTitle ?: named ?: if (identifier) PeerDirectory.shortIdentifier(peer, id) else id
+        }
+        val suppressed = notepad || notificationSuppressed
+        val effectiveUnread = if (suppressed) 0uL else unread
         return ConversationSummary(
             id,
             shown,
-            unread,
-            archived,
-            isUnread = unread > 0uL,
+            effectiveUnread,
+            if (notepad) false else archived,
+            isUnread = if (suppressed) false else effectiveUnread > 0uL,
             lastActivity?.takeIf { it > 0L }?.let(::normalizeEpochSeconds)?.takeIf { it > 0L },
             muted,
             group,
             groupId.takeIf { group },
             titleIsIdentifier = identifier,
-            ai = known?.ai == true,
-            voiceCallCapable = peerVoiceCallCapable || known?.voiceCallCapable == true,
-            peer = peer.takeIf { isDirect() },
+            ai = if (notepad) false else known?.ai == true,
+            voiceCallCapable = if (notepad) false else (peerVoiceCallCapable || known?.voiceCallCapable == true),
+            peer = peer.takeIf { !notepad && isDirect() },
             preview = preview(),
-            hidden = hidden
+            hidden = hidden,
+            isNotepad = notepad,
+            pinned = pinned,
+            pinOrder = pinOrder,
+            notificationSuppressed = suppressed
         )
     }
 
@@ -397,11 +531,21 @@ internal class DefaultConversationDirectoryRepository(
         private const val CONVERSATION_ARCHIVE_METHOD = "conversation.archive"
         private const val CONVERSATION_HIDE_METHOD = "conversation.hide"
         private const val CONVERSATION_PURGE_METHOD = "conversation.purge"
+        private const val CONVERSATION_PIN_METHOD = "conversation.pin"
+        private const val CONVERSATION_NOTEPAD_GET_METHOD = "conversation.notepad.get"
         private const val GROUP_ARCHIVE_METHOD = "group.archive"
         private const val GROUP_HIDE_METHOD = "group.hide"
         private const val GROUP_PURGE_METHOD = "group.purge"
+        private const val GROUP_PIN_METHOD = "group.pin"
+        private const val SEARCH_QUERY_METHOD = "search.query"
         private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
         private const val MILLIS_PER_SECOND = 1_000L
+
+        internal val CONVERSATION_SUMMARY_ORDER: Comparator<ConversationSummary> =
+            compareByDescending<ConversationSummary> { it.pinned }
+                .thenBy { if (it.pinned) (it.pinOrder ?: Long.MAX_VALUE) else 0L }
+                .thenByDescending { it.isNotepad }
+                .thenByDescending { it.lastActivity ?: Long.MIN_VALUE }
 
         private fun normalizeEpochSeconds(value: Long): Long =
             if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value

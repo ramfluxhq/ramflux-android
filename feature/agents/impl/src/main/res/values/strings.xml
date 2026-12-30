@@ -151,4 +151,8 @@
     <string name="agents_pending_detail_model">Model: %1$s</string>
     <!-- Pending creation detail line; %1$s is the desktop device identifier -->
     <string name="agents_pending_detail_desktop">Desktop: %1$s</string>
+    <string name="agents_run_approval_heading">Tool approval required</string>
+    <string name="agents_run_approval_tool">Tool: %1$s</string>
+    <string name="agents_run_approval_allow">Approve</string>
+    <string name="agents_run_approval_deny">Deny</string>
 </resources>

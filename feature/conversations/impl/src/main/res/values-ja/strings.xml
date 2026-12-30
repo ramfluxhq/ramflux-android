@@ -49,4 +49,12 @@
     <string name="conversations_delete_confirm_title">この会話を削除しますか？</string>
     <string name="conversations_delete_confirm_body">この会話のすべてのメッセージとダウンロード済みメディアがこの端末から完全に消去されます。</string>
     <string name="conversations_action_cancel">キャンセル</string>
+    <string name="conversations_action_pin">ピン留め</string>
+    <string name="conversations_action_unpin">ピン留めを解除</string>
+    <string name="conversations_compose_contacts_subtitle">連絡先とチャットを始める</string>
+    <string name="notepad_title">メモ帳</string>
+    <string name="notepad_subtitle">エンドツーエンド暗号化の個人メモとファイル転送</string>
+    <string name="notepad_clear_action">メモ帳を消去</string>
+    <string name="notepad_clear_confirm_title">メモ帳を消去しますか？</string>
+    <string name="notepad_clear_confirm_body">メモ帳内のすべてのメモと添付ファイルがお使いの端末から完全に消去されます。</string>
 </resources>

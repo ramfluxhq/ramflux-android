@@ -4,12 +4,14 @@
 package org.ramflux.feature.conversations
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.ramflux.designsystem.LocalAppLockCovered
 
 @Composable
 fun ConversationsNavigation(
@@ -30,6 +32,11 @@ fun ConversationsNavigation(
     val chat by rememberUpdatedState(onOpenChat)
     val compose by rememberUpdatedState(onCompose)
     val requests by rememberUpdatedState(onRequests)
+    var composeSheetOpen by rememberSaveable { mutableStateOf(false) }
+    val appLockCovered = LocalAppLockCovered.current
+    LaunchedEffect(appLockCovered) {
+        if (appLockCovered && composeSheetOpen) composeSheetOpen = false
+    }
     SideEffect { onAtRoot(true) }
     BackHandler(enabled = !rooted) { vm.onAction(ConversationsAction.Back) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onAction(ConversationsAction.Resume) }
@@ -43,10 +50,27 @@ fun ConversationsNavigation(
                 ConversationsEvent.Back -> back()
                 ConversationsEvent.SetupAccount -> setup()
                 is ConversationsEvent.OpenChat -> chat(event.accountId, event.conversationId, event.title, event.groupId)
-                ConversationsEvent.Compose -> compose()
+                ConversationsEvent.Compose -> if (state.accountId != null) {
+                    composeSheetOpen = true
+                } else {
+                    compose()
+                }
                 ConversationsEvent.Requests -> requests()
             }
         }
     }
     ConversationsScreen(state, vm::onAction, modifier, permissionBanner, rooted)
+    if (composeSheetOpen) {
+        ConversationsComposeSheet(
+            onNotepad = {
+                composeSheetOpen = false
+                vm.onAction(ConversationsAction.OpenNotepad)
+            },
+            onNewMessage = {
+                composeSheetOpen = false
+                compose()
+            },
+            onDismiss = { composeSheetOpen = false }
+        )
+    }
 }

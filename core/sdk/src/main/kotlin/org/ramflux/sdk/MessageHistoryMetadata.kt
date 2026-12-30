@@ -49,6 +49,8 @@ data class MessageHistoryEntry(
     val voiceNote: TimelineVoiceNote? = null,
     /** Monotonic played marker from `voice_played` on the read-model row. */
     val voicePlayed: Boolean = false,
+    /** Optional raw provenance label projected by Core on saved Notepad notes (`source_label`). */
+    val sourceLabel: String? = null,
 ) : TimelineMetadata {
     override fun toString() = "MessageHistoryEntry(<redacted>)"
 }
@@ -215,6 +217,17 @@ data class MessageDelivery(
     override fun toString() = "MessageDelivery(<redacted>)"
 }
 
+/** Result of `conversation.save_to_notepad`. */
+data class SavedToNotepadMetadata(
+    val conversationId: String,
+    val messageId: String,
+    val clientMessageId: String? = null,
+    val deliveryState: String = "submitted",
+    val mediaCount: Int = 0,
+) {
+    override fun toString() = "SavedToNotepadMetadata(<redacted>)"
+}
+
 object MessageHistoryMetadataReader {
     private const val SCHEMA = "ramflux.message.read_model.v1"
     private val HIDDEN = setOf(
@@ -344,6 +357,34 @@ object MessageHistoryMetadataReader {
                     clientMessageId = clientMessageId,
                     reason = reason,
                     errorCode = errorCode,
+                ),
+            )
+        }
+    } catch (_: Exception) {
+        CoreResult.Failure(CoreError.InvalidResponse())
+    } finally {
+        reply.close()
+    }
+
+    /** Reads `conversation.save_to_notepad` reply (`{conversation_id, message_id, client_message_id?, delivery_state?, media_count?}`). */
+    fun savedToNotepad(reply: SecretReply): CoreResult<SavedToNotepadMetadata> = try {
+        reply.useOnce { raw ->
+            val fields = DisplayFields(raw)
+            val conversationId = requireNotNull(fields.text(fields.root, "conversation_id", true))
+            require(conversationId.startsWith("notepad:"))
+            val messageId = requireNotNull(fields.text(fields.root, "message_id", true))
+            require(messageId.isNotEmpty() && messageId.toByteArray(Charsets.UTF_8).size <= 256)
+            val clientMessageId = boundedText(fields, fields.root, "client_message_id")
+            val state = fields.text(fields.root, "delivery_state")?.takeIf { it in DELIVERY_STATES } ?: "submitted"
+            val mediaCount = runCatching { fields.optionalUnsigned(fields.root, "media_count") }.getOrNull()
+                ?.coerceIn(0L, MAX_ATTACHMENTS.toLong())?.toInt() ?: 0
+            CoreResult.Success(
+                SavedToNotepadMetadata(
+                    conversationId = conversationId,
+                    messageId = messageId,
+                    clientMessageId = clientMessageId,
+                    deliveryState = state,
+                    mediaCount = mediaCount,
                 ),
             )
         }
@@ -596,7 +637,28 @@ object MessageHistoryMetadataReader {
             hlcMs = hlcMs,
             voiceNote = resolvedVoiceNote,
             voicePlayed = voicePlayed,
+            sourceLabel = if (usable) sourceLabelOf(fields, row) else null,
         )
+    }
+
+    private fun sourceLabelOf(fields: DisplayFields, row: ByteJson.Node): String? {
+        boundedCleanText(fields, row, "source_label", 256)?.let { return it }
+        val savedFrom = fields.field(row, "saved_from")?.takeIf { it.kind == 123 }
+        if (savedFrom != null) {
+            boundedCleanText(fields, savedFrom, "label", 256)?.let { return it }
+            boundedCleanText(fields, savedFrom, "source_label", 256)?.let { return it }
+        }
+        val source = fields.field(row, "source")?.takeIf { it.kind == 123 }
+        if (source != null) {
+            boundedCleanText(fields, source, "label", 256)?.let { return it }
+            boundedCleanText(fields, source, "source_label", 256)?.let { return it }
+        }
+        val nestedMsg = fields.field(row, "content")?.takeIf { it.kind == 123 }
+            ?.let { fields.field(it, "message") }?.takeIf { it.kind == 123 }
+        if (nestedMsg != null) {
+            boundedCleanText(fields, nestedMsg, "source_label", 256)?.let { return it }
+        }
+        return null
     }
 
     private fun nextBefore(fields: DisplayFields): String? {

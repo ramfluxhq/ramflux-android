@@ -49,4 +49,12 @@
     <string name="conversations_delete_confirm_title">¿Eliminar conversación?</string>
     <string name="conversations_delete_confirm_body">Todos los mensajes y archivos multimedia descargados en esta conversación se borrarán permanentemente en este dispositivo.</string>
     <string name="conversations_action_cancel">Cancelar</string>
+    <string name="conversations_action_pin">Fijar</string>
+    <string name="conversations_action_unpin">Desfijar</string>
+    <string name="conversations_compose_contacts_subtitle">Iniciar una conversación con un contacto</string>
+    <string name="notepad_title">Bloc de notas</string>
+    <string name="notepad_subtitle">Notas personales y archivos cifrados de extremo a extremo</string>
+    <string name="notepad_clear_action">Vaciar Bloc de notas</string>
+    <string name="notepad_clear_confirm_title">¿Vaciar Bloc de notas?</string>
+    <string name="notepad_clear_confirm_body">Todas las notas y archivos adjuntos de tu Bloc de notas se borrarán permanentemente en tus dispositivos.</string>
 </resources>

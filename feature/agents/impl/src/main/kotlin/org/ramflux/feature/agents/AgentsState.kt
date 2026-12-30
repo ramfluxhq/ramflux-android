@@ -41,6 +41,18 @@ enum class AgentsPage { LIST, PROFILE, EDIT }
     val desktopDeviceId: String? = null
 )
 
+/** A pending PRX agent run approval (`agent.approval.list`) actionable in a single tap without modal traps. */
+@Immutable data class AgentRunApprovalRow(
+    val approvalId: String,
+    val conversationId: String,
+    val agentLabel: String,
+    val tool: String,
+    val preview: String,
+    val expiresAt: String
+) {
+    override fun toString() = "AgentRunApprovalRow(<redacted>)"
+}
+
 /** A host-confirmed review of an edit or a delete. [target] is the agent name (agent-controlled). */
 @Immutable data class AgentReview(val operation: UiText, val target: String, val explanation: UiText, val account: String)
 
@@ -58,6 +70,7 @@ enum class AgentsPage { LIST, PROFILE, EDIT }
     val selected: AgentProfile? = null,
     val selectedSyncing: Boolean = false,
     val pending: PendingRow? = null,
+    val runApprovals: ImmutableList<AgentRunApprovalRow> = persistentListOf(),
     val name: String = "",
     val responsibility: String = "",
     val nameIssue: UiText? = null,

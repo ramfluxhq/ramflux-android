@@ -24,9 +24,11 @@ import java.text.Normalizer
 import java.util.Locale
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toPersistentList
+import org.ramflux.data.NotepadSpec
 import org.ramflux.designsystem.ExactConversationRow
 import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
@@ -38,6 +40,7 @@ import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitHeaderAction
 import org.ramflux.designsystem.kit.KitIconAvatar
 import org.ramflux.designsystem.kit.KitModalSheet
+import org.ramflux.designsystem.kit.KitNotepadAvatar
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
@@ -73,9 +76,18 @@ fun ConversationsScreen(
     val activeRows = if (state.viewingArchived) state.archivedRows else state.rows
     val firstLoad = state.loading && !state.loaded && activeRows.isEmpty()
     val failedFirst = !state.loaded && !state.loading && state.problem != null
-    // D-11: the field filters the loaded rows by title on this device, case- and width-insensitive. No core call.
+    val localizedNotepadTitle = stringResource(R.string.notepad_title)
+    val localizedNotepadSubtitle = stringResource(R.string.notepad_subtitle)
     var query by rememberSaveable(state.viewingArchived) { mutableStateOf("") }
-    val rows = remember(activeRows, query) { activeRows.matching(query) }
+    val rows = remember(activeRows, query, state.searchResults, localizedNotepadTitle) {
+        val localMatches = activeRows.matching(query, localizedNotepadTitle)
+        if (query.isBlank() || state.viewingArchived || state.searchResults.isEmpty()) {
+            localMatches
+        } else {
+            val seen = localMatches.mapTo(HashSet()) { it.id }
+            (localMatches + state.searchResults.filter { it.id !in seen }).toPersistentList()
+        }
+    }
     val hasPrimaryEntries = state.rows.isNotEmpty() || state.archivedCount > 0 || (state.requests ?: 0) > 0
     Surface(modifier.fillMaxSize(), color = theme.bg) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -104,7 +116,12 @@ fun ConversationsScreen(
                                 // MOB-B01: 16 dp gutters, 20 dp below the header, 12 dp above the first row.
                                 KitSearchField(
                                     query,
-                                    { query = it },
+                                    {
+                                        query = it
+                                        if (!state.viewingArchived) {
+                                            onAction(ConversationsAction.SearchQueryChanged(it))
+                                        }
+                                    },
                                     stringResource(R.string.ui_search_conversations),
                                     Modifier.padding(
                                         start = theme.gap.dp,
@@ -205,22 +222,35 @@ fun ConversationsScreen(
                                         stringResource(R.string.conversations_search_empty_title),
                                         stringResource(R.string.conversations_search_empty_body),
                                         action = stringResource(R.string.conversations_search_clear),
-                                        onAction = { query = "" },
+                                        onAction = {
+                                            query = ""
+                                            if (!state.viewingArchived) {
+                                                onAction(ConversationsAction.SearchQueryChanged(""))
+                                            }
+                                        },
                                         tag = "conversations-search-empty"
                                     )
                                 }
                             }
                         }
                         items(rows, key = { "conversation:" + it.id }, contentType = { "conversation" }) { row ->
+                            val rowTitle = if (row.isNotepad) localizedNotepadTitle else row.shownTitle
+                            val renderedSummary = if (row.isNotepad && row.summary == UiText.Empty) {
+                                localizedNotepadSubtitle
+                            } else {
+                                row.summary.render()
+                            }
                             if (rooted || state.viewingArchived) {
-                                val showUnread = !row.archived && !state.viewingArchived
+                                val showUnread = !row.isNotepad && !row.archived && !state.viewingArchived
                                 val hasUnreadCount = showUnread && row.hasUnread && row.unread.isNotEmpty() && row.unread != "0"
                                 KitConversationRow(
-                                    row.shownTitle,
-                                    row.summary.render(),
+                                    rowTitle,
+                                    renderedSummary,
                                     row.timestamp.render(),
                                     {
-                                        if (row.group) {
+                                        if (row.isNotepad) {
+                                            KitNotepadAvatar(AVATAR, tag = "notepad-avatar")
+                                        } else if (row.group) {
                                             val groupAvatar = row.groupId?.let { state.groupAvatarPaths[it] }
                                             if (groupAvatar != null) {
                                                 KitAvatar(row.title.take(1), AVATAR, KitAvatarKind.Channel, imagePath = groupAvatar)
@@ -237,16 +267,16 @@ fun ConversationsScreen(
                                         }
                                     },
                                     { onAction(ConversationsAction.Open(row.id)) },
-                                    sender = row.sender?.takeIf { it.isNotEmpty() },
-                                    muted = row.muted,
+                                    sender = if (row.isNotepad) null else row.sender?.takeIf { it.isNotEmpty() },
+                                    muted = !row.isNotepad && row.muted,
                                     pinned = row.pinned,
                                     read = row.read,
                                     badge = if (hasUnreadCount) row.unread else null,
                                     unreadDot = showUnread && row.hasUnread && !hasUnreadCount,
                                     unreadDotLabel = stringResource(org.ramflux.core.designsystem.R.string.marked_unread),
                                     tag = "conversation-" + row.id,
-                                    ai = row.ai,
-                                    warning = if (row.peer != null && row.peer in state.changedPeers) {
+                                    ai = !row.isNotepad && row.ai,
+                                    warning = if (!row.isNotepad && row.peer != null && row.peer in state.changedPeers) {
                                         stringResource(
                                             R.string.identity_state_changed
                                         )
@@ -258,21 +288,23 @@ fun ConversationsScreen(
                             } else {
                                 ExactConversationRow(
                                     row.id,
-                                    row.shownTitle,
-                                    row.summary.render(),
+                                    rowTitle,
+                                    renderedSummary,
                                     row.timestamp.render(),
-                                    row.unread,
-                                    row.hasUnread,
+                                    if (row.isNotepad) "0" else row.unread,
+                                    !row.isNotepad && row.hasUnread,
                                     onSelect = { onAction(ConversationsAction.Open(it)) },
-                                    ai = row.ai,
-                                    warning = if (row.peer != null && row.peer in state.changedPeers) {
+                                    ai = !row.isNotepad && row.ai,
+                                    warning = if (!row.isNotepad && row.peer != null && row.peer in state.changedPeers) {
                                         stringResource(
                                             R.string.identity_state_changed
                                         )
                                     } else {
                                         null
                                     },
-                                    onLongSelect = { onAction(ConversationsAction.OpenRowMenu(it)) }
+                                    onLongSelect = { onAction(ConversationsAction.OpenRowMenu(it)) },
+                                    isNotepad = row.isNotepad,
+                                    pinned = row.pinned
                                 )
                             }
                         }
@@ -303,11 +335,18 @@ fun ConversationsScreen(
             state.menuTarget?.let { target ->
                 ConversationRowActionSheet(target, onAction)
             }
-            state.confirmDeleteTarget?.let {
+            state.confirmDeleteTarget?.let { target ->
+                val isNotepadTarget = target.isNotepad || NotepadSpec.isNotepadId(target.id)
                 KitConfirmDialog(
-                    title = stringResource(R.string.conversations_delete_confirm_title),
-                    body = stringResource(R.string.conversations_delete_confirm_body),
-                    confirm = stringResource(R.string.conversations_action_delete),
+                    title = stringResource(
+                        if (isNotepadTarget) R.string.notepad_clear_confirm_title else R.string.conversations_delete_confirm_title
+                    ),
+                    body = stringResource(
+                        if (isNotepadTarget) R.string.notepad_clear_confirm_body else R.string.conversations_delete_confirm_body
+                    ),
+                    confirm = stringResource(
+                        if (isNotepadTarget) R.string.notepad_clear_action else R.string.conversations_action_delete
+                    ),
                     dismiss = stringResource(R.string.conversations_action_cancel),
                     onConfirm = { onAction(ConversationsAction.ConfirmDeleteConversation) },
                     onDismiss = { onAction(ConversationsAction.DismissDeleteConversation) },
@@ -321,26 +360,76 @@ fun ConversationsScreen(
 }
 
 @Composable
+fun ConversationsComposeSheet(onNotepad: () -> Unit, onNewMessage: () -> Unit, onDismiss: () -> Unit) {
+    KitModalSheet(
+        onDismissRequest = onDismiss,
+        tag = "conversations-compose-sheet",
+        title = stringResource(R.string.ui_new_message)
+    ) {
+        KitConversationRow(
+            stringResource(R.string.notepad_title),
+            stringResource(R.string.notepad_subtitle),
+            "",
+            { KitNotepadAvatar(AVATAR, tag = "compose-notepad-avatar") },
+            onNotepad,
+            tag = "conversations-compose-notepad"
+        )
+        KitConversationRow(
+            stringResource(R.string.ui_new_message),
+            stringResource(R.string.conversations_compose_contacts_subtitle),
+            "",
+            { KitIconAvatar("messages-square", AVATAR) },
+            onNewMessage,
+            tag = "conversations-compose-new-message"
+        )
+        KitButton(
+            stringResource(R.string.conversations_action_cancel),
+            onDismiss,
+            Modifier.fillMaxWidth(),
+            kind = KitButtonKind.Secondary,
+            tag = "conversations-compose-cancel"
+        )
+    }
+}
+
+@Composable
 private fun ConversationRowActionSheet(target: ConversationItem, onAction: (ConversationsAction) -> Unit) {
     val theme = LocalRFTheme.current
-    val archiveLabel = stringResource(
-        if (target.archived) R.string.conversations_action_unarchive else R.string.conversations_action_archive
+    val isNotepadTarget = target.isNotepad || NotepadSpec.isNotepadId(target.id)
+    val sheetTitle = if (isNotepadTarget) stringResource(R.string.notepad_title) else target.shownTitle
+    val pinLabel = stringResource(
+        if (target.pinned) R.string.conversations_action_unpin else R.string.conversations_action_pin
     )
-    val archiveIcon = if (target.archived) "archive-restore" else "archive"
-    val archiveTag = if (target.archived) "conversation-action-unarchive" else "conversation-action-archive"
+    val pinIcon = if (target.pinned) "pin-off" else "pin"
+    val pinTag = if (target.pinned) "conversation-action-unpin" else "conversation-action-pin"
     KitModalSheet(
         onDismissRequest = { onAction(ConversationsAction.DismissRowMenu) },
         tag = "conversation-actions-sheet",
-        title = target.shownTitle
+        title = sheetTitle
     ) {
         KitRow(
-            label = archiveLabel,
-            onClick = { onAction(ConversationsAction.ToggleArchive(target.id)) },
-            icon = archiveIcon,
+            label = pinLabel,
+            onClick = { onAction(ConversationsAction.TogglePin(target.id)) },
+            icon = pinIcon,
             trailing = KitRowTrailing.None,
             divider = true,
-            testTag = archiveTag
+            testTag = pinTag
         )
+        if (!isNotepadTarget) {
+            val archiveLabel = stringResource(
+                if (target.archived) R.string.conversations_action_unarchive else R.string.conversations_action_archive
+            )
+            val archiveIcon = if (target.archived) "archive-restore" else "archive"
+            val archiveTag = if (target.archived) "conversation-action-unarchive" else "conversation-action-archive"
+            KitRow(
+                label = archiveLabel,
+                onClick = { onAction(ConversationsAction.ToggleArchive(target.id)) },
+                icon = archiveIcon,
+                trailing = KitRowTrailing.None,
+                divider = true,
+                testTag = archiveTag
+            )
+        }
         KitRow(
             label = stringResource(R.string.conversations_action_hide),
             onClick = { onAction(ConversationsAction.HideConversation(target.id)) },
@@ -350,13 +439,15 @@ private fun ConversationRowActionSheet(target: ConversationItem, onAction: (Conv
             testTag = "conversation-action-hide"
         )
         KitRow(
-            label = stringResource(R.string.conversations_action_delete),
+            label = stringResource(
+                if (isNotepadTarget) R.string.notepad_clear_action else R.string.conversations_action_delete
+            ),
             onClick = { onAction(ConversationsAction.AskDeleteConversation(target.id)) },
             icon = "trash-2",
             trailing = KitRowTrailing.None,
             divider = false,
             labelTone = theme.danger,
-            testTag = "conversation-action-delete"
+            testTag = if (isNotepadTarget) "conversation-action-clear-notepad" else "conversation-action-delete"
         )
         KitButton(
             stringResource(R.string.conversations_action_cancel),
@@ -369,9 +460,16 @@ private fun ConversationRowActionSheet(target: ConversationItem, onAction: (Conv
 }
 
 /** The rows whose title contains [query]: NFKC-folded (width) and lower-cased; a blank query keeps every row. */
-private fun List<ConversationItem>.matching(query: String): ImmutableList<ConversationItem> {
+private fun List<ConversationItem>.matching(query: String, localizedNotepadTitle: String): ImmutableList<ConversationItem> {
     val needle = fold(query.trim())
-    return if (needle.isEmpty()) toPersistentList() else filter { fold(it.title).contains(needle) }.toPersistentList()
+    return if (needle.isEmpty()) {
+        toPersistentList()
+    } else {
+        filter { row ->
+            fold(row.title).contains(needle) ||
+                (row.isNotepad && (fold(localizedNotepadTitle).contains(needle) || NotepadSpec.matchesTitleQuery(query)))
+        }.toPersistentList()
+    }
 }
 
 private fun fold(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC).lowercase(Locale.ROOT)

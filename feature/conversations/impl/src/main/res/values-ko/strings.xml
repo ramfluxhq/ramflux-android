@@ -49,4 +49,12 @@
     <string name="conversations_delete_confirm_title">이 대화를 삭제하시겠습니까?</string>
     <string name="conversations_delete_confirm_body">이 대화의 모든 메시지와 다운로드한 미디어가 이 기기에서 영구적으로 삭제됩니다.</string>
     <string name="conversations_action_cancel">취소</string>
+    <string name="conversations_action_pin">고정</string>
+    <string name="conversations_action_unpin">고정 해제</string>
+    <string name="conversations_compose_contacts_subtitle">연락처와 대화 시작</string>
+    <string name="notepad_title">메모장</string>
+    <string name="notepad_subtitle">종단간 암호화된 개인 메모 및 파일 전송</string>
+    <string name="notepad_clear_action">메모장 비우기</string>
+    <string name="notepad_clear_confirm_title">메모장을 비우시겠습니까?</string>
+    <string name="notepad_clear_confirm_body">메모장의 모든 메모와 첨부 파일이 내 기기에서 영구적으로 삭제됩니다.</string>
 </resources>

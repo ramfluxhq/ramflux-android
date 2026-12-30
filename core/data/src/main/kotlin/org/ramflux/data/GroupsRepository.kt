@@ -37,6 +37,7 @@ interface GroupsRepository {
     suspend fun messageDelete(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageEdit(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageReact(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun pin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun purge(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun refresh(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun requestsApprove(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -131,6 +132,9 @@ class DefaultGroupsRepository(transport: RepositoryTransport) : SdkRepository(tr
 
     override suspend fun messageReact(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("group.message.react", "group", context, body)
+
+    override suspend fun pin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("group.pin", "group", context, body)
 
     override suspend fun purge(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("group.purge", "group", context, body)

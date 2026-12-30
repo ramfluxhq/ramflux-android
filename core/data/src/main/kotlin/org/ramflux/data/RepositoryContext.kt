@@ -214,6 +214,37 @@ abstract class SdkRepository(private val transport: RepositoryTransport) {
 
     /**
      * Dispatches [method] using its generated [org.ramflux.sdk.SdkMethodPolicy] classification once the pinned Core
+     * table carries it (or when [hasMethod] enables it in tests), returning the raw [SecretReply] or `null` while the
+     * method is not yet in the pinned table.
+     */
+    internal suspend fun executeOptionalClassifiedReply(
+        method: String,
+        sdkApi: String,
+        context: RepositoryContext,
+        body: JsonObject,
+        hasMethod: (String) -> Boolean = { org.ramflux.sdk.SdkMethodPolicy.methods[it]?.bridgeAllowed == true }
+    ): CoreResult<SecretReply>? {
+        val policy = org.ramflux.sdk.SdkMethodPolicy.methods[method]?.takeIf { it.bridgeAllowed }
+        if (policy == null && !hasMethod(method)) return null
+        val capability = policy?.capability ?: sdkApi
+        val useSecret = policy == null || policy.secretInput || policy.secretOutput
+        return if (useSecret) {
+            val secretBody = if (policy != null && !policy.secretInput) {
+                SecretBody.publicJson(method, body)
+            } else {
+                SecretBody.takeJson(body.toString().toByteArray(Charsets.UTF_8))
+            }
+            executeSecret(method, capability, context, secretBody)
+        } else {
+            when (val res = execute(method, capability, context, body)) {
+                is CoreResult.Success -> CoreResult.Success(SecretReply.fromPublicJson(res.value))
+                is CoreResult.Failure -> res
+            }
+        }
+    }
+
+    /**
+     * Dispatches [method] using its generated [org.ramflux.sdk.SdkMethodPolicy] classification once the pinned Core
      * table carries it (or when [hasMethod] enables it in tests), returning `null` while the method is not yet in
      * the pinned table so optimistic local state works before and after `sync-sdk-policy.py` runs.
      */
@@ -223,25 +254,13 @@ abstract class SdkRepository(private val transport: RepositoryTransport) {
         context: RepositoryContext,
         body: JsonObject,
         hasMethod: (String) -> Boolean = { org.ramflux.sdk.SdkMethodPolicy.methods.containsKey(it) },
-    ): CoreResult<Unit>? {
-        val policy = org.ramflux.sdk.SdkMethodPolicy.methods[method]
-        if (policy == null && !hasMethod(method)) return null
-        val useSecret = policy == null || policy.secretInput || policy.secretOutput
-        return if (useSecret) {
-            val secretBody = SecretBody.takeJson(body.toString().toByteArray(Charsets.UTF_8))
-            when (val res = executeSecret(method, sdkApi, context, secretBody)) {
-                is CoreResult.Success -> {
-                    res.value.close()
-                    CoreResult.Success(Unit)
-                }
-                is CoreResult.Failure -> res
-            }
-        } else {
-            when (val res = execute(method, sdkApi, context, body)) {
-                is CoreResult.Success -> CoreResult.Success(Unit)
-                is CoreResult.Failure -> res
-            }
+    ): CoreResult<Unit>? = when (val res = executeOptionalClassifiedReply(method, sdkApi, context, body, hasMethod)) {
+        null -> null
+        is CoreResult.Success -> {
+            res.value.close()
+            CoreResult.Success(Unit)
         }
+        is CoreResult.Failure -> res
     }
 
     fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = transport.updates(filter)

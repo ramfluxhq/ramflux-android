@@ -267,6 +267,17 @@ internal class DefaultCallDirectoryRepository(private val transport: RepositoryT
     ): ClientResult<CallRecord> {
         if (account.isBlank() || account.length > 4096 || conversation.isBlank() || conversation.length > 256 ||
             !Regex("[a-z0-9-]{1,128}").matches(operationId)) return invalid()
+        if (NotepadSpec.isNotepadId(conversation) || conversation == account) {
+            return ClientResult.Failed(
+                ClientProblem(
+                    ClientFailureKind.FAILED,
+                    1,
+                    ClientOutcome.REFUSED,
+                    statusName = "InvalidTarget",
+                    check = "InvalidTarget",
+                ),
+            )
+        }
         val body = SecretBody.fields {
             publicText("conversation_id", conversation)
             if (video) publicFlag("video", true)

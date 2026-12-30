@@ -59,7 +59,7 @@ class ChatControlsUiTest {
 
     @Test
     fun canonicalQuickReactionsAndInteractiveReactionPillsToggleAcrossAllMessageAndCardKinds() {
-        val canonicalQuickReactions = listOf("👍", "❤️", "😂", "🎉", "👀", "🔥")
+        val canonicalQuickReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏", "🎉")
         val emitted = mutableListOf<ChatAction>()
         val rows = persistentListOf<TimelineItem>(
             MessageItem(
@@ -143,8 +143,8 @@ class ChatControlsUiTest {
         for (glyph in canonicalQuickReactions) {
             compose.onNodeWithContentDescription("React with $glyph").assertExists()
         }
-        for (retired in listOf("😮", "😢", "🙏")) {
-            compose.onNodeWithContentDescription("React with $retired").assertDoesNotExist()
+        for (nonDefault in listOf("👀", "🔥")) {
+            compose.onNodeWithContentDescription("React with $nonDefault").assertDoesNotExist()
         }
         compose.onNodeWithContentDescription("More reactions").assertExists()
         compose.onNodeWithText("Delete for everyone").assertExists()

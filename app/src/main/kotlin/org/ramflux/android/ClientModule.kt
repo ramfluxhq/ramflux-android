@@ -75,6 +75,8 @@ object ClientModule {
 
     @Provides fun history(data: AndroidClientData): MessageHistoryRepository = data.history
 
+    @Provides fun localSearch(data: AndroidClientData): LocalSearchRepository = data.localSearch
+
     @Provides fun calls(data: AndroidClientData): CallDirectoryRepository = data.calls
 
     @Provides fun avatars(data: AndroidClientData): AvatarRepository = data.avatars

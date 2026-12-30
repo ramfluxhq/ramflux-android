@@ -345,6 +345,8 @@ data class MlsGroupInfoMetadata(
     val readiness: MlsReadinessMetadata? = null,
     val archived: Boolean = false,
     val hidden: Boolean = false,
+    val pinned: Boolean = false,
+    val pinOrder: Long? = null,
 ) {
     override fun toString() = "MlsGroupInfoMetadata(<redacted>)"
 }
@@ -1125,6 +1127,8 @@ object MlsGroupMetadataReader {
             readiness = readiness(f, row),
             archived = f.optionalBoolean(row, "archived") ?: false,
             hidden = f.optionalBoolean(row, "hidden") ?: false,
+            pinned = f.optionalBoolean(row, "pinned") ?: false,
+            pinOrder = runCatching { f.optionalSigned(row, "pin_order") }.getOrNull(),
         )
     }
 

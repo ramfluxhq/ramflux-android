@@ -60,4 +60,12 @@
     <string name="conversations_delete_confirm_title">Delete conversation?</string>
     <string name="conversations_delete_confirm_body">All messages and downloaded media in this conversation will be permanently erased on this device.</string>
     <string name="conversations_action_cancel">Cancel</string>
+    <string name="conversations_action_pin">Pin</string>
+    <string name="conversations_action_unpin">Unpin</string>
+    <string name="conversations_compose_contacts_subtitle">Start a conversation with a contact</string>
+    <string name="notepad_title">Notepad</string>
+    <string name="notepad_subtitle">End-to-end encrypted personal notes &amp; files</string>
+    <string name="notepad_clear_action">Clear Notepad</string>
+    <string name="notepad_clear_confirm_title">Clear Notepad?</string>
+    <string name="notepad_clear_confirm_body">All notes and attachments in your Notepad will be permanently erased across your devices.</string>
 </resources>

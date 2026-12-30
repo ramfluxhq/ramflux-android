@@ -40,6 +40,9 @@ sealed interface ChatEvent {
     data class JoinGroupLink(val link: String) : ChatEvent {
         override fun toString() = "JoinGroupLink(<redacted>)"
     }
+
+    /** A message or attachment was saved to the personal E2EE Notepad (`conversation.save_to_notepad`). */
+    data object SavedToNotepad : ChatEvent
 }
 
 enum class FileUse { OPEN, SHARE, SAVE }

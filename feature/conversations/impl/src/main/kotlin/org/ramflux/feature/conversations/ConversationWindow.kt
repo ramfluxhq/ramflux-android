@@ -71,7 +71,11 @@ class ConversationWindow(private val capacity: Int = CAPACITY) {
         const val CAPACITY = 1_000
         private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
         private const val MILLIS_PER_SECOND = 1_000L
-        private val ORDER = compareByDescending<ConversationSummary> { it.lastActivity ?: Long.MIN_VALUE }.thenBy { it.id }
+        private val ORDER = compareByDescending<ConversationSummary> { it.pinned }
+            .thenBy { if (it.pinned) it.pinOrder ?: Long.MAX_VALUE else 0L }
+            .thenByDescending { it.isNotepad }
+            .thenByDescending { it.lastActivity ?: Long.MIN_VALUE }
+            .thenBy { it.id }
 
         private fun normalizeEpochSeconds(value: Long): Long =
             if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value

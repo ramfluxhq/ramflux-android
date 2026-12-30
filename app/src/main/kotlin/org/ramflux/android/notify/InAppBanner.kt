@@ -18,6 +18,7 @@ import org.ramflux.data.ConversationSummary
 import org.ramflux.data.MessageHistoryRepository
 import org.ramflux.data.MessageSummary
 import org.ramflux.data.MlsGroupDeepLink
+import org.ramflux.data.NotepadSpec
 import org.ramflux.data.clientDebugEvent
 
 /**
@@ -128,9 +129,18 @@ class InAppBanners @Inject constructor(
             clientDebugEvent("banner.skip.locked")
             return
         }
-        if (row.archived || row.hidden || row.muted || openChat.value == account to row.id) {
+        if (
+            row.isNotepad ||
+            row.notificationSuppressed ||
+            NotepadSpec.isNotepadId(row.id) ||
+            row.archived ||
+            row.hidden ||
+            row.muted ||
+            openChat.value == account to row.id
+        ) {
             clientDebugEvent(
                 "banner.skip." + when {
+                    row.isNotepad || row.notificationSuppressed || NotepadSpec.isNotepadId(row.id) -> "notepad"
                     row.archived -> "archived"
                     row.hidden -> "hidden"
                     row.muted -> "muted"

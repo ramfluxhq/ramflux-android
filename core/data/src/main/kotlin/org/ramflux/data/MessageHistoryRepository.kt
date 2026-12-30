@@ -49,6 +49,8 @@ data class MessageSummary(
     override val hlcMs: Long? = null,
     /** Monotonic played flag for an incoming voice note (`voice_played`). */
     val voicePlayed: Boolean = false,
+    /** Optional raw provenance label projected by Core on saved Notepad notes (`source_label`). */
+    val sourceLabel: String? = null,
 ) : TimelineSummary {
     override fun toString() = "MessageSummary(<redacted>)"
 }
@@ -81,7 +83,11 @@ data class ConversationHeader(
     /** Direct peer's `peer_principal_id` when projected separately from [peer] (`root_commitment`). */
     val peerPrincipalId: String? = null,
     val archived: Boolean = false,
-    val hidden: Boolean = false
+    val hidden: Boolean = false,
+    /** True when this conversation is the account's canonical Personal E2EE Notepad (`notepad:<43-char-base64url>`). */
+    val isNotepad: Boolean = false,
+    val pinned: Boolean = false,
+    val pinOrder: Long? = null
 ) {
     override fun toString() = "ConversationHeader(<redacted>)"
 }
@@ -191,11 +197,67 @@ object ChatReaction {
 
     fun accepts(token: String): Boolean {
         if (token.isEmpty() || token.toByteArray(Charsets.UTF_8).size > 64) return false
-        if (token.any { it.isISOControl() } || token.isBlank()) return false
+        if (token.any { it.isISOControl() || it.isWhitespace() } || token.isBlank()) return false
         val iterator = java.text.BreakIterator.getCharacterInstance()
         iterator.setText(token)
         iterator.first()
-        return iterator.next() == token.length && iterator.next() == java.text.BreakIterator.DONE
+        if (iterator.next() == token.length && iterator.next() == java.text.BreakIterator.DONE) {
+            return true
+        }
+        return isSingleEmojiGraphemeSequence(token)
+    }
+
+    private fun isSingleEmojiGraphemeSequence(token: String): Boolean {
+        val cps = token.codePoints().toArray()
+        if (cps.isEmpty()) return false
+        if (cps.size == 2 && cps.all { it in 0x1F1E6..0x1F1FF }) return true
+        if ((cps[0] == 0x23 || cps[0] == 0x2A || cps[0] in 0x30..0x39) && cps.last() == 0x20E3) {
+            return cps.size == 2 || (cps.size == 3 && cps[1] == 0xFE0F)
+        }
+        if (!isEmojiBaseCodePoint(cps[0])) return false
+        var expectJoinedEmoji = false
+        for (i in 1 until cps.size) {
+            val cp = cps[i]
+            if (expectJoinedEmoji) {
+                if (!isEmojiBaseCodePoint(cp)) return false
+                expectJoinedEmoji = false
+            } else if (cp == 0x200D) {
+                if (i == cps.lastIndex) return false
+                expectJoinedEmoji = true
+            } else if (!isEmojiClusterExtender(cp)) {
+                return false
+            }
+        }
+        return !expectJoinedEmoji
+    }
+
+    private fun isEmojiBaseCodePoint(cp: Int): Boolean =
+        cp in 0x1F000..0x1FAFF ||
+            cp in 0x2600..0x27BF ||
+            cp in 0x2300..0x23FF ||
+            cp in 0x2B00..0x2BFF ||
+            cp == 0x00A9 ||
+            cp == 0x00AE ||
+            cp == 0x203C ||
+            cp == 0x2049 ||
+            cp == 0x2122 ||
+            cp == 0x2139 ||
+            cp in 0x2194..0x21AA ||
+            cp in 0x25AA..0x25FE ||
+            cp == 0x3030 ||
+            cp == 0x303D ||
+            cp == 0x3297 ||
+            cp == 0x3299
+
+    private fun isEmojiClusterExtender(cp: Int): Boolean {
+        val charType = Character.getType(cp)
+        return cp == 0xFE0E ||
+            cp == 0xFE0F ||
+            cp in 0x1F3FB..0x1F3FF ||
+            cp in 0xE0020..0xE007F ||
+            charType == Character.NON_SPACING_MARK.toInt() ||
+            charType == Character.COMBINING_SPACING_MARK.toInt() ||
+            charType == Character.ENCLOSING_MARK.toInt()
     }
 }
 
@@ -317,6 +379,41 @@ interface MessageHistoryRepository {
     /** Reads the status of one send operation without replaying it (`conversation.send.status`). */
     suspend fun sendStatus(account: String, operationId: String): ClientResult<SendStatusSummary> =
         ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /**
+     * Saves a 1:1 DM, Agent DM, or MLS group message to the account's Personal E2EE Notepad
+     * (`conversation.save_to_notepad`). [sourceLabel] is the raw peer/agent/group display name (`<= 256` UTF-8 bytes).
+     */
+    suspend fun saveToNotepad(
+        account: String,
+        sourceConversationId: String?,
+        sourceMessageId: String? = null,
+        groupId: String? = null,
+        postId: String? = null,
+        sourceLabel: String? = null,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+    ): ClientResult<SavedNoteReceipt> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /**
+     * Permanently erases all notes, attachments, and search tokens in the account's Personal Notepad
+     * across own devices (`conversation.purge` on `"notepad:..."`), keeping Notepad usable for new notes.
+     */
+    suspend fun clearNotepad(
+        account: String,
+        conversation: String,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+    ): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+}
+
+/** Confirmation receipt returned by `conversation.save_to_notepad`. */
+data class SavedNoteReceipt(
+    val conversationId: String,
+    val messageId: String,
+    val mediaCount: Int = 0,
+) {
+    override fun toString() = "SavedNoteReceipt(<redacted>)"
 }
 
 /** One unfinished send from `conversation.send.pending` (without plaintext body). */

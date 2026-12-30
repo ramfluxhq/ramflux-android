@@ -269,8 +269,9 @@ internal class PeerDirectory(
     }
 }
 
-/** A conversation row that is not a group. */
-internal fun ConversationDirectoryEntry.isDirect(): Boolean = kind != "group" && groupId == null
+/** A direct peer conversation row (neither a group nor the account's own Personal Notepad). */
+internal fun ConversationDirectoryEntry.isDirect(): Boolean =
+    !isNotepad && !NotepadSpec.isNotepadId(id) && kind != "group" && kind != "notepad" && groupId == null
 
 /** Identifiers belonging to the local account (`account` or `self_principal_id`) that must never match a direct peer. */
 internal fun selfKeysOf(account: String? = null, selfPrincipalId: String? = null): Set<String> = buildSet {

@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.kit.KitAiMarker
+import org.ramflux.designsystem.kit.KitNotepadAvatar
 import org.ramflux.designsystem.kit.untrustedDisplay
 
 /** Conversation row geometry with a host-owned exact count and manual-unread trailing presentation.
@@ -48,7 +49,9 @@ fun ExactConversationRow(
     warning: String? = null,
     ai: Boolean = false,
     onLongSelect: ((String) -> Unit)? = null,
-    longClickLabel: String? = null
+    longClickLabel: String? = null,
+    isNotepad: Boolean = false,
+    pinned: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     val layout = LocalRFLayout.current
@@ -81,12 +84,16 @@ fun ExactConversationRow(
         horizontalArrangement = Arrangement.spacedBy((theme.gap * .75f).dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier.size(
-                layout.avatarSize.dp
-            ).background(theme.avatar_person, RoundedCornerShape(theme.radius_full.dp)).clearAndSetSemantics {},
-            contentAlignment = Alignment.Center
-        ) { Text(title.take(1), fontSize = layout.avatarTextSize.sp, color = theme.text) }
+        if (isNotepad) {
+            KitNotepadAvatar(layout.avatarSize, Modifier.clearAndSetSemantics {}, tag = "notepad-avatar")
+        } else {
+            Box(
+                Modifier.size(
+                    layout.avatarSize.dp
+                ).background(theme.avatar_person, RoundedCornerShape(theme.radius_full.dp)).clearAndSetSemantics {},
+                contentAlignment = Alignment.Center
+            ) { Text(title.take(1), fontSize = layout.avatarTextSize.sp, color = theme.text) }
+        }
         Column(
             Modifier.weight(1f).heightIn(min = layout.rowHeight.dp).padding(end = theme.gap.dp)
                 .drawBehind { drawLine(theme.line, Offset(0f, size.height), Offset(size.width, size.height), layout.hairline.dp.toPx()) },
@@ -144,9 +151,13 @@ fun ExactConversationRow(
                         )
                     }
                 }
+                if (pinned) {
+                    org.ramflux.designsystem.kit.KitIcon("pin", PIN_ICON_SIZE, theme.secondary)
+                }
             }
         }
     }
 }
 
 private const val ROW_PRESS_ALPHA = 0.08f
+private const val PIN_ICON_SIZE = 14f

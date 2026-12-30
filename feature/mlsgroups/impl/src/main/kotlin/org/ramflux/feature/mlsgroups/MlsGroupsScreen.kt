@@ -51,6 +51,7 @@ import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitConfirmDialog
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitHeaderAction
+import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitModalSheet
 import org.ramflux.designsystem.kit.KitPageHeader
@@ -72,6 +73,7 @@ private const val LINE_META = 1.35f
 private const val BADGE_HEIGHT = 20f
 private const val BADGE_RADIUS = 10f
 private const val BADGE_PAD_H = 8f
+private const val PIN_ICON_SIZE = 14f
 
 /**
  * The MLS groups list: loading, offline, error with retry, empty (New group, Join with a link), the pending-join rows and the
@@ -151,11 +153,24 @@ fun MlsGroupsScreen(
 @Composable
 private fun MlsGroupRowActionSheet(target: MlsGroupRowUi, onAction: (MlsGroupsAction) -> Unit) {
     val theme = LocalRFTheme.current
+    val pinLabel = stringResource(
+        if (target.pinned) R.string.group_conversation_unpin else R.string.group_conversation_pin
+    )
+    val pinIcon = if (target.pinned) "pin-off" else "pin"
+    val pinTag = if (target.pinned) "mls-group-action-unpin" else "mls-group-action-pin"
     KitModalSheet(
         onDismissRequest = { onAction(MlsGroupsAction.DismissRowMenu) },
         tag = "mls-group-actions-sheet",
         title = untrustedDisplay(target.name, UntrustedKind.Name)
     ) {
+        KitRow(
+            label = pinLabel,
+            onClick = { onAction(MlsGroupsAction.PinGroup(target.id, !target.pinned)) },
+            icon = pinIcon,
+            trailing = KitRowTrailing.None,
+            divider = true,
+            testTag = pinTag
+        )
         KitRow(
             label = stringResource(R.string.group_conversation_archive),
             onClick = { onAction(MlsGroupsAction.ArchiveGroup(target.id)) },
@@ -359,6 +374,9 @@ private fun MlsGroupListRow(row: MlsGroupRowUi, onAction: (MlsGroupsAction) -> U
                             LINE_TITLE
                         ).copy(textDirection = TextDirection.Content)
                     )
+                    if (row.pinned) {
+                        KitIcon("pin", PIN_ICON_SIZE, theme.secondary, Modifier.testTag("mls-row-pin-" + row.id))
+                    }
                     if (time.isNotEmpty()) {
                         KitMeta(time)
                     }

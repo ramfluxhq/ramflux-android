@@ -32,6 +32,7 @@ class ConversationsViewModel private constructor(
     private val mlsGroups: MlsGroupSession?,
     private val media: MediaRepository?,
     private val drafts: ChatDraftRepository?,
+    private val localSearch: LocalSearchRepository,
     @Suppress("UNUSED_PARAMETER") marker: Boolean
 ) : ViewModel() {
     @Inject constructor(
@@ -42,8 +43,9 @@ class ConversationsViewModel private constructor(
         avatars: AvatarRepository,
         mlsGroups: MlsGroupSession,
         media: MediaRepository,
-        drafts: ChatDraftRepository
-    ) : this(directory, accounts, session, identity, avatars, mlsGroups, media, drafts, true)
+        drafts: ChatDraftRepository,
+        localSearch: LocalSearchRepository
+    ) : this(directory, accounts, session, identity, avatars, mlsGroups, media, drafts, localSearch, true)
 
     constructor(
         directory: ConversationDirectoryRepository,
@@ -51,7 +53,7 @@ class ConversationsViewModel private constructor(
         session: ClientSessionRepository,
         identity: ContactIdentityRepository = UnavailableContactIdentity,
         avatars: AvatarRepository = NoOpAvatarRepository
-    ) : this(directory, accounts, session, identity, avatars, null, null, null, true)
+    ) : this(directory, accounts, session, identity, avatars, null, null, null, UnavailableLocalSearchRepository(), true)
 
     constructor(
         directory: ConversationDirectoryRepository,
@@ -60,15 +62,16 @@ class ConversationsViewModel private constructor(
         identity: ContactIdentityRepository,
         avatars: AvatarRepository,
         mlsGroups: MlsGroupSession?
-    ) : this(directory, accounts, session, identity, avatars, mlsGroups, null, null, true)
+    ) : this(directory, accounts, session, identity, avatars, mlsGroups, null, null, UnavailableLocalSearchRepository(), true)
 
     constructor(
         directory: ConversationDirectoryRepository,
         accounts: AccountAccessRepository,
         session: ClientSessionRepository,
         media: MediaRepository,
-        drafts: ChatDraftRepository
-    ) : this(directory, accounts, session, UnavailableContactIdentity, NoOpAvatarRepository, null, media, drafts, true)
+        drafts: ChatDraftRepository,
+        localSearch: LocalSearchRepository = UnavailableLocalSearchRepository()
+    ) : this(directory, accounts, session, UnavailableContactIdentity, NoOpAvatarRepository, null, media, drafts, localSearch, true)
     private val local = MutableStateFlow(ConversationsState())
     private val directoryMlsRevision = MutableStateFlow(0L)
     private val channel = Channel<ConversationsEvent>(Channel.BUFFERED)
@@ -91,6 +94,7 @@ class ConversationsViewModel private constructor(
     private var reopening: Job? = null
     private var opening: Job? = null
     private var avatarJob: Job? = null
+    private var searchJob: Job? = null
     private var cursor: String? = null
     private var ticket = 0L
 
@@ -227,7 +231,13 @@ class ConversationsViewModel private constructor(
                 }
             }
             // A list refresh still running is retired by opening a row; only another open in flight blocks a tap.
-            is ConversationsAction.Open -> if (opening?.isActive != true && findRow(action.id) != null) open(action.id)
+            is ConversationsAction.Open -> if (
+                opening?.isActive != true &&
+                (findRow(action.id) != null || NotepadSpec.isNotepadId(action.id))
+            ) {
+                open(action.id)
+            }
+            ConversationsAction.OpenNotepad -> if (opening?.isActive != true) openNotepad()
             ConversationsAction.OpenArchived -> local.update { it.copy(viewingArchived = true, menuTarget = null) }
             ConversationsAction.CloseArchived -> local.update { it.copy(viewingArchived = false, menuTarget = null) }
             is ConversationsAction.OpenRowMenu -> {
@@ -235,6 +245,7 @@ class ConversationsViewModel private constructor(
                 local.update { it.copy(menuTarget = targetRow) }
             }
             ConversationsAction.DismissRowMenu -> local.update { it.copy(menuTarget = null) }
+            is ConversationsAction.TogglePin -> togglePin(action.id)
             is ConversationsAction.ToggleArchive -> toggleArchive(action.id)
             is ConversationsAction.HideConversation -> hideConversation(action.id)
             is ConversationsAction.AskDeleteConversation -> {
@@ -245,11 +256,144 @@ class ConversationsViewModel private constructor(
                 local.update { it.copy(confirmDeleteTarget = null) }
             }
             ConversationsAction.ConfirmDeleteConversation -> confirmDeleteConversation()
+            is ConversationsAction.SearchQueryChanged -> updateSearchQuery(action.query)
         }
     }
 
-    private fun findRow(id: String): ConversationItem? =
-        local.value.rows.firstOrNull { it.id == id } ?: local.value.archivedRows.firstOrNull { it.id == id }
+    private fun findRow(id: String): ConversationItem? = local.value.rows.firstOrNull { it.id == id }
+        ?: local.value.archivedRows.firstOrNull { it.id == id }
+        ?: local.value.searchResults.firstOrNull { it.id == id }
+
+    private fun togglePin(id: String) {
+        if (!session.status.value.isLive()) return
+        val accountId = local.value.accountId ?: return
+        val row = findRow(id) ?: run {
+            local.update { it.copy(menuTarget = null) }
+            return
+        }
+        val nextPinned = !row.pinned
+        local.update { it.copy(menuTarget = null, problem = null, unavailable = null) }
+        viewModelScope.launch {
+            val res = if (row.group && row.groupId != null && mlsGroups != null) {
+                mlsGroups.pinGroup(accountId, row.groupId, nextPinned)
+            } else {
+                directory.setPinned(accountId, row.id, nextPinned, row.groupId)
+            }
+            if (local.value.accountId != accountId) return@launch
+            when (res) {
+                is ClientResult.Ready -> {
+                    updatePinLocally(row.id, nextPinned)
+                    if (request?.isActive != true) read(more = false, userRefresh = false)
+                }
+                is ClientResult.Failed -> local.update { res.notice(it, uiText(R.string.ui_conversations)) }
+                is ClientResult.Unavailable -> local.update { res.notice(it, uiText(R.string.ui_conversations)) }
+            }
+        }
+    }
+
+    private fun openNotepad() {
+        if (!session.status.value.isLive()) return
+        val expected = ++ticket
+        val generation = session.status.value.generation
+        request?.cancel()
+        local.update { it.copy(opening = true, refreshing = false, problem = null, unavailable = null) }
+        request = viewModelScope.launch {
+            try {
+                val activeAccount = local.value.accountId
+                    ?: account(expected, generation)?.id
+                    ?: return@launch
+                val fallbackRow = local.value.rows.firstOrNull { it.isNotepad || NotepadSpec.isNotepadId(it.id) }
+                    ?: local.value.archivedRows.firstOrNull { it.isNotepad || NotepadSpec.isNotepadId(it.id) }
+                val resolvedId = when (val lookup = directory.getNotepad(activeAccount)) {
+                    is ClientResult.Ready -> lookup.value.id
+                    is ClientResult.Failed -> fallbackRow?.id ?: run {
+                        local.update { lookup.notice(it, uiText(R.string.notepad_title)) }
+                        return@launch
+                    }
+                    is ClientResult.Unavailable -> fallbackRow?.id ?: run {
+                        local.update { lookup.notice(it, uiText(R.string.notepad_title)) }
+                        return@launch
+                    }
+                }
+                current(expected, generation)
+                account(expected, generation, activeAccount) ?: return@launch
+                when (val avail = directory.openAvailability(activeAccount, resolvedId)) {
+                    is ClientResult.Ready -> {
+                        if (local.value.rows.none { it.id == resolvedId }) {
+                            runCatching { directory.setHidden(activeAccount, resolvedId, hidden = false) }
+                        }
+                        channel.send(ConversationsEvent.OpenChat(activeAccount, resolvedId, NotepadSpec.DEFAULT_TITLE, null))
+                    }
+                    is ClientResult.Failed -> local.update { avail.notice(it, uiText(R.string.notepad_title)) }
+                    is ClientResult.Unavailable -> local.update { avail.notice(it, uiText(R.string.notepad_title)) }
+                }
+            } finally {
+                if (expected == ticket) local.update { it.copy(opening = false) }
+            }
+        }
+        opening = request
+    }
+
+    private fun updateSearchQuery(rawQuery: String) {
+        searchJob?.cancel()
+        val trimmed = rawQuery.trim()
+        local.update {
+            it.copy(
+                searchQuery = rawQuery,
+                searchResults = if (trimmed.isEmpty()) persistentListOf() else it.searchResults
+            )
+        }
+        if (trimmed.isEmpty() || !session.status.value.isLive()) return
+        val accountId = local.value.accountId ?: return
+        searchJob = viewModelScope.launch {
+            val hits = ArrayList<ConversationItem>()
+            if (NotepadSpec.matchesTitleQuery(trimmed)) {
+                val visibleNotepad = local.value.rows.firstOrNull { it.isNotepad || NotepadSpec.isNotepadId(it.id) }
+                if (visibleNotepad == null) {
+                    val fetched = (directory.getNotepad(accountId) as? ClientResult.Ready)?.value
+                    if (fetched != null) {
+                        hits += project(listOf(fetched))
+                    }
+                }
+            }
+            val remoteHits = (localSearch.query(accountId, trimmed) as? ClientResult.Ready)?.value.orEmpty()
+            for (hit in remoteHits) {
+                if (hits.any { it.id == hit.conversationId }) continue
+                val existing = local.value.rows.firstOrNull { it.id == hit.conversationId }
+                    ?: local.value.archivedRows.firstOrNull { it.id == hit.conversationId }
+                val isNotepadHit = existing?.isNotepad == true || hit.isNotepad || NotepadSpec.isNotepadId(hit.conversationId)
+                val snippetText = hit.snippet.trim()
+                val summary = if (snippetText.isNotEmpty()) {
+                    UiText.Untrusted(snippetText, UntrustedKind.Excerpt)
+                } else if (isNotepadHit) {
+                    uiText(R.string.notepad_subtitle)
+                } else {
+                    existing?.summary ?: UiText.Empty
+                }
+                hits += ConversationItem(
+                    id = hit.conversationId,
+                    title = if (isNotepadHit) NotepadSpec.DEFAULT_TITLE else (existing?.title ?: hit.conversationId),
+                    summary = summary,
+                    unread = "0",
+                    hasUnread = false,
+                    timestamp = hit.timestamp.takeIf { it > 0L }?.let(::normalizeEpochSeconds).rowTime(),
+                    muted = existing?.muted ?: false,
+                    pinned = existing?.pinned ?: false,
+                    pinOrder = existing?.pinOrder,
+                    isNotepad = isNotepadHit,
+                    group = existing?.group ?: (hit.groupId != null),
+                    groupId = existing?.groupId ?: hit.groupId,
+                    identifier = if (isNotepadHit) false else (existing?.identifier ?: (existing == null)),
+                    ai = if (isNotepadHit) false else (existing?.ai ?: false),
+                    peer = if (isNotepadHit) null else existing?.peer,
+                    archived = existing?.archived ?: false
+                )
+            }
+            if (local.value.accountId == accountId && local.value.searchQuery.trim() == trimmed) {
+                local.update { it.copy(searchResults = hits.toPersistentList()) }
+            }
+        }
+    }
 
     private fun toggleArchive(id: String) {
         if (!session.status.value.isLive()) return
@@ -323,7 +467,11 @@ class ConversationsViewModel private constructor(
                         runCatching { drafts?.clear(accountId, row.id) }
                     }
                     local.update { it.copy(confirmDeleteTarget = null, mutatingConversation = false) }
-                    removeRowLocally(row.id)
+                    if (row.isNotepad || NotepadSpec.isNotepadId(row.id)) {
+                        clearNotepadLocally(row.id)
+                    } else {
+                        removeRowLocally(row.id)
+                    }
                     if (request?.isActive != true) read(more = false, userRefresh = false)
                 }
                 is ClientResult.Failed -> local.update {
@@ -349,6 +497,49 @@ class ConversationsViewModel private constructor(
                         archivedWindow.remove(id)
                         window.upsert(updated, titled = true)
                     }
+                }
+                project(window.ordered()) to project(archivedWindow.ordered())
+            }
+        }
+        local.update {
+            it.copy(
+                rows = nextRows,
+                archivedRows = nextArchived,
+                archivedCount = nextArchived.size
+            )
+        }
+    }
+
+    private suspend fun updatePinLocally(id: String, pinned: Boolean) {
+        val nextPinOrder = if (pinned) System.currentTimeMillis() else null
+        val (nextRows, nextArchived) = withContext(work) {
+            windowLock.withLock {
+                window.ordered().firstOrNull { it.id == id }?.let { existing ->
+                    window.upsert(existing.copy(pinned = pinned, pinOrder = nextPinOrder), titled = true)
+                }
+                archivedWindow.ordered().firstOrNull { it.id == id }?.let { existing ->
+                    archivedWindow.upsert(existing.copy(pinned = pinned, pinOrder = nextPinOrder), titled = true)
+                }
+                project(window.ordered()) to project(archivedWindow.ordered())
+            }
+        }
+        local.update {
+            it.copy(
+                rows = nextRows,
+                archivedRows = nextArchived,
+                archivedCount = nextArchived.size
+            )
+        }
+    }
+
+    private suspend fun clearNotepadLocally(id: String) {
+        val (nextRows, nextArchived) = withContext(work) {
+            windowLock.withLock {
+                window.ordered().firstOrNull { it.id == id }?.let { existing ->
+                    window.upsert(
+                        existing.copy(preview = ConversationPreview.None, unread = 0uL, isUnread = false),
+                        titled = true
+                    )
                 }
                 project(window.ordered()) to project(archivedWindow.ordered())
             }
@@ -503,6 +694,8 @@ class ConversationsViewModel private constructor(
                                 rows.firstOrNull { it.id == id } ?: archivedRows.firstOrNull { it.id == id }
                             },
                             mutatingConversation = previous.mutatingConversation,
+                            searchQuery = previous.searchQuery,
+                            searchResults = previous.searchResults,
                             unavailable = if (more) previous.unavailable else null,
                             unavailableReason = if (more) previous.unavailableReason else null
                         )
@@ -621,6 +814,8 @@ class ConversationsViewModel private constructor(
                     item.timestamp
                 }
                 val nextMuted = snap.muted ?: item.muted
+                val nextPinned = if (snap.revision > baseRev) snap.pinned else item.pinned
+                val nextPinOrder = if (snap.revision > baseRev) snap.pinOrder else item.pinOrder
                 val nextArchived = if (snap.revision > baseRev) snap.archived else item.archived
                 return item.copy(
                     unread = nextUnread,
@@ -630,9 +825,13 @@ class ConversationsViewModel private constructor(
                     lastLogSeq = nextLastLogSeq,
                     timestamp = nextTimestamp,
                     muted = nextMuted,
+                    pinned = nextPinned,
+                    pinOrder = nextPinOrder,
                     archived = nextArchived
                 )
             }
+            val itemOrder = compareByDescending<ConversationItem> { it.pinned }
+                .thenBy { if (it.pinned) it.pinOrder ?: Long.MAX_VALUE else 0L }
             val combined = (state.rows + state.archivedRows).distinctBy { it.id }
             val nextActive = ArrayList<ConversationItem>(state.rows.size)
             val nextArchived = ArrayList<ConversationItem>(state.archivedRows.size)
@@ -642,8 +841,8 @@ class ConversationsViewModel private constructor(
                 val updated = updateItem(raw)
                 if (updated.archived) nextArchived += updated else nextActive += updated
             }
-            val activeList = nextActive.toPersistentList()
-            val archivedList = nextArchived.toPersistentList()
+            val activeList = nextActive.sortedWith(itemOrder).toPersistentList()
+            val archivedList = nextArchived.sortedWith(itemOrder).toPersistentList()
             return if (activeList == state.rows && archivedList == state.archivedRows && archivedList.size == state.archivedCount) {
                 state
             } else {
@@ -672,7 +871,16 @@ class ConversationsViewModel private constructor(
                 when (result) {
                     is ClientResult.Ready -> {
                         val row = findRow(id)
-                        channel.send(ConversationsEvent.OpenChat(accountId, id, row?.shownTitle ?: id, row?.groupId))
+                        val isNotepad = row?.isNotepad == true || NotepadSpec.isNotepadId(id)
+                        if (isNotepad && local.value.rows.none { it.id == id }) {
+                            runCatching { directory.setHidden(accountId, id, hidden = false) }
+                        }
+                        val resolvedTitle = when {
+                            isNotepad -> NotepadSpec.DEFAULT_TITLE
+                            row != null -> row.shownTitle
+                            else -> id
+                        }
+                        channel.send(ConversationsEvent.OpenChat(accountId, id, resolvedTitle, row?.groupId))
                     }
                     is ClientResult.Unavailable -> local.update { result.notice(it, uiText(R.string.ui_chat)) }
                     is ClientResult.Failed -> local.update { result.notice(it, uiText(R.string.ui_chat)) }
@@ -767,12 +975,13 @@ class ConversationsViewModel private constructor(
 
     /** Row projection for the screen; runs on [work]. */
     private fun project(rows: List<ConversationSummary>): ImmutableList<ConversationItem> = rows.map { row ->
+        val notepad = row.isNotepad || NotepadSpec.isNotepadId(row.id)
         ConversationItem(
             row.id,
-            row.title,
+            if (notepad) NotepadSpec.DEFAULT_TITLE else row.title,
             // The last message, or nothing: no placeholder word. An archived row without a preview says so.
             when (val preview = row.preview) {
-                is ConversationPreview.Text -> localizeAgentBridgePreview(row.ai, preview.text)
+                is ConversationPreview.Text -> localizeAgentBridgePreview(row.ai && !notepad, preview.text)
                     ?: UiText.Untrusted(preview.text, UntrustedKind.Excerpt)
                 is ConversationPreview.VoiceNote -> {
                     val duration = preview.durationText
@@ -781,7 +990,7 @@ class ConversationsViewModel private constructor(
                     } else {
                         uiText(R.string.ui_voice_message)
                     }
-                    val author = preview.author?.takeIf { it.isNotBlank() }
+                    val author = preview.author?.takeIf { it.isNotBlank() && !notepad }
                     if (author != null) {
                         uiText(R.string.ui_group_preview_author, UiText.Untrusted(author, UntrustedKind.Name), voiceText)
                     } else {
@@ -789,21 +998,28 @@ class ConversationsViewModel private constructor(
                     }
                 }
                 ConversationPreview.Attachment -> uiText(R.string.ui_attachment)
-                ConversationPreview.None -> if (row.archived) uiText(R.string.ui_archived) else UiText.Empty
+                ConversationPreview.None -> when {
+                    notepad -> uiText(R.string.notepad_subtitle)
+                    row.archived -> uiText(R.string.ui_archived)
+                    else -> UiText.Empty
+                }
             },
-            row.unread.toString(),
-            row.isUnread,
+            if (notepad) "0" else row.unread.toString(),
+            if (notepad) false else row.isUnread,
             row.lastActivity.rowTime(),
-            muted = row.muted,
-            group = row.group,
-            groupId = row.groupId,
-            identifier = row.titleIsIdentifier,
-            ai = row.ai,
-            peer = row.peer,
-            unreadMentions = row.unreadMentions,
+            muted = if (notepad) false else row.muted,
+            pinned = row.pinned,
+            pinOrder = row.pinOrder,
+            isNotepad = notepad,
+            group = if (notepad) false else row.group,
+            groupId = if (notepad) null else row.groupId,
+            identifier = if (notepad) false else row.titleIsIdentifier,
+            ai = if (notepad) false else row.ai,
+            peer = if (notepad) null else row.peer,
+            unreadMentions = if (notepad) 0L else row.unreadMentions,
             readLogSeq = row.readLogSeq,
             lastLogSeq = row.lastLogSeq,
-            archived = row.archived
+            archived = if (notepad) false else row.archived
         )
     }.toPersistentList()
 

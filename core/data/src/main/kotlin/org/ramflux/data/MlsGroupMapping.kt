@@ -173,6 +173,8 @@ internal object MlsGroupMapping {
         readiness = value.readiness?.let { MlsGroupReadiness(it.ready, it.reasons) },
         archived = value.archived,
         hidden = value.hidden,
+        pinned = value.pinned,
+        pinOrder = value.pinOrder,
     )
 
     fun warning(code: MlsWarningCode): MlsGroupWarning = when (code) {

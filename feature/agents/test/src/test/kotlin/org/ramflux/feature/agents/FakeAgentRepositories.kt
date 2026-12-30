@@ -14,7 +14,7 @@ fun agentRecord(id: String, name: String = "Agent $id", lifecycle: AgentLifecycl
 )
 
 /** Serves `agent.list` as offset pages of eight over [records]; records every call for assertions. */
-class FakeAgentDirectory : AgentDirectoryRepository {
+open class FakeAgentDirectory : AgentDirectoryRepository {
     var records: List<AgentSummary> = listOf(agentRecord("nova", "Nova"), agentRecord("atlas", "Atlas"), agentRecord("mira", "Mira"))
     var listing: (suspend () -> ClientResult<Unit>)? = null
     var changed: List<AgentSummary> = emptyList()

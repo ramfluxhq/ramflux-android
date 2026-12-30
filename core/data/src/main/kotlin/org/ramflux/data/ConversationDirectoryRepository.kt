@@ -37,7 +37,15 @@ data class ConversationSummary(
     /** Latest `last_log_seq` for MLS group rows when known from `group.list`. */
     val lastLogSeq: Long? = null,
     /** True when the conversation is hidden from both primary and archived conversation lists. */
-    val hidden: Boolean = false
+    val hidden: Boolean = false,
+    /** True when this conversation is the account's canonical Personal E2EE Notepad (`notepad:<43-char-base64url>`). */
+    val isNotepad: Boolean = false,
+    /** True when this conversation is pinned to the top of the conversation list (`conversation.pin` / `group.pin`). */
+    val pinned: Boolean = false,
+    /** Optional sort rank among pinned conversations (`pin_order`). */
+    val pinOrder: Long? = null,
+    /** True when OS/in-app notifications and unread inflation are suppressed for this row. */
+    val notificationSuppressed: Boolean = false
 )
 
 /** The last-message line of a conversation row (`preview` of `conversation.directory`); core gives no sender or attachment type. */
@@ -95,6 +103,18 @@ interface ConversationDirectoryRepository {
         conversation: String,
         groupId: String? = null,
     ): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Pins or unpins a 1:1/Notepad conversation (`conversation.pin`) or MLS group (`group.pin`). */
+    suspend fun setPinned(
+        account: String,
+        conversation: String,
+        pinned: Boolean,
+        groupId: String? = null,
+    ): ClientResult<Unit> = ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** O(1) direct lookup of the account's canonical Personal Notepad (`conversation.notepad.get`), even when `hidden == true`. */
+    suspend fun getNotepad(account: String): ClientResult<ConversationSummary> =
+        ClientResult.Unavailable(ClientFeature.CONVERSATIONS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     suspend fun searchAvailability(): ClientResult<Unit>
     suspend fun openAvailability(account: String, conversation: String): ClientResult<Unit>

@@ -144,4 +144,8 @@
     <string name="agents_pending_detail_responsibility">职责：%1$s</string>
     <string name="agents_pending_detail_model">模型：%1$s</string>
     <string name="agents_pending_detail_desktop">桌面设备：%1$s</string>
+    <string name="agents_run_approval_heading">工具调用需要批准</string>
+    <string name="agents_run_approval_tool">工具：%1$s</string>
+    <string name="agents_run_approval_allow">批准</string>
+    <string name="agents_run_approval_deny">拒绝</string>
 </resources>

@@ -84,4 +84,8 @@
     <string name="agents_pending_detail_responsibility">Responsabilidad: %1$s</string>
     <string name="agents_pending_detail_model">Modelo: %1$s</string>
     <string name="agents_pending_detail_desktop">Ordenador: %1$s</string>
+    <string name="agents_run_approval_heading">Aprobación de herramienta requerida</string>
+    <string name="agents_run_approval_tool">Herramienta: %1$s</string>
+    <string name="agents_run_approval_allow">Aprobar</string>
+    <string name="agents_run_approval_deny">Denegar</string>
 </resources>

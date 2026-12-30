@@ -83,4 +83,8 @@
     <string name="agents_pending_detail_responsibility">職責：%1$s</string>
     <string name="agents_pending_detail_model">模型：%1$s</string>
     <string name="agents_pending_detail_desktop">電腦裝置：%1$s</string>
+    <string name="agents_run_approval_heading">工具呼叫需要核准</string>
+    <string name="agents_run_approval_tool">工具：%1$s</string>
+    <string name="agents_run_approval_allow">核准</string>
+    <string name="agents_run_approval_deny">拒絕</string>
 </resources>

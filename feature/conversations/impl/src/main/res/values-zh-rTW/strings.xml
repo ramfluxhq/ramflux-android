@@ -49,4 +49,12 @@
     <string name="conversations_delete_confirm_title">刪除此對話？</string>
     <string name="conversations_delete_confirm_body">此對話中的所有訊息和已下載媒體將在此裝置上永久清除。</string>
     <string name="conversations_action_cancel">取消</string>
+    <string name="conversations_action_pin">釘選</string>
+    <string name="conversations_action_unpin">取消釘選</string>
+    <string name="conversations_compose_contacts_subtitle">與聯絡人開始對話</string>
+    <string name="notepad_title">記事本</string>
+    <string name="notepad_subtitle">個人端對端加密筆記與跨端傳檔案</string>
+    <string name="notepad_clear_action">清空記事本</string>
+    <string name="notepad_clear_confirm_title">清空記事本？</string>
+    <string name="notepad_clear_confirm_body">記事本中的所有筆記和附件將在你的各台裝置上永久清除。</string>
 </resources>

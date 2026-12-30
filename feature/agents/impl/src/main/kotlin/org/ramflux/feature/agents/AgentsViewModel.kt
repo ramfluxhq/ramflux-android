@@ -53,6 +53,7 @@ class AgentsViewModel @Inject constructor(
     }
     private var pendingChange: PendingOp? = null
     private var pendingCreation: PendingAgentCreation? = null
+    private val settledRunApprovals = HashSet<String>()
     private val lifecycle = viewModelScope.launch {
         session.status.map { it.phase to it.generation }.distinctUntilChanged().collect {
             reset()
@@ -197,6 +198,7 @@ class AgentsViewModel @Inject constructor(
             AgentsAction.Message -> message()
             AgentsAction.ApprovePending -> reviewCreation(approved = true)
             AgentsAction.DeclinePending -> reviewCreation(approved = false)
+            is AgentsAction.DecideRunApproval -> decideRunApproval(action.approvalId, action.approved)
             AgentsAction.Deny -> {
                 pendingChange = null
                 local.update { it.copy(review = null) }
@@ -225,6 +227,7 @@ class AgentsViewModel @Inject constructor(
         journal = null
         pendingChange = null
         pendingCreation = null
+        settledRunApprovals.clear()
         window.reset(WindowedPage(emptyList(), null, null))
     }
 
@@ -265,11 +268,12 @@ class AgentsViewModel @Inject constructor(
         }
     }
 
-    /** Loads pending desktop agent creation without blocking or unsetting an already-loaded agent list. */
+    /** Loads pending desktop agent creation and pending tool run approvals without blocking an already-loaded agent list. */
     private fun loadPendingCreation(accountId: String, expected: Long, generation: Long) {
         pendingJob?.cancel()
         pendingJob = viewModelScope.launch {
             val waiting = agents.pendingCreation(accountId)
+            val approvalsRes = agents.listApprovals(accountId, includeDecided = false)
             if (!visible || ticket != expected || owner != accountId ||
                 session.status.value.generation != generation ||
                 !session.status.value.isLive()
@@ -279,6 +283,67 @@ class AgentsViewModel @Inject constructor(
             if (waiting is ClientResult.Ready) {
                 pendingCreation = waiting.value
                 local.update { it.copy(pending = waiting.value?.row()) }
+            }
+            if (approvalsRes is ClientResult.Ready) {
+                val activeIds = approvalsRes.value.filter { it.pending }.mapTo(HashSet()) { it.approvalId }
+                settledRunApprovals.retainAll(activeIds)
+                val rows = approvalsRes.value
+                    .filter { it.pending && it.approvalId !in settledRunApprovals }
+                    .map { it.toRow(window.rows()) }
+                    .toPersistentList()
+                local.update { it.copy(runApprovals = rows) }
+            }
+        }
+    }
+
+    private fun decideRunApproval(approvalId: String, approved: Boolean) {
+        val accountId = owner ?: return
+        if (!session.status.value.isLive()) return
+        val existing = local.value.runApprovals.firstOrNull { it.approvalId == approvalId } ?: return
+        settledRunApprovals += approvalId
+        local.update { screen ->
+            screen.copy(
+                runApprovals = screen.runApprovals.filterNot { it.approvalId == approvalId }.toPersistentList(),
+                problem = null
+            )
+        }
+        val expected = ticket
+        val generation = session.status.value.generation
+        viewModelScope.launch {
+            when (val res = agents.decideApproval(accountId, approvalId, approved)) {
+                is ClientResult.Ready -> {
+                    loadPendingCreation(accountId, expected, generation)
+                }
+                is ClientResult.Failed -> {
+                    if (isStaleApprovalFailure(res.problem)) {
+                        loadPendingCreation(accountId, expected, generation)
+                    } else {
+                        settledRunApprovals -= approvalId
+                        if (owner == accountId && session.status.value.generation == generation) {
+                            local.update { screen ->
+                                val restored = if (screen.runApprovals.any { it.approvalId == approvalId }) {
+                                    screen.runApprovals
+                                } else {
+                                    (listOf(existing) + screen.runApprovals).toPersistentList()
+                                }
+                                screen.copy(
+                                    runApprovals = restored,
+                                    problem = if (res.problem.outcome == ClientOutcome.UNKNOWN) {
+                                        uiText(R.string.agents_unknown)
+                                    } else {
+                                        res.problem.message()
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                is ClientResult.Unavailable -> {
+                    settledRunApprovals -= approvalId
+                    if (owner == accountId && session.status.value.generation == generation) {
+                        local.update { it.copy(problem = uiText(R.string.agents_unavailable)) }
+                    }
+                }
             }
         }
     }
@@ -719,3 +784,30 @@ private fun PendingAgentCreation.row() = PendingRow(
     responsibility = responsibility,
     desktopDeviceId = desktopDeviceId
 )
+
+private fun AgentRunApproval.toRow(knownAgents: List<AgentSummary>): AgentRunApprovalRow {
+    val resolvedName = knownAgents.firstOrNull { it.anchor == agent }?.persona?.name?.trim()?.takeIf { it.isNotEmpty() }
+        ?: agent.trim()
+    return AgentRunApprovalRow(
+        approvalId = approvalId,
+        conversationId = conversationId,
+        agentLabel = resolvedName,
+        tool = tool.trim(),
+        preview = preview.trim(),
+        expiresAt = expiresAt.trim()
+    )
+}
+
+private fun isStaleApprovalFailure(problem: ClientProblem): Boolean {
+    val tokens = listOfNotNull(problem.statusName, problem.check, problem.cause)
+        .map { it.lowercase(java.util.Locale.ROOT) }
+    return problem.code == 18 || tokens.any { token ->
+        "approval_already_decided" in token ||
+            "approval_expired" in token ||
+            "approval_not_found" in token ||
+            "already_decided" in token ||
+            "not_pending" in token ||
+            token == "expired" ||
+            token == "not_found"
+    }
+}

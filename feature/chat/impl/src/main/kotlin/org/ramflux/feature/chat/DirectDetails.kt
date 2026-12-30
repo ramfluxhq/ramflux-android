@@ -54,6 +54,7 @@ import org.ramflux.data.IdentityState
 import org.ramflux.data.MediaRepository
 import org.ramflux.data.MessageHistoryRepository
 import org.ramflux.data.NoOpAvatarRepository
+import org.ramflux.data.NotepadSpec
 import org.ramflux.data.SecurityState
 import org.ramflux.data.UnavailableContactIdentity
 import org.ramflux.data.UnavailableMediaRepository
@@ -66,6 +67,7 @@ import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitNotepadAvatar
 import org.ramflux.designsystem.kit.KitPageHeader
 import org.ramflux.designsystem.kit.KitRow
 import org.ramflux.designsystem.kit.KitRowTrailing
@@ -98,7 +100,8 @@ import org.ramflux.feature.chat.impl.R
     /** Decrypted media of this conversation held on this phone, in bytes. */
     val storageBytes: Long? = null,
     val confirmClear: Boolean = false,
-    val problem: UiText? = null
+    val problem: UiText? = null,
+    val isNotepad: Boolean = false
 )
 
 sealed interface DirectDetailsAction {
@@ -142,16 +145,22 @@ class DirectDetailsViewModel @Inject constructor(
         target = opened
         job?.cancel()
         watching?.cancel()
-        local.value = DirectDetailsState(conversationId = conversation, name = title.orEmpty())
+        val initialNotepad = NotepadSpec.isNotepadId(conversation)
+        local.value = DirectDetailsState(
+            conversationId = conversation,
+            name = if (initialNotepad) NotepadSpec.DEFAULT_TITLE else title.orEmpty(),
+            isNotepad = initialNotepad
+        )
         job = viewModelScope.launch {
             val header = history.header(account, conversation)
             if (!current(opened)) return@launch
             val facts = (header as? ClientResult.Ready)?.value
-            if (facts == null) {
+            val notepad = initialNotepad || facts?.isNotepad == true
+            if (facts == null && !notepad) {
                 local.update { it.copy(loading = false, problem = uiText(R.string.direct_details_unavailable)) }
                 return@launch
             }
-            val peer = facts.peer
+            val peer = if (notepad) null else facts?.peer
             val contact = peer?.let { root ->
                 (contacts.contacts(account) as? ClientResult.Ready)?.value?.firstOrNull { it.root == root || it.principal == root }
             }
@@ -159,19 +168,24 @@ class DirectDetailsViewModel @Inject constructor(
                 (avatars.getContact(account, it, includeBytes = true) as? ClientResult.Ready)?.value?.localPath
             }
             val state = peer?.let { (identity.identity(account, it) as? ClientResult.Ready)?.value?.first }
-            val security = (identity.security(account, conversation) as? ClientResult.Ready)?.value
+            val security = if (notepad) {
+                ConversationSecurity(SecurityState.OK, 0L, 0, false, null)
+            } else {
+                (identity.security(account, conversation) as? ClientResult.Ready)?.value
+            }
             val bytes = usage(account, conversation)
             if (!current(opened)) return@launch
             if (peer != null) watch(opened, peer)
             local.update {
                 it.copy(
                     loading = false,
-                    name = contact?.name?.takeIf { name -> name.isNotBlank() } ?: it.name,
-                    peerAvatarPath = avatarPath,
-                    ai = facts.ai,
-                    muted = facts.muted,
-                    peerKnown = peer != null,
-                    identity = state ?: IdentityState.UNKNOWN,
+                    isNotepad = notepad,
+                    name = if (notepad) NotepadSpec.DEFAULT_TITLE else (contact?.name?.takeIf { name -> name.isNotBlank() } ?: it.name),
+                    peerAvatarPath = if (notepad) null else avatarPath,
+                    ai = !notepad && facts?.ai == true,
+                    muted = if (notepad) null else facts?.muted,
+                    peerKnown = !notepad && peer != null,
+                    identity = if (notepad) IdentityState.UNKNOWN else (state ?: IdentityState.UNKNOWN),
                     security = security,
                     storageBytes = bytes
                 )
@@ -335,25 +349,32 @@ fun DirectDetailsScreen(
                 .padding(theme.gap.dp),
             verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
         ) {
-            if (state.name.isNotEmpty() || state.conversationId.isNotEmpty()) {
+            if (state.isNotepad || state.name.isNotEmpty() || state.conversationId.isNotEmpty()) {
                 var showId by rememberSaveable(state.conversationId) { mutableStateOf(false) }
+                val shownName = if (state.isNotepad) stringResource(R.string.notepad_title) else state.name
+                val shownSubtitle = if (state.isNotepad) stringResource(R.string.notepad_subtitle) else null
                 KitSectionCard {
-                    if (state.name.isNotEmpty()) {
+                    if (shownName.isNotEmpty()) {
                         KitRow(
-                            state.name,
+                            shownName,
                             {},
+                            value = shownSubtitle,
                             leading = {
-                                KitAvatar(
-                                    state.name.take(1),
-                                    DETAILS_AVATAR,
-                                    if (state.ai) KitAvatarKind.Agent else KitAvatarKind.Person,
-                                    imagePath = state.peerAvatarPath
-                                )
+                                if (state.isNotepad) {
+                                    KitNotepadAvatar(DETAILS_AVATAR, tag = "direct-details-notepad-avatar")
+                                } else {
+                                    KitAvatar(
+                                        shownName.take(1),
+                                        DETAILS_AVATAR,
+                                        if (state.ai) KitAvatarKind.Agent else KitAvatarKind.Person,
+                                        imagePath = state.peerAvatarPath
+                                    )
+                                }
                             },
                             trailing = KitRowTrailing.None,
                             locked = true,
-                            peer = true,
-                            ai = state.ai,
+                            peer = !state.isNotepad,
+                            ai = !state.isNotepad && state.ai,
                             divider = state.conversationId.isNotEmpty(),
                             testTag = "direct-details-name"
                         )
@@ -395,7 +416,7 @@ fun DirectDetailsScreen(
             }
             state.problem?.let { KitTipBar(it.render(), "circle-alert") }
             if (!state.loading) {
-                val muted = state.muted
+                val muted = if (state.isNotepad) null else state.muted
                 if (muted != null) {
                     KitSectionCard {
                         KitRow(

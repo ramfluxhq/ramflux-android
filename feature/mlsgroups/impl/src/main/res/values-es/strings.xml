@@ -317,4 +317,6 @@
     <string name="group_conversation_delete">Eliminar conversación</string>
     <string name="group_conversation_delete_title">¿Eliminar conversación?</string>
     <string name="group_conversation_delete_body">Todos los mensajes y archivos multimedia descargados en esta conversación se borrarán permanentemente en este dispositivo.</string>
+    <string name="group_conversation_pin">Fijar</string>
+    <string name="group_conversation_unpin">Desfijar</string>
 </resources>

@@ -12,6 +12,8 @@ import javax.inject.Inject
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
+import kotlinx.collections.immutable.toPersistentMap
+import kotlinx.collections.immutable.toPersistentSet
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
@@ -170,9 +172,12 @@ class ChatViewModel @Inject constructor(
     private var cardLook = CardLook("en", false)
     private var needsResumeRefresh = false
 
-    /** Direct-chat tasks and linked approvals (`task.list`, `grant.list`). */
+    /** Direct-chat tasks and linked approvals (`task.list`, `grant.list`, `agent.approval.list`). */
     private val taskRecords = LinkedHashMap<String, TaskRecord>()
     private val taskPermissions = LinkedHashMap<String, TaskPermission>()
+    private val settledTaskApprovals = HashSet<String>()
+    private val agentRunApprovals = LinkedHashMap<String, AgentRunApproval>()
+    private val settledAgentApprovals = HashSet<String>()
     private val taskExpanded = HashSet<String>()
     private val taskBusy = HashSet<String>()
     private val taskDeclining = HashSet<String>()
@@ -304,7 +309,8 @@ class ChatViewModel @Inject constructor(
             if (phase == ClientPhase.OPEN && openTarget != null) {
                 local.value = ChatState(
                     conversationId = openTarget.conversation,
-                    title = namedHeader?.takeIf { it.first == openTarget }?.second
+                    title = namedHeader?.takeIf { it.first == openTarget }?.second,
+                    isNotepad = NotepadSpec.isNotepadId(openTarget.conversation)
                 )
                 ensureWatch(openTarget)
                 ensureTaskWatch(openTarget)
@@ -422,7 +428,8 @@ class ChatViewModel @Inject constructor(
                     target = next
                     local.value = ChatState(
                         conversationId = next.conversation,
-                        title = action.title?.takeIf { it.isNotBlank() }?.let { UiText.Data(it) }
+                        title = action.title?.takeIf { it.isNotBlank() }?.let { UiText.Data(it) },
+                        isNotepad = NotepadSpec.isNotepadId(next.conversation)
                     )
                     ensureWatch(next)
                     ensureTaskWatch(next)
@@ -613,12 +620,20 @@ class ChatViewModel @Inject constructor(
             ChatAction.Details -> if (target != null) viewModelScope.launch { channel.send(ChatEvent.Details) }
             ChatAction.Call -> if (
                 target != null &&
+                !local.value.isNotepad &&
+                !NotepadSpec.isNotepadId(target?.conversation) &&
                 local.value.groupId == null &&
                 (!local.value.titleAi || local.value.agentVoiceCallCapable)
             ) {
                 viewModelScope.launch { channel.send(ChatEvent.Call) }
             }
-            ChatAction.VideoCall -> if (target != null && local.value.groupId == null && !local.value.titleAi) {
+            ChatAction.VideoCall -> if (
+                target != null &&
+                !local.value.isNotepad &&
+                !NotepadSpec.isNotepadId(target?.conversation) &&
+                local.value.groupId == null &&
+                !local.value.titleAi
+            ) {
                 viewModelScope.launch { channel.send(ChatEvent.VideoCall) }
             }
             is ChatAction.CardInteract -> cardInteract(action)
@@ -679,6 +694,112 @@ class ChatViewModel @Inject constructor(
                 requestTaskApprovalDecision(action.taskId, action.reference, action.approve)
             ChatAction.TaskConfirmAction -> confirmTaskAction()
             ChatAction.TaskDismissConfirm -> local.update { it.copy(pendingTaskConfirm = null) }
+            is ChatAction.SaveToNotepad -> saveToNotepad(action.messageId)
+            ChatAction.AskClearNotepad -> if (local.value.isNotepad || NotepadSpec.isNotepadId(target?.conversation)) {
+                local.update { it.copy(confirmClearNotepad = true) }
+            }
+            ChatAction.DismissClearNotepad -> if (!local.value.clearingNotepad) {
+                local.update { it.copy(confirmClearNotepad = false) }
+            }
+            ChatAction.ConfirmClearNotepad -> confirmClearNotepad()
+            is ChatAction.AgentApprovalDecide -> decideAgentRunApproval(action.approvalId, action.approve)
+        }
+    }
+
+    private fun saveToNotepad(messageId: String?) {
+        val currentTarget = target ?: return
+        if (local.value.isNotepad || NotepadSpec.isNotepadId(currentTarget.conversation)) {
+            local.update { it.copy(selectedId = null) }
+            return
+        }
+        val actionable = resolveActionableTarget(messageId ?: local.value.selectedId) ?: run {
+            local.update { it.copy(selectedId = null) }
+            return
+        }
+        if (session.status.value.phase != ClientPhase.OPEN) {
+            local.update { it.copy(selectedId = null) }
+            return
+        }
+        val rawSourceName = local.value.peerName?.takeIf { it.isNotBlank() }
+            ?: (local.value.title as? UiText.Data)?.value?.takeIf { it.isNotBlank() }
+        val cleanSourceLabel = NotepadSpec.sanitizeSourceLabel(rawSourceName)
+        val operationId = UUID.randomUUID().toString()
+        local.update { it.copy(selectedId = null, problem = null) }
+        viewModelScope.launch {
+            val res = history.saveToNotepad(
+                account = currentTarget.account,
+                sourceConversationId = currentTarget.conversation,
+                sourceMessageId = actionable.wireMessageId,
+                sourceLabel = cleanSourceLabel,
+                operationId = operationId
+            )
+            if (target != currentTarget) return@launch
+            when (res) {
+                is ClientResult.Ready -> channel.send(ChatEvent.SavedToNotepad)
+                is ClientResult.Failed -> local.update { it.copy(problem = actionFailure(res.problem)) }
+                is ClientResult.Unavailable -> local.update { it.copy(unavailable = res.reason.description()) }
+            }
+        }
+    }
+
+    private fun confirmClearNotepad() {
+        val currentTarget = target ?: return
+        if ((!local.value.isNotepad && !NotepadSpec.isNotepadId(currentTarget.conversation)) || local.value.clearingNotepad) {
+            return
+        }
+        if (session.status.value.phase != ClientPhase.OPEN) return
+        local.update { it.copy(clearingNotepad = true, problem = null) }
+        viewModelScope.launch {
+            when (val res = history.clearNotepad(currentTarget.account, currentTarget.conversation)) {
+                is ClientResult.Ready -> {
+                    runCatching { media.purgeConversation(currentTarget.account, currentTarget.conversation) }
+                    runCatching { drafts.clear(currentTarget.account, currentTarget.conversation) }
+                    if (target != currentTarget) return@launch
+                    cancelAllOnlineRetries()
+                    outbox.clear()
+                    recentlySent.clear()
+                    settledSendEvents.clear()
+                    pendingDmReactions.clear()
+                    references.clear()
+                    located.clear()
+                    transfers.clear()
+                    window.clear()
+                    windowHlcMs.clear()
+                    consumedOwnRowIds.clear()
+                    older = null
+                    detached = false
+                    local.update {
+                        it.copy(
+                            confirmClearNotepad = false,
+                            clearingNotepad = false,
+                            selectedId = null,
+                            composer = ComposerMode.SEND,
+                            actionTarget = null,
+                            expectedRevision = 0
+                        )
+                    }
+                    publish()
+                    if (request?.isActive == true) needsRefresh = true else read()
+                }
+                is ClientResult.Failed -> if (target == currentTarget) {
+                    local.update {
+                        it.copy(
+                            confirmClearNotepad = false,
+                            clearingNotepad = false,
+                            problem = actionFailure(res.problem)
+                        )
+                    }
+                }
+                is ClientResult.Unavailable -> if (target == currentTarget) {
+                    local.update {
+                        it.copy(
+                            confirmClearNotepad = false,
+                            clearingNotepad = false,
+                            unavailable = res.reason.description()
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -813,10 +934,11 @@ class ChatViewModel @Inject constructor(
                 }
                 current(expected, generation, currentTarget)
                 val facts = (header as? ClientResult.Ready)?.value
+                val notepad = NotepadSpec.isNotepadId(currentTarget.conversation) || facts?.isNotepad == true
                 if (currentTarget.group == null && facts?.hidden == true) {
                     history.ensureUnhidden(currentTarget.account, currentTarget.conversation)
                 }
-                val peerAgentFacts = if (currentTarget.group == null) {
+                val peerAgentFacts = if (currentTarget.group == null && !notepad) {
                     resolvePeerAgentFacts(currentTarget.account, facts)
                 } else {
                     ResolvedPeerAgentFacts()
@@ -824,14 +946,18 @@ class ChatViewModel @Inject constructor(
                 val hostedAgent = peerAgentFacts.agent
                 current(expected, generation, currentTarget)
                 if (!validate(expected, generation, currentTarget)) return@launch
-                if (!dividerPlaced) unreadAtOpen = facts?.unread ?: 0L
-                val named = (
-                    facts?.title?.takeIf { title -> title.isNotBlank() }
-                        ?: hostedAgent?.persona?.name?.takeIf { title -> title.isNotBlank() }
-                        ?: peerAgentFacts.fallbackName?.takeIf { title -> title.isNotBlank() }
-                    )?.let { title -> UiText.Data(title) }
+                if (!dividerPlaced) unreadAtOpen = if (notepad) 0L else (facts?.unread ?: 0L)
+                val named = if (notepad) {
+                    UiText.Data(NotepadSpec.DEFAULT_TITLE)
+                } else {
+                    (
+                        facts?.title?.takeIf { title -> title.isNotBlank() }
+                            ?: hostedAgent?.persona?.name?.takeIf { title -> title.isNotBlank() }
+                            ?: peerAgentFacts.fallbackName?.takeIf { title -> title.isNotBlank() }
+                        )?.let { title -> UiText.Data(title) }
+                }
                 named?.let { namedHeader = currentTarget to it }
-                if (currentTarget.group == null) {
+                if (currentTarget.group == null && !notepad) {
                     peerRoot = facts?.peer
                     pendingRetry?.let { waiting ->
                         pendingRetry = null
@@ -846,19 +972,58 @@ class ChatViewModel @Inject constructor(
                             }
                         }
                     }
+                } else if (notepad) {
+                    peerRoot = null
                 }
-                val resolvedAi = facts?.ai == true || peerAgentFacts.ai
-                val resolvedVoiceCapable = facts?.voiceCallCapable == true || peerAgentFacts.voiceCallCapable
+                val resolvedAi = !notepad && (facts?.ai == true || peerAgentFacts.ai)
+                val resolvedVoiceCapable = !notepad && (facts?.voiceCallCapable == true || peerAgentFacts.voiceCallCapable)
+                val reactorMap = LinkedHashMap<String, ReactorProfile>()
+                if (!notepad) {
+                    val peerLabel = named?.value?.takeIf { it.isNotBlank() }.orEmpty()
+                    fun putReactor(key: String?, name: String, ai: Boolean) {
+                        val trimmed = key?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                        val profile = ReactorProfile(name, ai)
+                        reactorMap[trimmed] = profile
+                        val bare = trimmed.removePrefix("principal-")
+                        if (bare.isNotEmpty()) {
+                            reactorMap[bare] = profile
+                            reactorMap["principal-" + bare] = profile
+                        }
+                    }
+                    if (peerLabel.isNotEmpty()) {
+                        putReactor(facts?.peer, peerLabel, resolvedAi)
+                        putReactor(facts?.peerPrincipalId, peerLabel, resolvedAi)
+                        putReactor(hostedAgent?.anchor, peerLabel, true)
+                    }
+                    if (contacts !== UnavailableContactDirectory) {
+                        (contacts.contacts(currentTarget.account) as? ClientResult.Ready)?.value?.forEach { c ->
+                            val cName = c.name?.takeIf { it.isNotBlank() }
+                            if (cName != null) {
+                                putReactor(c.principal, cName, c.ai)
+                                putReactor(c.root, cName, c.ai)
+                            }
+                        }
+                    }
+                }
+                val selfSet = linkedSetOf(
+                    currentTarget.account,
+                    currentTarget.account.removePrefix("principal-"),
+                    "principal-" + currentTarget.account.removePrefix("principal-")
+                )
                 local.update {
                     it.copy(
-                        peerName = named?.value ?: it.peerName,
-                        groupId = (groupHeader as? ClientResult.Ready)?.value?.groupId,
+                        isNotepad = notepad,
+                        peerName = if (notepad) null else (named?.value ?: it.peerName),
+                        groupId = if (notepad) null else (groupHeader as? ClientResult.Ready)?.value?.groupId,
                         title = named ?: it.title,
                         titleAi = resolvedAi,
                         agentVoiceCallCapable = resolvedAi && resolvedVoiceCapable,
-                        headerProblem = when (header) {
-                            is ClientResult.Ready -> null
-                            is ClientResult.Failed, is ClientResult.Unavailable -> uiText(R.string.ui_conversation_details_unavailable)
+                        reactorDirectory = reactorMap.toPersistentMap(),
+                        selfPrincipals = selfSet.toPersistentSet(),
+                        headerProblem = when {
+                            notepad -> null
+                            header is ClientResult.Ready -> null
+                            else -> uiText(R.string.ui_conversation_details_unavailable)
                         }
                     )
                 }
@@ -889,9 +1054,11 @@ class ChatViewModel @Inject constructor(
                             )
                         }
                         publish()
-                        reconcileReadWatermark(currentTarget)
-                        loadCards(currentTarget)
-                        loadTasks(currentTarget)
+                        if (!notepad) {
+                            reconcileReadWatermark(currentTarget)
+                            loadCards(currentTarget)
+                            loadTasks(currentTarget)
+                        }
                         reconcileInFlightSends(currentTarget)
                         sendReady = capability is ClientResult.Ready
                         if (sendReady) resendQueued()
@@ -2291,6 +2458,7 @@ class ChatViewModel @Inject constructor(
         local.update {
             it.copy(
                 rows = withTasks(withCards(mergeLocalRows(window, localEntries))).toPersistentList(),
+                agentApprovals = currentAgentApprovalUis(),
                 selectedId = it.selectedId?.let { sel -> wireIdByLocalId[sel] ?: sel },
                 actionTarget = it.actionTarget?.let { act -> wireIdByLocalId[act] ?: act },
                 confirmDelete = it.confirmDelete?.let { del ->
@@ -3069,8 +3237,8 @@ class ChatViewModel @Inject constructor(
 
     private fun syncTyping(active: Boolean) {
         val current = target ?: return
-        // Typing indicators are best-effort ephemeral signals. Group typing is outside beta scope (unsupported_for_group).
-        if (current.group != null || typingRefused) return
+        // Typing indicators are best-effort ephemeral signals. Group typing and Notepad omit typing signals.
+        if (current.group != null || typingRefused || local.value.isNotepad || NotepadSpec.isNotepadId(current.conversation)) return
         if (active) {
             if (typingCooldown?.isActive == true) return
             typingActive = true
@@ -3108,7 +3276,14 @@ class ChatViewModel @Inject constructor(
         typingCooldown = null
         typingJob?.cancel()
         typingJob = null
-        if (wasActive && current != null && current.group == null && !typingRefused) {
+        if (
+            wasActive &&
+            current != null &&
+            current.group == null &&
+            !typingRefused &&
+            !local.value.isNotepad &&
+            !NotepadSpec.isNotepadId(current.conversation)
+        ) {
             val account = current.account
             val conversation = current.conversation
             viewModelScope.launch { history.setTyping(account, conversation, false) }
@@ -3148,7 +3323,8 @@ class ChatViewModel @Inject constructor(
                 row.reactions.map { ReactionCount(it.token, it.count, it.mine, it.actors.toPersistentList()) }
             ).toPersistentList(),
             attachments = if (row.deleted) persistentListOf() else row.attachments.map { attachmentItem(it, row.own) }.toPersistentList(),
-            senderAi = row.senderAi
+            senderAi = row.senderAi,
+            sourceLabel = if (row.deleted) null else row.sourceLabel
         )
     }
 
@@ -4262,20 +4438,45 @@ class ChatViewModel @Inject constructor(
         taskMutationJobs.values.forEach { it.cancel() }
         taskMutationJobs.clear()
         val hadData = taskRecords.isNotEmpty() || taskPermissions.isNotEmpty() ||
-            local.value.pendingTaskConfirm != null
+            agentRunApprovals.isNotEmpty() || local.value.pendingTaskConfirm != null
         taskRecords.clear()
         taskPermissions.clear()
+        settledTaskApprovals.clear()
+        agentRunApprovals.clear()
+        settledAgentApprovals.clear()
         taskExpanded.clear()
         taskBusy.clear()
         taskDeclining.clear()
         taskNotices.clear()
-        local.update { it.copy(pendingTaskConfirm = null) }
+        local.update { it.copy(pendingTaskConfirm = null, agentApprovals = persistentListOf()) }
         if (republish && hadData) publish()
+    }
+
+    private fun currentAgentApprovalUis(): ImmutableList<InlineAgentApprovalUi> {
+        if (agentRunApprovals.isEmpty()) return persistentListOf()
+        val fallbackLabel = local.value.peerName?.takeIf { it.isNotBlank() }
+            ?: (local.value.title as? UiText.Data)?.value?.takeIf { it.isNotBlank() }
+            ?: ""
+        return agentRunApprovals.values
+            .filter { it.pending && it.approvalId !in settledAgentApprovals }
+            .map { item ->
+                val resolvedAgent = item.agent.takeIf { it.isNotBlank() }?.let { key ->
+                    local.value.reactorDirectory[key]?.name?.takeIf { n -> n.isNotBlank() } ?: fallbackLabel.ifBlank { key }
+                } ?: fallbackLabel
+                InlineAgentApprovalUi(
+                    approvalId = item.approvalId,
+                    agentLabel = resolvedAgent,
+                    tool = item.tool.trim(),
+                    preview = item.preview.trim(),
+                    expiresAt = item.expiresAt.trim()
+                )
+            }
+            .toPersistentList()
     }
 
     /** Subscribes to task and approval events while a direct chat is open and unlocked. */
     private fun ensureTaskWatch(current: Target) {
-        if (current.group != null || tasks === UnavailableTaskDirectory) return
+        if (current.group != null || NotepadSpec.isNotepadId(current.conversation) || tasks === UnavailableTaskDirectory) return
         if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) return
         if (taskWatchTarget == current && taskWatch?.isActive == true) return
         taskWatch?.cancel()
@@ -4320,11 +4521,17 @@ class ChatViewModel @Inject constructor(
     }
 
     /**
-     * Single-flight coalesced read of `task.list` and `grant.list` for a direct chat.
+     * Single-flight coalesced read of `task.list`, `grant.list`, and `agent.approval.list` for a direct chat.
      * Rapid updates while a load is active coalesce into at most one trailing refresh.
      */
     private fun loadTasks(currentTarget: Target) {
-        if (currentTarget.group != null || tasks === UnavailableTaskDirectory) return
+        if (
+            currentTarget.group != null ||
+            NotepadSpec.isNotepadId(currentTarget.conversation) ||
+            (tasks === UnavailableTaskDirectory && agents === UnavailableAgentDirectory)
+        ) {
+            return
+        }
         if (target != currentTarget || session.status.value.phase != ClientPhase.OPEN ||
             session.status.value.appLock == AppLockPhase.LOCKED
         ) {
@@ -4340,35 +4547,45 @@ class ChatViewModel @Inject constructor(
                 val loadedTasks = ArrayList<TaskRecord>()
                 var taskCursor: String? = null
                 var tasksReady = false
-                for (pageIndex in 0 until TASK_PAGES) {
-                    val page = tasks.taskPage(currentTarget.account, currentTarget.conversation, taskCursor)
-                    if (page is ClientResult.Ready) {
-                        tasksReady = true
-                        loadedTasks.addAll(page.value.rows)
-                        taskCursor = page.value.next ?: break
-                    } else {
-                        break
+                if (tasks !== UnavailableTaskDirectory) {
+                    for (pageIndex in 0 until TASK_PAGES) {
+                        val page = tasks.taskPage(currentTarget.account, currentTarget.conversation, taskCursor)
+                        if (page is ClientResult.Ready) {
+                            tasksReady = true
+                            loadedTasks.addAll(page.value.rows)
+                            taskCursor = page.value.next ?: break
+                        } else {
+                            break
+                        }
                     }
                 }
                 val loadedPerms = ArrayList<TaskPermission>()
                 var permCursor: String? = null
                 var permsReady = false
-                for (pageIndex in 0 until PERMISSION_PAGES) {
-                    val page = tasks.permissionPage(currentTarget.account, permCursor)
-                    if (page is ClientResult.Ready) {
-                        permsReady = true
-                        loadedPerms.addAll(page.value.rows)
-                        permCursor = page.value.next ?: break
-                    } else {
-                        break
+                if (tasks !== UnavailableTaskDirectory) {
+                    for (pageIndex in 0 until PERMISSION_PAGES) {
+                        val page = tasks.permissionPage(currentTarget.account, permCursor)
+                        if (page is ClientResult.Ready) {
+                            permsReady = true
+                            loadedPerms.addAll(page.value.rows)
+                            permCursor = page.value.next ?: break
+                        } else {
+                            break
+                        }
                     }
                 }
+                val agentApprovalsRes = if (agents !== UnavailableAgentDirectory) {
+                    agents.listApprovals(currentTarget.account, includeDecided = false)
+                } else {
+                    null
+                }
+                val agentApprovalsReady = agentApprovalsRes is ClientResult.Ready
                 if (target != currentTarget || session.status.value.phase != ClientPhase.OPEN ||
                     session.status.value.generation != generation || session.status.value.appLock == AppLockPhase.LOCKED
                 ) {
                     return@launch
                 }
-                if (!tasksReady && !permsReady) return@launch
+                if (!tasksReady && !permsReady && !agentApprovalsReady) return@launch
                 if (tasksReady) {
                     taskRecords.clear()
                     for (record in loadedTasks) {
@@ -4385,10 +4602,15 @@ class ChatViewModel @Inject constructor(
                         }
                     }
                     val nowEpochSecs = clockMs() / 1000L
+                    val stillDecidableRefs = loadedPerms
+                        .filter { it.kind == TaskPermissionKind.APPROVAL && it.decidable && it.expires !in 1..nowEpochSecs }
+                        .mapTo(HashSet()) { it.reference }
+                    settledTaskApprovals.retainAll(stillDecidableRefs)
                     taskPermissions.clear()
                     for (perm in loadedPerms) {
                         if (perm.kind != TaskPermissionKind.APPROVAL) continue
                         if (perm.reference in supersededRawIds) continue
+                        if (perm.reference in settledTaskApprovals) continue
                         val linkedTaskId = perm.task?.takeIf { it.isNotBlank() }
                         val belongsToConversation = if (linkedTaskId != null) {
                             linkedTaskId in taskRecords
@@ -4403,6 +4625,19 @@ class ChatViewModel @Inject constructor(
                         }
                         if (linkedTaskId == null && !normalized.decidable) continue
                         taskPermissions[normalized.reference] = normalized
+                    }
+                }
+                if (agentApprovalsRes is ClientResult.Ready) {
+                    val matchingPending = agentApprovalsRes.value.filter {
+                        it.pending && it.conversationId == currentTarget.conversation
+                    }
+                    val liveIds = matchingPending.mapTo(HashSet()) { it.approvalId }
+                    settledAgentApprovals.retainAll(liveIds)
+                    agentRunApprovals.clear()
+                    for (item in matchingPending) {
+                        if (item.approvalId !in settledAgentApprovals) {
+                            agentRunApprovals[item.approvalId] = item
+                        }
                     }
                 }
                 val validNoticeIds = HashSet<String>(taskRecords.keys).apply {
@@ -4566,10 +4801,13 @@ class ChatViewModel @Inject constructor(
         val validOwner = perm.task == taskId ||
             (perm.task.isNullOrBlank() && taskId == STANDALONE_APPROVAL_PREFIX + reference && perm.conversation == current.conversation)
         if (!validOwner) return
-        // Fail-closed validation before opening confirmation or calling the SDK.
+        // Fail-closed validation before calling the SDK; single-tap direct submission with zero secondary confirmation trap.
         if (!isApprovalDecidableNow(perm)) {
-            taskNotices[taskId] = uiText(R.string.chat_task_approval_not_decidable)
+            settledTaskApprovals.add(reference)
+            taskPermissions.remove(reference)
+            taskNotices.remove(taskId)
             publish()
+            loadTasks(current)
             return
         }
         if (approve && !perm.approvable) {
@@ -4577,9 +4815,7 @@ class ChatViewModel @Inject constructor(
             publish()
             return
         }
-        taskNotices.remove(taskId)
-        publish()
-        local.update { it.copy(pendingTaskConfirm = TaskConfirm.DecideApproval(taskId, perm, approve)) }
+        decideTaskApproval(taskId, perm, approve)
     }
 
     private fun confirmTaskAction() {
@@ -4588,6 +4824,57 @@ class ChatViewModel @Inject constructor(
         when (confirm) {
             is TaskConfirm.CancelTask -> mutateTask(confirm.taskId, TaskDecision.CANCEL)
             is TaskConfirm.DecideApproval -> decideTaskApproval(confirm.taskId, confirm.permission, confirm.approve)
+        }
+    }
+
+    private fun decideAgentRunApproval(approvalId: String, approve: Boolean) {
+        val current = target?.takeIf { it.group == null } ?: return
+        if (session.status.value.phase != ClientPhase.OPEN || session.status.value.appLock == AppLockPhase.LOCKED) return
+        val existing = agentRunApprovals[approvalId] ?: return
+        val generation = session.status.value.generation
+        // Immediate optimistic dismissal so tapping Approve or Deny settles the card instantly.
+        settledAgentApprovals.add(approvalId)
+        agentRunApprovals.remove(approvalId)
+        local.update { it.copy(problem = null) }
+        publish()
+        viewModelScope.launch {
+            val result = agents.decideApproval(current.account, approvalId, approve)
+            if (target != current || session.status.value.phase != ClientPhase.OPEN ||
+                session.status.value.generation != generation || session.status.value.appLock == AppLockPhase.LOCKED
+            ) {
+                return@launch
+            }
+            when (result) {
+                is ClientResult.Ready -> {
+                    loadTasks(current)
+                    if (request?.isActive == true) needsRefresh = true else read()
+                }
+                is ClientResult.Failed -> {
+                    if (isStaleApprovalProblem(result.problem)) {
+                        // Already decided / expired / not found: keep evicted permanently and re-sync list.
+                        loadTasks(current)
+                    } else {
+                        settledAgentApprovals.remove(approvalId)
+                        agentRunApprovals[approvalId] = existing
+                        local.update {
+                            it.copy(
+                                problem = if (result.problem.outcome == ClientOutcome.UNKNOWN) {
+                                    uiText(R.string.chat_task_outcome_unknown)
+                                } else {
+                                    failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
+                                }
+                            )
+                        }
+                        publish()
+                    }
+                }
+                is ClientResult.Unavailable -> {
+                    settledAgentApprovals.remove(approvalId)
+                    agentRunApprovals[approvalId] = existing
+                    local.update { it.copy(problem = uiText(R.string.chat_task_unavailable)) }
+                    publish()
+                }
+            }
         }
     }
 
@@ -4663,8 +4950,11 @@ class ChatViewModel @Inject constructor(
         if (taskId in taskBusy) return
         // Re-check fail-closed guards before issuing any SDK approval mutation.
         if (!isApprovalDecidableNow(expected)) {
-            taskNotices[taskId] = uiText(R.string.chat_task_approval_not_decidable)
+            settledTaskApprovals.add(expected.reference)
+            taskPermissions.remove(expected.reference)
+            taskNotices.remove(taskId)
             publish()
+            loadTasks(current)
             return
         }
         if (approve && !expected.approvable) {
@@ -4673,6 +4963,9 @@ class ChatViewModel @Inject constructor(
             return
         }
         val generation = session.status.value.generation
+        // Immediate optimistic removal so the inline approval block dismisses on single tap.
+        settledTaskApprovals.add(expected.reference)
+        val evictedPerm = taskPermissions.remove(expected.reference)
         taskBusy.add(taskId)
         if (!approve) taskDeclining.add(taskId) else taskDeclining.remove(taskId)
         taskNotices.remove(taskId)
@@ -4695,20 +4988,25 @@ class ChatViewModel @Inject constructor(
                         loadTasks(current)
                     }
                     is ClientResult.Failed -> {
-                        taskNotices[taskId] = if (result.problem.outcome == ClientOutcome.UNKNOWN) {
-                            uiText(R.string.chat_task_outcome_unknown)
-                        } else {
-                            failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
-                        }
-                        publish()
-                        val code = result.problem.statusName ?: result.problem.check
-                        if (result.problem.outcome != ClientOutcome.UNKNOWN &&
-                            (result.problem.code == 18 || code in STALE_APPROVAL_CODES)
-                        ) {
+                        if (result.problem.outcome != ClientOutcome.UNKNOWN && isStaleApprovalProblem(result.problem)) {
+                            // Evict stale / expired / already-decided / not-found approval cleanly and refresh.
+                            taskNotices.remove(taskId)
+                            publish()
                             loadTasks(current)
+                        } else {
+                            settledTaskApprovals.remove(expected.reference)
+                            evictedPerm?.let { taskPermissions[it.reference] = it }
+                            taskNotices[taskId] = if (result.problem.outcome == ClientOutcome.UNKNOWN) {
+                                uiText(R.string.chat_task_outcome_unknown)
+                            } else {
+                                failureSentence(result.problem.code, result.problem.statusName, result.problem.check)
+                            }
+                            publish()
                         }
                     }
                     is ClientResult.Unavailable -> {
+                        settledTaskApprovals.remove(expected.reference)
+                        evictedPerm?.let { taskPermissions[it.reference] = it }
                         taskNotices[taskId] = uiText(R.string.chat_task_unavailable)
                         publish()
                     }
@@ -4718,6 +5016,22 @@ class ChatViewModel @Inject constructor(
                 taskDeclining.remove(taskId)
                 if (taskBusy.remove(taskId) && target == current) publish()
             }
+        }
+    }
+
+    private fun isStaleApprovalProblem(problem: ClientProblem): Boolean {
+        if (problem.code == 18) return true
+        val tokens = listOfNotNull(problem.statusName, problem.check, problem.cause)
+            .map { it.lowercase(java.util.Locale.ROOT) }
+        return tokens.any { token ->
+            token in STALE_APPROVAL_CODES ||
+                "approval_already_decided" in token ||
+                "approval_expired" in token ||
+                "approval_not_found" in token ||
+                "already_decided" in token ||
+                "not_pending" in token ||
+                token == "expired" ||
+                token == "not_found"
         }
     }
 

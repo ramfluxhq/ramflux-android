@@ -27,6 +27,7 @@ import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ConversationDirectoryRepository
 import org.ramflux.data.ConversationSummary
+import org.ramflux.data.NotepadSpec
 import org.ramflux.data.clientDebugEvent
 
 /** Posts the generic message notification. Implementations never ask for the notification permission. */
@@ -100,7 +101,15 @@ class UnreadBaseline {
         val previous = counts
         counts = rows.associate { it.id to it.unread }
         if (previous == null) return emptyList()
-        return rows.filter { !it.archived && !it.hidden && !it.muted && it.unread > (previous[it.id] ?: 0uL) }.map { it.id }
+        return rows.filter {
+            !it.archived &&
+                !it.hidden &&
+                !it.muted &&
+                !it.isNotepad &&
+                !it.notificationSuppressed &&
+                !NotepadSpec.isNotepadId(it.id) &&
+                it.unread > (previous[it.id] ?: 0uL)
+        }.map { it.id }
     }
 }
 

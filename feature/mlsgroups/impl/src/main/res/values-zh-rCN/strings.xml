@@ -310,4 +310,6 @@
     <string name="group_conversation_delete">删除会话</string>
     <string name="group_conversation_delete_title">删除此会话？</string>
     <string name="group_conversation_delete_body">此会话中的所有消息和已下载媒体将在此设备上永久清除。</string>
+    <string name="group_conversation_pin">置顶</string>
+    <string name="group_conversation_unpin">取消置顶</string>
 </resources>

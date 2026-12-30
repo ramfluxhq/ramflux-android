@@ -589,7 +589,7 @@ fun KitConversationRow(
                             .kitTag(tag?.let { "$it-unread-dot" })
                     )
                 }
-                if (pinned) KitIcon("pin", RfMetrics.metaIcon, theme.secondary)
+                if (pinned) KitIcon("pin", RfMetrics.metaIcon, theme.secondary, Modifier.kitTag(tag?.let { "$it-pinned" }))
             }
         }
     }

@@ -36,9 +36,14 @@ data class TaskPermission(val id: String, val reference: String, val kind: TaskP
     val conversation: String?, val task: String?, val step: String?, val openingRevision: ULong?, val requester: String?, val assignee: String?,
     val executor: String?, val delivery: String?, val reason: String?,
     /** An approval's confirmation mode: `attended_local`, `remote_app` or `task_requester`. */
-    val confirmation: String? = null) {
+    val confirmation: String? = null,
+    /** Explicit terminal decision/outcome (`"approved"`, `"denied"`, or `"decided"`) when already settled. */
+    val decisionOutcome: String? = null) {
     /** A pending approval this phone may answer. */
-    val decidable get() = kind == TaskPermissionKind.APPROVAL && status in setOf("pending", "approval_required")
+    val decidable
+        get() = kind == TaskPermissionKind.APPROVAL &&
+            status in setOf("pending", "approval_required") &&
+            decisionOutcome.isNullOrBlank()
 
     /**
      * A `remote_app` approval needs a grant signed by the app (`mcp.approval.granted` with a signature,

@@ -20,7 +20,10 @@ interface ConversationsRepository {
     suspend fun conversationHide(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationList(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
     suspend fun conversationMute(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun conversationNotepadGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply>
+    suspend fun conversationPin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationPurge(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun conversationSave_to_notepad(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageAck(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageFocus(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageDelete(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -91,8 +94,17 @@ class DefaultConversationsRepository(transport: RepositoryTransport) : SdkReposi
     override suspend fun conversationMute(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("conversation.mute", "conversation", context, body)
 
+    override suspend fun conversationNotepadGet(context: RepositoryContext, body: JsonObject): CoreResult<SecretReply> =
+        executeSecret("conversation.notepad.get", "conversation", context, SecretBody.publicJson("conversation.notepad.get", body))
+
+    override suspend fun conversationPin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("conversation.pin", "conversation", context, body)
+
     override suspend fun conversationPurge(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("conversation.purge", "conversation", context, body)
+
+    override suspend fun conversationSave_to_notepad(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("conversation.save_to_notepad", "conversation", context, body)
 
     override suspend fun messageAck(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("message.ack", "message", context, body)

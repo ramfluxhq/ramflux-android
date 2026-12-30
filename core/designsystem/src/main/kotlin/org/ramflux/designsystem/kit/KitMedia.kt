@@ -64,6 +64,7 @@ import org.ramflux.designsystem.requestInitialFocus
  * to 0.5-2.0) and the width cap, so the row never changes height when the download completes. Without
  * [image] the box shows [icon] and [status] (download, progress, expired, removed, hidden).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KitMediaBubble(
     image: ImageBitmap?,
@@ -77,6 +78,8 @@ fun KitMediaBubble(
     description: String? = null,
     maxWidth: Dp? = null,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    longClickLabel: String? = null,
     tag: String? = null,
     glyph: String? = null,
     content: (@Composable () -> Unit)? = null,
@@ -93,13 +96,23 @@ fun KitMediaBubble(
     val ratio = aspect.coerceIn(MIN_RATIO, MAX_RATIO)
     BoxWithConstraints(modifier) {
         val cap = maxWidth ?: kitBubbleCap(this.maxWidth)
+        val clickMod = when {
+            onLongClick != null -> Modifier.combinedClickable(
+                role = Role.Button,
+                onLongClickLabel = longClickLabel,
+                onLongClick = onLongClick,
+                onClick = { onClick?.invoke() }
+            )
+            onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
+            else -> Modifier
+        }
         Box(
             Modifier
                 .width(cap)
                 .aspectRatio(ratio)
                 .clip(shape)
                 .background(if (own) theme.outgoing else theme.incoming)
-                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .then(clickMod)
                 .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
                 .kitTag(tag),
             contentAlignment = Alignment.Center

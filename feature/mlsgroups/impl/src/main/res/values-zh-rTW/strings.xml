@@ -304,4 +304,6 @@
     <string name="group_conversation_delete">刪除對話</string>
     <string name="group_conversation_delete_title">刪除此對話？</string>
     <string name="group_conversation_delete_body">此對話中的所有訊息和已下載媒體將在此裝置上永久清除。</string>
+    <string name="group_conversation_pin">釘選</string>
+    <string name="group_conversation_unpin">取消釘選</string>
 </resources>

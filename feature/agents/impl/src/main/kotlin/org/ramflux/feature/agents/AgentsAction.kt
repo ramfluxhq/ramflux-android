@@ -20,6 +20,7 @@ sealed interface AgentsAction {
     data object Message : AgentsAction
     data object ApprovePending : AgentsAction
     data object DeclinePending : AgentsAction
+    data class DecideRunApproval(val approvalId: String, val approved: Boolean) : AgentsAction
     data object Confirm : AgentsAction
     data object Deny : AgentsAction
 }

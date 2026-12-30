@@ -71,6 +71,7 @@ fun KitBubble(
     /** A deleted message: no fill, an outline in the quiet line colour, italic secondary text (D-9). */
     tombstone: Boolean = false,
     receiptLabel: String? = null,
+    provenance: String? = null,
     tag: String? = null
 ) {
     val theme = LocalRFTheme.current
@@ -104,6 +105,22 @@ fun KitBubble(
                 ),
             verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))
         ) {
+            if (!tombstone && !provenance.isNullOrEmpty()) {
+                Row(
+                    Modifier.kitTag(tag?.let { "$it-provenance" }),
+                    horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KitIcon("bookmark", RfMetrics.metaIcon, meta)
+                    KitText(
+                        untrustedDisplay(provenance, UntrustedKind.Excerpt),
+                        style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, meta, RfMetrics.lineSecondary)
+                            .copy(textDirection = TextDirection.Content),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             if (kind == KitBubbleKind.Incoming && (!sender.isNullOrEmpty() || !agentTag.isNullOrEmpty())) {
                 Row(horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)), verticalAlignment = Alignment.CenterVertically) {
                     if (!sender.isNullOrEmpty()) {

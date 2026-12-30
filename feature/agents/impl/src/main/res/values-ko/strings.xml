@@ -83,4 +83,8 @@
     <string name="agents_pending_detail_responsibility">담당 업무: %1$s</string>
     <string name="agents_pending_detail_model">모델: %1$s</string>
     <string name="agents_pending_detail_desktop">컴퓨터 기기: %1$s</string>
+    <string name="agents_run_approval_heading">도구 실행 승인 필요</string>
+    <string name="agents_run_approval_tool">도구: %1$s</string>
+    <string name="agents_run_approval_allow">승인</string>
+    <string name="agents_run_approval_deny">거부</string>
 </resources>

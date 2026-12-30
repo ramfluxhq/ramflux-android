@@ -143,7 +143,35 @@ private fun LazyListScope.list(state: AgentsState, onAction: (AgentsAction) -> U
             }
         }
     }
-    if (state.loaded && state.loadedCount == 0 && state.problem == null) {
+    state.runApprovals.forEach { approval ->
+        item("run-approval:" + approval.approvalId, contentType = "pending") {
+            val requester = approval.agentLabel.takeIf { it.isNotBlank() }?.let { untrustedDisplay(it, UntrustedKind.Name) }
+                ?: stringResource(R.string.agents_unnamed)
+            val titleText = approval.tool.takeIf { it.isNotBlank() }?.let {
+                stringResource(R.string.agents_run_approval_tool, untrustedDisplay(it, UntrustedKind.Excerpt))
+            } ?: stringResource(R.string.agents_run_approval_heading)
+            val detailText = approval.preview.takeIf { it.isNotBlank() }?.let { untrustedDisplay(it, UntrustedKind.Excerpt) }.orEmpty()
+            Box(Modifier.padding(horizontal = LocalRFTheme.current.gap.dp)) {
+                KitApprovalCard(
+                    requester = requester,
+                    status = stringResource(R.string.agents_pending_waiting),
+                    title = titleText,
+                    scopeLabel = stringResource(R.string.agents_run_approval_heading),
+                    scopeDetail = detailText,
+                    decline = stringResource(R.string.agents_run_approval_deny),
+                    approve = stringResource(R.string.agents_run_approval_allow),
+                    onDecline = { onAction(AgentsAction.DecideRunApproval(approval.approvalId, approved = false)) },
+                    onApprove = { onAction(AgentsAction.DecideRunApproval(approval.approvalId, approved = true)) },
+                    result = approval.expiresAt.takeIf { it.isNotBlank() }?.let {
+                        stringResource(R.string.agents_pending_expires, untrustedDisplay(it, UntrustedKind.Excerpt))
+                    },
+                    actions = true,
+                    tag = "agents-run-approval:" + approval.approvalId
+                )
+            }
+        }
+    }
+    if (state.loaded && state.loadedCount == 0 && state.runApprovals.isEmpty() && state.problem == null) {
         item("empty", contentType = "notice") {
             // Placed as on the board: three parts of the free space above, seven below.
             Column(Modifier.fillParentMaxSize().padding(horizontal = LocalRFTheme.current.gap.dp)) {

@@ -20,7 +20,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -391,13 +390,9 @@ class AgentVoiceCallAndMidCallApprovalTest {
         assertEquals("needs_me", taskItem.task.state)
         assertTrue(taskItem.approvals.single().decidable)
 
-        // Request and confirm approval while the 1:1 Agent voice call remains active in the background.
+        // Single-tap direct approval while the 1:1 Agent voice call remains active in the background.
         vm.onAction(ChatAction.TaskRequestApprovalDecision("task-midcall", "ref-midcall-1", approve = true))
         runCurrent()
-        assertNotNull(vm.state.value.pendingTaskConfirm)
-        vm.onAction(ChatAction.TaskConfirmAction)
-        runCurrent()
-
         assertNull(vm.state.value.pendingTaskConfirm)
         assertEquals(listOf("ref-midcall-1" to true), decided)
 

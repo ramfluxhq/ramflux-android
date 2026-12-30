@@ -252,6 +252,8 @@ data class MlsGroup(
     val readiness: MlsGroupReadiness? = null,
     val archived: Boolean = false,
     val hidden: Boolean = false,
+    val pinned: Boolean = false,
+    val pinOrder: Long? = null,
 ) {
     /** True while the SDK is still joining, catching up, or resolving initial group state. */
     val isSyncing: Boolean get() = !rosterReady || readiness?.ready == false
@@ -672,6 +674,20 @@ interface MlsGroupRepository {
 
     /** Permanently erases local group history, media cache, and search index (`group.purge`). */
     suspend fun purgeGroup(account: String, groupId: String): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Pins or unpins [groupId] (`group.pin`). */
+    suspend fun setPinned(account: String, groupId: String, pinned: Boolean): ClientResult<Unit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Saves a group post to the account's Personal E2EE Notepad (`conversation.save_to_notepad`). */
+    suspend fun savePostToNotepad(
+        account: String,
+        groupId: String,
+        postId: String,
+        sourceLabel: String? = null,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+    ): ClientResult<SavedNoteReceipt> =
         ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** `group.send` with prepared attachment ids (`prepares: [{prepare_id}]`) and optional text/reply/mentions. */

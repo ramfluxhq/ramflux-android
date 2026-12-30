@@ -27,6 +27,7 @@ import org.bouncycastle.crypto.digests.Blake3Digest
 import org.ramflux.sdk.CoreError
 import org.ramflux.sdk.CoreResult
 import org.ramflux.sdk.CoreUpdate
+import org.ramflux.sdk.MessageHistoryMetadataReader
 import org.ramflux.sdk.MlsGroupMetadataReader
 import org.ramflux.sdk.SdkMethodPolicy
 import org.ramflux.sdk.SecretBody
@@ -50,6 +51,7 @@ internal class DefaultMlsGroupRepository(
     private val hasMethod: (String) -> Boolean = { SdkMethodPolicy.methods.containsKey(it) },
 ) : MlsGroupRepository, AccountScopedStore {
     private val groups = DefaultGroupsRepository(transport)
+    private val conversations = DefaultConversationsRepository(transport)
     private val agents = DefaultAgentsRepository(transport)
     private val attachments = DefaultAttachmentsRepository(transport)
     private val attachmentsEnabled = ConcurrentHashMap.newKeySet<String>()
@@ -259,7 +261,7 @@ internal class DefaultMlsGroupRepository(
         token: String,
         remove: Boolean,
     ): ClientResult<MlsGroupReact> {
-        if (!valid(account) || !valid(groupId) || !valid(postId) || token.isEmpty() || token.toByteArray(Charsets.UTF_8).size > 64) {
+        if (!valid(account) || !valid(groupId) || !valid(postId) || !ChatReaction.accepts(token)) {
             return invalid()
         }
         val opCtx = mutatingContext(account)
@@ -812,6 +814,69 @@ internal class DefaultMlsGroupRepository(
         }
     }
 
+    override suspend fun setPinned(account: String, groupId: String, pinned: Boolean): ClientResult<Unit> {
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup)) return invalid()
+        val body = buildJsonObject {
+            put("group_id", cleanGroup)
+            put("pinned", pinned)
+        }
+        val rpc = groups.executeOptionalClassified(
+            method = GROUP_PIN_METHOD,
+            sdkApi = "group",
+            context = mutatingContext(account),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Success -> ClientResult.Ready(Unit)
+            is CoreResult.Failure -> failed(rpc)
+        }
+    }
+
+    override suspend fun savePostToNotepad(
+        account: String,
+        groupId: String,
+        postId: String,
+        sourceLabel: String?,
+        operationId: String,
+    ): ClientResult<SavedNoteReceipt> {
+        val cleanGroup = normalizeGroupId(groupId)
+        val cleanPost = postId.trim()
+        if (!valid(account) || !valid(cleanGroup) || !valid(cleanPost) || !valid(operationId) || NotepadSpec.isNotepadId(cleanGroup)) {
+            return invalid()
+        }
+        val cleanLabel = NotepadSpec.sanitizeSourceLabel(sourceLabel)
+        val body = buildJsonObject {
+            put("source_conversation_id", "mls:$cleanGroup")
+            put("group_id", cleanGroup)
+            put("post_id", cleanPost)
+            cleanLabel?.let { put("source_label", it) }
+        }
+        val rpc = conversations.executeOptionalClassifiedReply(
+            method = CONVERSATION_SAVE_TO_NOTEPAD_METHOD,
+            sdkApi = "conversation",
+            context = mutatingContext(account, operationId),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Failure -> failed(rpc)
+            is CoreResult.Success -> when (val decoded = MessageHistoryMetadataReader.savedToNotepad(rpc.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
+                is CoreResult.Success -> ClientResult.Ready(
+                    SavedNoteReceipt(
+                        conversationId = decoded.value.conversationId,
+                        messageId = decoded.value.messageId,
+                        mediaCount = decoded.value.mediaCount,
+                    ),
+                )
+            }
+        }
+    }
+
     override suspend fun purgeAccount(account: String) {
         attachmentsEnabled.remove(account)
         voicePlayedStore.purgeAccount(account)
@@ -1182,6 +1247,8 @@ internal class DefaultMlsGroupRepository(
         private const val GROUP_ARCHIVE_METHOD = "group.archive"
         private const val GROUP_HIDE_METHOD = "group.hide"
         private const val GROUP_PURGE_METHOD = "group.purge"
+        private const val GROUP_PIN_METHOD = "group.pin"
+        private const val CONVERSATION_SAVE_TO_NOTEPAD_METHOD = "conversation.save_to_notepad"
         private const val DEFAULT_TIER = 1000UL
         private const val LIST_LIMIT = 50
         private const val MEMBERS_LIMIT = 100

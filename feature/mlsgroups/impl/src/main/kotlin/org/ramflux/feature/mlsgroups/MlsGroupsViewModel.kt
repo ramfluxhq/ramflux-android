@@ -168,7 +168,8 @@ class MlsGroupsViewModel(
                     syncing = it.isSyncing,
                     attachmentPreview = !isVoice && snippet == null && last?.kind == MlsGroupPostKind.ATTACHMENT,
                     voiceNotePreview = isVoice,
-                    voiceNoteDuration = voiceDuration
+                    voiceNoteDuration = voiceDuration,
+                    pinned = it.pinned
                 )
             }.toImmutableList()
         return MlsGroupsState(
@@ -284,6 +285,12 @@ class MlsGroupsViewModel(
             }
             is MlsGroupsAction.OpenRowMenu -> sheet.value = sheet.value.copy(menuGroupId = action.groupId)
             MlsGroupsAction.DismissRowMenu -> sheet.value = sheet.value.copy(menuGroupId = null)
+            is MlsGroupsAction.PinGroup -> {
+                sheet.value = sheet.value.copy(menuGroupId = null)
+                if (id != null) {
+                    viewModelScope.launch { session.pinGroup(id, action.groupId, action.pinned) }
+                }
+            }
             is MlsGroupsAction.ArchiveGroup -> {
                 sheet.value = sheet.value.copy(menuGroupId = null)
                 if (id != null) {

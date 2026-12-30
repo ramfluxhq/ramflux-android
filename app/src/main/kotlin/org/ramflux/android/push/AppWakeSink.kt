@@ -25,7 +25,9 @@ import org.ramflux.data.ClientPhase
 import org.ramflux.data.ClientResult
 import org.ramflux.data.ClientSessionRepository
 import org.ramflux.data.ConversationDirectoryRepository
+import org.ramflux.data.ConversationSummary
 import org.ramflux.data.MlsGroupSession
+import org.ramflux.data.NotepadSpec
 import org.ramflux.data.clientDebugEvent
 import org.ramflux.feature.calls.CallForegroundService
 import org.ramflux.feature.calls.CallManager
@@ -213,12 +215,15 @@ class AppWakeSink internal constructor(
         val afterArchived = (conversations.archivedPage(target.id, null) as? ClientResult.Ready)?.value?.rows
         mlsGroups?.loadGroups(target.id)
 
+        fun ConversationSummary.isQuietOrNotepad(): Boolean =
+            archived || hidden || muted || isNotepad || notificationSuppressed || NotepadSpec.isNotepadId(id)
+
         val visible = afterVisible ?: beforeVisible ?: return true
         val archived = afterArchived ?: beforeArchived.orEmpty()
         if (beforeVisible != null && afterVisible != null) {
             val prevVisibleUnread = beforeVisible.associate { it.id to it.unread }
             val visibleGrew = afterVisible.any {
-                !it.archived && !it.hidden && !it.muted && it.unread > (prevVisibleUnread[it.id] ?: 0uL)
+                !it.isQuietOrNotepad() && it.unread > (prevVisibleUnread[it.id] ?: 0uL)
             }
             if (visibleGrew) return true
             if (beforeArchived != null && afterArchived != null) {
@@ -230,7 +235,7 @@ class AppWakeSink internal constructor(
                 }
             }
         }
-        val hasActiveUnmutedUnread = visible.any { !it.archived && !it.hidden && !it.muted && (it.unread > 0uL || it.isUnread) }
+        val hasActiveUnmutedUnread = visible.any { !it.isQuietOrNotepad() && (it.unread > 0uL || it.isUnread) }
         if (hasActiveUnmutedUnread) return true
         if (archived.isNotEmpty() || visible.isNotEmpty()) {
             clientDebugEvent("push.wake.message.suppressed.quiet")
@@ -277,7 +282,10 @@ class AppWakeSink internal constructor(
                     for (account in unlocked) {
                         val list = (calls.list(account.id) as? ClientResult.Ready)?.value.orEmpty()
                         val ringing = list.firstOrNull {
-                            it.direction == CallDirection.INCOMING && it.phase == CallPhase.INCOMING_RINGING
+                            it.direction == CallDirection.INCOMING &&
+                                it.phase == CallPhase.INCOMING_RINGING &&
+                                !NotepadSpec.isNotepadId(it.conversation) &&
+                                !NotepadSpec.isNotepadId(it.peer)
                         }
                         if (ringing != null) {
                             matched = account.id to ringing

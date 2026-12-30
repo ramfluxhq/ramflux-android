@@ -26,7 +26,8 @@ data class MlsGroupRowUi(
     val syncing: Boolean = false,
     val attachmentPreview: Boolean = false,
     val voiceNotePreview: Boolean = false,
-    val voiceNoteDuration: String? = null
+    val voiceNoteDuration: String? = null,
+    val pinned: Boolean = false
 ) {
     override fun toString() = "MlsGroupRowUi(<redacted>)"
 }
@@ -118,6 +119,7 @@ sealed interface MlsGroupsAction {
     data object ConfirmCancelPending : MlsGroupsAction
     data class OpenRowMenu(val groupId: String) : MlsGroupsAction
     data object DismissRowMenu : MlsGroupsAction
+    data class PinGroup(val groupId: String, val pinned: Boolean) : MlsGroupsAction
     data class ArchiveGroup(val groupId: String) : MlsGroupsAction
     data class HideGroup(val groupId: String) : MlsGroupsAction
     data class AskDeleteGroup(val groupId: String) : MlsGroupsAction

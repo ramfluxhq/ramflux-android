@@ -89,9 +89,10 @@ data class AgentRunApproval(
     val expiresAt: String,
     val runId: String? = null,
     val decision: String? = null,
+    val outcome: String? = null,
 ) {
     val pending: Boolean
-        get() = status == "pending"
+        get() = status == "pending" && decision.isNullOrBlank() && outcome.isNullOrBlank()
 
     override fun toString() = "AgentRunApproval(<redacted>)"
 }

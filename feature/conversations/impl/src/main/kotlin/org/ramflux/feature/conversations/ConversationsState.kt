@@ -18,6 +18,8 @@ import org.ramflux.designsystem.UiText
     val timestamp: UiText = UiText.Empty,
     val muted: Boolean = false,
     val pinned: Boolean = false,
+    val pinOrder: Long? = null,
+    val isNotepad: Boolean = false,
     val read: Boolean = false,
     val sender: String? = null,
     val group: Boolean = false,
@@ -77,5 +79,9 @@ import org.ramflux.designsystem.UiText
     /** Row awaiting destructive Delete Conversation confirmation; null when closed. */
     val confirmDeleteTarget: ConversationItem? = null,
     /** True while a conversation delete/purge request is in flight. */
-    val mutatingConversation: Boolean = false
+    val mutatingConversation: Boolean = false,
+    /** Active search query typed in the conversations search field. */
+    val searchQuery: String = "",
+    /** Supplemental search hits from `search.query` and hidden Notepad discovery. */
+    val searchResults: ImmutableList<ConversationItem> = persistentListOf()
 )

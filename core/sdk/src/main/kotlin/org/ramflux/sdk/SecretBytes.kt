@@ -228,6 +228,10 @@ class SecretReply internal constructor(private val storage: SecretBytes) : Close
     }
     override fun close() = storage.close()
     override fun toString() = "SecretReply(<redacted>)"
+    companion object {
+        fun fromPublicJson(json: kotlinx.serialization.json.JsonObject): SecretReply =
+            SecretReply(SecretBytes.take(json.toString().toByteArray(Charsets.UTF_8)))
+    }
 }
 
 class SecretRequest(

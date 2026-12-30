@@ -333,10 +333,12 @@ class DefaultMessageHistoryRepository internal constructor(
         peers: Map<String, Peer> = emptyMap(),
     ): TimelineSummary = when (row) {
         is MessageHistoryEntry -> {
-            val author = row.senderRoot?.takeIf { !row.own }?.let { peers[it] }
-            val played = row.own || row.voicePlayed || voicePlayedStore.isPlayed(account, row.conversationId, row.id)
+            val isNotepad = NotepadSpec.isNotepadId(row.conversationId)
+            val effectiveOwn = row.own || isNotepad
+            val author = row.senderRoot?.takeIf { !effectiveOwn }?.let { peers[it] }
+            val played = effectiveOwn || row.voicePlayed || voicePlayedStore.isPlayed(account, row.conversationId, row.id)
             MessageSummary(
-                row.id, row.sender, row.own, row.deleted, row.text, row.createdAt, row.revision, row.edited,
+                row.id, row.sender, effectiveOwn, row.deleted, row.text, row.createdAt, row.revision, row.edited,
                 row.reactions.map { MessageReaction(it.token, it.count, it.mine, it.actors) },
                 row.receipts.map { MessageReceipt(it.deviceId, it.state) },
                 row.replyPreview, row.placeholder, row.service,
@@ -344,6 +346,7 @@ class DefaultMessageHistoryRepository internal constructor(
                 senderName = author?.name, senderAi = author?.ai == true, serviceAction = row.serviceAction,
                 hlcMs = row.hlcMs,
                 voicePlayed = played,
+                sourceLabel = if (row.deleted) null else row.sourceLabel,
             )
         }
         is CallHistoryEntry -> CallSummary(row.id, row.createdAt, row.own, row.hlcMs)
@@ -373,9 +376,12 @@ class DefaultMessageHistoryRepository internal constructor(
                 return ClientResult.Ready(cached.header)
             }
         }
+        if (NotepadSpec.isNotepadId(conversation)) {
+            return resolveNotepadHeader(account, conversation, cacheKey)
+        }
         var cursor: String? = null
         val seen = mutableSetOf<String>()
-        repeat(10) {
+        for (pageIndex in 0 until 10) {
             val body = buildJsonObject { put("limit", 100); cursor?.let { put("cursor", it) } }
             val reply = when (val result = source.conversationDirectory(RepositoryContext(account), body)) {
                 is CoreResult.Failure -> return ClientResult.Failed(result.error.appProblem())
@@ -386,25 +392,28 @@ class DefaultMessageHistoryRepository internal constructor(
                 is CoreResult.Success -> result.value
             }
             page.rows.firstOrNull { it.id == conversation }?.let {
+                val notepad = it.isNotepad || NotepadSpec.isNotepadId(it.id) || it.kind == "notepad"
                 val wasHidden = it.hidden
-                if (wasHidden) {
+                if (wasHidden && !notepad) {
                     unhideDirectConversation(account, conversation)
                 }
-                val unread = it.unread.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
-                // The same peer keys the conversation list resolves a direct row's name through.
-                val keys = it.directPeerKeys(account)
+                val unread = if (notepad) 0L else it.unread.coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
+                val keys = if (notepad) emptyList() else it.directPeerKeys(account)
                 val peers = directory.peers(account, keys.toSet())
                 val known = keys.firstNotNullOfOrNull { key -> peers[key] }
                 val resolved = ConversationHeader(
-                    it.title ?: it.peerName ?: known?.name,
+                    if (notepad) null else (it.title ?: it.peerName ?: known?.name),
                     unread = unread,
-                    peer = it.peer ?: it.peerPrincipalId,
+                    peer = if (notepad) null else (it.peer ?: it.peerPrincipalId),
                     muted = it.muted,
-                    ai = known?.ai == true,
-                    voiceCallCapable = it.peerVoiceCallCapable || known?.voiceCallCapable == true,
-                    peerPrincipalId = it.peerPrincipalId,
-                    archived = it.archived,
-                    hidden = false
+                    ai = if (notepad) false else known?.ai == true,
+                    voiceCallCapable = if (notepad) false else (it.peerVoiceCallCapable || known?.voiceCallCapable == true),
+                    peerPrincipalId = if (notepad) null else it.peerPrincipalId,
+                    archived = if (notepad) false else it.archived,
+                    hidden = if (notepad) it.hidden else false,
+                    isNotepad = notepad,
+                    pinned = it.pinned,
+                    pinOrder = it.pinOrder
                 )
                 putCachedHeader(cacheKey, resolved)
                 return ClientResult.Ready(resolved)
@@ -414,6 +423,91 @@ class DefaultMessageHistoryRepository internal constructor(
             cursor = next
         }
         return invalid()
+    }
+
+    private suspend fun resolveNotepadHeader(
+        account: String,
+        conversation: String,
+        cacheKey: Pair<String, String>,
+    ): ClientResult<ConversationHeader> {
+        val rpc = source.executeOptionalClassifiedReply(
+            method = CONVERSATION_NOTEPAD_GET_METHOD,
+            sdkApi = "conversation",
+            context = RepositoryContext(account),
+            body = buildJsonObject {},
+            hasMethod = hasMethod,
+        )
+        if (rpc is CoreResult.Success) {
+            when (val decoded = org.ramflux.sdk.ConversationDirectoryMetadataReader.notepad(rpc.value)) {
+                is CoreResult.Success -> {
+                    val row = decoded.value.row
+                    val resolved = ConversationHeader(
+                        title = null,
+                        unread = 0L,
+                        peer = null,
+                        muted = row?.muted ?: false,
+                        ai = false,
+                        voiceCallCapable = false,
+                        peerPrincipalId = null,
+                        archived = false,
+                        hidden = row?.hidden ?: false,
+                        isNotepad = true,
+                        pinned = row?.pinned ?: false,
+                        pinOrder = row?.pinOrder
+                    )
+                    putCachedHeader(cacheKey, resolved)
+                    return ClientResult.Ready(resolved)
+                }
+                is CoreResult.Failure -> return ClientResult.Failed(decoded.error.appProblem())
+            }
+        } else if (rpc is CoreResult.Failure && rpc.error !is CoreError.UnsupportedVersion) {
+            return ClientResult.Failed(rpc.error.appProblem())
+        }
+        var cursor: String? = null
+        val seen = mutableSetOf<String>()
+        for (pageIndex in 0 until 10) {
+            val body = buildJsonObject { put("limit", 100); cursor?.let { put("cursor", it) } }
+            val reply = when (val result = source.conversationDirectory(RepositoryContext(account), body)) {
+                is CoreResult.Failure -> return ClientResult.Failed(result.error.appProblem())
+                is CoreResult.Success -> result.value
+            }
+            val page = when (val result = org.ramflux.sdk.ConversationDirectoryMetadataReader.read(reply)) {
+                is CoreResult.Failure -> return ClientResult.Failed(result.error.appProblem())
+                is CoreResult.Success -> result.value
+            }
+            page.rows.firstOrNull { it.id == conversation || it.isNotepad || NotepadSpec.isNotepadId(it.id) }?.let { row ->
+                val resolved = ConversationHeader(
+                    title = null,
+                    unread = 0L,
+                    peer = null,
+                    muted = row.muted,
+                    ai = false,
+                    voiceCallCapable = false,
+                    peerPrincipalId = null,
+                    archived = false,
+                    hidden = row.hidden,
+                    isNotepad = true,
+                    pinned = row.pinned,
+                    pinOrder = row.pinOrder
+                )
+                putCachedHeader(cacheKey, resolved)
+                return ClientResult.Ready(resolved)
+            }
+            val next = page.nextCursor ?: break
+            if (next.length > 8192 || !seen.add(next)) break
+            cursor = next
+        }
+        val fallback = ConversationHeader(
+            title = null,
+            unread = 0L,
+            peer = null,
+            muted = false,
+            ai = false,
+            voiceCallCapable = false,
+            isNotepad = true
+        )
+        putCachedHeader(cacheKey, fallback)
+        return ClientResult.Ready(fallback)
     }
 
     private fun putCachedHeader(key: Pair<String, String>, header: ConversationHeader) {
@@ -717,6 +811,100 @@ class DefaultMessageHistoryRepository internal constructor(
         }
     }
 
+    override suspend fun saveToNotepad(
+        account: String,
+        sourceConversationId: String?,
+        sourceMessageId: String?,
+        groupId: String?,
+        postId: String?,
+        sourceLabel: String?,
+        operationId: String,
+    ): ClientResult<SavedNoteReceipt> {
+        if (!identity(account) || !identity(operationId)) return invalid()
+        val cleanGroup = groupId?.trim()?.removePrefix("mls:")?.takeIf { it.isNotEmpty() }
+        val cleanPost = postId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanSourceConv = sourceConversationId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanSourceMsg = sourceMessageId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanGroup != null) {
+            if (!identity(cleanGroup) || cleanPost == null || !identity(cleanPost) || NotepadSpec.isNotepadId(cleanGroup)) {
+                return invalid()
+            }
+        } else {
+            if (cleanSourceConv == null || !identity(cleanSourceConv) || NotepadSpec.isNotepadId(cleanSourceConv) ||
+                cleanSourceMsg == null || !identity(cleanSourceMsg)
+            ) {
+                return invalid()
+            }
+        }
+        val cleanLabel = NotepadSpec.sanitizeSourceLabel(sourceLabel)
+        // Strict request keys only (account_id is carried in the frame context; DO NOT emit unknown fields).
+        val body = buildJsonObject {
+            if (cleanGroup != null && cleanPost != null) {
+                put("source_conversation_id", "mls:$cleanGroup")
+                put("group_id", cleanGroup)
+                put("post_id", cleanPost)
+            } else {
+                put("source_conversation_id", requireNotNull(cleanSourceConv))
+                put("source_message_id", requireNotNull(cleanSourceMsg))
+            }
+            cleanLabel?.let { put("source_label", it) }
+        }
+        val rpc = source.executeOptionalClassifiedReply(
+            method = CONVERSATION_SAVE_TO_NOTEPAD_METHOD,
+            sdkApi = "conversation",
+            context = RepositoryContext(account, operationId),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Failure -> ClientResult.Failed(rpc.error.appProblem())
+            is CoreResult.Success -> when (val decoded = MessageHistoryMetadataReader.savedToNotepad(rpc.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
+                is CoreResult.Success -> {
+                    invalidateHeader(account, decoded.value.conversationId)
+                    onReadCommitted?.invoke(account)
+                    ClientResult.Ready(
+                        SavedNoteReceipt(
+                            conversationId = decoded.value.conversationId,
+                            messageId = decoded.value.messageId,
+                            mediaCount = decoded.value.mediaCount,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    override suspend fun clearNotepad(
+        account: String,
+        conversation: String,
+        operationId: String,
+    ): ClientResult<Unit> {
+        if (!identity(account) || !identity(conversation) || !NotepadSpec.isNotepadId(conversation) || !identity(operationId)) {
+            return invalid()
+        }
+        val body = buildJsonObject {
+            put("conversation_id", conversation)
+        }
+        val rpc = source.executeOptionalClassified(
+            method = CONVERSATION_PURGE_METHOD,
+            sdkApi = "conversation",
+            context = RepositoryContext(account, operationId),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Failure -> ClientResult.Failed(rpc.error.appProblem())
+            is CoreResult.Success -> {
+                invalidateHeader(account, conversation)
+                onReadCommitted?.invoke(account)
+                ClientResult.Ready(Unit)
+            }
+        }
+    }
+
     private suspend fun mutate(
         account: String,
         conversation: String,
@@ -968,6 +1156,9 @@ class DefaultMessageHistoryRepository internal constructor(
         private const val HEADER_CACHE_TTL_MS = 30_000L
         private const val VOICE_PLAYED_METHOD = "message.voice_played"
         private const val CONVERSATION_HIDE_METHOD = "conversation.hide"
+        private const val CONVERSATION_PURGE_METHOD = "conversation.purge"
+        private const val CONVERSATION_NOTEPAD_GET_METHOD = "conversation.notepad.get"
+        private const val CONVERSATION_SAVE_TO_NOTEPAD_METHOD = "conversation.save_to_notepad"
         private val MARK_READ_REPO_RETRY_DELAYS_MS = listOf(800L, 1_600L, 3_200L, 6_000L, 10_000L, 15_000L, 20_000L)
 
         /**

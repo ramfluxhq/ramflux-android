@@ -118,6 +118,7 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     }
     val language: LanguageRepository = AndroidLanguageRepository(context.applicationContext, languages)
     val appearance: AppearanceRepository = AndroidAppearanceRepository(context.applicationContext)
+    val localSearch: LocalSearchRepository = DefaultLocalSearchRepository(driver.transport)
 
     private fun readAppVersion(appContext: Context): Pair<String, Long> = runCatching {
         val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
