@@ -6,6 +6,7 @@ package org.ramflux.feature.mlsgroups
 import androidx.compose.runtime.Immutable
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import org.ramflux.data.MlsDescriptionError
 import org.ramflux.data.MlsFailure
 import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupWarning
@@ -119,6 +120,11 @@ data class MlsSettingsUi(
     val nameError: MlsNameError? = null,
     val canSave: Boolean = false,
     val nameSaving: Boolean = false,
+    val description: String = "",
+    val descriptionDraft: String = "",
+    val descriptionError: MlsDescriptionError? = null,
+    val canSaveDescription: Boolean = false,
+    val descriptionSaving: Boolean = false,
     /** The confirmed value from info, until the event arrives. */
     val approval: Boolean = false,
     val approvalKnown: Boolean = false,
@@ -139,6 +145,10 @@ sealed interface MlsSettingsAction {
     data class Open(val account: String, val groupId: String) : MlsSettingsAction
     data class Draft(val text: String) : MlsSettingsAction
     data object Save : MlsSettingsAction
+    data class DescriptionDraft(val text: String) : MlsSettingsAction {
+        override fun toString() = "DescriptionDraft(<redacted>)"
+    }
+    data object SaveDescription : MlsSettingsAction
     data class Approval(val on: Boolean) : MlsSettingsAction
     data object ConfirmApprovalOff : MlsSettingsAction
     data object CancelApprovalOff : MlsSettingsAction

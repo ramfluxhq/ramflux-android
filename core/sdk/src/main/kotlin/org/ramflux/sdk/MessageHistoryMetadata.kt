@@ -49,6 +49,8 @@ data class MessageHistoryEntry(
     val voiceNote: TimelineVoiceNote? = null,
     /** Monotonic played marker from `voice_played` on the read-model row. */
     val voicePlayed: Boolean = false,
+    /** Hydrated on-device speech-to-text transcript (`voice_transcript`), when cached in the account vault. */
+    val voiceTranscript: VoiceTranscriptMetadata? = null,
     /** Optional raw provenance label projected by Core on saved Notepad notes (`source_label`). */
     val sourceLabel: String? = null,
 ) : TimelineMetadata {
@@ -91,6 +93,8 @@ data class TimelineAttachment(
     val voiceNote: Boolean = false,
     /** Normalized `0..=100` waveform bars (`1..=100` samples, canonically 64). */
     val waveform: List<Int>? = null,
+    /** Hydrated on-device speech-to-text transcript attached to this voice-note entry, when present. */
+    val voiceTranscript: VoiceTranscriptMetadata? = null,
 ) {
     override fun toString() = "TimelineAttachment(<redacted>)"
 }
@@ -190,12 +194,51 @@ data class AgentProgress(
     }
 }
 
+/** Hydrated `voice_transcript` projection or `conversation.transcribe_voice` reply. */
+data class VoiceTranscriptMetadata(
+    val status: String,
+    val text: String = "",
+    val language: String? = null,
+    val modelPack: String? = null,
+    val durationMs: Long? = null,
+    val transcribedAtMs: Long? = null,
+    val cached: Boolean = false,
+    val errorCode: String? = null,
+) {
+    override fun toString() = "VoiceTranscriptMetadata(<redacted>)"
+}
+
+/** Real-time journal/bus notification on topic `voice.transcript.updated`. */
+data class VoiceTranscriptUpdated(
+    val conversationId: String?,
+    val groupId: String?,
+    val messageId: String,
+    val status: String,
+    val phase: String? = null,
+    val progressPct: Int? = null,
+    val text: String? = null,
+    val language: String? = null,
+    val modelPack: String? = null,
+    val durationMs: Long? = null,
+    val transcribedAtMs: Long? = null,
+    val errorCode: String? = null,
+) {
+    override fun toString() = "VoiceTranscriptUpdated(<redacted>)"
+
+    companion object {
+        const val TOPIC = "voice.transcript.updated"
+        val PHASES = setOf("fetching_audio", "downloading_model", "transcribing")
+        val STATUSES = setOf("fetching_audio", "downloading_model", "transcribing", "ready", "no_speech", "failed")
+    }
+}
+
 /** What one event frame tells the chat; [conversationId] scopes reloads when present and [transient] suppresses history reloads. */
 data class EventSignal(
     val typing: PeerTyping? = null,
     val erase: HistoryErase? = null,
     val sendChanged: SendChanged? = null,
     val agentProgress: AgentProgress? = null,
+    val voiceTranscript: VoiceTranscriptUpdated? = null,
     val conversationId: String? = null,
     val transient: Boolean = false
 )
@@ -394,6 +437,19 @@ object MessageHistoryMetadataReader {
         reply.close()
     }
 
+    /** Reads `conversation.transcribe_voice` reply fail-closed (`status: ready | no_speech | failed`). */
+    fun voiceTranscript(reply: SecretReply): CoreResult<VoiceTranscriptMetadata> = try {
+        reply.useOnce { raw ->
+            val fields = DisplayFields(raw)
+            val parsed = requireNotNull(voiceTranscriptNode(fields, fields.root, strictReadyText = true))
+            CoreResult.Success(parsed)
+        }
+    } catch (_: Exception) {
+        CoreResult.Failure(CoreError.InvalidResponse())
+    } finally {
+        reply.close()
+    }
+
     /** Null when the frame is not a typing indicator for one conversation. Never fails the subscription. */
     fun peerTyping(reply: SecretReply, nowMs: Long): PeerTyping? = signal(reply, nowMs).typing
 
@@ -420,6 +476,14 @@ object MessageHistoryMetadataReader {
                         agentProgress = progress,
                         conversationId = progress?.conversationId,
                         transient = true
+                    )
+                }
+                VoiceTranscriptUpdated.TOPIC -> {
+                    val transcript = voiceTranscriptUpdated(fields)
+                    return@useOnce EventSignal(
+                        voiceTranscript = transcript,
+                        conversationId = transcript?.conversationId,
+                        transient = true,
                     )
                 }
             }
@@ -559,6 +623,83 @@ object MessageHistoryMetadataReader {
         )
     }
 
+    /** Reads a `voice.transcript.updated` journal/bus event body. */
+    internal fun voiceTranscriptUpdated(fields: DisplayFields): VoiceTranscriptUpdated? {
+        val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 } ?: fields.root
+        val messageId = boundedCleanText(fields, body, "message_id", 256)
+            ?: boundedCleanText(fields, body, "post_id", 256)
+            ?: return null
+        val rawStatus = boundedCleanText(fields, body, "status", 64)?.lowercase(java.util.Locale.ROOT)
+        val rawPhase = boundedCleanText(fields, body, "phase", 64)?.lowercase(java.util.Locale.ROOT)
+            ?.takeIf { it in VoiceTranscriptUpdated.PHASES }
+        val status = when {
+            rawStatus == "error" -> "failed"
+            rawStatus != null && rawStatus in VoiceTranscriptUpdated.STATUSES -> rawStatus
+            rawPhase != null -> rawPhase
+            else -> return null
+        }
+        val conversationId = boundedCleanText(fields, body, "conversation_id", 512)
+        val groupId = boundedCleanText(fields, body, "group_id", 256)
+            ?: conversationId?.takeIf { it.startsWith("mls:") || it.startsWith("group:") }
+                ?.substringAfter(':')
+                ?.takeIf { it.isNotEmpty() }
+        val progressPct = numberOf(fields, body, "progress_pct")?.coerceIn(0L, 100L)?.toInt()
+        val text = fields.text(body, "text")?.takeIf { it.toByteArray(Charsets.UTF_8).size <= 65536 }
+        val language = boundedCleanText(fields, body, "language", 64)
+        val modelPack = boundedCleanText(fields, body, "model_pack", 64)
+        val durationMs = numberOf(fields, body, "duration_ms")?.takeIf { it in 0L..MAX_DURATION_MS }
+        val transcribedAtMs = numberOf(fields, body, "transcribed_at_ms", "updated_at_ms")?.takeIf { it in 0L..MAX_MS }
+        val errorCode = nodeErrorCode(fields, body)
+        return VoiceTranscriptUpdated(
+            conversationId = conversationId,
+            groupId = groupId,
+            messageId = messageId,
+            status = status,
+            phase = rawPhase ?: status.takeIf { it in VoiceTranscriptUpdated.PHASES },
+            progressPct = progressPct,
+            text = text,
+            language = language,
+            modelPack = modelPack,
+            durationMs = durationMs,
+            transcribedAtMs = transcribedAtMs,
+            errorCode = errorCode,
+        )
+    }
+
+    internal fun voiceTranscriptNode(
+        fields: DisplayFields,
+        node: ByteJson.Node,
+        strictReadyText: Boolean = false,
+    ): VoiceTranscriptMetadata? {
+        val rawStatus = textOf(fields, node, "status")?.trim()?.lowercase(java.util.Locale.ROOT) ?: return null
+        val normalizedStatus = if (rawStatus == "error") "failed" else rawStatus
+        if (normalizedStatus !in VoiceTranscriptUpdated.STATUSES) return null
+        val rawText = textOf(fields, node, "text").orEmpty()
+        if (rawText.toByteArray(Charsets.UTF_8).size > 65536) return null
+        if (normalizedStatus == "ready" && rawText.trim().isEmpty()) {
+            return if (strictReadyText) null else VoiceTranscriptMetadata(status = "no_speech", text = "")
+        }
+        val language = textOf(fields, node, "language")?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 && it.none(Char::isISOControl) }
+        val modelPack = textOf(fields, node, "model_pack", "modelPack")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it.length <= 64 && it.none(Char::isISOControl) }
+        val durationMs = numberOf(fields, node, "duration_ms", "durationMs")?.takeIf { it in 0L..MAX_DURATION_MS }
+        val transcribedAtMs = numberOf(fields, node, "transcribed_at_ms", "updated_at_ms", "transcribedAtMs")
+            ?.takeIf { it in 0L..MAX_MS }
+        val cached = runCatching { fields.optionalBoolean(node, "cached") }.getOrNull() == true
+        val errorCode = nodeErrorCode(fields, node)
+        return VoiceTranscriptMetadata(
+            status = normalizedStatus,
+            text = if (normalizedStatus == "ready") rawText.trim() else "",
+            language = language,
+            modelPack = modelPack,
+            durationMs = durationMs,
+            transcribedAtMs = transcribedAtMs,
+            cached = cached,
+            errorCode = errorCode,
+        )
+    }
+
     /** `{conversation_id, agent_id|null, attempt 1..8, state}`; anything else is not an erase step. */
     private fun historyErase(fields: DisplayFields): HistoryErase? {
         val body = fields.field(fields.root, "body")?.takeIf { it.kind == 123 } ?: return null
@@ -625,18 +766,36 @@ object MessageHistoryMetadataReader {
                 false
             }
         } == true
+        val rowVoiceTranscript = fields.field(row, "voice_transcript")?.takeIf { it.kind == 123 }
+            ?.let { voiceTranscriptNode(fields, it) }
+            ?: fields.field(row, "voice_note")?.takeIf { it.kind == 123 }
+                ?.let { fields.field(it, "voice_transcript") }?.takeIf { it.kind == 123 }
+                ?.let { voiceTranscriptNode(fields, it) }
+        val hydratedAttachments = if (rowVoiceTranscript != null) {
+            mergedAttachments.map { att ->
+                if (att.voiceNote && att.voiceTranscript == null) att.copy(voiceTranscript = rowVoiceTranscript) else att
+            }
+        } else {
+            mergedAttachments
+        }
+        val resolvedVoiceTranscript = if (resolvedVoiceNote != null) {
+            rowVoiceTranscript ?: hydratedAttachments.firstOrNull { it.voiceNote }?.voiceTranscript
+        } else {
+            null
+        }
         // A service row or media/voice-note row needs no text caption to be a valid non-placeholder row.
-        val usable = shown != null || action != null || mergedAttachments.isNotEmpty() || resolvedVoiceNote != null
+        val usable = shown != null || action != null || hydratedAttachments.isNotEmpty() || resolvedVoiceNote != null
         return MessageHistoryEntry(
             id, conversation, if (usable) sender(fields, row) else null, own, deleted = false,
             shown, createdAt, revision, edited,
             reactions(fields, row), if (own) receipts(fields, row) else emptyList(),
             replyTo = replyTo(fields, row), placeholder = !usable, service = kind == "service",
-            attachments = mergedAttachments, senderRoot = if (usable) senderRoot(fields, row) else null,
+            attachments = hydratedAttachments, senderRoot = if (usable) senderRoot(fields, row) else null,
             serviceAction = action,
             hlcMs = hlcMs,
             voiceNote = resolvedVoiceNote,
             voicePlayed = voicePlayed,
+            voiceTranscript = resolvedVoiceTranscript,
             sourceLabel = if (usable) sourceLabelOf(fields, row) else null,
         )
     }
@@ -700,12 +859,18 @@ object MessageHistoryMetadataReader {
                 null
             } == true
             val waveform = waveformOf(fields, item)
+            val itemTranscript = if (voiceNote) {
+                fields.field(item, "voice_transcript")?.takeIf { it.kind == 123 }?.let { voiceTranscriptNode(fields, it) }
+            } else {
+                null
+            }
             TimelineAttachment(
                 index, mime, name, size, thumbnail.takeUnless { voiceNote }, expires,
                 width.takeIf { sized && !voiceNote }, height.takeIf { sized && !voiceNote }, duration,
                 animated.takeUnless { voiceNote },
                 voiceNote = voiceNote,
                 waveform = waveform,
+                voiceTranscript = itemTranscript,
             )
         }
     }

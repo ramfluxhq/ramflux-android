@@ -83,11 +83,23 @@ class ConversationsViewModel private constructor(
             if (accountId == null || mlsGroups == null) flowOf(emptyMap()) else mlsGroups.liveStates(accountId)
         }
 
-    val state = combine(local, session.status, mlsSnapshots, directoryMlsRevision) { value, status, snapshots, baseRev ->
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val mlsResolvedAvatars: Flow<Map<String, MlsResolvedAvatar>> =
+        local.map { it.accountId }.distinctUntilChanged().flatMapLatest { accountId ->
+            if (accountId == null || mlsGroups == null) flowOf(emptyMap()) else mlsGroups.resolvedAvatars(accountId)
+        }
+
+    val state = combine(
+        local,
+        session.status,
+        mlsSnapshots,
+        mlsResolvedAvatars,
+        directoryMlsRevision
+    ) { value, status, snapshots, resolvedAvatars, baseRev ->
         if (status.phase != ClientPhase.OPEN) {
             ConversationsState(problem = uiText(R.string.ui_private_data_is_closed))
         } else {
-            overlayMlsGroups(value, snapshots, baseRev)
+            overlayMlsGroups(value, snapshots, resolvedAvatars, baseRev)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), ConversationsState())
     private var request: Job? = null
@@ -454,32 +466,40 @@ class ConversationsViewModel private constructor(
         val row = local.value.confirmDeleteTarget ?: return
         local.update { it.copy(mutatingConversation = true, problem = null, unavailable = null) }
         viewModelScope.launch {
-            val res = if (row.group && row.groupId != null && mlsGroups != null) {
-                mlsGroups.purgeGroup(accountId, row.groupId)
-            } else {
-                directory.purge(accountId, row.id, row.groupId)
-            }
-            if (local.value.accountId != accountId) return@launch
-            when (res) {
-                is ClientResult.Ready -> {
-                    if (!row.group) {
-                        runCatching { media?.purgeConversation(accountId, row.id) }
-                        runCatching { drafts?.clear(accountId, row.id) }
+            try {
+                val res = if (row.group && row.groupId != null && mlsGroups != null) {
+                    mlsGroups.purgeGroup(accountId, row.groupId)
+                } else {
+                    directory.purge(accountId, row.id, row.groupId)
+                }
+                if (local.value.accountId != accountId) return@launch
+                when (res) {
+                    is ClientResult.Ready -> {
+                        if (!row.group) {
+                            runCatching { media?.purgeConversation(accountId, row.id) }
+                            runCatching { drafts?.clear(accountId, row.id) }
+                        }
+                        local.update { it.copy(confirmDeleteTarget = null, mutatingConversation = false) }
+                        if (row.isNotepad || NotepadSpec.isNotepadId(row.id)) {
+                            clearNotepadLocally(row.id)
+                        } else {
+                            removeRowLocally(row.id)
+                        }
+                        if (request?.isActive != true) read(more = false, userRefresh = false)
                     }
-                    local.update { it.copy(confirmDeleteTarget = null, mutatingConversation = false) }
-                    if (row.isNotepad || NotepadSpec.isNotepadId(row.id)) {
-                        clearNotepadLocally(row.id)
-                    } else {
-                        removeRowLocally(row.id)
+                    is ClientResult.Failed -> local.update {
+                        res.notice(it.copy(confirmDeleteTarget = null, mutatingConversation = false), uiText(R.string.ui_conversations))
                     }
-                    if (request?.isActive != true) read(more = false, userRefresh = false)
+                    is ClientResult.Unavailable -> local.update {
+                        res.notice(it.copy(confirmDeleteTarget = null, mutatingConversation = false), uiText(R.string.ui_conversations))
+                    }
                 }
-                is ClientResult.Failed -> local.update {
-                    res.notice(it.copy(confirmDeleteTarget = null, mutatingConversation = false), uiText(R.string.ui_conversations))
-                }
-                is ClientResult.Unavailable -> local.update {
-                    res.notice(it.copy(confirmDeleteTarget = null, mutatingConversation = false), uiText(R.string.ui_conversations))
-                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Unexpected runtime failures still settle cleanly in finally without crashing the host UI thread.
+            } finally {
+                local.update { it.copy(confirmDeleteTarget = null, mutatingConversation = false) }
             }
         }
     }
@@ -678,29 +698,31 @@ class ConversationsViewModel private constructor(
                         cursor = next
                         val requests = if (more) previous.requests else directory.pendingRequests(selected.id).countOrNull()
                         current(expected, generation)
-                        val fresh = ConversationsState(
-                            accountId = selected.id, accountLabel = selected.label ?: selected.id,
-                            rows = rows, loaded = true, hasMore = cursor != null, autoLoad = added > 0, requests = requests,
-                            changedPeers = previous.changedPeers,
-                            avatarPaths = previous.avatarPaths,
-                            groupAvatarPaths = previous.groupAvatarPaths,
-                            archivedRows = archivedRows,
-                            archivedCount = archivedRows.size,
-                            viewingArchived = previous.viewingArchived,
-                            menuTarget = previous.menuTarget?.id?.let { id ->
-                                rows.firstOrNull { it.id == id } ?: archivedRows.firstOrNull { it.id == id }
-                            },
-                            confirmDeleteTarget = previous.confirmDeleteTarget?.id?.let { id ->
-                                rows.firstOrNull { it.id == id } ?: archivedRows.firstOrNull { it.id == id }
-                            },
-                            mutatingConversation = previous.mutatingConversation,
-                            searchQuery = previous.searchQuery,
-                            searchResults = previous.searchResults,
-                            unavailable = if (more) previous.unavailable else null,
-                            unavailableReason = if (more) previous.unavailableReason else null
-                        )
                         if (!more) directoryMlsRevision.value = mlsRevAtRead
-                        local.value = fresh
+                        local.update { latest ->
+                            ConversationsState(
+                                accountId = selected.id, accountLabel = selected.label ?: selected.id,
+                                rows = rows, loaded = true, hasMore = cursor != null, autoLoad = added > 0, requests = requests,
+                                changedPeers = latest.changedPeers,
+                                avatarPaths = latest.avatarPaths,
+                                groupAvatarPaths = latest.groupAvatarPaths,
+                                groupAvatarIds = latest.groupAvatarIds,
+                                archivedRows = archivedRows,
+                                archivedCount = archivedRows.size,
+                                viewingArchived = latest.viewingArchived,
+                                menuTarget = latest.menuTarget?.id?.let { id ->
+                                    rows.firstOrNull { it.id == id } ?: archivedRows.firstOrNull { it.id == id }
+                                },
+                                confirmDeleteTarget = latest.confirmDeleteTarget?.id?.let { id ->
+                                    rows.firstOrNull { it.id == id } ?: archivedRows.firstOrNull { it.id == id }
+                                },
+                                mutatingConversation = latest.mutatingConversation,
+                                searchQuery = latest.searchQuery,
+                                searchResults = latest.searchResults,
+                                unavailable = if (more) latest.unavailable else null,
+                                unavailableReason = if (more) latest.unavailableReason else null
+                            )
+                        }
                         loadAvatars(selected.id, rows + archivedRows)
                         if (visible) startWatch(selected.id)
                     }
@@ -730,6 +752,7 @@ class ConversationsViewModel private constructor(
         avatarJob = viewModelScope.launch {
             val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
             val loadedGroups = LinkedHashMap<String, String>(local.value.groupAvatarPaths)
+            val loadedGroupIds = LinkedHashMap<String, String>(local.value.groupAvatarIds)
             val limiter = Semaphore(AVATAR_CONCURRENCY)
             val peerResults = coroutineScope {
                 peers.map { peer ->
@@ -756,7 +779,16 @@ class ConversationsViewModel private constructor(
                 for ((groupId, res) in groupResults) {
                     if (res is ClientResult.Ready) {
                         val path = res.value.path
-                        if (path != null) loadedGroups[groupId] = path else loadedGroups.remove(groupId)
+                        val avatarId = res.value.avatar?.avatarId
+                        if (path != null) {
+                            loadedGroups[groupId] = path
+                            if (!avatarId.isNullOrBlank()) {
+                                loadedGroupIds[groupId] = avatarId
+                            }
+                        } else {
+                            loadedGroups.remove(groupId)
+                            loadedGroupIds.remove(groupId)
+                        }
                     }
                 }
             }
@@ -764,7 +796,8 @@ class ConversationsViewModel private constructor(
                 local.update {
                     it.copy(
                         avatarPaths = loaded.toPersistentMap(),
-                        groupAvatarPaths = loadedGroups.toPersistentMap()
+                        groupAvatarPaths = loadedGroups.toPersistentMap(),
+                        groupAvatarIds = loadedGroupIds.toPersistentMap()
                     )
                 }
             }
@@ -779,8 +812,46 @@ class ConversationsViewModel private constructor(
         fun normalizeEpochSeconds(value: Long): Long =
             if (value > EPOCH_MILLIS_THRESHOLD || value < -EPOCH_MILLIS_THRESHOLD) value / MILLIS_PER_SECOND else value
 
-        fun overlayMlsGroups(state: ConversationsState, snapshots: Map<String, MlsGroupLiveState>, baseRev: Long): ConversationsState {
-            if (snapshots.isEmpty() || (state.rows.isEmpty() && state.archivedRows.isEmpty())) return state
+        fun overlayMlsGroups(
+            state: ConversationsState,
+            snapshots: Map<String, MlsGroupLiveState>,
+            resolvedAvatars: Map<String, MlsResolvedAvatar>,
+            baseRev: Long
+        ): ConversationsState {
+            val nextAvatarPaths = LinkedHashMap<String, String>(state.groupAvatarPaths)
+            val nextAvatarIds = LinkedHashMap<String, String>(state.groupAvatarIds)
+            for ((gid, resolved) in resolvedAvatars) {
+                nextAvatarPaths[gid] = resolved.path
+                if (resolved.avatarId.isNotBlank()) {
+                    nextAvatarIds[gid] = resolved.avatarId
+                }
+            }
+            for ((gid, snap) in snapshots) {
+                val snapId = snap.avatarId
+                val snapPath = snap.avatarPath
+                if (snapId == null) {
+                    if (snap.revision > baseRev || gid !in resolvedAvatars) {
+                        nextAvatarPaths.remove(gid)
+                        nextAvatarIds.remove(gid)
+                    }
+                } else if (snapPath != null) {
+                    nextAvatarPaths[gid] = snapPath
+                    nextAvatarIds[gid] = snapId
+                } else if (nextAvatarIds[gid] != null && nextAvatarIds[gid] != snapId) {
+                    nextAvatarPaths.remove(gid)
+                    nextAvatarIds.remove(gid)
+                }
+            }
+            val avatarsChanged = nextAvatarPaths != state.groupAvatarPaths || nextAvatarIds != state.groupAvatarIds
+            val withAvatars = if (avatarsChanged) {
+                state.copy(
+                    groupAvatarPaths = nextAvatarPaths.toPersistentMap(),
+                    groupAvatarIds = nextAvatarIds.toPersistentMap()
+                )
+            } else {
+                state
+            }
+            if (snapshots.isEmpty() || (withAvatars.rows.isEmpty() && withAvatars.archivedRows.isEmpty())) return withAvatars
             fun updateItem(item: ConversationItem): ConversationItem {
                 if (!item.group || item.groupId == null) return item
                 val snap = snapshots[item.groupId] ?: return item
@@ -832,9 +903,9 @@ class ConversationsViewModel private constructor(
             }
             val itemOrder = compareByDescending<ConversationItem> { it.pinned }
                 .thenBy { if (it.pinned) it.pinOrder ?: Long.MAX_VALUE else 0L }
-            val combined = (state.rows + state.archivedRows).distinctBy { it.id }
-            val nextActive = ArrayList<ConversationItem>(state.rows.size)
-            val nextArchived = ArrayList<ConversationItem>(state.archivedRows.size)
+            val combined = (withAvatars.rows + withAvatars.archivedRows).distinctBy { it.id }
+            val nextActive = ArrayList<ConversationItem>(withAvatars.rows.size)
+            val nextArchived = ArrayList<ConversationItem>(withAvatars.archivedRows.size)
             for (raw in combined) {
                 val snap = if (raw.group && raw.groupId != null) snapshots[raw.groupId] else null
                 if (snap != null && snap.revision > baseRev && snap.hidden) continue
@@ -843,10 +914,14 @@ class ConversationsViewModel private constructor(
             }
             val activeList = nextActive.sortedWith(itemOrder).toPersistentList()
             val archivedList = nextArchived.sortedWith(itemOrder).toPersistentList()
-            return if (activeList == state.rows && archivedList == state.archivedRows && archivedList.size == state.archivedCount) {
-                state
+            return if (
+                activeList == withAvatars.rows &&
+                archivedList == withAvatars.archivedRows &&
+                archivedList.size == withAvatars.archivedCount
+            ) {
+                withAvatars
             } else {
-                state.copy(
+                withAvatars.copy(
                     rows = activeList,
                     archivedRows = archivedList,
                     archivedCount = archivedList.size
@@ -897,6 +972,7 @@ class ConversationsViewModel private constructor(
         if (watch?.isActive == true && watchedAccount == account) return
         stopWatch()
         watchedAccount = account
+        mlsGroups?.watch(account)
         val generation = session.status.value.generation
         watch = viewModelScope.launch {
             // The signals are only collected so the repository learns of changes; the badge reads its changed set.

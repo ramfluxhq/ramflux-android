@@ -49,6 +49,8 @@ data class MessageSummary(
     override val hlcMs: Long? = null,
     /** Monotonic played flag for an incoming voice note (`voice_played`). */
     val voicePlayed: Boolean = false,
+    /** Hydrated on-device speech-to-text transcript (`voice_transcript`), when available in the local vault. */
+    val voiceTranscript: VoiceTranscriptRecord? = null,
     /** Optional raw provenance label projected by Core on saved Notepad notes (`source_label`). */
     val sourceLabel: String? = null,
 ) : TimelineSummary {
@@ -186,6 +188,7 @@ data class ChatSignal(
     val erase: HistoryEraseStep? = null,
     val sendChanged: SendChangedSignal? = null,
     val agentProgress: AgentProgressSignal? = null,
+    val voiceTranscript: VoiceTranscriptSignal? = null,
     val conversationId: String? = null
 )
 enum class MessageDeleteScope { LOCAL, EVERYONE }
@@ -307,6 +310,18 @@ interface MessageHistoryRepository {
 
     /** Marks an incoming voice note played monotonically (`message.voice_played`). */
     suspend fun markVoicePlayed(account: String, conversation: String, message: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+
+    /** Runs or reads local on-device TinyASR voice-note speech-to-text (`conversation.transcribe_voice`). */
+    suspend fun transcribeVoiceNote(
+        account: String,
+        conversation: String,
+        message: String,
+        uiLocale: String = java.util.Locale.getDefault().toLanguageTag(),
+        languageHint: String = "auto",
+        force: Boolean = false,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+    ): ClientResult<VoiceTranscriptRecord> =
+        ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
     suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader>
 
     /** Reads [header] bypassing any in-memory directory/header cache (used on explicit user refresh). */

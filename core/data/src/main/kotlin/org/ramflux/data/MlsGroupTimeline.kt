@@ -125,7 +125,14 @@ data class MlsTimelineWindow(
             val slot = row.logSeq ?: return@forEach
             val existing = bySlot[slot]
             val stamped = if (row.postId in deleted || existing?.state == MlsGroupPostState.Deleted) {
-                row.copy(state = MlsGroupPostState.Deleted, text = null, surfaceRef = null, surfaceId = null)
+                row.copy(
+                    state = MlsGroupPostState.Deleted,
+                    text = null,
+                    surfaceRef = null,
+                    surfaceId = null,
+                    voiceTranscript = null,
+                    attachments = row.attachments.map { it.copy(voiceTranscript = null) },
+                )
             } else {
                 val edited = if (existing != null &&
                     existing.postId == row.postId &&
@@ -136,19 +143,27 @@ data class MlsTimelineWindow(
                 } else {
                     row
                 }
-                if (existing != null && existing.postId == edited.postId && existing.attachments.any { it.voicePlayed }) {
-                    edited.copy(
-                        attachments = edited.attachments.mapIndexed { idx, att ->
-                            if (att.voiceNote && (att.voicePlayed || existing.attachments.getOrNull(idx)?.voicePlayed == true)) {
-                                att.copy(voicePlayed = true)
-                            } else {
-                                att
-                            }
+                val preservedTranscript = edited.voiceTranscript
+                    ?: existing?.takeIf { it.postId == edited.postId }?.voiceTranscript
+                val mergedAttachments = if (existing != null &&
+                    existing.postId == edited.postId &&
+                    (existing.attachments.any { it.voicePlayed } || preservedTranscript != null)
+                ) {
+                    edited.attachments.mapIndexed { idx, att ->
+                        if (att.voiceNote) {
+                            val prior = existing.attachments.getOrNull(idx)
+                            att.copy(
+                                voicePlayed = att.voicePlayed || prior?.voicePlayed == true,
+                                voiceTranscript = att.voiceTranscript ?: prior?.voiceTranscript ?: preservedTranscript,
+                            )
+                        } else {
+                            att
                         }
-                    )
+                    }
                 } else {
-                    edited
+                    edited.attachments
                 }
+                edited.copy(attachments = mergedAttachments, voiceTranscript = preservedTranscript)
             }
             if (before != null && slot < before) grewOlder = true
             bySlot[slot] = stamped
@@ -208,7 +223,14 @@ data class MlsTimelineWindow(
     fun tombstone(postId: String, postLogSeq: Long?, deleteLogSeq: Long? = null): MlsTimelineWindow {
         val marked = posts.map {
             if (it.postId == postId || (postLogSeq != null && it.logSeq == postLogSeq)) {
-                it.copy(state = MlsGroupPostState.Deleted, text = null, surfaceRef = null, surfaceId = null)
+                it.copy(
+                    state = MlsGroupPostState.Deleted,
+                    text = null,
+                    surfaceRef = null,
+                    surfaceId = null,
+                    voiceTranscript = null,
+                    attachments = it.attachments.map { att -> att.copy(voiceTranscript = null) },
+                )
             } else {
                 it
             }
@@ -267,6 +289,20 @@ data class MlsTimelineWindow(
         posts = posts.map { post ->
             if (post.postId == postId && post.attachments.any { it.voiceNote && !it.voicePlayed }) {
                 post.copy(attachments = post.attachments.map { if (it.voiceNote) it.copy(voicePlayed = true) else it })
+            } else {
+                post
+            }
+        }
+    )
+
+    /** Stores a completed on-device [transcript] on voice-note post [postId] in the in-memory timeline window. */
+    fun applyVoiceTranscript(postId: String, transcript: VoiceTranscriptRecord): MlsTimelineWindow = copy(
+        posts = posts.map { post ->
+            if (post.postId == postId && post.state != MlsGroupPostState.Deleted && post.attachments.any { it.voiceNote }) {
+                post.copy(
+                    voiceTranscript = transcript,
+                    attachments = post.attachments.map { if (it.voiceNote) it.copy(voiceTranscript = transcript) else it },
+                )
             } else {
                 post
             }

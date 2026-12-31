@@ -312,4 +312,11 @@
     <string name="group_conversation_delete_body">此会话中的所有消息和已下载媒体将在此设备上永久清除。</string>
     <string name="group_conversation_pin">置顶</string>
     <string name="group_conversation_unpin">取消置顶</string>
+    <string name="group_create_description">群描述</string>
+    <string name="group_create_description_placeholder">选填</string>
+    <string name="group_info_description_add">添加群描述</string>
+    <string name="group_info_description_edit">编辑群描述</string>
+    <string name="group_description_counter">%1$d / %2$d</string>
+    <string name="group_description_too_long" tools:ignore="PluralsCandidate">最多 %2$d 个字符（%1$d / %2$d）。</string>
+    <string name="group_description_invalid">请移除不支持的控制字符。</string>
 </resources>

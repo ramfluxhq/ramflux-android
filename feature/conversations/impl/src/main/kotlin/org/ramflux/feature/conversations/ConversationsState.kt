@@ -68,6 +68,8 @@ import org.ramflux.designsystem.UiText
     val avatarPaths: ImmutableMap<String, String> = persistentMapOf(),
     /** Cached local PNG paths for MLS group avatars, keyed by group id. */
     val groupAvatarPaths: ImmutableMap<String, String> = persistentMapOf(),
+    /** Confirmed `avatar_id` revision tokens for MLS group avatars, keyed by group id for cache-busting. */
+    val groupAvatarIds: ImmutableMap<String, String> = persistentMapOf(),
     /** Archived conversations (`archived && !hidden`), merging archived 1:1 DMs and archived MLS groups. */
     val archivedRows: ImmutableList<ConversationItem> = persistentListOf(),
     /** Total visible archived conversations (`archivedRows.size`); `0` hides the Archived entry row on the main list. */

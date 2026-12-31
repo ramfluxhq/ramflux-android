@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (c) 2026 Sylvode LLC -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="group_join_title">加入群組</string>
     <string name="group_join_field">邀請連結</string>
     <string name="group_join_paste">貼上</string>
@@ -306,4 +306,11 @@
     <string name="group_conversation_delete_body">此對話中的所有訊息和已下載媒體將在此裝置上永久清除。</string>
     <string name="group_conversation_pin">釘選</string>
     <string name="group_conversation_unpin">取消釘選</string>
+    <string name="group_create_description">群組描述</string>
+    <string name="group_create_description_placeholder">選填</string>
+    <string name="group_info_description_add">新增群組描述</string>
+    <string name="group_info_description_edit">編輯群組描述</string>
+    <string name="group_description_counter">%1$d / %2$d</string>
+    <string name="group_description_too_long" tools:ignore="PluralsCandidate">最多 %2$d 個字元（%1$d / %2$d）。</string>
+    <string name="group_description_invalid">請移除不支援的控制字元。</string>
 </resources>

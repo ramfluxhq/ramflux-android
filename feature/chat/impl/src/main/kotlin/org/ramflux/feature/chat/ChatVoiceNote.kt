@@ -25,6 +25,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,11 +39,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +70,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -85,6 +94,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -97,6 +107,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import org.ramflux.data.ActiveCallGuard
 import org.ramflux.data.VoiceNoteSpec
+import org.ramflux.data.VoiceTranscriptRecord
+import org.ramflux.data.VoiceTranscriptUiState
 import org.ramflux.designsystem.Bidi
 import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
@@ -146,8 +158,8 @@ private const val PREVIEW_WAVE_HEIGHT = 28f
 private const val BUBBLE_WAVE_HEIGHT = 28f
 private const val WAVE_CORNER_DP = 1.5f
 private const val WAVE_MIN_BAR_FRACTION = 0.12f
-private const val VOICE_BUBBLE_MIN_WIDTH = 232f
-private const val VOICE_BUBBLE_TARGET_WIDTH = 276f
+private const val VOICE_BUBBLE_MIN_WIDTH = 248f
+private const val VOICE_BUBBLE_TARGET_WIDTH = 292f
 private const val VOICE_BUBBLE_PAD_H = 12f
 private const val VOICE_BUBBLE_PAD_V = 10f
 private const val VOICE_PLAY_DISC = 40f
@@ -164,6 +176,24 @@ private const val SPEED_PILL_MIN_W = 36f
 private const val SPEED_PILL_HEIGHT = 22f
 private const val SPEED_PILL_PAD_H = 7f
 private const val SPEED_PILL_RADIUS = 11f
+private const val TRANSCRIBE_HIT_WIDTH = 44f
+private const val TRANSCRIBE_HIT_HEIGHT = 32f
+private const val TRANSCRIBE_PILL_WIDTH = 32f
+private const val TRANSCRIBE_PILL_HEIGHT = 22f
+private const val TRANSCRIBE_SPINNER_SIZE = 12f
+private const val TRANSCRIBE_SPINNER_STROKE = 1.8f
+private const val TRANSCRIBE_GLYPH_WIDE_W = 18f
+private const val TRANSCRIBE_GLYPH_CHEVRON_W = 12f
+private const val TRANSCRIBE_GLYPH_H = 11f
+private const val TRANSCRIBE_GLYPH_STROKE = 1.55f
+private const val TRANSCRIPT_DIVIDER_ALPHA = 0.22f
+private const val TRANSCRIPT_BODY_LINE = 1.42f
+private const val TRANSCRIPT_CAPTION_LINE = 1.3f
+private const val TRANSCRIBE_RETRY_HEIGHT = 24f
+private const val TRANSCRIBE_RETRY_HIT_W = 44f
+private const val TRANSCRIBE_RETRY_HIT_H = 32f
+private const val TRANSCRIBE_RETRY_PAD_H = 9f
+private const val TRANSCRIBE_RETRY_RADIUS = 12f
 private const val UNHEARD_DOT_SIZE = 6f
 private const val RECEIPT_ICON_SIZE = 13f
 private const val UNPLAYED_BAR_ALPHA = 0.28f
@@ -671,6 +701,19 @@ internal fun VoiceNoteBubble(
                             maxLines = 1
                         )
                     }
+                    if (!row.deleted) {
+                        val transcribeInteractive = !unplayable && row.delivery == null && row.groupDelivery == null
+                        VoiceTranscribeButton(
+                            rowId = row.id,
+                            transcriptState = row.voiceTranscript,
+                            collapsed = row.voiceTranscriptCollapsed,
+                            enabled = transcribeInteractive,
+                            pillBg = speedBg,
+                            pillBorder = speedBorder,
+                            ink = primaryInk,
+                            onAction = onAction
+                        )
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth(),
@@ -713,6 +756,301 @@ internal fun VoiceNoteBubble(
                         VoiceFooterStamp(row = row, own = own, time = time, metaColor = metaInk)
                     }
                 }
+            }
+        }
+        if (!row.deleted) {
+            VoiceTranscriptBodySection(
+                rowId = row.id,
+                own = own,
+                transcriptState = row.voiceTranscript,
+                collapsed = row.voiceTranscriptCollapsed,
+                primaryInk = primaryInk,
+                metaInk = metaInk,
+                chipBg = speedBg,
+                chipBorder = speedBorder,
+                onAction = onAction
+            )
+        }
+    }
+}
+
+private enum class TranscribeGlyphMode { ARROW_TO_A, EXPAND_LESS, EXPAND_MORE_A }
+
+@Composable
+private fun VoiceTranscribeButton(
+    rowId: String,
+    transcriptState: VoiceTranscriptUiState,
+    collapsed: Boolean,
+    enabled: Boolean,
+    pillBg: Color,
+    pillBorder: Color,
+    ink: Color,
+    onAction: (ChatAction) -> Unit
+) {
+    val label = when (transcriptState) {
+        is VoiceTranscriptUiState.Loading -> stringResource(
+            if (transcriptState.phase == VoiceTranscriptRecord.PHASE_DOWNLOADING_MODEL) {
+                R.string.voice_transcribe_preparing_model
+            } else {
+                R.string.voice_transcribe_transcribing
+            }
+        )
+        is VoiceTranscriptUiState.Ready -> stringResource(
+            if (collapsed) R.string.voice_transcribe_show else R.string.voice_transcribe_hide
+        )
+        VoiceTranscriptUiState.Idle, VoiceTranscriptUiState.NoSpeech, is VoiceTranscriptUiState.Failed ->
+            stringResource(R.string.voice_transcribe_action)
+    }
+    val clickableEnabled = enabled && transcriptState !is VoiceTranscriptUiState.Loading
+    val glyphTint = if (enabled) ink else ink.copy(alpha = HALF)
+    Box(
+        Modifier
+            .sizeIn(minWidth = TRANSCRIBE_HIT_WIDTH.dp, minHeight = TRANSCRIBE_HIT_HEIGHT.dp)
+            .clickable(
+                enabled = clickableEnabled,
+                role = Role.Button,
+                onClick = {
+                    when (transcriptState) {
+                        is VoiceTranscriptUiState.Ready -> onAction(ChatAction.ToggleVoiceTranscript(rowId))
+                        is VoiceTranscriptUiState.NoSpeech, is VoiceTranscriptUiState.Failed ->
+                            onAction(ChatAction.TranscribeVoiceNote(rowId, force = true))
+                        VoiceTranscriptUiState.Idle ->
+                            onAction(ChatAction.TranscribeVoiceNote(rowId, force = false))
+                        is VoiceTranscriptUiState.Loading -> Unit
+                    }
+                }
+            )
+            .semantics { contentDescription = label }
+            .testTag("voice-transcribe-btn-" + rowId),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .size(TRANSCRIBE_PILL_WIDTH.dp, TRANSCRIBE_PILL_HEIGHT.dp)
+                .clip(RoundedCornerShape(SPEED_PILL_RADIUS.dp))
+                .background(pillBg)
+                .border(BORDER_STROKE.dp, pillBorder, RoundedCornerShape(SPEED_PILL_RADIUS.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            when (transcriptState) {
+                is VoiceTranscriptUiState.Loading -> CircularProgressIndicator(
+                    modifier = Modifier.size(TRANSCRIBE_SPINNER_SIZE.dp),
+                    color = glyphTint,
+                    strokeWidth = TRANSCRIBE_SPINNER_STROKE.dp
+                )
+                is VoiceTranscriptUiState.Ready -> VoiceTranscribeGlyph(
+                    mode = if (collapsed) TranscribeGlyphMode.EXPAND_MORE_A else TranscribeGlyphMode.EXPAND_LESS,
+                    tint = glyphTint
+                )
+                VoiceTranscriptUiState.Idle, VoiceTranscriptUiState.NoSpeech, is VoiceTranscriptUiState.Failed ->
+                    VoiceTranscribeGlyph(
+                        mode = TranscribeGlyphMode.ARROW_TO_A,
+                        tint = glyphTint
+                    )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceTranscribeGlyph(mode: TranscribeGlyphMode, tint: Color) {
+    val widthDp = if (mode == TranscribeGlyphMode.EXPAND_LESS) TRANSCRIBE_GLYPH_CHEVRON_W else TRANSCRIBE_GLYPH_WIDE_W
+    Canvas(Modifier.size(widthDp.dp, TRANSCRIBE_GLYPH_H.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(
+            width = TRANSCRIBE_GLYPH_STROKE.dp.toPx(),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+        when (mode) {
+            TranscribeGlyphMode.EXPAND_LESS -> {
+                val chevron = Path().apply {
+                    moveTo(w * 0.18f, h * 0.68f)
+                    lineTo(w * 0.50f, h * 0.30f)
+                    lineTo(w * 0.82f, h * 0.68f)
+                }
+                drawPath(chevron, color = tint, style = stroke)
+            }
+            TranscribeGlyphMode.ARROW_TO_A -> {
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.05f, h * 0.52f),
+                    end = Offset(w * 0.41f, h * 0.52f),
+                    strokeWidth = stroke.width,
+                    cap = StrokeCap.Round
+                )
+                val arrowHead = Path().apply {
+                    moveTo(w * 0.27f, h * 0.26f)
+                    lineTo(w * 0.43f, h * 0.52f)
+                    lineTo(w * 0.27f, h * 0.78f)
+                }
+                drawPath(arrowHead, color = tint, style = stroke)
+                val letterA = Path().apply {
+                    moveTo(w * 0.55f, h * 0.84f)
+                    lineTo(w * 0.74f, h * 0.16f)
+                    lineTo(w * 0.93f, h * 0.84f)
+                }
+                drawPath(letterA, color = tint, style = stroke)
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.61f, h * 0.60f),
+                    end = Offset(w * 0.87f, h * 0.60f),
+                    strokeWidth = stroke.width,
+                    cap = StrokeCap.Round
+                )
+            }
+            TranscribeGlyphMode.EXPAND_MORE_A -> {
+                val downChevron = Path().apply {
+                    moveTo(w * 0.07f, h * 0.36f)
+                    lineTo(w * 0.25f, h * 0.68f)
+                    lineTo(w * 0.43f, h * 0.36f)
+                }
+                drawPath(downChevron, color = tint, style = stroke)
+                val letterA = Path().apply {
+                    moveTo(w * 0.56f, h * 0.84f)
+                    lineTo(w * 0.75f, h * 0.16f)
+                    lineTo(w * 0.94f, h * 0.84f)
+                }
+                drawPath(letterA, color = tint, style = stroke)
+                drawLine(
+                    color = tint,
+                    start = Offset(w * 0.62f, h * 0.60f),
+                    end = Offset(w * 0.88f, h * 0.60f),
+                    strokeWidth = stroke.width,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoiceTranscriptBodySection(
+    rowId: String,
+    own: Boolean,
+    transcriptState: VoiceTranscriptUiState,
+    collapsed: Boolean,
+    primaryInk: Color,
+    metaInk: Color,
+    chipBg: Color,
+    chipBorder: Color,
+    onAction: (ChatAction) -> Unit
+) {
+    val visible = when (transcriptState) {
+        VoiceTranscriptUiState.Idle -> false
+        is VoiceTranscriptUiState.Ready -> !collapsed
+        is VoiceTranscriptUiState.Loading, VoiceTranscriptUiState.NoSpeech, is VoiceTranscriptUiState.Failed -> true
+    }
+    if (!visible) return
+    val theme = LocalRFTheme.current
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(VOICE_INNER_GAP.dp)
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.fillMaxWidth(),
+            thickness = BORDER_STROKE.dp,
+            color = metaInk.copy(alpha = TRANSCRIPT_DIVIDER_ALPHA)
+        )
+        when (transcriptState) {
+            is VoiceTranscriptUiState.Loading -> {
+                val statusLabel = stringResource(
+                    if (transcriptState.phase == VoiceTranscriptRecord.PHASE_DOWNLOADING_MODEL) {
+                        R.string.voice_transcribe_preparing_model
+                    } else {
+                        R.string.voice_transcribe_transcribing
+                    }
+                )
+                KitText(
+                    statusLabel,
+                    style = kitStyle(theme.size_secondary, FontWeight.Normal, metaInk, line = TRANSCRIPT_CAPTION_LINE),
+                    modifier = Modifier.testTag("voice-transcript-status-" + rowId)
+                )
+            }
+            is VoiceTranscriptUiState.Ready -> {
+                val safeText = Bidi.sanitize(transcriptState.text, UntrustedKind.Excerpt)
+                KitText(
+                    safeText,
+                    style = kitStyle(theme.size_mobile_body, FontWeight.Normal, primaryInk, line = TRANSCRIPT_BODY_LINE)
+                        .copy(textDirection = TextDirection.Content),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("voice-transcript-text-" + rowId)
+                )
+            }
+            VoiceTranscriptUiState.NoSpeech -> VoiceTranscriptRetryRow(
+                rowId = rowId,
+                caption = stringResource(R.string.voice_transcribe_no_speech),
+                captionColor = metaInk,
+                primaryInk = primaryInk,
+                chipBg = chipBg,
+                chipBorder = chipBorder,
+                onRetry = { onAction(ChatAction.TranscribeVoiceNote(rowId, force = true)) }
+            )
+            is VoiceTranscriptUiState.Failed -> VoiceTranscriptRetryRow(
+                rowId = rowId,
+                caption = stringResource(R.string.voice_transcribe_failed),
+                captionColor = if (own) metaInk else theme.danger,
+                primaryInk = primaryInk,
+                chipBg = chipBg,
+                chipBorder = chipBorder,
+                onRetry = { onAction(ChatAction.TranscribeVoiceNote(rowId, force = true)) }
+            )
+            VoiceTranscriptUiState.Idle -> Unit
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoiceTranscriptRetryRow(
+    rowId: String,
+    caption: String,
+    captionColor: Color,
+    primaryInk: Color,
+    chipBg: Color,
+    chipBorder: Color,
+    onRetry: () -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val retryLabel = stringResource(R.string.voice_transcribe_retry)
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(VOICE_ROW_GAP.dp),
+        verticalArrangement = Arrangement.spacedBy(VOICE_FOOTER_GAP.dp, Alignment.CenterVertically)
+    ) {
+        KitText(
+            caption,
+            style = kitStyle(theme.size_secondary, FontWeight.Normal, captionColor, line = TRANSCRIPT_CAPTION_LINE),
+            modifier = Modifier
+                .align(Alignment.CenterVertically)
+                .testTag("voice-transcript-status-" + rowId)
+        )
+        Box(
+            Modifier
+                .align(Alignment.CenterVertically)
+                .sizeIn(minWidth = TRANSCRIBE_RETRY_HIT_W.dp, minHeight = TRANSCRIBE_RETRY_HIT_H.dp)
+                .clickable(role = Role.Button, onClick = onRetry)
+                .semantics { contentDescription = retryLabel }
+                .testTag("voice-transcript-retry-" + rowId),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                Modifier
+                    .height(TRANSCRIBE_RETRY_HEIGHT.dp)
+                    .clip(RoundedCornerShape(TRANSCRIBE_RETRY_RADIUS.dp))
+                    .background(chipBg)
+                    .border(BORDER_STROKE.dp, chipBorder, RoundedCornerShape(TRANSCRIBE_RETRY_RADIUS.dp))
+                    .padding(horizontal = TRANSCRIBE_RETRY_PAD_H.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                KitText(
+                    retryLabel,
+                    style = kitStyle(theme.size_caption, FontWeight.SemiBold, primaryInk, line = 1.1f),
+                    maxLines = 1
+                )
             }
         }
     }

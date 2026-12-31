@@ -629,6 +629,28 @@ class InProcessCallMediaEngine internal constructor(
     }
 }
 
+/**
+ * Resolves whether voice-communication AEC is active for the open Android [AudioRecord].
+ *
+ * On ColorOS / MediaTek / Qualcomm HALs (such as OPPO `CPH2701` on Android 16), [MediaRecorder.AudioSource.VOICE_COMMUNICATION]
+ * enforces hardware/HAL acoustic echo cancellation while [AcousticEchoCanceler.create] may return a non-null software
+ * AudioEffect wrapper whose `enabled` property remains `false`. Platform AEC is active whenever the capture source is
+ * [MediaRecorder.AudioSource.VOICE_COMMUNICATION] or an explicit software [AcousticEchoCanceler] is enabled.
+ */
+internal fun resolveVoiceCommunicationAecEnabled(audioSource: Int, echoCancelerEnabled: Boolean?): Boolean =
+    audioSource == MediaRecorder.AudioSource.VOICE_COMMUNICATION || echoCancelerEnabled == true
+
+/**
+ * Resolves whether voice-call audio focus is granted for in-process call media.
+ *
+ * When a self-managed [RamfluxConnectionService] Telecom [android.telecom.Connection] is active
+ * (`PROPERTY_SELF_MANAGED`, `audioModeIsVoip = true`), Android's `com.android.server.telecom` acquires
+ * `AudioFocus_For_Phone_Ring_And_Calls` with `AUDIOFOCUS_FLAG_LOCK` (`flags = 0x4`) on behalf of the call,
+ * causing any redundant app-level [AudioManager.requestAudioFocus] to return [AudioManager.AUDIOFOCUS_REQUEST_FAILED].
+ */
+internal fun resolveCallAudioFocusGranted(requestFocusResult: Int, telecomConnectionActive: Boolean): Boolean =
+    telecomConnectionActive || requestFocusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+
 private class AndroidCallMediaPlatformHooks(
     private val context: Context,
     private val calls: CallDirectoryRepository
@@ -663,15 +685,25 @@ private class AndroidCallMediaPlatformHooks(
             audioTrack?.release()
             return null
         }
-        val echoCanceler = if (AcousticEchoCanceler.isAvailable()) {
+        var echoCanceler = if (AcousticEchoCanceler.isAvailable()) {
             runCatching {
-                AcousticEchoCanceler.create(audioRecord.audioSessionId)?.apply { enabled = true }
+                AcousticEchoCanceler.create(audioRecord.audioSessionId)?.apply {
+                    runCatching { enabled = true }
+                }
             }.getOrNull()
         } else {
             null
         }
-        // VOICE_COMMUNICATION applies platform AEC on Android even when explicit AcousticEchoCanceler is null.
-        val aecEnabled = echoCanceler?.enabled ?: true
+        val softwareAecEnabled = echoCanceler?.let { runCatching { it.enabled }.getOrDefault(false) }
+        if (echoCanceler != null && softwareAecEnabled != true) {
+            runCatching { echoCanceler.release() }
+            echoCanceler = null
+        }
+        // VOICE_COMMUNICATION mandates platform/HAL AEC on Android even when software AcousticEchoCanceler is null or disabled.
+        val aecEnabled = resolveVoiceCommunicationAecEnabled(
+            audioSource = runCatching { audioRecord.audioSource }.getOrDefault(MediaRecorder.AudioSource.VOICE_COMMUNICATION),
+            echoCancelerEnabled = softwareAecEnabled
+        )
         val captureThread = Thread(
             {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
@@ -820,10 +852,29 @@ class CallAudio(context: Context) {
     private var deviceCallback: AudioDeviceCallback? = null
     private var commDeviceListener: Any? = null
 
+    @Volatile private var ownsDirectFocus = false
+
     fun acquire(onRouteChanged: () -> Unit = {}): Boolean {
-        val granted = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val telecomBefore = RamfluxConnectionService.hasActiveConnection()
+        val focusResult = if (telecomBefore) {
+            RamfluxConnectionService.markActive()
+            ownsDirectFocus = false
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            val res = audio.requestAudioFocus(focus)
+            ownsDirectFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            res
+        }
+        val telecomActive = telecomBefore || RamfluxConnectionService.hasActiveConnection()
+        if (telecomActive && !telecomBefore) {
+            RamfluxConnectionService.markActive()
+        }
+        val granted = resolveCallAudioFocusGranted(
+            requestFocusResult = focusResult,
+            telecomConnectionActive = telecomActive
+        )
         if (granted) {
-            audio.mode = AudioManager.MODE_IN_COMMUNICATION
+            runCatching { audio.mode = AudioManager.MODE_IN_COMMUNICATION }
             // Prefer connected Bluetooth or wired headset before earpiece on initial call setup.
             speaker(false)
             registerRouteListeners(onRouteChanged)
@@ -942,8 +993,13 @@ class CallAudio(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching { audio.clearCommunicationDevice() }
         }
-        audio.mode = AudioManager.MODE_NORMAL
-        audio.abandonAudioFocusRequest(focus)
+        if (!RamfluxConnectionService.hasActiveConnection()) {
+            runCatching { audio.mode = AudioManager.MODE_NORMAL }
+        }
+        if (ownsDirectFocus) {
+            ownsDirectFocus = false
+            runCatching { audio.abandonAudioFocusRequest(focus) }
+        }
     }
 
     private fun registerRouteListeners(onRouteChanged: () -> Unit) {

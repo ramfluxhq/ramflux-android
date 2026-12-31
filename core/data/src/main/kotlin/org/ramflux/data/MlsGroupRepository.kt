@@ -12,6 +12,77 @@ import kotlinx.coroutines.flow.emptyFlow
  * Every model that holds a link, name, anchor, id or text prints `<redacted>`.
  */
 
+/** Normalization and validation rules for E2EE MLS group descriptions (`0..=512` Unicode scalar values, `\n` allowed). */
+object MlsGroupDescription {
+    const val MAX_CHARS = 512
+
+    /** Counts Unicode scalar values (code points) in [text], matching Core Rust `str::chars().count()`. */
+    fun codePoints(text: String): Int = text.codePointCount(0, text.length)
+
+    /** Normalizes `\r\n` / `\r` line endings to `\n` and strips disallowed control characters for interactive form fields. */
+    fun sanitizeDraft(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val crlfNormalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+        val out = StringBuilder(crlfNormalized.length)
+        var i = 0
+        while (i < crlfNormalized.length) {
+            val ch = crlfNormalized[i]
+            if (ch.isHighSurrogate()) {
+                if (i + 1 < crlfNormalized.length && crlfNormalized[i + 1].isLowSurrogate()) {
+                    val cp = Character.toCodePoint(ch, crlfNormalized[i + 1])
+                    if (!isForbiddenControl(cp)) out.appendCodePoint(cp)
+                    i += 2
+                } else {
+                    i += 1
+                }
+            } else if (ch.isLowSurrogate()) {
+                i += 1
+            } else {
+                if (!isForbiddenControl(ch.code)) out.append(ch)
+                i += 1
+            }
+        }
+        return out.toString()
+    }
+
+    /** True when [raw] contains unpaired UTF-16 surrogates or any ISO control character other than `\n`. */
+    fun hasInvalidControlChars(raw: String): Boolean {
+        var i = 0
+        while (i < raw.length) {
+            val ch = raw[i]
+            if (ch.isHighSurrogate()) {
+                if (i + 1 >= raw.length || !raw[i + 1].isLowSurrogate()) return true
+                val cp = Character.toCodePoint(ch, raw[i + 1])
+                if (isForbiddenControl(cp)) return true
+                i += 2
+            } else if (ch.isLowSurrogate()) {
+                return true
+            } else {
+                if (isForbiddenControl(ch.code)) return true
+                i += 1
+            }
+        }
+        return false
+    }
+
+    /** Trims leading/trailing whitespace while preserving internal `\n` line breaks. */
+    fun trimPreservingNewlines(raw: String): String = raw.trim { it.isWhitespace() || it == '\u00A0' }
+
+    /**
+     * Validates and trims [raw] for wire submission (`group.create` / `group.settings.set`).
+     * Returns trimmed text (`0..=512` Unicode scalar values, `\n` preserved), or `null` when [raw] contains
+     * forbidden control bytes / unpaired surrogates or exceeds [MAX_CHARS] scalar values.
+     */
+    fun normalizeOrNull(raw: String): String? {
+        if (hasInvalidControlChars(raw)) return null
+        val trimmed = trimPreservingNewlines(raw)
+        if (codePoints(trimmed) > MAX_CHARS) return null
+        return trimmed
+    }
+
+    private fun isForbiddenControl(cp: Int): Boolean = cp != '\n'.code && Character.isISOControl(cp)
+}
+
 enum class MlsGroupRole { OWNER, ADMIN, MEMBER, UNKNOWN }
 
 enum class MlsGroupPush { MENTIONS_REPLIES, ALL, NONE, UNKNOWN }
@@ -124,6 +195,7 @@ data class MlsGroupAttachment(
     val voiceNote: Boolean = false,
     val voicePlayed: Boolean = false,
     val waveform: List<Int>? = null,
+    val voiceTranscript: VoiceTranscriptRecord? = null,
 ) {
     override fun toString() = "MlsGroupAttachment(size=$size, expired=$expired)"
 }
@@ -254,6 +326,7 @@ data class MlsGroup(
     val hidden: Boolean = false,
     val pinned: Boolean = false,
     val pinOrder: Long? = null,
+    val description: String = "",
 ) {
     /** True while the SDK is still joining, catching up, or resolving initial group state. */
     val isSyncing: Boolean get() = !rosterReady || readiness?.ready == false
@@ -382,6 +455,10 @@ data class MlsGroupPost(
     val closerReason: String? = null,
     val surfaceRef: String? = null,
     val surfaceId: String? = null,
+    val voiceTranscript: VoiceTranscriptRecord? = null,
+    val settingsDescription: String? = null,
+    val settingsAvatar: MlsGroupAvatar? = null,
+    val settingsAvatarCleared: Boolean = false,
 ) {
     override fun toString() = "MlsGroupPost(<redacted>)"
 }
@@ -472,6 +549,15 @@ sealed interface MlsGroupSignal {
         override fun toString() = "MutationRefused(reason=$reason)"
     }
 
+    /** Real-time `voice.transcript.updated` bus event for an MLS group voice-note post. */
+    data class VoiceTranscript(
+        override val groupId: String?,
+        val postId: String,
+        val update: VoiceTranscriptSignal,
+    ) : MlsGroupSignal {
+        override fun toString() = "VoiceTranscript(<redacted>)"
+    }
+
     /** The subscription lost events: re-read what is on screen. */
     data object Resync : MlsGroupSignal {
         override val groupId: String? = null
@@ -498,6 +584,14 @@ interface MlsGroupRepository {
 
     /** `group.create` with tier 1000. */
     suspend fun create(account: String, name: String, approval: Boolean): ClientResult<MlsGroupCreated>
+
+    /** `group.create` with tier 1000 and optional E2EE group [description] (`0..=512` Unicode scalar values, `\n` allowed). */
+    suspend fun create(
+        account: String,
+        name: String,
+        approval: Boolean,
+        description: String,
+    ): ClientResult<MlsGroupCreated> = create(account, name, approval)
 
     /** `group.invite.create`. */
     suspend fun createInvite(account: String, groupId: String, maxUses: Int, ttlSecs: Long): ClientResult<MlsGroupInvite>
@@ -557,6 +651,10 @@ interface MlsGroupRepository {
 
     /** `group.settings.set{name}`: one field per call, so a settings call can never carry the push mode. */
     suspend fun setName(account: String, groupId: String, name: String): ClientResult<MlsGroupCommit>
+
+    /** `group.settings.set{description}`: one field per call (`0..=512` Unicode scalar values, `\n` allowed, `""` clears). */
+    suspend fun setDescription(account: String, groupId: String, description: String): ClientResult<MlsGroupCommit> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** `group.settings.set{approval}`. */
     suspend fun setApproval(account: String, groupId: String, approval: Boolean): ClientResult<MlsGroupCommit>
@@ -663,6 +761,18 @@ interface MlsGroupRepository {
 
     /** Marks an incoming group voice-note post played monotonically (`group.voice_played`). */
     suspend fun markVoicePlayed(account: String, groupId: String, postId: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+
+    /** Runs or reads local on-device TinyASR speech-to-text on a group voice-note post (`conversation.transcribe_voice`). */
+    suspend fun transcribeVoiceNote(
+        account: String,
+        groupId: String,
+        postId: String,
+        uiLocale: String = java.util.Locale.getDefault().toLanguageTag(),
+        languageHint: String = "auto",
+        force: Boolean = false,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+    ): ClientResult<VoiceTranscriptRecord> =
+        ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** Archives or unarchives [groupId] (`group.archive`). */
     suspend fun setArchived(account: String, groupId: String, archived: Boolean): ClientResult<Unit> =

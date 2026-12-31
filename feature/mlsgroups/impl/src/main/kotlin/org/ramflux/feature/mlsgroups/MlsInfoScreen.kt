@@ -4,6 +4,7 @@
 package org.ramflux.feature.mlsgroups
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,13 +22,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.ramflux.data.MlsDescriptionError
+import org.ramflux.data.MlsGroupDescription
 import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupWarning
 import org.ramflux.designsystem.LocalRFTheme
+import org.ramflux.designsystem.UntrustedKind
 import org.ramflux.designsystem.kit.KitAiMarker
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitHeaderAction
 import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitPageHeader
@@ -36,9 +43,11 @@ import org.ramflux.designsystem.kit.KitRowTrailing
 import org.ramflux.designsystem.kit.KitSectionCard
 import org.ramflux.designsystem.kit.KitSecurityWarning
 import org.ramflux.designsystem.kit.KitSkeletonRow
+import org.ramflux.designsystem.kit.KitTextField
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.KitWarningTone
 import org.ramflux.designsystem.kit.UntrustedText
+import org.ramflux.designsystem.kit.kitStyle
 import org.ramflux.feature.mlsgroups.impl.R
 
 /**
@@ -145,6 +154,7 @@ fun MlsInfoScreen(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit, modifier:
 private fun HeroSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
     val theme = LocalRFTheme.current
     val name = state.name ?: return
+    val canEditGroup = state.admin.settingsEntry && !state.readOnly
     KitSectionCard {
         Column(
             Modifier.fillMaxWidth().padding(theme.gap.dp),
@@ -155,7 +165,19 @@ private fun HeroSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(theme.gap.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MlsGroupAvatarImage(state.avatarPath, name, AVATAR_HEADER, tag = "mls-info-avatar")
+                val avatarMod = if (canEditGroup && !state.avatarSaving) {
+                    Modifier.clickable(role = Role.Button) { onAction(MlsInfoAction.PickAvatar) }
+                } else {
+                    Modifier
+                }
+                MlsGroupAvatarImage(
+                    state.avatarPath,
+                    name,
+                    AVATAR_HEADER,
+                    modifier = avatarMod,
+                    tag = "mls-info-avatar",
+                    avatarId = state.avatarId
+                )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy((theme.gap * QUARTER).dp)) {
                     UntrustedText(name.take(NAME_DISPLAY), Modifier.testTag("mls-info-name"))
                     if (state.known && state.removal == null) {
@@ -180,7 +202,10 @@ private fun HeroSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
                     }
                 }
             }
-            if (state.admin.settingsEntry && !state.readOnly) {
+            if (state.known && state.removal == null) {
+                HeroDescriptionBlock(state, canEditGroup, onAction)
+            }
+            if (canEditGroup) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
@@ -223,6 +248,102 @@ private fun HeroSection(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HeroDescriptionBlock(state: MlsInfoUi, canEditGroup: Boolean, onAction: (MlsInfoAction) -> Unit) {
+    val theme = LocalRFTheme.current
+    if (state.editingDescription && canEditGroup) {
+        val count = MlsGroupDescription.codePoints(MlsGroupDescription.trimPreservingNewlines(state.descriptionDraft))
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+        ) {
+            KitTextField(
+                value = state.descriptionDraft,
+                onValue = { onAction(MlsInfoAction.DescriptionDraft(it)) },
+                label = stringResource(R.string.group_create_description),
+                placeholder = stringResource(R.string.group_create_description_placeholder),
+                helper = stringResource(R.string.group_description_counter, count, MlsGroupDescription.MAX_CHARS),
+                error = when (state.descriptionError) {
+                    MlsDescriptionError.TOO_LONG -> stringResource(
+                        R.string.group_description_too_long,
+                        count,
+                        MlsGroupDescription.MAX_CHARS
+                    )
+                    MlsDescriptionError.INVALID -> stringResource(R.string.group_description_invalid)
+                    null -> null
+                },
+                enabled = !state.descriptionSaving,
+                singleLine = false,
+                minLines = DESCRIPTION_MIN_LINES,
+                tag = "mls-info-description-input"
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy((theme.gap * HALF).dp)
+            ) {
+                Box(Modifier.weight(1f)) {
+                    KitButton(
+                        stringResource(R.string.group_invite_cancel),
+                        { onAction(MlsInfoAction.CancelEditDescription) },
+                        Modifier.fillMaxWidth(),
+                        kind = KitButtonKind.Secondary,
+                        enabled = !state.descriptionSaving,
+                        tag = "mls-info-description-cancel"
+                    )
+                }
+                Box(Modifier.weight(1f)) {
+                    KitButton(
+                        if (state.descriptionSaving) {
+                            stringResource(R.string.group_settings_saving)
+                        } else {
+                            stringResource(R.string.group_settings_save)
+                        },
+                        { onAction(MlsInfoAction.SaveDescription) },
+                        Modifier.fillMaxWidth(),
+                        enabled = !state.descriptionSaving && state.descriptionError == null,
+                        loading = state.descriptionSaving,
+                        tag = "mls-info-description-save"
+                    )
+                }
+            }
+            state.descriptionFailure?.let {
+                KitTipBar(failureText(it, adminAction = true), "circle-alert", tag = "mls-info-description-error")
+            }
+        }
+    } else if (state.description.isNotEmpty()) {
+        Column(
+            Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy((theme.gap * QUARTER).dp)
+        ) {
+            UntrustedText(
+                state.description,
+                Modifier.fillMaxWidth().testTag("mls-info-description"),
+                kind = UntrustedKind.Excerpt,
+                style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.text)
+            )
+            if (canEditGroup) {
+                KitButton(
+                    stringResource(R.string.group_info_description_edit),
+                    { onAction(MlsInfoAction.EditDescription) },
+                    kind = KitButtonKind.Text,
+                    size = KitButtonSize.Compact,
+                    tag = "mls-edit-description",
+                    tagTarget = true
+                )
+            }
+        }
+    } else if (canEditGroup) {
+        KitButton(
+            stringResource(R.string.group_info_description_add),
+            { onAction(MlsInfoAction.EditDescription) },
+            kind = KitButtonKind.Text,
+            size = KitButtonSize.Compact,
+            tag = "mls-edit-description",
+            tagTarget = true
+        )
     }
 }
 
@@ -438,6 +559,7 @@ private fun WarningRows(state: MlsInfoUi, onAction: (MlsInfoAction) -> Unit) {
 
 private const val WARNING_TAG = 40
 private const val SKELETON_ROWS = 3
+private const val DESCRIPTION_MIN_LINES = 3
 
 private fun Long.toCount(): Int = coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 

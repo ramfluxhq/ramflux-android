@@ -580,4 +580,423 @@ class PersonalNotepadReactionsAndApprovalsViewModelTest {
         assertTrue("stale refusal must refresh agent.approval.list", listCalls > listBeforeStale)
         assertNull("stale eviction must not paint a blocking error banner", vm.state.value.problem)
     }
+
+    @Test
+    fun pendingInlineApprovalSuppressesPrxWrapperTaskAndTypingProgressAndResumesAfterDecision() = runTest(timeout = 5.seconds) {
+        val (session, accounts) = makeSessionAndAccounts()
+        var currentApprovals = listOf(
+            AgentRunApproval(
+                approvalId = "appr-shell-1",
+                conversationId = "dm:agent",
+                agent = "bot-1",
+                status = "pending",
+                tool = "shell",
+                preview = "echo R21-OPPO-ALLOW-OK",
+                expiresAt = "1999999999",
+                decision = null,
+                outcome = null
+            )
+        )
+        val liveSignals = MutableSharedFlow<ClientResult<org.ramflux.data.ChatSignal>>(extraBufferCapacity = 8)
+        val history = object : MessageHistoryRepository {
+            override suspend fun read(account: String, conversation: String): ClientResult<List<TimelineSummary>> =
+                ClientResult.Ready(emptyList())
+            override suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader> =
+                ClientResult.Ready(ConversationHeader("QA-Bot-R4", ai = true))
+            override suspend fun sendAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun send(account: String, conversation: String, text: String, operationId: String): ClientResult<SendReceipt> =
+                ClientResult.Ready(SendReceipt("m-1"))
+            override fun updates(account: String): Flow<ClientResult<org.ramflux.data.ChatSignal>> = liveSignals
+        }
+        val agentsRepo = object : AgentDirectoryRepository {
+            override suspend fun agentPage(account: String, cursor: String?): ClientResult<AgentPage> =
+                ClientResult.Ready(AgentPage(WindowedPage(emptyList(), null, null), "0"))
+            override suspend fun agent(account: String, anchor: String): ClientResult<AgentSummary> =
+                ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+            override suspend fun changes(account: String, journal: String): ClientResult<AgentChanges> =
+                ClientResult.Ready(AgentChanges(emptyList(), journal, false))
+            override suspend fun pendingCreation(account: String): ClientResult<PendingAgentCreation?> = ClientResult.Ready(null)
+            override suspend fun decideCreation(
+                account: String,
+                requestId: String,
+                requestHash: String,
+                approved: Boolean
+            ): ClientResult<PendingAgentCreation> = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+            override suspend fun editPersona(
+                account: String,
+                anchor: String,
+                persona: AgentPersona,
+                confirmed: Boolean
+            ): ClientResult<AgentSummary> = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+            override suspend fun delete(account: String, anchor: String, confirmed: Boolean): ClientResult<AgentSummary> =
+                ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
+            override suspend fun conversation(account: String, anchor: String): ClientResult<String?> = ClientResult.Ready("dm:agent")
+            override suspend fun listApprovals(account: String, includeDecided: Boolean): ClientResult<List<AgentRunApproval>> =
+                ClientResult.Ready(if (includeDecided) currentApprovals else currentApprovals.filter { it.pending })
+            override suspend fun decideApproval(account: String, approvalId: String, approved: Boolean): ClientResult<AgentRunApproval> {
+                currentApprovals = emptyList()
+                return ClientResult.Ready(
+                    AgentRunApproval(
+                        approvalId = approvalId,
+                        conversationId = "dm:agent",
+                        agent = "bot-1",
+                        status = "approved",
+                        tool = "shell",
+                        preview = "echo R21-OPPO-ALLOW-OK",
+                        expiresAt = "1999999999",
+                        decision = "approved"
+                    )
+                )
+            }
+        }
+        val taskList = listOf(
+            TaskRecord(
+                id = "prx-wrapper-proposed",
+                conversation = "dm:agent",
+                version = 1uL,
+                title = "shell",
+                state = "proposed",
+                requester = "bot-1",
+                assignee = "a",
+                steps = emptyList(),
+                result = null,
+                pendingResolution = false,
+                stalled = false,
+                createdAt = stamp
+            ),
+            TaskRecord(
+                id = "prx-wrapper-needs-me",
+                conversation = "dm:agent",
+                version = 1uL,
+                title = "shell",
+                state = "needs_me",
+                requester = "bot-1",
+                assignee = "a",
+                steps = emptyList(),
+                result = null,
+                pendingResolution = false,
+                stalled = false,
+                createdAt = stamp + 1L
+            ),
+            TaskRecord(
+                id = "task-regular-human",
+                conversation = "dm:agent",
+                version = 1uL,
+                title = "Review PR #42",
+                state = "proposed",
+                requester = "peer-1",
+                assignee = "a",
+                steps = emptyList(),
+                result = null,
+                pendingResolution = false,
+                stalled = false,
+                createdAt = stamp + 2L
+            ),
+            TaskRecord(
+                id = "prx-done-history",
+                conversation = "dm:agent",
+                version = 2uL,
+                title = "Completed tool",
+                state = "done",
+                requester = "bot-1",
+                assignee = "a",
+                steps = emptyList(),
+                result = null,
+                pendingResolution = false,
+                stalled = false,
+                createdAt = stamp + 3L
+            )
+        )
+        val tasksRepo = object : TaskDirectoryRepository {
+            override suspend fun contextPage(account: String, cursor: String?): ClientResult<WindowedPage<TaskContext>> =
+                ClientResult.Ready(WindowedPage(emptyList(), null, null))
+            override suspend fun taskPage(account: String, conversation: String, cursor: String?): ClientResult<WindowedPage<TaskRecord>> =
+                ClientResult.Ready(WindowedPage(taskList, null, null))
+            override suspend fun detail(account: String, conversation: String, task: String): ClientResult<TaskRecord> =
+                ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 18, ClientOutcome.NONE))
+            override suspend fun permissionPage(account: String, cursor: String?): ClientResult<WindowedPage<TaskPermission>> =
+                ClientResult.Ready(WindowedPage(emptyList(), null, null))
+            override suspend fun permission(account: String, kind: TaskPermissionKind, reference: String): ClientResult<TaskPermission> =
+                ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 18, ClientOutcome.NONE))
+            override suspend fun decideApproval(account: String, expected: TaskPermission, approve: Boolean): ClientResult<Unit> =
+                ClientResult.Ready(Unit)
+            override suspend fun mutate(account: String, attempt: TaskAttempt): ClientResult<TaskOutcome> =
+                ClientResult.Ready(TaskOutcome(attempt.expected.id, pending = false, accepted = true))
+            override fun pending(account: String): TaskAttempt? = null
+            override suspend fun contextualAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override fun updates(account: String, topics: Set<TaskTopic>): Flow<ClientResult<Unit>> = MutableSharedFlow()
+        }
+        val drafts = object : ChatDraftRepository {
+            override suspend fun load(account: String, conversation: String): String? = null
+            override suspend fun save(account: String, conversation: String, text: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun clear(account: String, conversation: String) = Unit
+            override suspend fun clearAccount(account: String) = Unit
+        }
+        val outboxRepo = object : ChatOutboxRepository {
+            override fun readable(account: String): Boolean = true
+            override suspend fun load(account: String, conversation: String): List<QueuedSend> = emptyList()
+            override suspend fun save(account: String, conversation: String, sends: List<QueuedSend>): ClientResult<Unit> =
+                ClientResult.Ready(Unit)
+            override suspend fun clearAccount(account: String) = Unit
+        }
+        val media: MediaRepository = UnavailableMediaRepository()
+        val vm = ChatViewModel(
+            history = history,
+            accounts = accounts,
+            session = session,
+            drafts = drafts,
+            media = media,
+            stager = NoMediaStager,
+            queue = MediaTransfers(media, session, backgroundScope),
+            cards = UnavailableCardSessionRepository(),
+            store = ChatOutboxCoordinator(outboxRepo, backgroundScope),
+            agents = agentsRepo,
+            tasks = tasksRepo
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        vm.onAction(ChatAction.Load("a", "dm:agent"))
+        runCurrent()
+
+        // Emit live agent.progress while approval is pending -> peerTyping must stay suppressed while awaiting approval!
+        liveSignals.emit(
+            ClientResult.Ready(
+                org.ramflux.data.ChatSignal(
+                    refresh = false,
+                    agentProgress = org.ramflux.data.AgentProgressSignal(
+                        conversationId = "dm:agent",
+                        runId = "run-77",
+                        kind = "tool",
+                        turnId = "turn-77"
+                    ),
+                    conversationId = "dm:agent"
+                )
+            )
+        )
+        runCurrent()
+
+        assertEquals(listOf("appr-shell-1"), vm.state.value.agentApprovals.map { it.approvalId })
+        assertFalse("peerTyping/agentProgress banner must be suppressed while inline approval is active", vm.state.value.peerTyping)
+        val visibleTaskIdsWhilePending = vm.state.value.rows.filterIsInstance<TaskItem>().map { it.task.id }
+        assertEquals(
+            "prx-* proposed/needs_me wrappers must be suppressed while non-prx & completed tasks remain visible",
+            listOf("task-regular-human", "prx-done-history"),
+            visibleTaskIdsWhilePending
+        )
+
+        // Once user taps Approve and inlineAgentApprovals becomes empty, live agentProgress resumes immediately
+        // AND the lagging prx-* proposed/needs_me wrapper tasks stay suppressed during post-approval execution!
+        vm.onAction(ChatAction.AgentApprovalDecide("appr-shell-1", approve = true))
+        runCurrent()
+        assertTrue(vm.state.value.agentApprovals.isEmpty())
+        assertTrue("live agentProgress must resume automatically once inline approval clears", vm.state.value.peerTyping)
+        val visibleTaskIdsAfterApprove = vm.state.value.rows.filterIsInstance<TaskItem>().map { it.task.id }
+        assertEquals(
+            "lagging prx-* proposed/needs_me wrappers must not flash right after inline approval decision",
+            listOf("task-regular-human", "prx-done-history"),
+            visibleTaskIdsAfterApprove
+        )
+    }
+
+    @Test
+    fun mlsGroupChatViewModelNormalizesBothBareAndPrefixedMemberAnchorIntoSelfPrincipals() = runTest(timeout = 5.seconds) {
+        val bareOwnAnchor = "ABg155OwnBareAnchor000000000000000000000000"
+        val prefixedOwnAnchor = "principal-$bareOwnAnchor"
+        val mlsRepo = object : MlsGroupRepository by UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> = ClientResult.Ready(
+                MlsGroup(
+                    groupId = groupId,
+                    name = "QA-Group-R4",
+                    members = 2L,
+                    agents = 1L,
+                    approval = false,
+                    myRole = MlsGroupRole.ADMIN,
+                    hostNode = null,
+                    hostIpVisible = false,
+                    push = MlsGroupPush.ALL,
+                    catchUp = MlsGroupCatchUp.IDLE,
+                    catchUpDone = 0L,
+                    catchUpTotal = 0L,
+                    privacyDelayArmed = false,
+                    privacySendAfter = null,
+                    quotaPost = null,
+                    quotaCommit = null,
+                    lastLogSeq = 1L,
+                    lastActivityAt = stamp,
+                    unread = 0L,
+                    unreadMentions = 0L,
+                    readLogSeq = 1L,
+                    lastPost = null
+                )
+            )
+            override suspend fun history(
+                account: String,
+                groupId: String,
+                afterLogSeq: Long?,
+                beforeLogSeq: Long?,
+                limit: Int
+            ): ClientResult<MlsGroupHistory> = ClientResult.Ready(
+                MlsGroupHistory(
+                    listOf(
+                        MlsGroupPost(
+                            logSeq = 1L,
+                            postId = "p-sibling-leaf",
+                            author = org.ramflux.data.MlsGroupAuthor(
+                                anchor = bareOwnAnchor,
+                                display = "QA-iOS-H1",
+                                aiFlag = false,
+                                isMe = true
+                            ),
+                            appendedAt = stamp * 1000L,
+                            kind = MlsGroupPostKind.TEXT,
+                            text = "Sibling device post",
+                            replyTo = null,
+                            mentions = emptyList(),
+                            state = MlsGroupPostState.Sent(1L),
+                            changes = emptyList(),
+                            settingsName = null,
+                            settingsApproval = null,
+                            by = null
+                        )
+                    ),
+                    1L,
+                    1L,
+                    false
+                )
+            )
+            override suspend fun members(
+                account: String,
+                groupId: String,
+                cursor: String?
+            ): ClientResult<org.ramflux.data.MlsGroupPage<org.ramflux.data.MlsGroupMember>> = ClientResult.Ready(
+                org.ramflux.data.MlsGroupPage(
+                    listOf(
+                        org.ramflux.data.MlsGroupMember(
+                            anchor = prefixedOwnAnchor,
+                            display = "QA-iOS-H1",
+                            role = MlsGroupRole.ADMIN,
+                            aiFlag = false,
+                            devices = 2L,
+                            // Simulates paired secondary device where aggregated member row carries primary leaf `isMe = false`.
+                            isMe = false
+                        ),
+                        org.ramflux.data.MlsGroupMember(
+                            anchor = "principal-CDx999BotBareAnchor000000000000000000000000",
+                            display = "QA-Bot-R4",
+                            role = MlsGroupRole.MEMBER,
+                            aiFlag = true,
+                            devices = 1L,
+                            isMe = false
+                        )
+                    ),
+                    null
+                )
+            )
+            override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+        }
+        val mlsSession = MlsGroupSession(mlsRepo, backgroundScope)
+        val mlsVm = MlsGroupChatViewModel(mlsSession, InMemoryMlsGroupNotices())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { mlsVm.state.collect() }
+        mlsVm.onAction(ChatAction.Load("local-acct-uuid", "g-r4", "g-r4", "QA-Group-R4"))
+        runCurrent()
+
+        val selfPrincipals = mlsVm.state.value.selfPrincipals
+        assertTrue("bare 43-char own anchor must be in selfPrincipals", bareOwnAnchor in selfPrincipals)
+        assertTrue("principal-prefixed own anchor must be in selfPrincipals", prefixedOwnAnchor in selfPrincipals)
+        assertFalse("peer anchor must not be in selfPrincipals", "CDx999BotBareAnchor000000000000000000000000" in selfPrincipals)
+    }
+
+    @Test
+    fun mlsGroupChatHeaderUpdatesPeerAvatarCacheKeyImmediatelyWhenAvatarIdReplacesSameFilePath() = runTest(timeout = 5.seconds) {
+        val samePath = "/tmp/group-g-r4-avatar.png"
+        val bus = MutableSharedFlow<MlsGroupSignal>(extraBufferCapacity = 8)
+        var currentAvatar: org.ramflux.data.MlsGroupAvatar? = org.ramflux.data.MlsGroupAvatar("av-1", 10L)
+        var avatarGets = 0
+        val mlsRepo = object : org.ramflux.data.MlsGroupRepository by org.ramflux.data.UnavailableMlsGroups {
+            override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> = ClientResult.Ready(
+                MlsGroup(
+                    groupId = groupId,
+                    name = "QA-Group-R4",
+                    members = 3L,
+                    agents = 0L,
+                    approval = false,
+                    myRole = MlsGroupRole.OWNER,
+                    hostNode = null,
+                    hostIpVisible = false,
+                    push = MlsGroupPush.ALL,
+                    catchUp = MlsGroupCatchUp.IDLE,
+                    catchUpDone = 0L,
+                    catchUpTotal = 0L,
+                    privacyDelayArmed = false,
+                    privacySendAfter = null,
+                    quotaPost = null,
+                    quotaCommit = null,
+                    lastLogSeq = 5L,
+                    lastActivityAt = 1_798_000_000L,
+                    unread = 0L,
+                    unreadMentions = 0L,
+                    readLogSeq = 5L,
+                    lastPost = null,
+                    avatar = currentAvatar
+                )
+            )
+            override suspend fun history(
+                account: String,
+                groupId: String,
+                afterLogSeq: Long?,
+                beforeLogSeq: Long?,
+                limit: Int
+            ): ClientResult<MlsGroupHistory> = ClientResult.Ready(MlsGroupHistory(emptyList(), 1L, 5L, false))
+            override suspend fun members(
+                account: String,
+                groupId: String,
+                cursor: String?
+            ): ClientResult<org.ramflux.data.MlsGroupPage<org.ramflux.data.MlsGroupMember>> =
+                ClientResult.Ready(org.ramflux.data.MlsGroupPage(emptyList(), null))
+            override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun avatarGet(account: String, groupId: String): ClientResult<org.ramflux.data.MlsGroupAvatarFile> {
+                avatarGets += 1
+                return ClientResult.Ready(org.ramflux.data.MlsGroupAvatarFile(currentAvatar, samePath))
+            }
+            override fun events(account: String): Flow<MlsGroupSignal> = bus
+        }
+        val mlsSession = MlsGroupSession(mlsRepo, backgroundScope)
+        val mlsVm = MlsGroupChatViewModel(mlsSession, InMemoryMlsGroupNotices())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { mlsVm.state.collect() }
+        mlsVm.onAction(ChatAction.Load("a", "mls:g-r4", "g-r4", "QA-Group-R4"))
+        runCurrent()
+
+        assertEquals(samePath, mlsVm.state.value.peerAvatarPath)
+        assertEquals("av-1", mlsVm.state.value.peerAvatarCacheKey)
+
+        // Replace avatar via incoming E2EE `settings` event (`av-1` -> `av-2`) with identical file path.
+        val getsBefore = avatarGets
+        val nextAv = org.ramflux.data.MlsGroupAvatar("av-2", 20L)
+        currentAvatar = nextAv
+        bus.emit(
+            MlsGroupSignal.Service(
+                "g-r4",
+                MlsGroupPost(
+                    logSeq = 6L,
+                    postId = "",
+                    author = null,
+                    appendedAt = 1_798_000_050_000L,
+                    kind = MlsGroupPostKind.SETTINGS,
+                    text = null,
+                    replyTo = null,
+                    mentions = emptyList(),
+                    state = MlsGroupPostState.Sent(6L),
+                    changes = emptyList(),
+                    settingsName = null,
+                    settingsApproval = null,
+                    by = null,
+                    settingsAvatar = nextAv
+                )
+            )
+        )
+        runCurrent()
+
+        assertTrue("group.avatar.get must re-run on avatarId change", avatarGets > getsBefore)
+        assertEquals(samePath, mlsVm.state.value.peerAvatarPath)
+        assertEquals("av-2", mlsVm.state.value.peerAvatarCacheKey)
+    }
 }

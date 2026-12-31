@@ -52,18 +52,21 @@ object AvatarBitmapCache {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1)
     }
 
-    internal fun keyOf(path: String, targetPx: Int): String = path + ":" + targetPx
+    internal fun keyOf(path: String, targetPx: Int, cacheKey: String? = null): String {
+        val cleanKey = cacheKey?.takeIf { it.isNotBlank() }
+        return if (cleanKey == null) path + ":" + targetPx else path + ":" + cleanKey + ":" + targetPx
+    }
 
     /** Pure in-memory lookup; performs zero disk I/O and is safe on the composition/main thread. */
-    fun peek(path: String, targetPx: Int): ImageBitmap? {
+    fun peek(path: String, targetPx: Int, cacheKey: String? = null): ImageBitmap? {
         val bucket = bucketPx(targetPx)
-        return cache.get(keyOf(path, bucket))?.asImageBitmap()
+        return cache.get(keyOf(path, bucket, cacheKey))?.asImageBitmap()
     }
 
     /** Decodes and downsamples [path] to at most [targetPx] on [Dispatchers.IO], storing it in the bounded LRU cache. */
-    suspend fun load(path: String, targetPx: Int): ImageBitmap? {
+    suspend fun load(path: String, targetPx: Int, cacheKey: String? = null): ImageBitmap? {
         val bucket = bucketPx(targetPx)
-        val key = keyOf(path, bucket)
+        val key = keyOf(path, bucket, cacheKey)
         cache.get(key)?.let { return it.asImageBitmap() }
         val decoded = withContext(Dispatchers.IO) { decodeSampled(path, bucket) } ?: return null
         cache.put(key, decoded)
@@ -110,17 +113,18 @@ object AvatarBitmapCache {
 }
 
 @Composable
-private fun rememberAvatarBitmap(imagePath: String?, sizeDp: Float): ImageBitmap? {
+private fun rememberAvatarBitmap(imagePath: String?, sizeDp: Float, cacheKey: String? = null): ImageBitmap? {
     val targetPx = with(LocalDensity.current) { dp(sizeDp).roundToPx().coerceAtLeast(1) }
     val normalized = imagePath?.takeIf { it.isNotBlank() }
-    val cached = remember(normalized, targetPx) {
-        normalized?.let { AvatarBitmapCache.peek(it, targetPx) }
+    val normalizedKey = cacheKey?.takeIf { it.isNotBlank() }
+    val cached = remember(normalized, normalizedKey, targetPx) {
+        normalized?.let { AvatarBitmapCache.peek(it, targetPx, normalizedKey) }
     }
-    val loaded by produceState<ImageBitmap?>(cached, normalized, targetPx) {
+    val loaded by produceState<ImageBitmap?>(cached, normalized, normalizedKey, targetPx) {
         value = when {
             normalized == null -> null
             cached != null -> cached
-            else -> AvatarBitmapCache.load(normalized, targetPx)
+            else -> AvatarBitmapCache.load(normalized, targetPx, normalizedKey)
         }
     }
     return loaded
@@ -135,7 +139,8 @@ fun KitAvatar(
     icon: String = "orbit",
     ring: Boolean = false,
     tag: String? = null,
-    imagePath: String? = null
+    imagePath: String? = null,
+    imageCacheKey: String? = null
 ) {
     val theme = LocalRFTheme.current
     val shape = if (kind == KitAvatarKind.Agent) shapeOf(agentRadius(size)) else CircleShape
@@ -144,7 +149,7 @@ fun KitAvatar(
         KitAvatarKind.Agent -> theme.agent_av
         KitAvatarKind.Channel -> theme.surface
     }
-    val loaded = rememberAvatarBitmap(imagePath, size)
+    val loaded = rememberAvatarBitmap(imagePath, size, imageCacheKey)
     Box(
         modifier
             .size(dp(size))

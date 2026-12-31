@@ -200,6 +200,15 @@ fun MlsGroupSession.setName(account: String, group: String, name: String) = laun
     ) { repository.setName(account, group, trimmed) }
 }
 
+/** The description form's Save in Group Settings: 0..=512 Unicode scalar values (`\n` preserved, `""` clears), changed. */
+fun MlsGroupSession.setDescription(account: String, group: String, description: String) = launchFor(account) { epoch ->
+    val normalized = MlsGroupDescription.normalizeOrNull(description) ?: return@launchFor
+    runCommit(
+        account, epoch, group, MlsAdminKind.SETTINGS, "description", normalized, newId(),
+        allowed = { g -> g.info.group?.let { MlsAdminRules.isAdmin(it.myRole) && it.description != normalized } == true },
+    ) { repository.setDescription(account, group, normalized) }
+}
+
 /** The approval switch: off after its confirmation, on at once. A switch to the value info already shows makes no call. */
 fun MlsGroupSession.setApproval(account: String, group: String, approval: Boolean) = launchFor(account) { epoch ->
     runCommit(
@@ -467,7 +476,11 @@ internal fun adminReadInfo(g: MlsGroupData, info: MlsGroup, issuedCounter: Long,
     }
     val pending = admin.pending
     if (pending != null && pending.action.kind == MlsAdminKind.SETTINGS) {
-        val shown = if (pending.action.target == "name") info.name == admin.expect else info.approval.toString() == admin.expect
+        val shown = when (pending.action.target) {
+            "name" -> info.name == admin.expect
+            "description" -> info.description == admin.expect
+            else -> info.approval.toString() == admin.expect
+        }
         if (shown) admin = admin.copy(pending = null, outcome = pending.action.outcome(MlsAdminResult.APPLIED))
     }
     return g.copy(admin = admin) to rejoined

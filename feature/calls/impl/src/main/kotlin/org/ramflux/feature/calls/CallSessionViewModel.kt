@@ -730,6 +730,10 @@ class CallSessionViewModel private constructor(
         var unavailable = local.value.mediaUnavailable || engine.mediaFailed.value
         val joining = stage == CallStage.CONNECTING || stage == CallStage.IN_CALL
         if (joining && !mediaStarted && previous != CallPhase.CONNECTING && previous != CallPhase.ACTIVE) {
+            // Promote Telecom connection to ACTIVE and foreground service to microphone type before opening AudioRecord.
+            val offeredPreStart = !isPeerAi &&
+                (effective.video.offered || (stage in setOf(CallStage.STARTING, CallStage.OUTGOING) && videoRequested))
+            system.onCallState(id, effective.id, stage, localVideoActive = false, videoOffered = offeredPreStart)
             // Audio + remote decode start; local camera stays OFF until active + Core consent + explicit local opt-in.
             val startResult = engine.start(id, effective, video = false)
             if (teardownRequested || record?.phase == CallPhase.ENDED) {

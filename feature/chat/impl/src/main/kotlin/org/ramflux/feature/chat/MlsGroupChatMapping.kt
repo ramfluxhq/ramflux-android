@@ -20,6 +20,7 @@ import org.ramflux.data.MlsLocalPhase
 import org.ramflux.data.MlsLocalSend
 import org.ramflux.data.MlsSendFailure
 import org.ramflux.data.MlsTimelineState
+import org.ramflux.data.VoiceTranscriptUiState
 import org.ramflux.data.cards.CardImageSource
 import org.ramflux.data.cards.CardState
 import org.ramflux.designsystem.UiText
@@ -51,7 +52,9 @@ internal object MlsGroupChatMapping {
         downloading: Set<String> = emptySet(),
         cardStates: Map<String, CardState> = emptyMap(),
         cardStale: Map<String, Pair<String, Long>> = emptyMap(),
-        cardImages: CardImageSource = CardImageSource.None
+        cardImages: CardImageSource = CardImageSource.None,
+        transcriptOverrides: Map<String, VoiceTranscriptUiState> = emptyMap(),
+        collapsedTranscriptPostIds: Set<String> = emptySet()
     ): List<TimelineItem> {
         val window = timeline.window
         val undone = voided + MlsAdminRules.voidedBy(window)
@@ -74,7 +77,20 @@ internal object MlsGroupChatMapping {
         MlsLines.collapse(window.posts).forEach { line ->
             when (line) {
                 is MlsLine.Row -> push(
-                    row(line.post, timeline, byPost, undone, isAdmin, downloads, downloading, cardStates, cardStale, cardImages),
+                    row(
+                        line.post,
+                        timeline,
+                        byPost,
+                        undone,
+                        isAdmin,
+                        downloads,
+                        downloading,
+                        cardStates,
+                        cardStale,
+                        cardImages,
+                        transcriptOverrides,
+                        collapsedTranscriptPostIds
+                    ),
                     line.post.logSeq,
                     line.post.appendedAt
                 )
@@ -253,7 +269,9 @@ internal object MlsGroupChatMapping {
         downloading: Set<String>,
         cardStates: Map<String, CardState>,
         cardStale: Map<String, Pair<String, Long>>,
-        cardImages: CardImageSource
+        cardImages: CardImageSource,
+        transcriptOverrides: Map<String, VoiceTranscriptUiState>,
+        collapsedTranscriptPostIds: Set<String>
     ): MessageItem {
         val id = POSTED + post.logSeq
         when (post.kind) {
@@ -364,6 +382,28 @@ internal object MlsGroupChatMapping {
                 )
             }
         }
+        val hydratedTranscript = if (deleted) {
+            null
+        } else {
+            post.voiceTranscript ?: post.attachments.firstNotNullOfOrNull { if (it.voiceNote) it.voiceTranscript else null }
+        }
+        val transcriptState = if (deleted || post.postId.isEmpty() || attachments.none { it.voiceNote }) {
+            VoiceTranscriptUiState.Idle
+        } else {
+            val localOverride = transcriptOverrides[post.postId]
+            val sessionState = timeline.transcriptStates[post.postId]
+            val hydratedUi = hydratedTranscript?.toUiState()
+            when {
+                localOverride is VoiceTranscriptUiState.Loading &&
+                    localOverride.phase == null &&
+                    sessionState is VoiceTranscriptUiState.Loading &&
+                    sessionState.phase != null -> sessionState
+                localOverride != null -> localOverride
+                sessionState != null -> sessionState
+                hydratedUi != null -> hydratedUi
+                else -> VoiceTranscriptUiState.Idle
+            }
+        }
         return MessageItem(
             id = id,
             sender = if (own) "" else author?.display.orEmpty(),
@@ -390,7 +430,9 @@ internal object MlsGroupChatMapping {
             attachments = attachments.toImmutableList(),
             senderAi = author?.aiFlag == true,
             groupDelivery = if (deleting) GroupDelivery(GroupDeliveryKind.DELETING, GroupReason.DELETING) else null,
-            deletable = (own || isAdmin) && !deleted && !deleting && post.logSeq != null
+            deletable = (own || isAdmin) && !deleted && !deleting && post.logSeq != null,
+            voiceTranscript = transcriptState,
+            voiceTranscriptCollapsed = !deleted && post.postId in collapsedTranscriptPostIds
         )
     }
 

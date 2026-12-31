@@ -23,7 +23,9 @@ import org.ramflux.data.ClientResult
 import org.ramflux.data.ContactDirectoryRepository
 import org.ramflux.data.MessageHistoryRepository
 import org.ramflux.data.MlsCreateState
+import org.ramflux.data.MlsDescriptionError
 import org.ramflux.data.MlsGroupDeepLink
+import org.ramflux.data.MlsGroupDescription
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.createInviteNow
@@ -61,7 +63,18 @@ class MlsCreateViewModel private constructor(
     private val remote = account.flatMapLatest { id -> if (id == null) flowOf(MlsCreateState()) else session.create(id) }
 
     val state: StateFlow<MlsCreateUi> = combine(form, remote, inviting) { form, remote, sendingInvites ->
-        form.copy(creating = remote.creating || sendingInvites, nameError = remote.nameError, failure = remote.failure)
+        val trimmedDesc = MlsGroupDescription.trimPreservingNewlines(form.description)
+        val localDescError = when {
+            MlsGroupDescription.hasInvalidControlChars(form.description) -> MlsDescriptionError.INVALID
+            MlsGroupDescription.codePoints(trimmedDesc) > MlsGroupDescription.MAX_CHARS -> MlsDescriptionError.TOO_LONG
+            else -> null
+        }
+        form.copy(
+            creating = remote.creating || sendingInvites,
+            nameError = remote.nameError,
+            descriptionError = localDescError,
+            failure = remote.failure
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsCreateUi())
 
     init {
@@ -110,6 +123,9 @@ class MlsCreateViewModel private constructor(
                 }
             }
             is MlsCreateAction.Name -> form.value = form.value.copy(name = action.text)
+            is MlsCreateAction.Description -> form.value = form.value.copy(
+                description = MlsGroupDescription.sanitizeDraft(action.text)
+            )
             is MlsCreateAction.Approval -> form.value = form.value.copy(approval = action.on)
             is MlsCreateAction.ToggleContact -> form.value = form.value.copy(
                 contacts = form.value.contacts.map {
@@ -119,7 +135,7 @@ class MlsCreateViewModel private constructor(
             MlsCreateAction.Submit -> if (id != null) {
                 val current = form.value
                 waiting = true
-                session.createGroup(id, current.name, current.approval)
+                session.createGroup(id, current.name, current.approval, current.description)
             }
             MlsCreateAction.Back -> channel.send(MlsCreateEvent.Back)
         }

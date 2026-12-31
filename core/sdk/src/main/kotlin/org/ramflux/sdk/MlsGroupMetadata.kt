@@ -183,6 +183,7 @@ data class MlsAttachmentMetadata(
     val voiceNote: Boolean = false,
     val voicePlayed: Boolean = false,
     val waveform: List<Int>? = null,
+    val voiceTranscript: VoiceTranscriptMetadata? = null,
 ) {
     override fun toString() = "MlsAttachmentMetadata(size=$size, expired=$expired)"
 }
@@ -347,6 +348,7 @@ data class MlsGroupInfoMetadata(
     val hidden: Boolean = false,
     val pinned: Boolean = false,
     val pinOrder: Long? = null,
+    val description: String = "",
 ) {
     override fun toString() = "MlsGroupInfoMetadata(<redacted>)"
 }
@@ -378,7 +380,12 @@ data class MlsPendingJoinMetadata(
 }
 
 /** `group.refresh`: one row per group the host answered for. */
-data class MlsRefreshedMetadata(val groupId: String, val lastLogSeq: Long, val newPosts: Long) {
+data class MlsRefreshedMetadata(
+    val groupId: String,
+    val lastLogSeq: Long,
+    val newPosts: Long,
+    val description: String? = null,
+) {
     override fun toString() = "MlsRefreshedMetadata(<redacted>)"
 }
 
@@ -471,6 +478,7 @@ data class MlsSettingsChange(
     val approval: Boolean?,
     val avatar: MlsGroupAvatarMetadata? = null,
     val avatarCleared: Boolean = false,
+    val description: String? = null,
 ) {
     override fun toString() = "MlsSettingsChange(<redacted>)"
 }
@@ -500,6 +508,7 @@ data class MlsPostMetadata(
     val closerReason: String? = null,
     val surfaceRef: String? = null,
     val surfaceId: String? = null,
+    val voiceTranscript: VoiceTranscriptMetadata? = null,
 ) {
     override fun toString() = "MlsPostMetadata(<redacted>)"
 }
@@ -613,6 +622,16 @@ sealed interface MlsEventMetadata {
         override fun toString() = "MutationRefused(reason=$reason)"
     }
 
+    /** Real-time `voice.transcript.updated` bus event scoped to an MLS group post; [seq] is null so group event sequence stays unperturbed. */
+    data class VoiceTranscript(
+        override val groupId: String?,
+        val postId: String,
+        val update: VoiceTranscriptUpdated,
+    ) : MlsEventMetadata {
+        override val seq: Long? get() = null
+        override fun toString() = "VoiceTranscript(<redacted>)"
+    }
+
     /** Any unknown kind: skipped without reading the payload. */
     data class Skipped(override val groupId: String?, override val seq: Long?, val kind: String?) : MlsEventMetadata {
         override fun toString() = "Skipped(kind=$kind)"
@@ -622,6 +641,7 @@ sealed interface MlsEventMetadata {
 object MlsGroupMetadataReader {
     private const val BOUND = 4096
     private const val NAME = 4096
+    private const val DESCRIPTION = 4096
     private const val BODY = 65536
     private const val MAX_IMPORT_READ_ENCODED = 700_000
     private const val PAGE = 200
@@ -827,13 +847,14 @@ object MlsGroupMetadataReader {
         MlsSendMetadata(requireNotNull(text(f, f.root, "post_id", BOUND)), postState(f, f.root, obj(f, f.root, "params") ?: f.root))
     }
 
-    /** `group.refresh`: `groups[{group_id, last_log_seq, new_posts}]`. */
+    /** `group.refresh`: `groups[{group_id, last_log_seq, new_posts, description?}]`. */
     fun refreshed(reply: SecretReply): CoreResult<List<MlsRefreshedMetadata>> = decode(reply) { f ->
         f.rows("groups", PAGE).map {
             MlsRefreshedMetadata(
                 requireNotNull(text(f, it, "group_id", BOUND)),
                 f.optionalUnsigned(it, "last_log_seq") ?: 0L,
                 f.optionalUnsigned(it, "new_posts") ?: 0L,
+                text(f, it, "description", DESCRIPTION),
             )
         }
     }
@@ -987,6 +1008,11 @@ object MlsGroupMetadataReader {
 
     internal fun event(f: DisplayFields): MlsEventMetadata? {
         val method = f.field(f.root, "method")?.takeIf { it.kind == 34 }?.let { f.text(f.root, "method") }
+        if (method == VoiceTranscriptUpdated.TOPIC) {
+            val parsed = MessageHistoryMetadataReader.voiceTranscriptUpdated(f) ?: return null
+            val groupId = parsed.groupId ?: return null
+            return MlsEventMetadata.VoiceTranscript(groupId, parsed.messageId, parsed)
+        }
         if (method != null && method != "group.event" && method != "group.post.appended") return null
         val rootKind = f.field(f.root, "kind")?.takeIf { it.kind == 34 }?.let { f.text(f.root, "kind") }
         val isBusEnvelope = method != null ||
@@ -1129,6 +1155,7 @@ object MlsGroupMetadataReader {
             hidden = f.optionalBoolean(row, "hidden") ?: false,
             pinned = f.optionalBoolean(row, "pinned") ?: false,
             pinOrder = runCatching { f.optionalSigned(row, "pin_order") }.getOrNull(),
+            description = text(f, row, "description", DESCRIPTION).orEmpty(),
         )
     }
 
@@ -1239,6 +1266,18 @@ object MlsGroupMetadataReader {
                         (text(f, bodyObject, "text", BODY) ?: text(f, bodyObject, "caption", BODY))?.takeIf { it.isNotEmpty() }
                     else -> null
                 }
+                val resolvedState = postState(f, row, obj(f, row, "params") ?: row)
+                val rowVoiceTranscript = if (resolvedState != MlsPostState.Deleted) {
+                    obj(f, row, "voice_transcript")?.let { MessageHistoryMetadataReader.voiceTranscriptNode(f, it) }
+                } else {
+                    null
+                }
+                val parsedAttachments = attachments(f, row, if (resolvedState != MlsPostState.Deleted) rowVoiceTranscript else null)
+                val resolvedTranscript = if (resolvedState != MlsPostState.Deleted && parsedAttachments.any { it.voiceNote }) {
+                    rowVoiceTranscript ?: parsedAttachments.firstNotNullOfOrNull { if (it.voiceNote) it.voiceTranscript else null }
+                } else {
+                    null
+                }
                 MlsPostMetadata(
                     logSeq = logSeq,
                     postId = text(f, row, "post_id", BOUND).orEmpty(),
@@ -1249,16 +1288,17 @@ object MlsGroupMetadataReader {
                     text = postText,
                     replyTo = text(f, row, "reply_to", BOUND),
                     mentions = strings(f, row, "mentions", MENTIONS),
-                    state = postState(f, row, obj(f, row, "params") ?: row),
+                    state = resolvedState,
                     changes = emptyList(),
                     settings = null,
                     by = bodyObject?.let { by(f, it) },
                     revision = f.optionalUnsigned(row, "revision")?.takeIf { it >= 1L } ?: 1L,
                     editedAt = f.optionalUnsigned(row, "edited_at"),
                     reactions = reactions(f, row),
-                    attachments = attachments(f, row),
+                    attachments = parsedAttachments,
                     surfaceRef = if (kind == MlsPostKind.CARD) text(f, row, "surface_ref", BOUND)?.takeIf { it.isNotBlank() } else null,
                     surfaceId = if (kind == MlsPostKind.CARD) text(f, row, "surface_id", BOUND)?.takeIf { it.isNotBlank() } else null,
+                    voiceTranscript = resolvedTranscript,
                 )
             }
         }
@@ -1288,6 +1328,7 @@ object MlsGroupMetadataReader {
                 f.optionalBoolean(body, "approval"),
                 avatar = parsedAvatar,
                 avatarCleared = avatarField != null && avatarField.kind == 110,
+                description = text(f, body, "description", DESCRIPTION),
             )
         } else {
             null
@@ -1324,7 +1365,11 @@ object MlsGroupMetadataReader {
         }
     }
 
-    private fun attachments(f: DisplayFields, row: ByteJson.Node): List<MlsAttachmentMetadata> {
+    private fun attachments(
+        f: DisplayFields,
+        row: ByteJson.Node,
+        rowVoiceTranscript: VoiceTranscriptMetadata? = null,
+    ): List<MlsAttachmentMetadata> {
         val array = f.field(row, "attachments")?.takeIf { it.kind == 91 } ?: return emptyList()
         require(array.children.size <= 16)
         val rowVoicePlayed = runCatching { f.optionalBoolean(row, "voice_played") }.getOrNull() == true
@@ -1340,6 +1385,12 @@ object MlsGroupMetadataReader {
             val durationMs = f.optionalUnsigned(item, "duration_ms")?.takeIf { it in 1L..MAX_DURATION_MS }
             val durationText = text(f, item, "duration_text", 32)?.takeIf { it.isNotEmpty() }
             val waveform = waveformOf(f, item)
+            val itemTranscript = if (voiceNote) {
+                obj(f, item, "voice_transcript")?.let { MessageHistoryMetadataReader.voiceTranscriptNode(f, it) }
+                    ?: rowVoiceTranscript
+            } else {
+                null
+            }
             MlsAttachmentMetadata(
                 attachmentId = id,
                 name = text(f, item, "name", NAME).orEmpty(),
@@ -1354,6 +1405,7 @@ object MlsGroupMetadataReader {
                 voiceNote = voiceNote,
                 voicePlayed = voicePlayed,
                 waveform = waveform,
+                voiceTranscript = itemTranscript,
             )
         }
     }

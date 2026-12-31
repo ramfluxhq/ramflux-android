@@ -460,4 +460,13 @@
     <string name="chat_reactions_sheet_title">表情回應</string>
     <string name="chat_reactions_you">你</string>
     <string name="chat_agent_approval_preview">請求內容</string>
+    <string name="voice_transcribe_action">轉文字</string>
+    <string name="voice_transcribe_hide">收起文字</string>
+    <string name="voice_transcribe_show">展開文字</string>
+    <string name="voice_transcribe_copy">複製轉寫文字</string>
+    <string name="voice_transcribe_preparing_model">正在準備語音模型…</string>
+    <string name="voice_transcribe_transcribing">轉寫中…</string>
+    <string name="voice_transcribe_no_speech">未識別到清晰語音</string>
+    <string name="voice_transcribe_failed">語音轉文字失敗</string>
+    <string name="voice_transcribe_retry">重試</string>
 </resources>

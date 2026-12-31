@@ -8,9 +8,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -30,6 +32,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.ramflux.data.TaskRecord
 import org.ramflux.designsystem.RamfluxTheme
 import org.ramflux.designsystem.UiText
 import org.robolectric.RobolectricTestRunner
@@ -223,5 +226,115 @@ class PersonalNotepadReactionsChatUiTest {
         compose.onNodeWithTag("direct-details-mute").assertDoesNotExist()
         compose.onNodeWithTag("direct-block").assertDoesNotExist()
         compose.onNodeWithTag("direct-remove").assertDoesNotExist()
+    }
+
+    @Config(qualifiers = "zh-rCN")
+    @Test
+    fun inlineApprovalSuppressesDualPrxCardAndTypingBannersAndMlsWhoReactedDeduplicatesBareSelfAnchor() {
+        val bareOwnAnchor = "ABg155OwnBareAnchor000000000000000000000000"
+        val prefixedOwnAnchor = "principal-$bareOwnAnchor"
+        val peerBotBareAnchor = "CDx999BotBareAnchor000000000000000000000000"
+
+        val prxWrapperItem = TaskItem(
+            id = "task:prx-shell-wrapper",
+            sentAt = stamp,
+            task = TaskRecord(
+                id = "prx-shell-wrapper",
+                conversation = "dm:agent",
+                version = 1uL,
+                title = "shell",
+                state = "proposed",
+                requester = "bot-1",
+                assignee = "a",
+                steps = emptyList(),
+                result = null,
+                pendingResolution = false,
+                stalled = false
+            )
+        )
+        val regularTaskItem = TaskItem(
+            id = "task:regular-1",
+            sentAt = stamp + 1L,
+            task = TaskRecord(
+                id = "regular-1",
+                conversation = "dm:agent",
+                version = 1uL,
+                title = "普通协作任务",
+                state = "proposed",
+                requester = "peer-1",
+                assignee = "a",
+                steps = emptyList(),
+                result = null,
+                pendingResolution = false,
+                stalled = false
+            )
+        )
+        val mlsMsg = MessageItem(
+            id = "l10",
+            sender = "QA-Bot-R4",
+            own = false,
+            deleted = false,
+            content = UiText.Data("MLS reactions check"),
+            sentAt = stamp + 2L,
+            senderAi = true,
+            reactions = persistentListOf(
+                ReactionCount("👨‍💻", 1, mine = true, actors = persistentListOf(bareOwnAnchor)),
+                ReactionCount("🔥", 2, mine = true, actors = persistentListOf(bareOwnAnchor, peerBotBareAnchor))
+            )
+        )
+        val inlineApproval = InlineAgentApprovalUi(
+            approvalId = "appr-1",
+            agentLabel = "QA-Bot-R4",
+            tool = "shell",
+            preview = "echo R21-OPPO-ALLOW-OK-07147",
+            expiresAt = "1999999999"
+        )
+        var chatState by mutableStateOf(
+            ChatState(
+                conversationId = "dm:agent",
+                loaded = true,
+                title = UiText.Data("QA-Bot-R4"),
+                titleAi = true,
+                peerTyping = true,
+                rows = persistentListOf(prxWrapperItem, regularTaskItem, mlsMsg),
+                agentApprovals = persistentListOf(inlineApproval),
+                // Deliberately pass only principal-prefixed own anchor in selfPrincipals while actors carries bare anchor!
+                selfPrincipals = persistentSetOf(prefixedOwnAnchor),
+                reactorDirectory = persistentMapOf(
+                    bareOwnAnchor to ReactorProfile("QA-iOS-H1", ai = false),
+                    prefixedOwnAnchor to ReactorProfile("QA-iOS-H1", ai = false),
+                    peerBotBareAnchor to ReactorProfile("QA-Bot-R4", ai = true)
+                )
+            )
+        )
+        compose.setContent {
+            RamfluxTheme {
+                ChatScreen(chatState, {}, clock = clock)
+            }
+        }
+
+        // 1. While inlineAgentApprovals is non-empty:
+        //    - Inline approval card ("需要审批") + regular non-prx TaskCard ("chat-task-regular-1") ARE shown;
+        //    - Redundant prx-* wrapper TaskCard ("chat-task-prx-shell-wrapper"), "对方正在输入。", and "智能体正在回复…" ARE suppressed!
+        compose.onNodeWithTag("chat-agent-approval-appr-1").assertExists()
+        compose.onNodeWithTag("chat-task-regular-1").assertExists()
+        compose.onNodeWithText("普通协作任务").assertExists()
+        compose.onNodeWithTag("chat-task-prx-shell-wrapper").assertDoesNotExist()
+        compose.onNodeWithText("对方正在输入。").assertDoesNotExist()
+        compose.onNodeWithText("智能体正在回复…").assertDoesNotExist()
+
+        // 2. Once inlineAgentApprovals becomes empty, live agentProgress ("智能体正在回复…") resumes and sensitivity holds!
+        compose.runOnIdle {
+            chatState = chatState.copy(agentApprovals = persistentListOf())
+        }
+        compose.onNodeWithTag("chat-task-prx-shell-wrapper").assertExists()
+        compose.onNodeWithText("智能体正在回复…").assertExists()
+
+        // 3. Long-press MLS reaction chip into "表情回应" -> bare self anchor deduplicates cleanly to "你" (ZERO "QA-iOS-H1" rows),
+        //    while peer AI reactor "QA-Bot-R4" still renders normally!
+        compose.onNodeWithTag("reaction-pill-l10-👨‍💻").performTouchInput { longClick() }
+        compose.onNodeWithTag("reaction-details-sheet").assertExists()
+        compose.onNodeWithText("QA-iOS-H1").assertDoesNotExist()
+        compose.onNode(hasText("QA-Bot-R4") and hasAnyAncestor(hasTestTag("reaction-details-sheet"))).assertExists()
     }
 }

@@ -145,6 +145,11 @@ class ChatViewModel @Inject constructor(
     private var transferWatch: Job? = null
     private var pendingViewerKey: String? = null
 
+    /** In-flight or RPC-settled voice transcript UI states keyed by `messageId`, plus session-only collapsed ids. */
+    private val voiceTranscriptStates = HashMap<String, VoiceTranscriptUiState>()
+    private val collapsedTranscriptIds = HashSet<String>()
+    private val transcribeJobs = HashMap<String, Job>()
+
     /** `attachment.limits` of the open account: the device cap named in the refusal text. */
     private var mediaLimits = MediaLimits.DEFAULT
 
@@ -178,6 +183,7 @@ class ChatViewModel @Inject constructor(
     private val settledTaskApprovals = HashSet<String>()
     private val agentRunApprovals = LinkedHashMap<String, AgentRunApproval>()
     private val settledAgentApprovals = HashSet<String>()
+    private var lastAgentApprovalDecidedAtMs = 0L
     private val taskExpanded = HashSet<String>()
     private val taskBusy = HashSet<String>()
     private val taskDeclining = HashSet<String>()
@@ -247,6 +253,7 @@ class ChatViewModel @Inject constructor(
     val state = combine(local, session.status, review.state) { screen, status, sheet ->
         if (status.phase == ClientPhase.OPEN) {
             screen.copy(
+                peerTyping = screen.peerTyping && screen.agentApprovals.isEmpty(),
                 review = sheet
             )
         } else {
@@ -487,6 +494,9 @@ class ChatViewModel @Inject constructor(
             is ChatAction.SendVoiceNote -> sendVoiceNote(action)
             is ChatAction.FetchVoiceNote -> fetchVoiceNote(action.key)
             is ChatAction.MarkVoicePlayed -> markVoicePlayed(action.messageId)
+            is ChatAction.TranscribeVoiceNote -> transcribeVoiceNote(action.messageId, action.force)
+            is ChatAction.ToggleVoiceTranscript -> toggleVoiceTranscript(action.messageId)
+            is ChatAction.CopyVoiceTranscript -> copyVoiceTranscript(action.messageId)
             ChatAction.Back -> {
                 sealDraft()
                 request?.cancel()
@@ -763,6 +773,10 @@ class ChatViewModel @Inject constructor(
                     references.clear()
                     located.clear()
                     transfers.clear()
+                    transcribeJobs.values.forEach { it.cancel() }
+                    transcribeJobs.clear()
+                    voiceTranscriptStates.clear()
+                    collapsedTranscriptIds.clear()
                     window.clear()
                     windowHlcMs.clear()
                     consumedOwnRowIds.clear()
@@ -2455,10 +2469,14 @@ class ChatViewModel @Inject constructor(
             dividerPlaced = true
             local.update { it.copy(firstUnreadId = firstUnread()) }
         }
+        val approvals = currentAgentApprovalUis()
         local.update {
             it.copy(
-                rows = withTasks(withCards(mergeLocalRows(window, localEntries))).toPersistentList(),
-                agentApprovals = currentAgentApprovalUis(),
+                rows = withTasks(
+                    withCards(mergeLocalRows(window, localEntries)),
+                    hasInlineAgentApprovals = approvals.isNotEmpty()
+                ).toPersistentList(),
+                agentApprovals = approvals,
                 selectedId = it.selectedId?.let { sel -> wireIdByLocalId[sel] ?: sel },
                 actionTarget = it.actionTarget?.let { act -> wireIdByLocalId[act] ?: act },
                 confirmDelete = it.confirmDelete?.let { del ->
@@ -2667,6 +2685,10 @@ class ChatViewModel @Inject constructor(
         references.clear()
         located.clear()
         transfers.clear()
+        transcribeJobs.values.forEach { it.cancel() }
+        transcribeJobs.clear()
+        voiceTranscriptStates.clear()
+        collapsedTranscriptIds.clear()
         transferWatch?.cancel()
         transferWatch = null
         pendingViewerKey = null
@@ -2763,6 +2785,7 @@ class ChatViewModel @Inject constructor(
     private fun deleteForMe(messageId: String) = mutate(messageId) { account, conversation, id, operation ->
         history.delete(account, conversation, id, MessageDeleteScope.LOCAL, operation).also {
             if (it is ClientResult.Ready) {
+                scrubLocalVoiceTranscript(id)
                 disposeDeletedCardSurface(account, id)
                 media.purge(account, id)
             }
@@ -2780,6 +2803,7 @@ class ChatViewModel @Inject constructor(
             val now = target
             if (it is ClientResult.Ready && now?.account == account && now.conversation == conversation) lastErased = now to id
             if (it is ClientResult.Ready) {
+                scrubLocalVoiceTranscript(id)
                 disposeDeletedCardSurface(account, id)
                 if (hasMedia) {
                     // The author revokes relay grants of an own message; peer delete purges local cache.
@@ -3014,6 +3038,7 @@ class ChatViewModel @Inject constructor(
                             result.value.agentProgress?.let { progress -> applyAgentProgress(current, progress) }
                             result.value.erase?.let { step -> applyErase(current, step) }
                             result.value.sendChanged?.let { changed -> applySendChanged(current, changed) }
+                            result.value.voiceTranscript?.let { transcript -> applyVoiceTranscriptSignal(current, transcript) }
                             val matchesConversation = result.value.conversationId == null ||
                                 result.value.conversationId == current.conversation
                             if (result.value.refresh && matchesConversation) {
@@ -3305,6 +3330,35 @@ class ChatViewModel @Inject constructor(
             row.text == null && row.attachments.isNotEmpty() -> UiText.Data("")
             else -> row.text?.let { UiText.Data(it) } ?: uiText(R.string.ui_message_content_is_unavailable)
         }
+        val hydratedTranscript = if (row.deleted) {
+            null
+        } else {
+            row.voiceTranscript ?: row.attachments.firstNotNullOfOrNull { if (it.voiceNote) it.voiceTranscript else null }
+        }
+        val transcriptState = if (row.deleted) {
+            scrubLocalVoiceTranscript(row.id)
+            VoiceTranscriptUiState.Idle
+        } else {
+            val activeJob = transcribeJobs[row.id]?.isActive == true
+            val hydratedUi = hydratedTranscript?.toUiState()
+            val override = if (
+                !activeJob &&
+                hydratedUi is VoiceTranscriptUiState.Ready &&
+                voiceTranscriptStates[row.id] is VoiceTranscriptUiState.Loading
+            ) {
+                voiceTranscriptStates.remove(row.id)
+                null
+            } else {
+                voiceTranscriptStates[row.id]
+            }
+            when {
+                override is VoiceTranscriptUiState.Loading && activeJob -> override
+                hydratedUi is VoiceTranscriptUiState.Ready -> hydratedUi
+                override != null -> override
+                hydratedUi != null -> hydratedUi
+                else -> VoiceTranscriptUiState.Idle
+            }
+        }
         return MessageItem(
             row.id,
             if (row.deleted) "" else row.senderName.orEmpty(),
@@ -3324,7 +3378,9 @@ class ChatViewModel @Inject constructor(
             ).toPersistentList(),
             attachments = if (row.deleted) persistentListOf() else row.attachments.map { attachmentItem(it, row.own) }.toPersistentList(),
             senderAi = row.senderAi,
-            sourceLabel = if (row.deleted) null else row.sourceLabel
+            sourceLabel = if (row.deleted) null else row.sourceLabel,
+            voiceTranscript = transcriptState,
+            voiceTranscriptCollapsed = !row.deleted && row.id in collapsedTranscriptIds
         )
     }
 
@@ -4109,6 +4165,141 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    private fun scrubLocalVoiceTranscript(messageId: String) {
+        transcribeJobs.remove(messageId)?.cancel()
+        voiceTranscriptStates.remove(messageId)
+        collapsedTranscriptIds.remove(messageId)
+    }
+
+    private fun refreshVoiceTranscriptRow(messageId: String) {
+        val nextState = voiceTranscriptStates[messageId]
+        val collapsed = messageId in collapsedTranscriptIds
+        var updated = false
+        for (index in window.indices) {
+            val row = window[index] as? MessageItem ?: continue
+            if (row.id != messageId || row.deleted) continue
+            val resolved = nextState ?: row.voiceTranscript
+            if (row.voiceTranscript != resolved || row.voiceTranscriptCollapsed != collapsed) {
+                window[index] = row.copy(
+                    voiceTranscript = resolved,
+                    voiceTranscriptCollapsed = collapsed
+                )
+                updated = true
+            }
+        }
+        if (updated) publish()
+    }
+
+    private fun applyVoiceTranscriptSignal(current: Target, update: VoiceTranscriptSignal) {
+        if (update.conversationId != null && update.conversationId != current.conversation) return
+        val mid = update.messageId
+        val activeJob = transcribeJobs[mid]?.isActive == true
+        if (update.status == VoiceTranscriptStatus.READY && update.text.isNullOrBlank()) {
+            // Durable journal notification intentionally omits transcript plaintext (`text == null`).
+            // Never overwrite an already-settled `Ready(text)` state; when no local RPC is active, clear any
+            // transient `Loading` override and reload once so SQLCipher hydration populates `Ready(text)`.
+            if (activeJob) return
+            val existingReady = voiceTranscriptStates[mid] is VoiceTranscriptUiState.Ready ||
+                window.asSequence().filterIsInstance<MessageItem>()
+                    .firstOrNull { it.id == mid }?.voiceTranscript is VoiceTranscriptUiState.Ready
+            if (existingReady) return
+            if (voiceTranscriptStates[mid] is VoiceTranscriptUiState.Loading) {
+                voiceTranscriptStates.remove(mid)
+            }
+            if (request?.isActive == true) needsRefresh = true else read()
+            return
+        }
+        val uiState = update.toUiState()
+        voiceTranscriptStates[mid] = uiState
+        if (uiState is VoiceTranscriptUiState.Ready) {
+            collapsedTranscriptIds.remove(mid)
+        }
+        refreshVoiceTranscriptRow(mid)
+    }
+
+    private fun transcribeVoiceNote(messageId: String, force: Boolean) {
+        val currentTarget = target ?: return
+        if (local.value.selectedId != null) {
+            local.update { it.copy(selectedId = null) }
+        }
+        if (session.status.value.phase != ClientPhase.OPEN) return
+        if (messageId.isBlank() || messageId.startsWith(LOCAL_PREFIX)) return
+        val existingRow = window.asSequence().filterIsInstance<MessageItem>().firstOrNull { it.id == messageId }
+        if (existingRow?.deleted == true) return
+        val currentState = voiceTranscriptStates[messageId] ?: existingRow?.voiceTranscript ?: VoiceTranscriptUiState.Idle
+        if (!force && currentState is VoiceTranscriptUiState.Ready) {
+            if (collapsedTranscriptIds.remove(messageId)) {
+                refreshVoiceTranscriptRow(messageId)
+            }
+            return
+        }
+        if (!force && transcribeJobs[messageId]?.isActive == true) return
+        transcribeJobs.remove(messageId)?.cancel()
+        collapsedTranscriptIds.remove(messageId)
+        val initialLoading = (currentState as? VoiceTranscriptUiState.Loading) ?: VoiceTranscriptUiState.Loading(null)
+        voiceTranscriptStates[messageId] = initialLoading
+        refreshVoiceTranscriptRow(messageId)
+        val localeTag = cardLook.locale.ifBlank { java.util.Locale.getDefault().toLanguageTag() }
+        val jobSlot = arrayOfNulls<Job>(1)
+        val job = viewModelScope.launch {
+            try {
+                val res = history.transcribeVoiceNote(
+                    account = currentTarget.account,
+                    conversation = currentTarget.conversation,
+                    message = messageId,
+                    uiLocale = localeTag,
+                    languageHint = "auto",
+                    force = force
+                )
+                if (target != currentTarget || session.status.value.phase != ClientPhase.OPEN) return@launch
+                voiceTranscriptStates[messageId] = when (res) {
+                    is ClientResult.Ready -> res.value.toUiState()
+                    is ClientResult.Failed -> VoiceTranscriptUiState.Failed(
+                        MediaRefusals.code(res.problem) ?: res.problem.statusName ?: res.problem.check ?: "transcribe_failed"
+                    )
+                    is ClientResult.Unavailable ->
+                        VoiceTranscriptUiState.Failed(res.reason.name.lowercase(java.util.Locale.ROOT))
+                }
+                refreshVoiceTranscriptRow(messageId)
+            } finally {
+                val self = jobSlot[0]
+                if (self != null && transcribeJobs[messageId] === self) {
+                    transcribeJobs.remove(messageId)
+                }
+            }
+        }
+        if (job.isActive) {
+            jobSlot[0] = job
+            transcribeJobs[messageId] = job
+        }
+    }
+
+    private fun toggleVoiceTranscript(messageId: String) {
+        if (local.value.selectedId != null) {
+            local.update { it.copy(selectedId = null) }
+        }
+        if (messageId.isBlank()) return
+        val existingRow = window.asSequence().filterIsInstance<MessageItem>().firstOrNull { it.id == messageId } ?: return
+        val currentState = voiceTranscriptStates[messageId] ?: existingRow.voiceTranscript
+        if (currentState !is VoiceTranscriptUiState.Ready) return
+        if (!collapsedTranscriptIds.add(messageId)) {
+            collapsedTranscriptIds.remove(messageId)
+        }
+        refreshVoiceTranscriptRow(messageId)
+    }
+
+    private fun copyVoiceTranscript(messageId: String) {
+        if (local.value.selectedId != null) {
+            local.update { it.copy(selectedId = null) }
+        }
+        val existingRow = window.asSequence().filterIsInstance<MessageItem>().firstOrNull { it.id == messageId } ?: return
+        if (existingRow.deleted) return
+        val ready = (voiceTranscriptStates[messageId] ?: existingRow.voiceTranscript) as? VoiceTranscriptUiState.Ready ?: return
+        if (ready.text.isNotBlank()) {
+            viewModelScope.launch { channel.send(ChatEvent.Copy(ready.text)) }
+        }
+    }
+
     private fun previewCancel() {
         previewJob?.cancel()
         previewJob = null
@@ -4444,6 +4635,7 @@ class ChatViewModel @Inject constructor(
         settledTaskApprovals.clear()
         agentRunApprovals.clear()
         settledAgentApprovals.clear()
+        lastAgentApprovalDecidedAtMs = 0L
         taskExpanded.clear()
         taskBusy.clear()
         taskDeclining.clear()
@@ -4687,7 +4879,7 @@ class ChatViewModel @Inject constructor(
     }
 
     /** Appends direct-chat [TaskItem] rows (and any unmatched pending conversation approvals) to the timeline. */
-    private fun withTasks(rows: List<TimelineItem>): List<TimelineItem> {
+    private fun withTasks(rows: List<TimelineItem>, hasInlineAgentApprovals: Boolean = false): List<TimelineItem> {
         val current = target ?: return rows
         if (current.group != null) return rows
         if (taskRecords.isEmpty() && taskPermissions.isEmpty()) return rows
@@ -4716,11 +4908,17 @@ class ChatViewModel @Inject constructor(
         } else {
             null
         }
+        val withinPostApprovalGrace = lastAgentApprovalDecidedAtMs > 0L &&
+            (clockMs() - lastAgentApprovalDecidedAtMs) in 0L..POST_APPROVAL_WRAPPER_GRACE_MS
+        val suppressPrxPendingWrapper = hasInlineAgentApprovals ||
+            settledAgentApprovals.isNotEmpty() ||
+            withinPostApprovalGrace
         val taskItems = ArrayList<TaskItem>(taskRecords.size + standalone.size)
         for (record in taskRecords.values) {
             val linked = approvalsByTask[record.id].orEmpty()
                 .sortedByDescending { it.decidable }
                 .toPersistentList()
+            if (suppressPrxPendingWrapper && linked.isEmpty() && isRedundantPrxApprovalWrapperTask(record)) continue
             val normalizedAt = normalizeTimelineSeconds(record.createdAt)
             val olderTerminal = oldestWindowSentAt != null &&
                 isTaskTerminal(record) &&
@@ -4834,6 +5032,7 @@ class ChatViewModel @Inject constructor(
         val generation = session.status.value.generation
         // Immediate optimistic dismissal so tapping Approve or Deny settles the card instantly.
         settledAgentApprovals.add(approvalId)
+        lastAgentApprovalDecidedAtMs = clockMs()
         agentRunApprovals.remove(approvalId)
         local.update { it.copy(problem = null) }
         publish()
@@ -4855,6 +5054,7 @@ class ChatViewModel @Inject constructor(
                         loadTasks(current)
                     } else {
                         settledAgentApprovals.remove(approvalId)
+                        if (settledAgentApprovals.isEmpty()) lastAgentApprovalDecidedAtMs = 0L
                         agentRunApprovals[approvalId] = existing
                         local.update {
                             it.copy(
@@ -4870,6 +5070,7 @@ class ChatViewModel @Inject constructor(
                 }
                 is ClientResult.Unavailable -> {
                     settledAgentApprovals.remove(approvalId)
+                    if (settledAgentApprovals.isEmpty()) lastAgentApprovalDecidedAtMs = 0L
                     agentRunApprovals[approvalId] = existing
                     local.update { it.copy(problem = uiText(R.string.chat_task_unavailable)) }
                     publish()
@@ -5678,6 +5879,7 @@ private const val AUTHORITY_UNAVAILABLE = "authority_unavailable"
 private const val UNSUPPORTED_FOR_GROUP = "unsupported_for_group"
 private const val TYPING_REFRESH_MS = 4_000L
 private const val AGENT_PROGRESS_TTL_MS = 30_000L
+private const val POST_APPROVAL_WRAPPER_GRACE_MS = 15_000L
 private const val WATCH_RETRY_INITIAL_MS = 250L
 private const val WATCH_RETRY_MAX_MS = 30_000L
 private const val TASK_PREFIX = "task:"

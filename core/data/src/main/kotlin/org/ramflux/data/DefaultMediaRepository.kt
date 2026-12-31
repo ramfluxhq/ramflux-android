@@ -296,7 +296,11 @@ class DefaultMediaRepository(
         }
         // A locked account sends nothing; the send waits in the outbox for the next unlock.
         val epoch = gate.epoch(account) ?: return ClientResult.Failed(LOCKED)
-        enable(account, epoch)?.let { return ClientResult.Failed(it) }
+        val isNotepadTarget = NotepadSpec.isNotepadId(destination.conversation)
+        val enableProblem = enable(account, epoch)
+        if (enableProblem != null && !isNotepadTarget) {
+            return ClientResult.Failed(enableProblem)
+        }
         val budget = ThumbnailBudget.of(limits(account), caption, items.size)
         val thumbnails = ThumbnailBudget.keep(items.map { it.thumbnail?.bytes?.size }, budget)
         val handle = UploadHandle()

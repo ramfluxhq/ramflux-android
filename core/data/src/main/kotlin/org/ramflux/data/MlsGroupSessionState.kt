@@ -39,6 +39,11 @@ data class MlsFailure(
     }
 }
 
+/** Account-local sanitized PNG path paired with its confirmed [avatarId] for deterministic cache-busting across UI surfaces. */
+data class MlsResolvedAvatar(val avatarId: String, val path: String) {
+    override fun toString() = "MlsResolvedAvatar(<redacted>)"
+}
+
 /**
  * Live per-group unread and activity snapshot maintained in memory by [MlsGroupSession], unifying
  * `group.list`, `group.info`, and confirmed `group.mark_read` / `group.event{read}` outcomes.
@@ -56,7 +61,9 @@ data class MlsGroupLiveState(
     val archived: Boolean = false,
     val hidden: Boolean = false,
     val pinned: Boolean = false,
-    val pinOrder: Long? = null
+    val pinOrder: Long? = null,
+    val avatarId: String? = null,
+    val avatarPath: String? = null,
 ) {
     override fun toString() = "MlsGroupLiveState(unread=$unread, unreadMentions=$unreadMentions, rev=$revision)"
 }
@@ -113,9 +120,12 @@ data class MlsJoinState(
 
 enum class MlsNameError { REQUIRED, TOO_LONG }
 
+enum class MlsDescriptionError { TOO_LONG, INVALID }
+
 data class MlsCreateState(
     val creating: Boolean = false,
     val nameError: MlsNameError? = null,
+    val descriptionError: MlsDescriptionError? = null,
     val failure: MlsFailure? = null,
     val created: MlsGroupCreated? = null,
     val attempt: Int = 0,
@@ -132,6 +142,8 @@ data class MlsInfoState(
     /** `group.leave` is running; the group is read-only only after it answers `committed` (S6). */
     val leaving: Boolean = false,
     val leaveFailure: MlsFailure? = null,
+    val avatarId: String? = null,
+    val avatarPath: String? = null,
 ) {
     override fun toString() = "MlsInfoState(<redacted>)"
 }
@@ -179,6 +191,8 @@ data class MlsTimelineState(
     val mutationNotice: MlsFailure? = null,
     /** The composer is off until this unix-ms time (rate limit with `remaining == 0`). */
     val limitedUntil: Long? = null,
+    /** Live or settled voice-note transcription UI states keyed by `postId`. */
+    val transcriptStates: Map<String, VoiceTranscriptUiState> = emptyMap(),
 ) {
     override fun toString() = "MlsTimelineState(<redacted>)"
 }
@@ -199,6 +213,8 @@ internal data class MlsGroupData(
     val pendingMarkRead: Long? = null,
     /** Last confirmed read outcome (`group.mark_read` Ready or `group.event{read}`), preserved before `list`/`info` load. */
     val confirmedRead: MlsGroupRead? = null,
+    /** Account-local cached avatar PNG path keyed by its exact [MlsResolvedAvatar.avatarId]; invalidated on `avatarId` change. */
+    val resolvedAvatar: MlsResolvedAvatar? = null,
     /** Account [MlsAccountData.stateRevision] when this group's unread/read/activity summary last changed. */
     val summaryRevision: Long = 0L,
     val infoRefreshAt: Long = 0,

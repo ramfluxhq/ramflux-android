@@ -23,6 +23,7 @@ data class MlsGroupRowUi(
     val snippet: String?,
     val catchUp: Boolean,
     val avatarPath: String? = null,
+    val avatarId: String? = null,
     val syncing: Boolean = false,
     val attachmentPreview: Boolean = false,
     val voiceNotePreview: Boolean = false,
@@ -144,9 +145,11 @@ data class MlsInviteContactUi(val id: String, val name: String, val root: String
 @Immutable
 data class MlsCreateUi(
     val name: String = "",
+    val description: String = "",
     val approval: Boolean = true,
     val creating: Boolean = false,
     val nameError: org.ramflux.data.MlsNameError? = null,
+    val descriptionError: org.ramflux.data.MlsDescriptionError? = null,
     val failure: MlsFailure? = null,
     val contacts: ImmutableList<MlsInviteContactUi> = persistentListOf()
 ) {
@@ -156,6 +159,9 @@ data class MlsCreateUi(
 sealed interface MlsCreateAction {
     data class Open(val account: String) : MlsCreateAction
     data class Name(val text: String) : MlsCreateAction
+    data class Description(val text: String) : MlsCreateAction {
+        override fun toString() = "Description(<redacted>)"
+    }
     data class Approval(val on: Boolean) : MlsCreateAction
     data class ToggleContact(val id: String) : MlsCreateAction
     data object Submit : MlsCreateAction
@@ -251,6 +257,7 @@ data class MlsInfoUi(
     /** The group has been read: until then the page shows a neutral loading state and no approval, push or count row. */
     val known: Boolean = false,
     val name: String? = null,
+    val description: String = "",
     val members: Long = 0,
     val agents: Long = 0,
     val approval: Boolean = false,
@@ -279,10 +286,16 @@ data class MlsInfoUi(
     val removal: org.ramflux.data.MlsReadOnly? = null,
     /** The core offers ownership transfer: an owner whose leave is refused is told to transfer ownership first. */
     val ownerTransfer: Boolean = false,
+    val avatarId: String? = null,
     val avatarPath: String? = null,
     val avatarSaving: Boolean = false,
     val avatarInvalid: Boolean = false,
     val avatarFailure: MlsFailure? = null,
+    val editingDescription: Boolean = false,
+    val descriptionDraft: String = "",
+    val descriptionError: org.ramflux.data.MlsDescriptionError? = null,
+    val descriptionSaving: Boolean = false,
+    val descriptionFailure: MlsFailure? = null,
     val syncing: Boolean = false
 ) {
     override fun toString() = "MlsInfoUi(<redacted>)"
@@ -310,6 +323,12 @@ sealed interface MlsInfoAction {
         override fun toString() = "UploadAvatar(<redacted>)"
     }
     data object ClearAvatar : MlsInfoAction
+    data object EditDescription : MlsInfoAction
+    data class DescriptionDraft(val text: String) : MlsInfoAction {
+        override fun toString() = "DescriptionDraft(<redacted>)"
+    }
+    data object SaveDescription : MlsInfoAction
+    data object CancelEditDescription : MlsInfoAction
     data object Back : MlsInfoAction
 }
 

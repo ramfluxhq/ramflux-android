@@ -740,7 +740,7 @@ internal fun KitConfirmPanel(
         // A destructive confirmation starts on its dismiss button, so a keyboard or switch user never lands on the
         // irreversible action first.
         val start = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
-        ConfirmButtons(dp(theme.gap), listOf(dismiss, confirm)) {
+        ConfirmButtons(dp(theme.gap), listOf(dismiss, confirm), busy = busy) {
             KitButton(
                 dismiss,
                 onDismiss,
@@ -759,7 +759,8 @@ internal fun KitConfirmPanel(
                 enabled = !busy,
                 loading = busy,
                 tag = tag?.let { "$it-confirm" },
-                wrapping = true
+                wrapping = true,
+                singleLine = busy
             )
         }
         if (destructive) androidx.compose.runtime.LaunchedEffect(Unit) { start.requestInitialFocus() }
@@ -773,17 +774,20 @@ internal fun KitConfirmPanel(
  * other button to nothing.
  */
 @Composable
-private fun ConfirmButtons(gap: Dp, labels: List<String>, content: @Composable () -> Unit) {
+private fun ConfirmButtons(gap: Dp, labels: List<String>, busy: Boolean = false, content: @Composable () -> Unit) {
     val theme = LocalRFTheme.current
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle)
     androidx.compose.ui.layout.Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
         val space = gap.roundToPx()
         val padding = (dp(RfMetrics.buttonPadH) * 2).roundToPx()
+        val spinnerExtra = (dp(RfMetrics.tileGlyph) + dp(RfMetrics.headerGap)).roundToPx()
         val width = constraints.maxWidth
         // A margin covers the script fonts the label may be drawn with.
-        val naturals = labels.map { label ->
-            (measurer.measure(label, style.forScript(label), maxLines = 1, density = this).size.width * LABEL_MARGIN).toInt() + padding
+        val naturals = labels.mapIndexed { index, label ->
+            val base = (measurer.measure(label, style.forScript(label), maxLines = 1, density = this).size.width * LABEL_MARGIN)
+                .toInt() + padding
+            if (busy && index == labels.lastIndex) base + spinnerExtra else base
         }
         val fits = naturals.sum() + space * (naturals.size - 1).coerceAtLeast(0) <= width
         if (fits) {

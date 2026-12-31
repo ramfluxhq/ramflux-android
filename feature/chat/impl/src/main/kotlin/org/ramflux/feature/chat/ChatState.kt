@@ -10,6 +10,7 @@ import org.ramflux.data.MlsGroupRejoinReason
 import org.ramflux.data.MlsGroupWarning
 import org.ramflux.data.TaskPermission
 import org.ramflux.data.TaskRecord
+import org.ramflux.data.VoiceTranscriptUiState
 import org.ramflux.data.cards.CardImageSource
 import org.ramflux.data.cards.CardState
 import org.ramflux.designsystem.UiText
@@ -218,7 +219,11 @@ enum class GroupReason {
     /** An MLS group card surface bound to this post via the SDK `card.session.*` pipeline; null for non-card rows. */
     val card: CardItem? = null,
     /** Non-blank raw source display name projected on notes saved via `conversation.save_to_notepad`. */
-    val sourceLabel: String? = null
+    val sourceLabel: String? = null,
+    /** On-device TinyASR voice transcription UI state for a voice-note message (`Idle` for non-voice rows). */
+    val voiceTranscript: VoiceTranscriptUiState = VoiceTranscriptUiState.Idle,
+    /** True when the person collapsed an available `Ready` voice transcript during this session. */
+    val voiceTranscriptCollapsed: Boolean = false
 ) : TimelineItem {
     override fun toString() = "MessageItem(<redacted>)"
 }
@@ -251,6 +256,7 @@ enum class GroupReason {
     /** True when an AI agent direct peer supports 1:1 realtime voice calls (`voice_call_capable`). */
     val agentVoiceCallCapable: Boolean = false,
     val peerAvatarPath: String? = null,
+    val peerAvatarCacheKey: String? = null,
     val headerProblem: UiText? = null,
     val rows: ImmutableList<TimelineItem> = persistentListOf(),
     val loading: Boolean = false,

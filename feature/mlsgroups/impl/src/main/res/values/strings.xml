@@ -325,4 +325,11 @@
     <string name="group_conversation_delete_body">All messages and downloaded media in this conversation will be permanently erased on this device.</string>
     <string name="group_conversation_pin">Pin</string>
     <string name="group_conversation_unpin">Unpin</string>
+    <string name="group_create_description">Group description</string>
+    <string name="group_create_description_placeholder">Optional</string>
+    <string name="group_info_description_add">Add group description</string>
+    <string name="group_info_description_edit">Edit description</string>
+    <string name="group_description_counter">%1$d / %2$d</string>
+    <string name="group_description_too_long" tools:ignore="PluralsCandidate">Use at most %2$d characters (%1$d / %2$d).</string>
+    <string name="group_description_invalid">Remove unsupported control characters.</string>
 </resources>

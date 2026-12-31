@@ -253,7 +253,13 @@ fun ConversationsScreen(
                                         } else if (row.group) {
                                             val groupAvatar = row.groupId?.let { state.groupAvatarPaths[it] }
                                             if (groupAvatar != null) {
-                                                KitAvatar(row.title.take(1), AVATAR, KitAvatarKind.Channel, imagePath = groupAvatar)
+                                                KitAvatar(
+                                                    row.title.take(1),
+                                                    AVATAR,
+                                                    KitAvatarKind.Channel,
+                                                    imagePath = groupAvatar,
+                                                    imageCacheKey = row.groupId?.let { state.groupAvatarIds[it] }
+                                                )
                                             } else {
                                                 KitIconAvatar("users", AVATAR)
                                             }

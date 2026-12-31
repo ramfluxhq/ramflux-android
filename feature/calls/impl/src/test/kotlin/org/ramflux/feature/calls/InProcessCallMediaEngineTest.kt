@@ -3,6 +3,7 @@
 
 package org.ramflux.feature.calls
 
+import android.media.MediaRecorder
 import android.view.Surface
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -39,12 +40,12 @@ import org.ramflux.data.ClientResult
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class InProcessCallMediaEngineTest {
-    private class FakePlatformHooks : CallMediaPlatformHooks {
+    private open class FakePlatformHooks(private val simulatedAecActive: Boolean = true) : CallMediaPlatformHooks {
         var onRouteChanged: (() -> Unit)? = null
         var route: CallAudioRoute = CallAudioRoute.RECEIVER
         var audioReleased = 0
         override fun hasMicPermission(): Boolean = true
-        override fun acquireAudio(onRouteChanged: () -> Unit): Boolean {
+        override fun acquireAudio(onRouteChanged: (() -> Unit)): Boolean {
             this.onRouteChanged = onRouteChanged
             return true
         }
@@ -56,7 +57,7 @@ class InProcessCallMediaEngineTest {
             audioReleased++
         }
         override fun startAudioIo(token: ULong, ioGeneration: AtomicLong, running: AtomicBoolean): AudioIoHandle = object : AudioIoHandle {
-            override val aecActive: Boolean = true
+            override val aecActive: Boolean = simulatedAecActive
             override fun stopAndRelease() = Unit
         }
         override fun startVideoSession(account: String, callId: String) = Unit
@@ -70,7 +71,7 @@ class InProcessCallMediaEngineTest {
         override fun stopVideo() = Unit
     }
 
-    private class FakeMediaRepo : CallDirectoryRepository {
+    private open class FakeMediaRepo : CallDirectoryRepository {
         val updatesFlow = MutableSharedFlow<CallMediaUpdate>(extraBufferCapacity = 16)
         val openSeqs = mutableListOf<ULong>()
         val activeCalls = mutableListOf<Pair<ULong, Boolean>>()
@@ -280,6 +281,134 @@ class InProcessCallMediaEngineTest {
         restartJob.join()
         assertTrue(repo.events.indexOf("close:done") < repo.events.indexOf("open:10"))
         engine.stop()
+        runCurrent()
+    }
+
+    @Test fun voiceCommunicationAudioSourceEnablesAecWhenSoftwareEffectDisabledWhileMicFailsClosed() = runTest(timeout = 5.seconds) {
+        // 1. Positive control (OPPO CPH2701 ColorOS / Android 16 HAL): VOICE_COMMUNICATION mandates platform/HAL AEC
+        // even when AcousticEchoCanceler.create(...) returns a non-null software handle with enabled == false.
+        assertTrue(
+            resolveVoiceCommunicationAecEnabled(
+                audioSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                echoCancelerEnabled = false
+            )
+        )
+        assertTrue(
+            resolveVoiceCommunicationAecEnabled(
+                audioSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                echoCancelerEnabled = null
+            )
+        )
+
+        // 2. Negative control: non-VOICE_COMMUNICATION source with disabled/null software AEC fails closed to false.
+        assertFalse(
+            resolveVoiceCommunicationAecEnabled(
+                audioSource = MediaRecorder.AudioSource.MIC,
+                echoCancelerEnabled = false
+            )
+        )
+        assertFalse(
+            resolveVoiceCommunicationAecEnabled(
+                audioSource = MediaRecorder.AudioSource.MIC,
+                echoCancelerEnabled = null
+            )
+        )
+        assertTrue(
+            resolveVoiceCommunicationAecEnabled(
+                audioSource = MediaRecorder.AudioSource.MIC,
+                echoCancelerEnabled = true
+            )
+        )
+
+        // 3. Self-managed Telecom `AudioFocus_For_Phone_Ring_And_Calls` (`AUDIOFOCUS_FLAG_LOCK`) focus decision:
+        //    - When `RamfluxConnectionService` holds an active self-managed Telecom connection, Telecom owns call focus
+        //      even when `AudioManager.requestAudioFocus` returns `AUDIOFOCUS_REQUEST_FAILED` (`0`).
+        //    - Negative control: without an active Telecom connection, `AUDIOFOCUS_REQUEST_FAILED` must fail closed.
+        assertTrue(
+            resolveCallAudioFocusGranted(
+                requestFocusResult = android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED,
+                telecomConnectionActive = true
+            )
+        )
+        assertFalse(
+            resolveCallAudioFocusGranted(
+                requestFocusResult = android.media.AudioManager.AUDIOFOCUS_REQUEST_FAILED,
+                telecomConnectionActive = false
+            )
+        )
+        assertTrue(
+            resolveCallAudioFocusGranted(
+                requestFocusResult = android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED,
+                telecomConnectionActive = false
+            )
+        )
+
+        // 4. End-to-end engine check against Core HostAudio::ready_for_audio() contract (RECEIVER requires Aec::Enabled):
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var lastReportedAec: CallAecState? = null
+        class StrictAecRepo : FakeMediaRepo() {
+            override suspend fun mediaAudioRoute(
+                account: String,
+                mediaToken: ULong,
+                ioGeneration: ULong,
+                routeGeneration: ULong,
+                route: CallAudioRoute,
+                aec: CallAecState,
+                microphonePermission: CallMicPermission
+            ): ClientResult<CallMediaState> {
+                lastReportedAec = aec
+                return super.mediaAudioRoute(account, mediaToken, ioGeneration, routeGeneration, route, aec, microphonePermission)
+            }
+
+            override suspend fun mediaAudioActive(
+                account: String,
+                mediaToken: ULong,
+                ioGeneration: ULong,
+                active: Boolean
+            ): ClientResult<CallMediaState> {
+                if (active && lastReportedAec != CallAecState.ENABLED) {
+                    phase = "failed"
+                    return ClientResult.Failed(
+                        ClientProblem(
+                            ClientFailureKind.FAILED,
+                            1,
+                            ClientOutcome.REFUSED,
+                            statusName = "audio_unavailable",
+                            check = "aec_unavailable"
+                        )
+                    )
+                }
+                return super.mediaAudioActive(account, mediaToken, ioGeneration, active)
+            }
+        }
+
+        val colorOsHooks = FakePlatformHooks(
+            simulatedAecActive = resolveVoiceCommunicationAecEnabled(
+                audioSource = MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                echoCancelerEnabled = false
+            )
+        )
+        val okRepo = StrictAecRepo()
+        val okEngine = InProcessCallMediaEngine(okRepo, colorOsHooks, ioDispatcher = dispatcher)
+        assertEquals(CallMediaResult.Started, okEngine.start("acct", activeCall(seq = 12uL), video = false))
+        assertEquals(CallAecState.ENABLED, lastReportedAec)
+        assertEquals(listOf(2uL to true), okRepo.activeCalls)
+        okEngine.stop()
+        runCurrent()
+
+        val brokenHooks = FakePlatformHooks(
+            simulatedAecActive = resolveVoiceCommunicationAecEnabled(
+                audioSource = MediaRecorder.AudioSource.MIC,
+                echoCancelerEnabled = false
+            )
+        )
+        val refusedRepo = StrictAecRepo()
+        val refusedEngine = InProcessCallMediaEngine(refusedRepo, brokenHooks, ioDispatcher = dispatcher)
+        assertEquals(
+            CallMediaResult.Refused(CallMediaRefusal.AUDIO_UNAVAILABLE),
+            refusedEngine.start("acct", activeCall(seq = 13uL), video = false)
+        )
+        refusedEngine.stop()
         runCurrent()
     }
 }

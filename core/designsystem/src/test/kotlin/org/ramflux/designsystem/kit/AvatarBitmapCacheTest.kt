@@ -61,4 +61,45 @@ class AvatarBitmapCacheTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun distinctCacheKeyBustsIdenticalFilePathImmediatelyWhileSameCacheKeyKeepsPriorBitmap() = runTest(timeout = 5.seconds) {
+        val dir = Files.createTempDirectory("rf-kit-avatar-bust").toFile()
+        val samePathFile = File(dir, "group_avatar_fixed.png")
+        try {
+            val redBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.RED)
+            }
+            FileOutputStream(samePathFile).use { out -> redBmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+            redBmp.recycle()
+
+            val first = AvatarBitmapCache.load(samePathFile.absolutePath, 64, cacheKey = "av-1")
+            assertNotNull(first)
+            val firstPixel = IntArray(1)
+            first!!.readPixels(firstPixel, startX = 32, startY = 32, width = 1, height = 1)
+
+            // Overwrite the exact same local file path in place with a solid BLUE PNG.
+            val blueBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.BLUE)
+            }
+            FileOutputStream(samePathFile).use { out -> blueBmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+            blueBmp.recycle()
+
+            // Negative sensitivity proof: querying under old `av-1` key hits memory cache and still returns RED.
+            val staleKeyHit = AvatarBitmapCache.peek(samePathFile.absolutePath, 64, cacheKey = "av-1")
+            assertNotNull(staleKeyHit)
+            val stalePixel = IntArray(1)
+            staleKeyHit!!.readPixels(stalePixel, startX = 32, startY = 32, width = 1, height = 1)
+            assertEquals(firstPixel[0], stalePixel[0])
+
+            // Positive cache-bust proof: new `av-2` key misses `av-1` and decodes the updated BLUE PNG from the same path.
+            assertNull(AvatarBitmapCache.peek(samePathFile.absolutePath, 64, cacheKey = "av-2"))
+            val replaced = AvatarBitmapCache.load(samePathFile.absolutePath, 64, cacheKey = "av-2")
+            assertNotNull(replaced)
+            val secondPixel = IntArray(1)
+            replaced!!.readPixels(secondPixel, startX = 32, startY = 32, width = 1, height = 1)
+            org.junit.Assert.assertNotEquals(firstPixel[0], secondPixel[0])
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

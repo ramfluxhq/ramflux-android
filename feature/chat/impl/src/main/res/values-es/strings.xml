@@ -467,4 +467,13 @@
     <string name="chat_reactions_sheet_title">Reacciones</string>
     <string name="chat_reactions_you">Tú</string>
     <string name="chat_agent_approval_preview">Solicitud</string>
+    <string name="voice_transcribe_action">Transcribir</string>
+    <string name="voice_transcribe_hide">Ocultar transcripción</string>
+    <string name="voice_transcribe_show">Mostrar transcripción</string>
+    <string name="voice_transcribe_copy">Copiar transcripción</string>
+    <string name="voice_transcribe_preparing_model">Preparando modelo de voz…</string>
+    <string name="voice_transcribe_transcribing">Transcribiendo…</string>
+    <string name="voice_transcribe_no_speech">No se detectó voz clara</string>
+    <string name="voice_transcribe_failed">No se pudo transcribir el mensaje de voz</string>
+    <string name="voice_transcribe_retry">Reintentar</string>
 </resources>

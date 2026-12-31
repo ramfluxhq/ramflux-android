@@ -798,7 +798,30 @@ internal fun ChatReactionDetailsSheet(
     val ackLabel = stringResource(R.string.ui_reaction_ack)
     var selectedToken by rememberSaveable { mutableStateOf("") }
 
-    val allRows = remember(reactions, reactorDirectory, selfPrincipals, youLabel, unknownMemberLabel, ackLabel) {
+    val normalizedSelfPrincipals = remember(selfPrincipals, reactions) {
+        buildSet {
+            fun registerSelf(raw: String) {
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) return
+                add(trimmed)
+                val bare = trimmed.removePrefix("principal-")
+                if (bare.isNotEmpty()) {
+                    add(bare)
+                    add("principal-" + bare)
+                }
+            }
+            for (principal in selfPrincipals) {
+                registerSelf(principal)
+            }
+            for (reaction in reactions) {
+                if (reaction.mine && reaction.count == 1 && reaction.actors.size == 1) {
+                    registerSelf(reaction.actors.first())
+                }
+            }
+        }
+    }
+
+    val allRows = remember(reactions, reactorDirectory, normalizedSelfPrincipals, youLabel, unknownMemberLabel, ackLabel) {
         buildList {
             for (reaction in reactions) {
                 val displayToken = if (reaction.token == ChatReaction.ACK) {
@@ -819,8 +842,23 @@ internal fun ChatReactionDetailsSheet(
                         )
                     )
                 }
-                val otherActors = reaction.actors.filter { actor ->
-                    actor.isNotBlank() && (!selfAdded || (actor !in selfPrincipals && actor.removePrefix("principal-") !in selfPrincipals))
+                val maxOtherActors = if (selfAdded) (reaction.count - 1).coerceAtLeast(0) else Int.MAX_VALUE
+                val otherActors = if (maxOtherActors == 0) {
+                    emptyList()
+                } else {
+                    reaction.actors.filter { actor ->
+                        val trimmed = actor.trim()
+                        if (trimmed.isEmpty()) {
+                            false
+                        } else if (!selfAdded) {
+                            true
+                        } else {
+                            val bare = trimmed.removePrefix("principal-")
+                            trimmed !in normalizedSelfPrincipals &&
+                                bare !in normalizedSelfPrincipals &&
+                                ("principal-" + bare) !in normalizedSelfPrincipals
+                        }
+                    }.take(maxOtherActors)
                 }
                 otherActors.forEachIndexed { idx, actorId ->
                     val bare = actorId.removePrefix("principal-")

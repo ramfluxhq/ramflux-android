@@ -74,34 +74,53 @@ class MlsGroupsViewModel(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private val remote = account.flatMapLatest { id ->
-        if (id == null) flowOf(MlsGroupListState() to MlsJoinState()) else combine(session.groups(id), session.join(id)) { l, j -> l to j }
+        if (id == null) {
+            flowOf(Triple(MlsGroupListState(), MlsJoinState(), emptyMap()))
+        } else {
+            combine(session.groups(id), session.join(id), session.resolvedAvatars(id)) { l, j, av -> Triple(l, j, av) }
+        }
     }
 
-    val state: StateFlow<MlsGroupsState> = combine(remote, sheet, avatarPaths) { (list, join), sheet, avatars ->
-        build(list, join, sheet, avatars)
+    val state: StateFlow<MlsGroupsState> = combine(remote, sheet, avatarPaths) { (list, join, sessionAvatars), sheet, avatars ->
+        val mergedAvatars = LinkedHashMap<String, String>(avatars)
+        for ((gid, resolved) in sessionAvatars) {
+            mergedAvatars[gid] = resolved.path
+        }
+        build(list, join, sheet, mergedAvatars)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsGroupsState())
 
     init {
         // A joined group clears the field (the result line stays); fetch local PNG paths for groups with avatars.
         viewModelScope.launch {
-            remote.collect { (list, join) ->
+            remote.collect { (list, join, sessionAvatars) ->
                 if (join.outcome is MlsJoinOutcome.Joined && sheet.value.link.isNotEmpty()) {
                     sheet.value = sheet.value.copy(link = "")
                 }
                 val acc = account.value ?: return@collect
                 list.rows.forEach { row ->
                     val avatarId = row.avatar?.avatarId
+                    val sessionResolved = sessionAvatars[row.groupId]
                     if (avatarId == null) {
-                        if (loadedAvatarIds.remove(row.groupId) != null) {
+                        if (loadedAvatarIds.remove(row.groupId) != null || row.groupId in avatarPaths.value) {
                             avatarPaths.value = avatarPaths.value - row.groupId
+                        }
+                    } else if (sessionResolved != null && sessionResolved.avatarId == avatarId) {
+                        loadedAvatarIds[row.groupId] = avatarId
+                        if (avatarPaths.value[row.groupId] != sessionResolved.path) {
+                            avatarPaths.value = avatarPaths.value + (row.groupId to sessionResolved.path)
                         }
                     } else if (loadedAvatarIds[row.groupId] != avatarId) {
                         loadedAvatarIds[row.groupId] = avatarId
+                        avatarPaths.value = avatarPaths.value - row.groupId
                         viewModelScope.launch {
                             val file = (session.loadAvatar(acc, row.groupId) as? ClientResult.Ready)?.value
                             val path = file?.path
-                            if (account.value == acc && path != null) {
-                                avatarPaths.value = avatarPaths.value + (row.groupId to path)
+                            if (account.value == acc && loadedAvatarIds[row.groupId] == avatarId) {
+                                avatarPaths.value = if (path != null) {
+                                    avatarPaths.value + (row.groupId to path)
+                                } else {
+                                    avatarPaths.value - row.groupId
+                                }
                             }
                         }
                     }
@@ -164,7 +183,8 @@ class MlsGroupsViewModel(
                 MlsGroupRowUi(
                     it.groupId, it.name, it.members, it.agents, it.lastActivityAt, it.unread, it.unreadMentions,
                     snippet, it.catchUp != org.ramflux.data.MlsGroupCatchUp.IDLE,
-                    avatarPath = avatars[it.groupId],
+                    avatarPath = if (it.avatar != null) avatars[it.groupId] else null,
+                    avatarId = it.avatar?.avatarId,
                     syncing = it.isSyncing,
                     attachmentPreview = !isVoice && snippet == null && last?.kind == MlsGroupPostKind.ATTACHMENT,
                     voiceNotePreview = isVoice,

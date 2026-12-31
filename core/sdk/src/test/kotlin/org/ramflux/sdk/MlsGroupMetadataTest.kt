@@ -701,4 +701,61 @@ class MlsGroupMetadataTest {
         assertNull(liveBroken.post.surfaceRef)
         assertNull(liveBroken.post.surfaceId)
     }
+
+    @Test fun groupDescriptionParsesAcrossInfoListRefreshAndSettingsEventsWithNegativeControls() {
+        val withDesc = ok(
+            MlsGroupMetadataReader.info(
+                reply("""{"group_id":"g1","name":"Core","description":"Line 1\nLine 2 • 群描述","my_role":"owner"}"""),
+            ),
+        )
+        assertEquals("Line 1\nLine 2 • 群描述", withDesc.description)
+        assertFalse(withDesc.toString().contains("Line 1"))
+
+        val withoutDesc = ok(MlsGroupMetadataReader.info(reply("""{"group_id":"g2","name":"Legacy"}""")))
+        assertEquals("", withoutDesc.description)
+
+        val listPage = ok(
+            MlsGroupMetadataReader.list(
+                reply(
+                    """{"groups":[
+                        {"group_id":"g1","name":"Core","description":"Multiline\ndesc"},
+                        {"group_id":"g2","name":"NoDesc"}
+                    ]}""",
+                ),
+            ),
+        )
+        assertEquals("Multiline\ndesc", listPage.groups[0].description)
+        assertEquals("", listPage.groups[1].description)
+
+        val refreshed = ok(
+            MlsGroupMetadataReader.refreshed(
+                reply(
+                    """{"groups":[
+                        {"group_id":"g1","last_log_seq":10,"new_posts":1,"description":"Refreshed\ndesc"},
+                        {"group_id":"g2","last_log_seq":5,"new_posts":0}
+                    ]}""",
+                ),
+            ),
+        )
+        assertEquals("Refreshed\ndesc", refreshed[0].description)
+        assertNull(refreshed[1].description)
+
+        // group.event kind == "settings": updated description, cleared description (""), and omitted description (null).
+        val updatedEv = event(
+            """{"body":{"group_id":"g1","kind":"settings","log_seq":30,"body":{"description":"Rule 1\nRule 2"}}}""",
+        ) as MlsEventMetadata.Service
+        assertEquals("Rule 1\nRule 2", updatedEv.post.settings?.description)
+
+        val clearedEv = event(
+            """{"body":{"group_id":"g1","kind":"settings","log_seq":31,"body":{"description":""}}}""",
+        ) as MlsEventMetadata.Service
+        assertEquals("", clearedEv.post.settings?.description)
+
+        // Negative control: rename-only settings event MUST keep settings.description == null (never conflate with "" clear).
+        val renameOnlyEv = event(
+            """{"body":{"group_id":"g1","kind":"settings","log_seq":32,"body":{"name":"New Name"}}}""",
+        ) as MlsEventMetadata.Service
+        assertEquals("New Name", renameOnlyEv.post.settings?.name)
+        assertNull(renameOnlyEv.post.settings?.description)
+    }
 }

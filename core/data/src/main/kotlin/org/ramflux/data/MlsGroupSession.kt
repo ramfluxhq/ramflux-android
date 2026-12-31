@@ -74,6 +74,25 @@ class MlsGroupSession(
     fun members(account: String, group: String): Flow<MlsMembersState> = view(account) { it.groups[group]?.members ?: MlsMembersState() }
     fun timeline(account: String, group: String): Flow<MlsTimelineState> = view(account) { it.groups[group]?.timeline ?: MlsTimelineState() }
 
+    /** Live resolved `(avatarId, path)` map per group for [account]; invalidated immediately whenever `avatarId` changes or clears. */
+    fun resolvedAvatars(account: String): Flow<Map<String, MlsResolvedAvatar>> = view(account) { a ->
+        if (a.groups.isEmpty()) {
+            emptyMap()
+        } else {
+            buildMap {
+                val listAvatarIds = a.list.rows.associate { it.groupId to it.avatar?.avatarId }
+                for ((gid, g) in a.groups) {
+                    val resolved = g.resolvedAvatar ?: continue
+                    val expectedId = g.info.group?.avatar?.avatarId ?: listAvatarIds[gid]
+                    if (expectedId == null && (g.info.group != null || gid in listAvatarIds)) continue
+                    if (expectedId == null || expectedId == resolved.avatarId) {
+                        put(gid, resolved)
+                    }
+                }
+            }
+        }
+    }
+
     /** Current monotonic summary revision for [account] (0 when no MLS group summary state is recorded). */
     fun revision(account: String): Long = data.value.accounts[account]?.stateRevision ?: 0L
 
@@ -116,6 +135,8 @@ class MlsGroupSession(
                             infoRow?.lastActivityAt == null -> listRow.lastActivityAt
                             else -> maxOf(listRow.lastActivityAt, infoRow.lastActivityAt)
                         }
+                        val currentAvatarId = base.avatar?.avatarId
+                        val matchedPath = groupData?.resolvedAvatar?.takeIf { it.avatarId == currentAvatarId }?.path
                         put(
                             id,
                             MlsGroupLiveState(
@@ -132,6 +153,8 @@ class MlsGroupSession(
                                 hidden = base.hidden,
                                 pinned = base.pinned,
                                 pinOrder = base.pinOrder,
+                                avatarId = currentAvatarId,
+                                avatarPath = matchedPath,
                             ),
                         )
                     } else if (confirmedRead != null) {
@@ -340,6 +363,7 @@ class MlsGroupSession(
         } ?: return@launchFor
         val result = repository.list(account, null)
         val moves = mutableListOf<MlsMembershipMove>()
+        val avatarsToFetch = mutableListOf<Pair<String, String>>()
         update(account, epoch) { a ->
             if (a.list.ticket != ticket) return@update a
             when (result) {
@@ -349,7 +373,8 @@ class MlsGroupSession(
                     val reconciled = result.value.items.map { item ->
                         val (row, nextConfirmed) = reconcileRead(item, updated.groups[item.groupId]?.confirmedRead)
                         updated = updated.withGroup(item.groupId) { g ->
-                            g.copy(confirmedRead = nextConfirmed, summaryRevision = rev)
+                            val synced = reconcileGroupAvatar(g, row.avatar?.avatarId, item.groupId, avatarsToFetch)
+                            synced.copy(confirmedRead = nextConfirmed, summaryRevision = rev)
                         }
                         row
                     }
@@ -367,6 +392,7 @@ class MlsGroupSession(
             }
         }
         afterMembership(account, epoch, moves)
+        avatarsToFetch.forEach { (gid, avId) -> fetchAndCacheAvatar(account, epoch, gid, avId) }
         rebuildPending(account, epoch)
     }
 
@@ -383,6 +409,7 @@ class MlsGroupSession(
         val (cursor, ticket) = started ?: return@launchFor
         val result = repository.list(account, cursor)
         val moves = mutableListOf<MlsMembershipMove>()
+        val avatarsToFetch = mutableListOf<Pair<String, String>>()
         update(account, epoch) { a ->
             if (a.list.ticket != ticket) return@update a
             when (result) {
@@ -392,7 +419,8 @@ class MlsGroupSession(
                     val reconciled = result.value.items.map { item ->
                         val (row, nextConfirmed) = reconcileRead(item, updated.groups[item.groupId]?.confirmedRead)
                         updated = updated.withGroup(item.groupId) { g ->
-                            g.copy(confirmedRead = nextConfirmed, summaryRevision = rev)
+                            val synced = reconcileGroupAvatar(g, row.avatar?.avatarId, item.groupId, avatarsToFetch)
+                            synced.copy(confirmedRead = nextConfirmed, summaryRevision = rev)
                         }
                         row
                     }
@@ -409,6 +437,7 @@ class MlsGroupSession(
             }
         }
         afterMembership(account, epoch, moves)
+        avatarsToFetch.forEach { (gid, avId) -> fetchAndCacheAvatar(account, epoch, gid, avId) }
     }
 
     // ---- join owner ------------------------------------------------------------------------------------------------
@@ -513,25 +542,36 @@ class MlsGroupSession(
 
     // ---- create, info, invites -------------------------------------------------------------------------------------
 
-    /** One tap on Create. The name is checked here (1 to 64 grapheme clusters, trimmed); a created group is opened only with its id. */
-    fun createGroup(account: String, name: String, approval: Boolean) = launchFor(account) { epoch ->
+    /** One tap on Create. The name (1..=64 graphemes) and optional description (0..=512 Unicode chars, `\n` allowed) are checked here. */
+    fun createGroup(account: String, name: String, approval: Boolean, description: String = "") = launchFor(account) { epoch ->
         val trimmed = name.trim()
         val error = when {
             trimmed.isEmpty() -> MlsNameError.REQUIRED
             graphemes(trimmed) > NAME_MAX -> MlsNameError.TOO_LONG
             else -> null
         }
+        val descError = when {
+            MlsGroupDescription.hasInvalidControlChars(description) -> MlsDescriptionError.INVALID
+            MlsGroupDescription.codePoints(MlsGroupDescription.trimPreservingNewlines(description)) > MlsGroupDescription.MAX_CHARS ->
+                MlsDescriptionError.TOO_LONG
+            else -> null
+        }
+        val normalizedDesc = if (descError == null) MlsGroupDescription.trimPreservingNewlines(description) else ""
         val attempt = txn(account, epoch) { a ->
             if (a.create.creating) return@txn a to IGNORED
             val next = a.create.attempt + 1
-            if (error != null) {
-                a.copy(create = MlsCreateState(nameError = error, attempt = next)) to LOCAL
+            if (error != null || descError != null) {
+                a.copy(create = MlsCreateState(nameError = error, descriptionError = descError, attempt = next)) to LOCAL
             } else {
                 a.copy(create = MlsCreateState(creating = true, attempt = next)) to next
             }
         } ?: return@launchFor
         if (attempt <= 0) return@launchFor
-        val result = repository.create(account, trimmed, approval)
+        val result = if (normalizedDesc.isEmpty()) {
+            repository.create(account, trimmed, approval)
+        } else {
+            repository.create(account, trimmed, approval, normalizedDesc)
+        }
         var created: String? = null
         withContext(NonCancellable) {
             update(account, epoch) { a ->
@@ -571,6 +611,7 @@ class MlsGroupSession(
         var rejoined = false
         var unhideOpened = false
         val moves = mutableListOf<MlsMembershipMove>()
+        val avatarsToFetch = mutableListOf<Pair<String, String>>()
         update(account, epoch) { a ->
             when {
                 result is ClientResult.Ready -> {
@@ -587,15 +628,24 @@ class MlsGroupSession(
                     promoted.withGroup(group) {
                         val (adjusted, nextConfirmed) = reconcileRead(result.value, it.confirmedRead)
                         reconciledInfo = if (unhideOpened) adjusted.copy(hidden = false) else adjusted
+                        val syncedAvatar = reconcileGroupAvatar(it, reconciledInfo.avatar?.avatarId, group, avatarsToFetch)
                         val base = if (reconciledInfo.dissolved) {
-                            it.copy(timeline = it.timeline.copy(readOnly = MlsReadOnly.DISSOLVED))
+                            syncedAvatar.copy(timeline = syncedAvatar.timeline.copy(readOnly = MlsReadOnly.DISSOLVED))
                         } else {
-                            it
+                            syncedAvatar
                         }
                         val read = adminReadInfo(base, reconciledInfo, issued.first, issued.second)
                         rejoined = read.second
+                        val nextAvatarId = reconciledInfo.avatar?.avatarId
+                        val nextAvatarPath = read.first.resolvedAvatar?.takeIf { av -> av.avatarId == nextAvatarId }?.path
                         read.first.copy(
-                            info = it.info.copy(group = reconciledInfo, loading = false, failure = null),
+                            info = read.first.info.copy(
+                                group = reconciledInfo,
+                                loading = false,
+                                failure = null,
+                                avatarId = nextAvatarId,
+                                avatarPath = nextAvatarPath,
+                            ),
                             confirmedRead = nextConfirmed,
                             summaryRevision = rev,
                         )
@@ -619,6 +669,7 @@ class MlsGroupSession(
             }
         }
         afterMembership(account, epoch, moves)
+        avatarsToFetch.forEach { (gid, avId) -> fetchAndCacheAvatar(account, epoch, gid, avId) }
         if (unhideOpened) {
             hideGroup(account, group, hidden = false)
         }
@@ -1408,7 +1459,13 @@ class MlsGroupSession(
                     when (result) {
                         is ClientResult.Ready -> when (result.value.state) {
                             is MlsGroupPostState.Deleted, is MlsGroupPostState.Sent ->
-                                g.copy(timeline = g.timeline.copy(deleting = rest, window = g.timeline.window.tombstone(postId, null)))
+                                g.copy(
+                                    timeline = g.timeline.copy(
+                                        deleting = rest,
+                                        window = g.timeline.window.tombstone(postId, null),
+                                        transcriptStates = g.timeline.transcriptStates - postId,
+                                    ),
+                                )
                             // Queued or delayed: the delete record is not written yet; the row keeps "Deleting…" until the event.
                             else -> g
                         }
@@ -1473,6 +1530,7 @@ class MlsGroupSession(
         var mutationRefusedFor: String? = null
         var rejoined = false
         val moves = mutableListOf<MlsMembershipMove>()
+        val avatarsToFetch = mutableListOf<Pair<String, String>>()
         update(account, epoch) { a ->
             // Only the most recently opened groups hold a window; the others keep what the list row needs (S14).
             val live = group != null && group in a.opened
@@ -1518,7 +1576,13 @@ class MlsGroupSession(
                         } else {
                             it.timeline.window
                         }
-                        it.copy(timeline = it.timeline.copy(window = window, deleting = it.timeline.deleting - signal.postId))
+                        it.copy(
+                            timeline = it.timeline.copy(
+                                window = window,
+                                deleting = it.timeline.deleting - signal.postId,
+                                transcriptStates = it.timeline.transcriptStates - signal.postId,
+                            ),
+                        )
                     }
                 }
                 is MlsGroupSignal.Service -> {
@@ -1531,6 +1595,9 @@ class MlsGroupSession(
                         MlsMembershipRules.inputOf(change.change)?.let { input -> next = next.ownChange(id, input, signal.post.logSeq, moves) }
                     }
                     next = next.withGroup(id) { g -> adminService(g, signal.post) }
+                    if (signal.post.kind == MlsGroupPostKind.SETTINGS) {
+                        next = applySettingsEvent(next, id, signal.post, avatarsToFetch)
+                    }
                     if (signal.post.kind == MlsGroupPostKind.VOID) voidFor = id
                     if (signal.post.kind == MlsGroupPostKind.DISSOLVED) {
                         next = next.withGroup(id) { g ->
@@ -1632,6 +1699,41 @@ class MlsGroupSession(
                         )
                     }
                 }
+                is MlsGroupSignal.VoiceTranscript -> {
+                    val id = group ?: return@update a
+                    if (!live || signal.postId in (a.groups[id]?.timeline?.window?.deleted ?: emptySet())) return@update a
+                    if (signal.update.status == VoiceTranscriptStatus.READY && signal.update.text.isNullOrBlank()) {
+                        val currentGroup = a.groups[id] ?: return@update a
+                        val existingReady = currentGroup.timeline.transcriptStates[signal.postId] is VoiceTranscriptUiState.Ready ||
+                            currentGroup.timeline.window.posts.firstOrNull { it.postId == signal.postId }
+                                ?.voiceTranscript?.status == VoiceTranscriptStatus.READY
+                        if (existingReady) return@update a
+                        syncTimelineFor = id
+                        a.withGroup(id) { cur ->
+                            cur.copy(
+                                timeline = cur.timeline.copy(
+                                    transcriptStates = if (cur.timeline.transcriptStates[signal.postId] is VoiceTranscriptUiState.Loading) {
+                                        cur.timeline.transcriptStates - signal.postId
+                                    } else {
+                                        cur.timeline.transcriptStates
+                                    },
+                                ),
+                            )
+                        }
+                    } else {
+                        a.withGroup(id) { g ->
+                            val nextUi = signal.update.toUiState()
+                            val record = signal.update.toRecordOrNull()
+                            val nextWindow = if (record != null) g.timeline.window.applyVoiceTranscript(signal.postId, record) else g.timeline.window
+                            g.copy(
+                                timeline = g.timeline.copy(
+                                    window = nextWindow,
+                                    transcriptStates = g.timeline.transcriptStates + (signal.postId to nextUi),
+                                ),
+                            )
+                        }
+                    }
+                }
                 MlsGroupSignal.Resync -> {
                     resync = true
                     a
@@ -1639,6 +1741,7 @@ class MlsGroupSession(
             }
         }
         afterMembership(account, epoch, moves)
+        avatarsToFetch.forEach { (gid, avId) -> fetchAndCacheAvatar(account, epoch, gid, avId) }
         if (unknownGroup || joined != null) loadGroups(account)
         joined?.let { loadInfo(account, it) }
         if (resync) {
@@ -1750,6 +1853,124 @@ class MlsGroupSession(
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------------
+
+    /**
+     * Reconciles [g]'s cached [MlsResolvedAvatar] against [newAvatarId]: invalidates any stale `resolvedAvatar` whose
+     * `avatarId` differs from [newAvatarId] immediately and records `(groupId, newAvatarId)` in [toFetch] so
+     * `group.avatar.get` refreshes the local file path.
+     */
+    internal fun reconcileGroupAvatar(
+        g: MlsGroupData,
+        newAvatarId: String?,
+        groupId: String,
+        toFetch: MutableList<Pair<String, String>>,
+    ): MlsGroupData {
+        if (newAvatarId == null) {
+            return if (g.resolvedAvatar == null && g.info.avatarId == null && g.info.avatarPath == null) {
+                g
+            } else {
+                g.copy(resolvedAvatar = null, info = g.info.copy(avatarId = null, avatarPath = null))
+            }
+        }
+        val current = g.resolvedAvatar
+        if (current != null && current.avatarId == newAvatarId) {
+            return if (g.info.avatarId == newAvatarId && g.info.avatarPath == current.path) {
+                g
+            } else {
+                g.copy(info = g.info.copy(avatarId = newAvatarId, avatarPath = current.path))
+            }
+        }
+        toFetch += groupId to newAvatarId
+        return g.copy(resolvedAvatar = null, info = g.info.copy(avatarId = newAvatarId, avatarPath = null))
+    }
+
+    private fun applySettingsEvent(
+        a: MlsAccountData,
+        groupId: String,
+        post: MlsGroupPost,
+        avatarsToFetch: MutableList<Pair<String, String>>,
+    ): MlsAccountData {
+        val hasChange = post.settingsName != null ||
+            post.settingsDescription != null ||
+            post.settingsApproval != null ||
+            post.settingsAvatar != null ||
+            post.settingsAvatarCleared
+        if (!hasChange) return a
+        fun patchGroup(row: MlsGroup): MlsGroup = row.copy(
+            name = post.settingsName ?: row.name,
+            description = post.settingsDescription ?: row.description,
+            approval = post.settingsApproval ?: row.approval,
+            avatar = when {
+                post.settingsAvatarCleared -> null
+                post.settingsAvatar != null -> post.settingsAvatar
+                else -> row.avatar
+            },
+        )
+        val rev = a.stateRevision + 1L
+        val updatedRows = a.list.rows.map { row -> if (row.groupId == groupId) patchGroup(row) else row }
+        val targetAvatarId = when {
+            post.settingsAvatarCleared -> null
+            post.settingsAvatar != null -> post.settingsAvatar.avatarId
+            else -> a.groups[groupId]?.info?.group?.avatar?.avatarId
+                ?: updatedRows.firstOrNull { it.groupId == groupId }?.avatar?.avatarId
+        }
+        return a.withGroup(groupId) { g ->
+            val patchedInfo = g.info.group?.let(::patchGroup)
+            val withPatched = g.copy(info = g.info.copy(group = patchedInfo), summaryRevision = rev)
+            if (post.settingsAvatarCleared || post.settingsAvatar != null) {
+                reconcileGroupAvatar(withPatched, targetAvatarId, groupId, avatarsToFetch)
+            } else {
+                withPatched
+            }
+        }.copy(list = a.list.copy(rows = updatedRows), stateRevision = rev)
+    }
+
+    internal fun fetchAndCacheAvatar(account: String, epoch: Long, groupId: String, expectedAvatarId: String) {
+        launchFor(account) { currentEpoch ->
+            if (currentEpoch != epoch) return@launchFor
+            val res = repository.avatarGet(account, groupId)
+            val file = (res as? ClientResult.Ready)?.value ?: return@launchFor
+            val path = file.path?.takeIf { it.isNotBlank() }
+            val resolvedId = file.avatar?.avatarId ?: expectedAvatarId
+            update(account, epoch) { a ->
+                val g = a.groups[groupId] ?: MlsGroupData()
+                val currentExpected = g.info.group?.avatar?.avatarId
+                    ?: a.list.rows.firstOrNull { it.groupId == groupId }?.avatar?.avatarId
+                    ?: expectedAvatarId
+                if (path == null) {
+                    if (file.avatar == null && currentExpected == expectedAvatarId) {
+                        val rev = a.stateRevision + 1L
+                        a.withGroup(groupId) {
+                            it.copy(
+                                resolvedAvatar = null,
+                                info = it.info.copy(avatarId = null, avatarPath = null),
+                                summaryRevision = rev,
+                            )
+                        }.copy(stateRevision = rev)
+                    } else {
+                        a
+                    }
+                } else if (currentExpected != resolvedId && currentExpected != expectedAvatarId) {
+                    a
+                } else {
+                    val effectiveId = currentExpected.ifBlank { resolvedId }
+                    val nextResolved = MlsResolvedAvatar(effectiveId, path)
+                    if (g.resolvedAvatar == nextResolved && g.info.avatarId == effectiveId && g.info.avatarPath == path) {
+                        a
+                    } else {
+                        val rev = a.stateRevision + 1L
+                        a.withGroup(groupId) {
+                            it.copy(
+                                resolvedAvatar = nextResolved,
+                                info = it.info.copy(avatarId = effectiveId, avatarPath = path),
+                                summaryRevision = rev,
+                            )
+                        }.copy(stateRevision = rev)
+                    }
+                }
+            }
+        }
+    }
 
     internal fun launchFor(account: String, block: suspend (epoch: Long) -> Unit) {
         seen.add(account)

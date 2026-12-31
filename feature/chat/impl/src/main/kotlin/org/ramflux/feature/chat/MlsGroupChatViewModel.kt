@@ -40,6 +40,7 @@ import org.ramflux.data.MlsAdminState
 import org.ramflux.data.MlsFailure
 import org.ramflux.data.MlsGroupCatchUp
 import org.ramflux.data.MlsGroupNotices
+import org.ramflux.data.MlsGroupPost
 import org.ramflux.data.MlsGroupPostKind
 import org.ramflux.data.MlsGroupPostState
 import org.ramflux.data.MlsGroupSession
@@ -56,6 +57,7 @@ import org.ramflux.data.NoMediaStager
 import org.ramflux.data.NotepadSpec
 import org.ramflux.data.StickerGuard
 import org.ramflux.data.UnavailableAgentDirectory
+import org.ramflux.data.VoiceTranscriptUiState
 import org.ramflux.data.admin
 import org.ramflux.data.cachedAttachment
 import org.ramflux.data.cards.CardEvent
@@ -72,6 +74,7 @@ import org.ramflux.data.ownedActiveAnchors
 import org.ramflux.data.resetGroupAgent
 import org.ramflux.data.sendAttachment
 import org.ramflux.data.skipCatchUp
+import org.ramflux.data.transcribeVoiceNote
 import org.ramflux.data.voidCommit
 import org.ramflux.designsystem.UiText
 import org.ramflux.designsystem.failureSentence
@@ -130,14 +133,16 @@ class MlsGroupChatViewModel(
         val pendingViewerKey: String? = null,
         val attachmentError: UiText? = null,
         val cardStale: Map<String, Pair<String, Long>> = emptyMap(),
-        val cardNotice: UiText? = null
+        val cardNotice: UiText? = null,
+        val transcriptOverrides: Map<String, VoiceTranscriptUiState> = emptyMap(),
+        val collapsedTranscriptPostIds: Set<String> = emptySet()
     ) {
         override fun toString() = "Local(<redacted>)"
     }
 
     private data class ScreenInputs(
         val local: Local,
-        val avatarPath: String?,
+        val avatar: Pair<String?, String?>,
         val ownedAgents: Set<String>,
         val cardRevision: Long,
         val cardSync: Long
@@ -150,13 +155,14 @@ class MlsGroupChatViewModel(
     private var ownedAgentsLoaded = false
     private var cardSyncJob: Job? = null
     private var transientNoticeJob: Job? = null
-    private val groupAvatarPath = MutableStateFlow<String?>(null)
+    private val groupAvatar = MutableStateFlow<Pair<String?, String?>>(null to null)
     private val ownedAgentAnchors = MutableStateFlow<Set<String>>(emptySet())
     private val cardSyncRevision = MutableStateFlow(0L)
     private var cardLook = CardLook("en", false)
     private val cardOpenAttempted = HashSet<String>()
     private val cardQueue = ArrayDeque<String>()
     private val inputNoticeAt = HashMap<String, Long>()
+    private val transcribeJobs = HashMap<String, Job>()
     private val local = MutableStateFlow(Local())
     private val channel = MlsScreenEvents<ChatEvent>()
     val events = channel.flow
@@ -187,12 +193,19 @@ class MlsGroupChatViewModel(
     val state: StateFlow<ChatState> = combine(
         ids,
         remote,
-        combine(local, groupAvatarPath, ownedAgentAnchors, cards.revision, cardSyncRevision, ::ScreenInputs)
+        combine(local, groupAvatar, ownedAgentAnchors, cards.revision, cardSyncRevision, ::ScreenInputs)
     ) { ids, remote, inputs ->
-        build(ids, remote, inputs.local, inputs.avatarPath, inputs.ownedAgents)
+        build(ids, remote, inputs.local, inputs.avatar.first, inputs.avatar.second, inputs.ownedAgents)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), ChatState())
 
-    private fun build(ids: Ids?, remote: Remote, local: Local, avatarPath: String?, ownedAgents: Set<String>): ChatState {
+    private fun build(
+        ids: Ids?,
+        remote: Remote,
+        local: Local,
+        avatarPath: String?,
+        avatarId: String?,
+        ownedAgents: Set<String>
+    ): ChatState {
         if (ids == null) return ChatState()
         val t = remote.timeline
         val surfaces = surfaces(ids.account, remote, local)
@@ -256,15 +269,20 @@ class MlsGroupChatViewModel(
             null
         }
         val reactorMap = LinkedHashMap<String, ReactorProfile>()
-        val selfSet = linkedSetOf(
-            ids.account,
-            ids.account.removePrefix("principal-"),
-            "principal-" + ids.account.removePrefix("principal-")
-        )
+        val selfSet = linkedSetOf<String>()
+        fun addSelfPrincipal(raw: String?) {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            selfSet.add(trimmed)
+            val bare = trimmed.removePrefix("principal-")
+            if (bare.isNotEmpty()) {
+                selfSet.add(bare)
+                selfSet.add("principal-" + bare)
+            }
+        }
+        addSelfPrincipal(ids.account)
         for (member in remote.members.rows) {
             if (member.isMe) {
-                selfSet.add(member.anchor)
-                selfSet.add("principal-" + member.anchor.removePrefix("principal-"))
+                addSelfPrincipal(member.anchor)
             }
             val display = member.display?.trim()?.takeIf { it.isNotEmpty() }.orEmpty()
             val profile = ReactorProfile(display, member.aiFlag)
@@ -275,11 +293,26 @@ class MlsGroupChatViewModel(
                 reactorMap["principal-" + bare] = profile
             }
         }
+        // Secondary devices share the account anchor across sibling MLS leaves (`own_post` / `reaction.mine`),
+        // even when `group.members` marks only the first-admitted sibling leaf `is_me = true`.
+        for (post in t.window.posts) {
+            if (post.author?.isMe == true) addSelfPrincipal(post.author?.anchor)
+            if (post.by?.isMe == true) addSelfPrincipal(post.by?.anchor)
+            for (change in post.changes) {
+                if (change.isMe) addSelfPrincipal(change.anchor)
+            }
+            for (rx in post.reactions) {
+                if (rx.mine && rx.count == 1L && rx.by.size == 1) {
+                    addSelfPrincipal(rx.by.first())
+                }
+            }
+        }
         return ChatState(
             conversationId = ids.group,
             groupId = ids.group,
             title = ids.title?.let { UiText.Data(it) } ?: remote.info.group?.name?.let { UiText.Data(it) },
             peerAvatarPath = avatarPath,
+            peerAvatarCacheKey = avatarId,
             reactorDirectory = reactorMap.toPersistentMap(),
             selfPrincipals = selfSet.toPersistentSet(),
             rows = rows,
@@ -394,7 +427,9 @@ class MlsGroupChatViewModel(
             downloading = local.downloading,
             cardStates = cardStates,
             cardStale = local.cardStale,
-            cardImages = account?.let { cards.images(it) } ?: org.ramflux.data.cards.CardImageSource.None
+            cardImages = account?.let { cards.images(it) } ?: org.ramflux.data.cards.CardImageSource.None,
+            transcriptOverrides = local.transcriptOverrides,
+            collapsedTranscriptPostIds = local.collapsedTranscriptPostIds
         )
         val rejoin = warnings.filterIsInstance<MlsGroupWarning.RejoinNeeded>().firstOrNull()
         val record = admin.catchUp
@@ -467,6 +502,9 @@ class MlsGroupChatViewModel(
             is ChatAction.SendVoiceNote -> sendVoiceNote(target, action)
             is ChatAction.FetchVoiceNote -> fetchVoiceNote(target, action.key)
             is ChatAction.MarkVoicePlayed -> markVoicePlayed(target, action.messageId)
+            is ChatAction.TranscribeVoiceNote -> transcribeVoiceNote(target, action.messageId, action.force)
+            is ChatAction.ToggleVoiceTranscript -> toggleVoiceTranscript(action.messageId)
+            is ChatAction.CopyVoiceTranscript -> copyVoiceTranscript(action.messageId)
             // A service row cannot be selected, except the head commit's row (its one action is "Undo this change").
             is ChatAction.Select -> if (rowOf(action.id)?.line == null || action.id == state.value.mls?.voidableRowId) {
                 local.value = local.value.copy(selectedId = action.id)
@@ -922,6 +960,115 @@ class MlsGroupChatViewModel(
         viewModelScope.launch { session.markVoicePlayed(target.account, target.group, post.postId) }
     }
 
+    private fun resolveVoicePost(rowOrPostId: String): MlsGroupPost? {
+        return postOf(rowOrPostId) ?: latest.window.posts.firstOrNull { it.postId == rowOrPostId }
+    }
+
+    private fun transcribeVoiceNote(target: Ids?, rowOrPostId: String, force: Boolean) {
+        if (local.value.selectedId != null) {
+            local.value = local.value.copy(selectedId = null)
+        }
+        if (target == null) return
+        val post = resolveVoicePost(rowOrPostId) ?: return
+        val postId = post.postId.takeIf { it.isNotEmpty() } ?: return
+        if (post.state == MlsGroupPostState.Deleted || post.attachments.none { it.voiceNote }) return
+        val cur = local.value
+        val existingState = cur.transcriptOverrides[postId]
+            ?: latest.transcriptStates[postId]
+            ?: post.voiceTranscript?.toUiState()
+            ?: post.attachments.firstNotNullOfOrNull { if (it.voiceNote) it.voiceTranscript else null }?.toUiState()
+            ?: VoiceTranscriptUiState.Idle
+        if (!force && existingState is VoiceTranscriptUiState.Ready) {
+            if (postId in cur.collapsedTranscriptPostIds) {
+                local.value = cur.copy(collapsedTranscriptPostIds = cur.collapsedTranscriptPostIds - postId)
+            }
+            return
+        }
+        if (!force && transcribeJobs[postId]?.isActive == true) return
+        transcribeJobs.remove(postId)?.cancel()
+        local.value = cur.copy(
+            transcriptOverrides = cur.transcriptOverrides + (postId to VoiceTranscriptUiState.Loading(null)),
+            collapsedTranscriptPostIds = cur.collapsedTranscriptPostIds - postId
+        )
+        val localeTag = cardLook.locale.ifBlank { java.util.Locale.getDefault().toLanguageTag() }
+        val jobSlot = arrayOfNulls<Job>(1)
+        val job = viewModelScope.launch {
+            try {
+                val res = session.transcribeVoiceNote(
+                    account = target.account,
+                    groupId = target.group,
+                    postId = postId,
+                    uiLocale = localeTag,
+                    languageHint = "auto",
+                    force = force
+                )
+                if (ids.value != target) return@launch
+                val settled = when (res) {
+                    is ClientResult.Ready -> res.value.toUiState()
+                    is ClientResult.Failed -> VoiceTranscriptUiState.Failed(
+                        org.ramflux.data.MediaRefusals.code(res.problem)
+                            ?: res.problem.statusName
+                            ?: res.problem.check
+                            ?: "transcribe_failed"
+                    )
+                    is ClientResult.Unavailable ->
+                        VoiceTranscriptUiState.Failed(res.reason.name.lowercase(java.util.Locale.ROOT))
+                }
+                val now = local.value
+                local.value = now.copy(transcriptOverrides = now.transcriptOverrides + (postId to settled))
+            } finally {
+                val self = jobSlot[0]
+                if (self != null && transcribeJobs[postId] === self) {
+                    transcribeJobs.remove(postId)
+                }
+            }
+        }
+        if (job.isActive) {
+            jobSlot[0] = job
+            transcribeJobs[postId] = job
+        }
+    }
+
+    private fun toggleVoiceTranscript(rowOrPostId: String) {
+        if (local.value.selectedId != null) {
+            local.value = local.value.copy(selectedId = null)
+        }
+        val post = resolveVoicePost(rowOrPostId) ?: return
+        val postId = post.postId.takeIf { it.isNotEmpty() } ?: return
+        val cur = local.value
+        val existingState = cur.transcriptOverrides[postId]
+            ?: latest.transcriptStates[postId]
+            ?: post.voiceTranscript?.toUiState()
+            ?: post.attachments.firstNotNullOfOrNull { if (it.voiceNote) it.voiceTranscript else null }?.toUiState()
+        if (existingState !is VoiceTranscriptUiState.Ready) return
+        val nextCollapsed = if (postId in cur.collapsedTranscriptPostIds) {
+            cur.collapsedTranscriptPostIds - postId
+        } else {
+            cur.collapsedTranscriptPostIds + postId
+        }
+        local.value = cur.copy(collapsedTranscriptPostIds = nextCollapsed)
+    }
+
+    private fun copyVoiceTranscript(rowOrPostId: String) {
+        if (local.value.selectedId != null) {
+            local.value = local.value.copy(selectedId = null)
+        }
+        val item = rowOf(rowOrPostId)
+        val ready = (item?.voiceTranscript as? VoiceTranscriptUiState.Ready)
+            ?: resolveVoicePost(rowOrPostId)?.let { post ->
+                (
+                    local.value.transcriptOverrides[post.postId]
+                        ?: latest.transcriptStates[post.postId]
+                        ?: post.voiceTranscript?.toUiState()
+                        ?: post.attachments.firstNotNullOfOrNull { if (it.voiceNote) it.voiceTranscript else null }?.toUiState()
+                    ) as? VoiceTranscriptUiState.Ready
+            }
+            ?: return
+        if (ready.text.isNotBlank()) {
+            channel.send(ChatEvent.Copy(ready.text))
+        }
+    }
+
     /** Reports that a picked attachment exceeded the local group attachment size limit. */
     fun reportAttachmentTooLarge() {
         local.value = local.value.copy(attachmentError = UiText.Resource(R.string.group_chat_attachment_too_large))
@@ -1143,7 +1290,7 @@ class MlsGroupChatViewModel(
         avatarWatch?.cancel()
         ownedAgentsJob?.cancel()
         ownedAgentsLoaded = false
-        groupAvatarPath.value = null
+        groupAvatar.value = null to null
         ownedAgentAnchors.value = emptySet()
         channel.reopened()
         local.value = Local()
@@ -1155,6 +1302,8 @@ class MlsGroupChatViewModel(
         cardOpenAttempted.clear()
         cardQueue.clear()
         inputNoticeAt.clear()
+        transcribeJobs.values.forEach { it.cancel() }
+        transcribeJobs.clear()
         ids.value = next
         // The app lock engaged or the account went away: every dialog, sheet and draft of this chat is dropped and the chat closes
         // (a chat not on screen keeps no Back, so it does not close at once when opened again after the unlock).
@@ -1167,7 +1316,7 @@ class MlsGroupChatViewModel(
                 cardSyncJob = null
                 transientNoticeJob?.cancel()
                 transientNoticeJob = null
-                groupAvatarPath.value = null
+                groupAvatar.value = null to null
                 ownedAgentAnchors.value = emptySet()
                 membersRequested = false
                 latestMembersLoading = false
@@ -1177,6 +1326,8 @@ class MlsGroupChatViewModel(
                 cardOpenAttempted.clear()
                 cardQueue.clear()
                 inputNoticeAt.clear()
+                transcribeJobs.values.forEach { it.cancel() }
+                transcribeJobs.clear()
                 local.value = Local()
                 ids.value = null
                 channel.lockBack(ChatEvent.Back)
@@ -1188,12 +1339,16 @@ class MlsGroupChatViewModel(
                 val avatarId = info.group?.avatar?.avatarId
                 if (avatarId == null) {
                     loadedId = null
-                    groupAvatarPath.value = null
+                    groupAvatar.value = null to null
+                } else if (info.avatarPath != null && info.avatarId == avatarId) {
+                    loadedId = avatarId
+                    groupAvatar.value = info.avatarPath to avatarId
                 } else if (avatarId != loadedId) {
                     loadedId = avatarId
+                    groupAvatar.value = null to avatarId
                     val file = (session.loadAvatar(action.accountId, group) as? ClientResult.Ready)?.value
-                    if (ids.value?.account == action.accountId && ids.value?.group == group) {
-                        groupAvatarPath.value = file?.path
+                    if (ids.value?.account == action.accountId && ids.value?.group == group && loadedId == avatarId) {
+                        groupAvatar.value = file?.path to (file?.avatar?.avatarId ?: avatarId)
                     }
                 }
             }
@@ -1343,6 +1498,11 @@ class MlsGroupChatViewModel(
         val slot = id?.removePrefix(MlsGroupChatMapping.POSTED)?.toLongOrNull() ?: return
         val postId = remoteWindowPostId(slot) ?: return
         if (target != null) {
+            transcribeJobs.remove(postId)?.cancel()
+            local.value = local.value.copy(
+                transcriptOverrides = local.value.transcriptOverrides - postId,
+                collapsedTranscriptPostIds = local.value.collapsedTranscriptPostIds - postId
+            )
             session.deleteFailureShown(target.account, target.group)
             session.deletePost(target.account, target.group, postId)
         }

@@ -24,6 +24,7 @@ interface ConversationsRepository {
     suspend fun conversationPin(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationPurge(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun conversationSave_to_notepad(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
+    suspend fun conversationTranscribe_voice(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageAck(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageFocus(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
     suspend fun messageDelete(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply>
@@ -105,6 +106,9 @@ class DefaultConversationsRepository(transport: RepositoryTransport) : SdkReposi
 
     override suspend fun conversationSave_to_notepad(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("conversation.save_to_notepad", "conversation", context, body)
+
+    override suspend fun conversationTranscribe_voice(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
+        executeSecret("conversation.transcribe_voice", "conversation", context, body)
 
     override suspend fun messageAck(context: RepositoryContext, body: SecretBody): CoreResult<SecretReply> =
         executeSecret("message.ack", "message", context, body)

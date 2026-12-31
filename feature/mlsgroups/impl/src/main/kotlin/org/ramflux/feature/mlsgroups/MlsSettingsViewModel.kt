@@ -14,11 +14,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.ramflux.data.MlsAdminKind
 import org.ramflux.data.MlsAdminRules
+import org.ramflux.data.MlsDescriptionError
+import org.ramflux.data.MlsGroupDescription
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsNameError
 import org.ramflux.data.MlsScreenEvents
 import org.ramflux.data.admin
 import org.ramflux.data.setApproval
+import org.ramflux.data.setDescription
 import org.ramflux.data.setName
 
 /**
@@ -36,6 +39,7 @@ class MlsSettingsViewModel @Inject constructor(private val session: MlsGroupSess
     private var collector: Job? = null
     private var lockWatch: Job? = null
     private val draft = MutableStateFlow<String?>(null)
+    private val descriptionDraft = MutableStateFlow<String?>(null)
     private val confirmOff = MutableStateFlow(false)
     private val channel = MlsScreenEvents<MlsSettingsEvent>()
     val events = channel.flow
@@ -48,6 +52,10 @@ class MlsSettingsViewModel @Inject constructor(private val session: MlsGroupSess
             is MlsSettingsAction.Open -> open(action.account, action.groupId)
             is MlsSettingsAction.Draft -> draft.value = action.text
             MlsSettingsAction.Save -> if (ids != null && shown.value.canSave) session.setName(ids.account, ids.group, draft.value.orEmpty())
+            is MlsSettingsAction.DescriptionDraft -> descriptionDraft.value = MlsGroupDescription.sanitizeDraft(action.text)
+            MlsSettingsAction.SaveDescription -> if (ids != null && shown.value.canSaveDescription) {
+                session.setDescription(ids.account, ids.group, descriptionDraft.value.orEmpty())
+            }
             is MlsSettingsAction.Approval -> {
                 val now = shown.value
                 if (ids != null && now.canEdit && !now.busy && !now.paced && now.approval != action.on) {
@@ -74,6 +82,7 @@ class MlsSettingsViewModel @Inject constructor(private val session: MlsGroupSess
             // The unsaved name, the approval-off confirmation and the failure line go with the lock; the screen closes.
             collector?.cancel()
             draft.value = null
+            descriptionDraft.value = null
             confirmOff.value = false
             shown.value = MlsSettingsUi()
             current = null
@@ -82,12 +91,17 @@ class MlsSettingsViewModel @Inject constructor(private val session: MlsGroupSess
         collector?.cancel()
         collector = viewModelScope.launch {
             combine(
-                session.info(account, group),
-                session.timeline(account, group),
-                session.admin(account, group),
+                combine(
+                    session.info(account, group),
+                    session.timeline(account, group),
+                    session.admin(account, group)
+                ) { info, timeline, admin ->
+                    Triple(info, timeline, admin)
+                },
                 draft,
+                descriptionDraft,
                 confirmOff
-            ) { info, timeline, admin, text, ask ->
+            ) { (info, timeline, admin), text, descText, ask ->
                 val g = info.group
                 // A version without groups answered: the controls it makes useless are disabled with its text.
                 val unavailable = admin.lastFailure?.takeIf { it.kind == MlsAdminKind.SETTINGS }?.failure?.unavailable == true ||
@@ -102,6 +116,14 @@ class MlsSettingsViewModel @Inject constructor(private val session: MlsGroupSess
                     MlsGroupSession.graphemes(trimmed) > MlsGroupSession.NAME_MAX -> MlsNameError.TOO_LONG
                     else -> null
                 }
+                val currentDesc = g?.description.orEmpty()
+                val trimmedDesc = MlsGroupDescription.trimPreservingNewlines((descText ?: currentDesc))
+                val descError = when {
+                    descText == null -> null
+                    MlsGroupDescription.hasInvalidControlChars(descText) -> MlsDescriptionError.INVALID
+                    MlsGroupDescription.codePoints(trimmedDesc) > MlsGroupDescription.MAX_CHARS -> MlsDescriptionError.TOO_LONG
+                    else -> null
+                }
                 val action = admin.slot ?: admin.pending?.action
                 val failure = admin.lastFailure?.takeIf { it.kind == MlsAdminKind.SETTINGS }?.failure
                 MlsSettingsUi(
@@ -110,6 +132,16 @@ class MlsSettingsViewModel @Inject constructor(private val session: MlsGroupSess
                     nameError = error,
                     canSave = canEdit && text != null && error == null && trimmed != g.name && !admin.busy && !paced,
                     nameSaving = action?.kind == MlsAdminKind.SETTINGS && action.target == "name",
+                    description = currentDesc,
+                    descriptionDraft = descText ?: currentDesc,
+                    descriptionError = descError,
+                    canSaveDescription = canEdit &&
+                        descText != null &&
+                        descError == null &&
+                        trimmedDesc != currentDesc &&
+                        !admin.busy &&
+                        !paced,
+                    descriptionSaving = action?.kind == MlsAdminKind.SETTINGS && action.target == "description",
                     approval = g?.approval ?: false,
                     approvalKnown = g != null,
                     approvalSaving = action?.kind == MlsAdminKind.SETTINGS && action.target == "approval",

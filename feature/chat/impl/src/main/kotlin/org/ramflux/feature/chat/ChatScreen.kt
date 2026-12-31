@@ -88,6 +88,7 @@ import java.util.Locale
 import org.ramflux.data.ChatReaction
 import org.ramflux.data.IdentityReviewError
 import org.ramflux.data.IdentityState
+import org.ramflux.data.VoiceTranscriptUiState
 import org.ramflux.designsystem.Bidi
 import org.ramflux.designsystem.LocalAppLockCovered
 import org.ramflux.designsystem.LocalRFTheme
@@ -703,7 +704,13 @@ private fun ChatHeader(
         null,
         {
             if (group) {
-                KitAvatar(initial.orEmpty(), AVATAR, KitAvatarKind.Channel, imagePath = state.peerAvatarPath)
+                KitAvatar(
+                    initial.orEmpty(),
+                    AVATAR,
+                    KitAvatarKind.Channel,
+                    imagePath = state.peerAvatarPath,
+                    imageCacheKey = state.peerAvatarCacheKey
+                )
             } else if (initial == null) {
                 KitAvatar("", AVATAR, KitAvatarKind.Channel)
             } else {
@@ -812,12 +819,24 @@ private fun placed(entries: List<Entry>): List<Placed> = entries.mapIndexed { in
     Placed(entry, if (entry is Entry.Row && previous is Entry.Row) MESSAGE_SPACE else CHIP_SPACE)
 }
 
+internal fun isRedundantPrxApprovalWrapperTask(record: org.ramflux.data.TaskRecord): Boolean {
+    if (!record.id.startsWith(PRX_WRAPPER_TASK_PREFIX)) return false
+    return record.state.trim().lowercase(java.util.Locale.ROOT) in PRX_WRAPPER_PENDING_STATES
+}
+
+private const val PRX_WRAPPER_TASK_PREFIX = "prx-"
+private val PRX_WRAPPER_PENDING_STATES = setOf("proposed", "needs_me")
+
 private fun entries(state: ChatState, zone: ZoneId): List<Entry> {
     val result = ArrayList<Entry>(state.rows.size + 8)
+    val hasInlineApprovals = state.agentApprovals.isNotEmpty()
     if (state.loadingOlder) result += Entry.Older
     var day: LocalDate? = null
     val seenDays = HashMap<LocalDate, Int>()
     state.rows.forEach { row ->
+        if (hasInlineApprovals && row is TaskItem && isRedundantPrxApprovalWrapperTask(row.task)) {
+            return@forEach
+        }
         val date = row.sentAt?.takeIf { it > 0L }?.let { Instant.ofEpochSecond(it).atZone(zone).toLocalDate() }
         if (date != null && date != day) {
             val occurrence = seenDays[date] ?: 0
@@ -828,7 +847,7 @@ private fun entries(state: ChatState, zone: ZoneId): List<Entry> {
         if (row.id == state.firstUnreadId) result += Entry.Unread
         result += Entry.Row(row)
     }
-    if (state.peerTyping) result += Entry.Typing
+    if (state.peerTyping && !hasInlineApprovals) result += Entry.Typing
     return result
 }
 
@@ -841,7 +860,7 @@ private fun Timeline(
     onAction: (ChatAction) -> Unit,
     onOpenReactionDetails: (List<ReactionCount>) -> Unit
 ) {
-    val list = remember(state.rows, state.firstUnreadId, state.peerTyping, state.loadingOlder, stamps.zone) {
+    val list = remember(state.rows, state.firstUnreadId, state.peerTyping, state.agentApprovals, state.loadingOlder, stamps.zone) {
         placed(entries(state, stamps.zone)).asReversed()
     }
     val actionsLabel = stringResource(R.string.chat_message_actions)
@@ -1546,7 +1565,7 @@ private fun Notices(state: ChatState, onAction: (ChatAction) -> Unit) {
         )
     val notes = listOfNotNull(state.deliveryNotice)
     val erase = state.erase
-    val showStopAgent = state.titleAi && state.peerTyping
+    val showStopAgent = state.titleAi && state.peerTyping && state.agentApprovals.isEmpty()
     if (failures.isEmpty() && notes.isEmpty() && erase == null && !showStopAgent) return
     Column(
         Modifier.fillMaxWidth().padding(horizontal = gap.dp, vertical = (gap * .5f).dp),
@@ -1757,6 +1776,10 @@ private fun androidx.compose.foundation.layout.BoxScope.ForwardChooser(
 /** The actions the read model and the SDK support for a message; nothing else is offered. */
 private enum class MessageAction {
     REPLY,
+    TRANSCRIBE_VOICE,
+    HIDE_TRANSCRIPT,
+    SHOW_TRANSCRIPT,
+    COPY_TRANSCRIPT,
     SAVE_TO_NOTEPAD,
     FORWARD,
     COPY,
@@ -1767,6 +1790,25 @@ private enum class MessageAction {
     DISCARD,
     DELETE_SEND,
     REMOVE
+}
+
+private fun MutableList<MessageAction>.addVoiceTranscriptActions(row: MessageItem) {
+    val hasPlayableVoiceNote = row.attachments.any {
+        it.voiceNote &&
+            it.status != AttachmentStatus.EXPIRED &&
+            it.status != AttachmentStatus.REVOKED &&
+            it.status != AttachmentStatus.NOT_ON_DEVICE
+    }
+    if (!hasPlayableVoiceNote) return
+    when (row.voiceTranscript) {
+        VoiceTranscriptUiState.Idle, VoiceTranscriptUiState.NoSpeech, is VoiceTranscriptUiState.Failed ->
+            add(MessageAction.TRANSCRIBE_VOICE)
+        is VoiceTranscriptUiState.Ready -> {
+            add(if (row.voiceTranscriptCollapsed) MessageAction.SHOW_TRANSCRIPT else MessageAction.HIDE_TRANSCRIPT)
+            add(MessageAction.COPY_TRANSCRIPT)
+        }
+        is VoiceTranscriptUiState.Loading -> Unit
+    }
 }
 
 private fun actionsFor(row: MessageItem, group: Boolean = false, isNotepad: Boolean = false): List<MessageAction> = buildList {
@@ -1785,6 +1827,7 @@ private fun actionsFor(row: MessageItem, group: Boolean = false, isNotepad: Bool
         }
         if (row.line != null || row.deleted) return@buildList
         add(MessageAction.REPLY)
+        addVoiceTranscriptActions(row)
         if (!isNotepad) add(MessageAction.SAVE_TO_NOTEPAD)
         if (text) {
             add(MessageAction.COPY)
@@ -1814,6 +1857,7 @@ private fun actionsFor(row: MessageItem, group: Boolean = false, isNotepad: Bool
     }
     if (!row.deleted && !row.placeholder) {
         add(MessageAction.REPLY)
+        if (!row.service) addVoiceTranscriptActions(row)
         if (!isNotepad) add(MessageAction.SAVE_TO_NOTEPAD)
     }
     if (forwardable(row)) add(MessageAction.FORWARD)
@@ -1865,6 +1909,10 @@ private fun androidx.compose.foundation.layout.BoxScope.CardMessageActions(
     val entries = actions.map { action ->
         when (action) {
             MessageAction.REPLY -> KitMenuEntry(stringResource(R.string.ui_reply), "reply")
+            MessageAction.TRANSCRIBE_VOICE -> KitMenuEntry(stringResource(R.string.voice_transcribe_action), "languages")
+            MessageAction.HIDE_TRANSCRIPT -> KitMenuEntry(stringResource(R.string.voice_transcribe_hide), "eye-off")
+            MessageAction.SHOW_TRANSCRIPT -> KitMenuEntry(stringResource(R.string.voice_transcribe_show), "message-square-text")
+            MessageAction.COPY_TRANSCRIPT -> KitMenuEntry(stringResource(R.string.voice_transcribe_copy), "copy")
             MessageAction.SAVE_TO_NOTEPAD -> KitMenuEntry(stringResource(R.string.notepad_save_action), "bookmark")
             MessageAction.DELETE_FOR_ME -> KitMenuEntry(
                 stringResource(R.string.ui_delete_for_me),
@@ -1950,6 +1998,10 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
     val entries = actions.map { action ->
         when (action) {
             MessageAction.REPLY -> KitMenuEntry(stringResource(R.string.ui_reply), "reply")
+            MessageAction.TRANSCRIBE_VOICE -> KitMenuEntry(stringResource(R.string.voice_transcribe_action), "languages")
+            MessageAction.HIDE_TRANSCRIPT -> KitMenuEntry(stringResource(R.string.voice_transcribe_hide), "eye-off")
+            MessageAction.SHOW_TRANSCRIPT -> KitMenuEntry(stringResource(R.string.voice_transcribe_show), "message-square-text")
+            MessageAction.COPY_TRANSCRIPT -> KitMenuEntry(stringResource(R.string.voice_transcribe_copy), "copy")
             MessageAction.SAVE_TO_NOTEPAD -> KitMenuEntry(stringResource(R.string.notepad_save_action), "bookmark")
             MessageAction.FORWARD -> KitMenuEntry(stringResource(R.string.chat_action_forward), "forward")
             MessageAction.COPY -> KitMenuEntry(stringResource(R.string.chat_action_copy), "copy")
@@ -2070,6 +2122,14 @@ private fun androidx.compose.foundation.layout.BoxScope.MessageActions(
                 else -> onAction(
                     when (actions[index]) {
                         MessageAction.REPLY -> ChatAction.Reply
+                        MessageAction.TRANSCRIBE_VOICE -> ChatAction.TranscribeVoiceNote(
+                            row.id,
+                            force = row.voiceTranscript is VoiceTranscriptUiState.NoSpeech ||
+                                row.voiceTranscript is VoiceTranscriptUiState.Failed
+                        )
+                        MessageAction.HIDE_TRANSCRIPT, MessageAction.SHOW_TRANSCRIPT ->
+                            ChatAction.ToggleVoiceTranscript(row.id)
+                        MessageAction.COPY_TRANSCRIPT -> ChatAction.CopyVoiceTranscript(row.id)
                         MessageAction.SAVE_TO_NOTEPAD -> ChatAction.SaveToNotepad(row.id)
                         MessageAction.FORWARD -> ChatAction.Forward()
                         MessageAction.COPY -> ChatAction.Copy

@@ -34,6 +34,7 @@ import org.ramflux.sdk.SendChanged
 import org.ramflux.sdk.SendStatusMetadataReader
 import org.ramflux.sdk.SubscriptionFilter
 import org.ramflux.sdk.TimelineAttachment
+import org.ramflux.sdk.VoiceTranscriptUpdated
 
 /** Directory pages read at most to resolve titles for the storage screen. */
 private const val TITLE_PAGES = 50
@@ -188,6 +189,46 @@ class DefaultMessageHistoryRepository internal constructor(
         }
     }
 
+    override suspend fun transcribeVoiceNote(
+        account: String,
+        conversation: String,
+        message: String,
+        uiLocale: String,
+        languageHint: String,
+        force: Boolean,
+        operationId: String,
+    ): ClientResult<VoiceTranscriptRecord> {
+        if (!identity(account) || !identity(conversation) || !identity(message) || !identity(operationId)) return invalid()
+        val cleanHint = languageHint.trim().ifEmpty { "auto" }.take(32)
+        val cleanLocale = uiLocale.trim().ifEmpty { "en" }.take(64)
+        val body = buildJsonObject {
+            put("conversation_id", conversation)
+            put("message_id", message)
+            put("language_hint", cleanHint)
+            put("ui_locale", cleanLocale)
+            put("force", force)
+        }
+        val rpc = source.executeOptionalClassifiedReply(
+            method = CONVERSATION_TRANSCRIBE_VOICE_METHOD,
+            sdkApi = "conversation",
+            context = RepositoryContext(account, operationId, deadlineUnixMs = clock() + TRANSCRIBE_DEADLINE_MS),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Failure -> if (rpc.error is CoreError.UnsupportedVersion) {
+                ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+            } else {
+                ClientResult.Failed(rpc.error.appProblem())
+            }
+            is CoreResult.Success -> when (val decoded = MessageHistoryMetadataReader.voiceTranscript(rpc.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
+                is CoreResult.Success -> ClientResult.Ready(decoded.value.toRecord())
+            }
+        }
+    }
+
     fun clearPendingReads(account: String) {
         val jobsToCancel = ArrayList<Job>()
         synchronized(pendingReadTargets) {
@@ -337,15 +378,17 @@ class DefaultMessageHistoryRepository internal constructor(
             val effectiveOwn = row.own || isNotepad
             val author = row.senderRoot?.takeIf { !effectiveOwn }?.let { peers[it] }
             val played = effectiveOwn || row.voicePlayed || voicePlayedStore.isPlayed(account, row.conversationId, row.id)
+            val hydratedTranscript = if (row.deleted) null else row.voiceTranscript?.toRecord()
             MessageSummary(
                 row.id, row.sender, effectiveOwn, row.deleted, row.text, row.createdAt, row.revision, row.edited,
                 row.reactions.map { MessageReaction(it.token, it.count, it.mine, it.actors) },
                 row.receipts.map { MessageReceipt(it.deviceId, it.state) },
                 row.replyPreview, row.placeholder, row.service,
-                if (row.deleted) emptyList() else row.attachments.map { attachment(row, it, played) },
+                if (row.deleted) emptyList() else row.attachments.map { attachment(row, it, played, hydratedTranscript) },
                 senderName = author?.name, senderAi = author?.ai == true, serviceAction = row.serviceAction,
                 hlcMs = row.hlcMs,
                 voicePlayed = played,
+                voiceTranscript = hydratedTranscript,
                 sourceLabel = if (row.deleted) null else row.sourceLabel,
             )
         }
@@ -353,7 +396,12 @@ class DefaultMessageHistoryRepository internal constructor(
     }
 
     /** The SDK reader's attachment reference as the media layer's model; key material never reaches either. */
-    private fun attachment(row: MessageHistoryEntry, item: TimelineAttachment, played: Boolean) = MediaAttachment(
+    private fun attachment(
+        row: MessageHistoryEntry,
+        item: TimelineAttachment,
+        played: Boolean,
+        rowTranscript: VoiceTranscriptRecord? = null,
+    ) = MediaAttachment(
         row.id, item.index, MediaAttachment.kindOf(item.mimeType, item.fileName), item.mimeType, item.fileName, item.size,
         item.thumbnail?.let { MediaThumbnail(it.mimeType, it.width, it.height, it.bytes) }, item.expiresAt,
         conversation = row.conversationId,
@@ -364,6 +412,7 @@ class DefaultMessageHistoryRepository internal constructor(
         voiceNote = item.voiceNote,
         voicePlayed = if (item.voiceNote) played else false,
         waveform = item.waveform,
+        voiceTranscript = if (item.voiceNote) (item.voiceTranscript?.toRecord() ?: rowTranscript) else null,
     )
 
     override suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader> {
@@ -741,11 +790,13 @@ class DefaultMessageHistoryRepository internal constructor(
                     val erase = signal.erase
                     val sendChanged = signal.sendChanged
                     val agentProgress = signal.agentProgress
+                    val voiceTranscript = signal.voiceTranscript
                     val conversationId = signal.conversationId
                         ?: typing?.conversationId
                         ?: erase?.conversationId
                         ?: sendChanged?.conversationId
                         ?: agentProgress?.conversationId
+                        ?: voiceTranscript?.conversationId
                     if (sendChanged != null) {
                         recordSendChanged(account, sendChanged)
                         if (sendChanged.deliveryState == SendChanged.SUBMITTED) {
@@ -756,7 +807,8 @@ class DefaultMessageHistoryRepository internal constructor(
                         typing == null &&
                         erase == null &&
                         sendChanged == null &&
-                        agentProgress == null
+                        agentProgress == null &&
+                        voiceTranscript == null
                     if (shouldRefresh) {
                         invalidateHeader(account, conversationId, refreshPeers = true)
                     }
@@ -792,6 +844,7 @@ class DefaultMessageHistoryRepository internal constructor(
                                         agent = it.agent
                                     )
                                 },
+                                voiceTranscript = voiceTranscript?.toSignal(),
                                 conversationId = conversationId
                             )
                         )
@@ -1155,6 +1208,8 @@ class DefaultMessageHistoryRepository internal constructor(
         private const val HEADER_CACHE_LIMIT = 128
         private const val HEADER_CACHE_TTL_MS = 30_000L
         private const val VOICE_PLAYED_METHOD = "message.voice_played"
+        private const val CONVERSATION_TRANSCRIBE_VOICE_METHOD = "conversation.transcribe_voice"
+        private const val TRANSCRIBE_DEADLINE_MS = 180_000L
         private const val CONVERSATION_HIDE_METHOD = "conversation.hide"
         private const val CONVERSATION_PURGE_METHOD = "conversation.purge"
         private const val CONVERSATION_NOTEPAD_GET_METHOD = "conversation.notepad.get"
@@ -1181,7 +1236,8 @@ class DefaultMessageHistoryRepository internal constructor(
             "message.transient",
             HistoryErase.TOPIC,
             SendChanged.TOPIC,
-            AgentProgress.TOPIC
+            AgentProgress.TOPIC,
+            VoiceTranscriptUpdated.TOPIC,
         )
     }
 

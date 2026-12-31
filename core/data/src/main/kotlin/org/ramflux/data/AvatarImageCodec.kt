@@ -44,7 +44,8 @@ object AvatarImageCodec {
                     } finally {
                         if (scaled !== cropped) scaled.recycle()
                     }
-                    target = (target * 3) / 4
+                    val next = (target * 3) / 4
+                    target = if (target > MIN_PX && next < MIN_PX) MIN_PX else next
                 }
                 return null
             } finally {

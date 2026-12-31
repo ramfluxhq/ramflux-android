@@ -1021,4 +1021,100 @@ class ThrottledRepositoryTransportTest {
         assertTrue(withTimeout(2_000L) { fourthAvatar.await() } is CoreResult.Success)
         assertTrue(fourthAvatarEntered.isCompleted)
     }
+
+    @Test fun round21UserMutationsAndCallMediaBypassSaturatedAccountPermitsWhileNonBypassQueues() = runBlocking {
+        val threeHeld = CompletableDeferred<Unit>()
+        val releaseHeld = CompletableDeferred<Unit>()
+        val queuedFourthEntered = CompletableDeferred<Unit>()
+        val heldCount = AtomicInteger(0)
+
+        val inner = object : RepositoryTransport {
+            override suspend fun execute(request: CoreRequest): CoreResult<JsonObject> {
+                if (request.method == "group.avatar.get") {
+                    val n = heldCount.incrementAndGet()
+                    if (n == 3) threeHeld.complete(Unit)
+                    if (n == 4) queuedFourthEntered.complete(Unit)
+                    releaseHeld.await()
+                }
+                return CoreResult.Success(JsonObject(emptyMap()))
+            }
+
+            override suspend fun executeSecret(request: SecretRequest): CoreResult<SecretReply> {
+                return try {
+                    readBody(request.body)
+                    if (request.method == "group.avatar.get") {
+                        val n = heldCount.incrementAndGet()
+                        if (n == 3) threeHeld.complete(Unit)
+                        if (n == 4) queuedFourthEntered.complete(Unit)
+                        releaseHeld.await()
+                    }
+                    CoreResult.Success(secretReply())
+                } finally {
+                    request.body.close()
+                }
+            }
+
+            override fun updates(filter: SubscriptionFilter): Flow<CoreUpdate> = emptyFlow()
+        }
+
+        val transport = ThrottledRepositoryTransport(inner, maxConcurrentPerAccount = 3, delayFn = {})
+        val saturating = List(3) { idx ->
+            async(Dispatchers.Default) {
+                transport.execute(
+                    CoreRequest("group.avatar.get", "group", "acct-r21", "hold-$idx", buildJsonObject { put("group_id", "g1") })
+                )
+            }
+        }
+        withTimeout(3_000L) { threeHeld.await() }
+
+        val r21BypassMethods = listOf(
+            "conversation.archive",
+            "conversation.hide",
+            "conversation.pin",
+            "conversation.purge",
+            "conversation.save_to_notepad",
+            "conversation.transcribe_voice",
+            "group.archive",
+            "group.hide",
+            "group.pin",
+            "group.purge",
+            "group.avatar.set",
+            "group.avatar.clear",
+            "group.settings.set",
+            "agent.approval.decide",
+            "call.invite",
+            "call.answer",
+            "call.reject",
+            "call.hangup",
+            "call.media.open",
+            "call.media.set_muted",
+            "call.media.set_video",
+            "call.media.audio_route",
+            "call.media.audio_active",
+            "call.media.close"
+        )
+        for (method in r21BypassMethods) {
+            assertTrue("$method must be registered in PRIORITY_BYPASS_METHODS", method in ThrottledRepositoryTransport.PRIORITY_BYPASS_METHODS)
+            val res = withTimeout(1_500L) {
+                transport.execute(
+                    CoreRequest(method, "conversation", "acct-r21", "bypass-$method", JsonObject(emptyMap()))
+                )
+            }
+            assertTrue("$method must bypass saturated Semaphore(3)", res is CoreResult.Success)
+        }
+
+        // Negative control: non-bypass Actor method remains queued behind saturated Semaphore(3).
+        val queuedFourth = async(Dispatchers.Default) {
+            transport.execute(
+                CoreRequest("group.avatar.get", "group", "acct-r21", "hold-4", buildJsonObject { put("group_id", "g1") })
+            )
+        }
+        delay(80L)
+        assertFalse("non-bypass method must remain queued behind saturated Semaphore(3)", queuedFourthEntered.isCompleted)
+
+        releaseHeld.complete(Unit)
+        assertTrue(saturating.awaitAll().all { it is CoreResult.Success })
+        assertTrue(withTimeout(2_000L) { queuedFourth.await() } is CoreResult.Success)
+        assertTrue(queuedFourthEntered.isCompleted)
+    }
 }

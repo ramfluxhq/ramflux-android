@@ -40,6 +40,8 @@ data class MediaAttachment(
     val voicePlayed: Boolean = false,
     /** Normalized `0..=100` waveform bars (canonically 64). */
     val waveform: List<Int>? = null,
+    /** Hydrated on-device speech-to-text transcript for this voice note, when cached in Core. */
+    val voiceTranscript: VoiceTranscriptRecord? = null,
 ) {
     /**
      * Width over height from data in the message only, clamped so a row never jumps (design 5.9): the declared size,

@@ -6,15 +6,19 @@ package org.ramflux.feature.conversations
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +34,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -359,5 +364,275 @@ class PersonalNotepadConversationsTest {
             ConversationsEvent.OpenChat("a", notepadId, NotepadSpec.DEFAULT_TITLE, null),
             events.single()
         )
+    }
+
+    @Test
+    fun confirmDeleteConversationAlwaysClearsBusySpinnerInFinallyOnAccountSwitchOrThrow() = runTest(timeout = 5.seconds) {
+        val statusFlow = MutableStateFlow(ClientSnapshot(ClientPhase.OPEN, generation = 1, appLock = AppLockPhase.OPEN))
+        val session = object : ClientSessionRepository {
+            override val status: StateFlow<ClientSnapshot> = statusFlow
+            override suspend fun foreground() = Unit
+            override suspend fun background() = Unit
+            override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
+        }
+        var activeAccount = "a"
+        val accountRevs = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+        val accounts = object : AccountAccessRepository {
+            override val revisions: Flow<Int> = accountRevs
+            override suspend fun list(): ClientResult<AccountCatalog> = ClientResult.Ready(
+                AccountCatalog(
+                    listOf(
+                        AccountSummary("a", "Acct A", activeAccount == "a", "unlocked"),
+                        AccountSummary("b", "Acct B", activeAccount == "b", "unlocked")
+                    ),
+                    activeAccount
+                )
+            )
+            override suspend fun select(id: String): ClientResult<Unit> {
+                activeAccount = id
+                accountRevs.tryEmit(1)
+                return ClientResult.Ready(Unit)
+            }
+            override suspend fun setup(action: AccountSetupAction): ClientResult<Unit> = ClientResult.Ready(Unit)
+        }
+        var purgeMode = "switch_account"
+        val directory = object : ConversationDirectoryRepository {
+            override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> = ClientResult.Ready(
+                ConversationPage(
+                    listOf(
+                        ConversationSummary(
+                            id = notepadId,
+                            title = "",
+                            unread = 0uL,
+                            archived = false,
+                            isUnread = false,
+                            lastActivity = null,
+                            preview = ConversationPreview.None,
+                            isNotepad = true
+                        )
+                    ),
+                    null
+                )
+            )
+            override suspend fun purge(account: String, conversation: String, groupId: String?): ClientResult<Unit> {
+                return when (purgeMode) {
+                    "switch_account" -> {
+                        activeAccount = "b"
+                        accountRevs.tryEmit(2)
+                        ClientResult.Ready(Unit)
+                    }
+                    "cancel" -> throw CancellationException("cancelled purge")
+                    else -> throw IllegalStateException("simulated purge crash")
+                }
+            }
+            override suspend fun searchAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun openAvailability(account: String, conversation: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override fun changes(account: String): Flow<ClientResult<ConversationChange>> = MutableSharedFlow()
+        }
+        val vm = ConversationsViewModel(
+            directory = directory,
+            accounts = accounts,
+            session = session
+        ).also { it.work = UnconfinedTestDispatcher(testScheduler) }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        vm.onAction(ConversationsAction.Visible(true))
+        runCurrent()
+
+        // 1. Mid-flight account switch during purge must still clear confirmDeleteTarget & mutatingConversation in finally.
+        vm.onAction(ConversationsAction.AskDeleteConversation(notepadId))
+        assertEquals(notepadId, vm.state.value.confirmDeleteTarget?.id)
+        vm.onAction(ConversationsAction.ConfirmDeleteConversation)
+        runCurrent()
+        assertFalse("mutatingConversation must never wedge true across account switch", vm.state.value.mutatingConversation)
+        assertNull("confirmDeleteTarget must be cleared in finally", vm.state.value.confirmDeleteTarget)
+
+        // 2. Negative control: unexpected runtime exception inside purge still resets mutatingConversation & confirmDeleteTarget.
+        purgeMode = "throw"
+        vm.onAction(ConversationsAction.AskDeleteConversation(notepadId))
+        assertEquals(notepadId, vm.state.value.confirmDeleteTarget?.id)
+        vm.onAction(ConversationsAction.ConfirmDeleteConversation)
+        runCurrent()
+        assertFalse("mutatingConversation must reset to false even on exception", vm.state.value.mutatingConversation)
+        assertNull("confirmDeleteTarget must reset to null even on exception", vm.state.value.confirmDeleteTarget)
+
+        // 3. Cancellation inside purge also resets mutatingConversation & confirmDeleteTarget in finally.
+        purgeMode = "cancel"
+        vm.onAction(ConversationsAction.AskDeleteConversation(notepadId))
+        assertEquals(notepadId, vm.state.value.confirmDeleteTarget?.id)
+        vm.onAction(ConversationsAction.ConfirmDeleteConversation)
+        runCurrent()
+        assertFalse("mutatingConversation must reset to false on cancellation", vm.state.value.mutatingConversation)
+        assertNull("confirmDeleteTarget must reset to null on cancellation", vm.state.value.confirmDeleteTarget)
+    }
+
+    @Config(qualifiers = "zh-rCN-w360dp-h800dp-xxhdpi")
+    @Test
+    fun clearNotepadConfirmDialogKeepsChineseConfirmButtonLabelSingleLineWhileBusy() {
+        val notepadItem = ConversationItem(
+            id = notepadId,
+            title = NotepadSpec.DEFAULT_TITLE,
+            summary = uiText(R.string.notepad_subtitle),
+            unread = "0",
+            hasUnread = false,
+            timestamp = UiText.Data("12:25"),
+            isNotepad = true
+        )
+        compose.setContent {
+            RamfluxTheme {
+                ConversationsScreen(
+                    state = ConversationsState(
+                        accountId = "a",
+                        accountLabel = "QA-iOS-H1",
+                        rows = persistentListOf(notepadItem),
+                        loaded = true,
+                        confirmDeleteTarget = notepadItem,
+                        mutatingConversation = true
+                    ),
+                    onAction = {},
+                    rooted = true
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-delete-confirm-confirm-spinner", useUnmergedTree = true).assertExists()
+        val labelNode = compose.onAllNodesWithText("清空记事本", useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .first { SemanticsActions.GetTextLayoutResult in it.config }
+        val layouts = mutableListOf<TextLayoutResult>()
+        val fetched = labelNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+        assertEquals(true, fetched)
+        assertEquals("清空记事本 button label must stay single-line while spinner is active", 1, layouts.single().lineCount)
+    }
+
+    @Test
+    fun mlsGroupAvatarReplacementAtSameLocalPathUpdatesConversationRowCacheKeyImmediately() = runTest(timeout = 5.seconds) {
+        val statusFlow = MutableStateFlow(ClientSnapshot(ClientPhase.OPENING, generation = 0, appLock = AppLockPhase.OPEN))
+        val session = object : ClientSessionRepository {
+            override val status: StateFlow<ClientSnapshot> = statusFlow
+            override suspend fun foreground() = Unit
+            override suspend fun background() = Unit
+            override suspend fun availability(feature: ClientFeature): ClientResult<Unit> = ClientResult.Ready(Unit)
+        }
+        val accountRevs = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+        val accounts = object : AccountAccessRepository {
+            override val revisions: Flow<Int> = accountRevs
+            override suspend fun list(): ClientResult<AccountCatalog> = ClientResult.Ready(
+                AccountCatalog(listOf(AccountSummary("a", "Acct A", true, "unlocked")), "a")
+            )
+            override suspend fun select(id: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun setup(action: AccountSetupAction): ClientResult<Unit> = ClientResult.Ready(Unit)
+        }
+        val samePath = "/tmp/group-g1-fixed.png"
+        val bus = MutableSharedFlow<org.ramflux.data.MlsGroupSignal>(extraBufferCapacity = 8)
+        var currentAvatar: org.ramflux.data.MlsGroupAvatar? = org.ramflux.data.MlsGroupAvatar("av-1", 10L)
+        var avatarGets = 0
+
+        val directory = object : ConversationDirectoryRepository {
+            override suspend fun page(account: String, cursor: String?): ClientResult<ConversationPage> = ClientResult.Ready(
+                ConversationPage(
+                    listOf(
+                        ConversationSummary(
+                            id = "g1",
+                            title = "Core Group",
+                            unread = 0uL,
+                            archived = false,
+                            isUnread = false,
+                            preview = ConversationPreview.Text("hi"),
+                            lastActivity = 1_798_000_000L,
+                            group = true,
+                            groupId = "g1"
+                        )
+                    ),
+                    null
+                )
+            )
+            override suspend fun searchAvailability(): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override suspend fun openAvailability(account: String, conversation: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+            override fun changes(account: String): Flow<ClientResult<ConversationChange>> = MutableSharedFlow()
+        }
+        val mlsRepo = object : org.ramflux.data.MlsGroupRepository by org.ramflux.data.UnavailableMlsGroups {
+            override suspend fun pendingJoins(account: String): ClientResult<List<org.ramflux.data.MlsGroupPending>> =
+                ClientResult.Ready(emptyList())
+            override suspend fun avatarGet(account: String, groupId: String): ClientResult<org.ramflux.data.MlsGroupAvatarFile> {
+                avatarGets += 1
+                return ClientResult.Ready(org.ramflux.data.MlsGroupAvatarFile(currentAvatar, samePath))
+            }
+            override suspend fun info(account: String, groupId: String): ClientResult<org.ramflux.data.MlsGroup> = ClientResult.Ready(
+                org.ramflux.data.MlsGroup(
+                    groupId = groupId,
+                    name = "Core Group",
+                    members = 3L,
+                    agents = 0L,
+                    approval = false,
+                    myRole = org.ramflux.data.MlsGroupRole.OWNER,
+                    hostNode = null,
+                    hostIpVisible = false,
+                    push = org.ramflux.data.MlsGroupPush.ALL,
+                    catchUp = org.ramflux.data.MlsGroupCatchUp.IDLE,
+                    catchUpDone = 0L,
+                    catchUpTotal = 0L,
+                    privacyDelayArmed = false,
+                    privacySendAfter = null,
+                    quotaPost = null,
+                    quotaCommit = null,
+                    lastLogSeq = 1L,
+                    lastActivityAt = 1_798_000_000L,
+                    unread = 0L,
+                    unreadMentions = 0L,
+                    readLogSeq = 1L,
+                    lastPost = null,
+                    avatar = currentAvatar
+                )
+            )
+            override fun events(account: String): Flow<org.ramflux.data.MlsGroupSignal> = bus
+        }
+
+        val mlsSession = org.ramflux.data.MlsGroupSession(mlsRepo, backgroundScope)
+        val vm = ConversationsViewModel(
+            directory = directory,
+            accounts = accounts,
+            session = session,
+            identity = org.ramflux.data.UnavailableContactIdentity,
+            avatars = org.ramflux.data.NoOpAvatarRepository,
+            mlsGroups = mlsSession
+        ).also { it.work = UnconfinedTestDispatcher(testScheduler) }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        vm.onAction(ConversationsAction.Visible(true))
+        statusFlow.value = ClientSnapshot(ClientPhase.OPEN, generation = 1, appLock = AppLockPhase.OPEN)
+        runCurrent()
+
+        assertEquals(samePath, vm.state.value.groupAvatarPaths["g1"])
+        assertEquals("av-1", vm.state.value.groupAvatarIds["g1"])
+
+        // Live avatar replacement event (`av-1` -> `av-2`) updates Conversation List row cache key immediately without manual refresh!
+        val getsBefore = avatarGets
+        val nextAv = org.ramflux.data.MlsGroupAvatar("av-2", 20L)
+        currentAvatar = nextAv
+        bus.emit(
+            org.ramflux.data.MlsGroupSignal.Service(
+                "g1",
+                org.ramflux.data.MlsGroupPost(
+                    logSeq = 2L,
+                    postId = "",
+                    author = null,
+                    appendedAt = 1_798_000_050_000L,
+                    kind = org.ramflux.data.MlsGroupPostKind.SETTINGS,
+                    text = null,
+                    replyTo = null,
+                    mentions = emptyList(),
+                    state = org.ramflux.data.MlsGroupPostState.Sent(2L),
+                    changes = emptyList(),
+                    settingsName = null,
+                    settingsApproval = null,
+                    by = null,
+                    settingsAvatar = nextAv
+                )
+            )
+        )
+        runCurrent()
+
+        assertTrue("Conversations tab must refetch group.avatar.get on avatar_id change", avatarGets > getsBefore)
+        assertEquals(samePath, vm.state.value.groupAvatarPaths["g1"])
+        assertEquals("av-2", vm.state.value.groupAvatarIds["g1"])
     }
 }

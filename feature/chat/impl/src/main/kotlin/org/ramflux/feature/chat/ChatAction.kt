@@ -62,6 +62,15 @@ sealed interface ChatAction {
 
     /** Marks an incoming voice note as played locally and dispatches `message.voice_played` / `group.voice_played`. */
     data class MarkVoicePlayed(val messageId: String) : ChatAction
+
+    /** Runs on-device TinyASR voice-note speech-to-text (`conversation.transcribe_voice`) for [messageId]. */
+    data class TranscribeVoiceNote(val messageId: String, val force: Boolean = false) : ChatAction
+
+    /** Toggles per-session local collapse/expand visibility of an already-transcribed voice note with zero extra RPCs. */
+    data class ToggleVoiceTranscript(val messageId: String) : ChatAction
+
+    /** Copies the completed transcript text of voice note [messageId] to the system clipboard. */
+    data class CopyVoiceTranscript(val messageId: String) : ChatAction
     data object Back : ChatAction
     data class Select(val id: String) : ChatAction
     data object Dismiss : ChatAction

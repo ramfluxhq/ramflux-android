@@ -92,6 +92,7 @@ internal object MlsGroupMapping {
         value.voiceNote,
         value.voicePlayed,
         value.waveform,
+        value.voiceTranscript?.toRecord(),
     )
 
     fun edit(value: MlsEditResultMetadata) =
@@ -175,6 +176,7 @@ internal object MlsGroupMapping {
         hidden = value.hidden,
         pinned = value.pinned,
         pinOrder = value.pinOrder,
+        description = value.description,
     )
 
     fun warning(code: MlsWarningCode): MlsGroupWarning = when (code) {
@@ -297,6 +299,10 @@ internal object MlsGroupMapping {
         closerReason = value.closerReason,
         surfaceRef = value.surfaceRef,
         surfaceId = value.surfaceId,
+        voiceTranscript = value.voiceTranscript?.toRecord(),
+        settingsDescription = value.settings?.description,
+        settingsAvatar = value.settings?.avatar?.let(::avatar),
+        settingsAvatarCleared = value.settings?.avatarCleared ?: false,
     )
 
     fun history(value: MlsHistoryMetadata) =
@@ -333,6 +339,9 @@ internal object MlsGroupMapping {
         )
         is MlsEventMetadata.MutationRefused -> MlsGroupSignal.MutationRefused(
             value.groupId, value.postId, value.operationId, value.reason,
+        )
+        is MlsEventMetadata.VoiceTranscript -> MlsGroupSignal.VoiceTranscript(
+            value.groupId, value.postId, value.update.toSignal(),
         )
         is MlsEventMetadata.Skipped -> null
     }

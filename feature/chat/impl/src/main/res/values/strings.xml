@@ -620,4 +620,13 @@
     <string name="chat_reactions_sheet_title">Reactions</string>
     <string name="chat_reactions_you">You</string>
     <string name="chat_agent_approval_preview">Request</string>
+    <string name="voice_transcribe_action">Transcribe</string>
+    <string name="voice_transcribe_hide">Hide transcript</string>
+    <string name="voice_transcribe_show">Show transcript</string>
+    <string name="voice_transcribe_copy">Copy transcript</string>
+    <string name="voice_transcribe_preparing_model">Preparing speech model…</string>
+    <string name="voice_transcribe_transcribing">Transcribing…</string>
+    <string name="voice_transcribe_no_speech">No clear speech detected</string>
+    <string name="voice_transcribe_failed">Couldn\'t transcribe voice message</string>
+    <string name="voice_transcribe_retry">Retry</string>
 </resources>

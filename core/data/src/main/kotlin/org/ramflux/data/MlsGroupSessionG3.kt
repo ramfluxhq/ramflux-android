@@ -61,6 +61,28 @@ private fun MlsGroupSession.isOwner(account: String, groupId: String): Boolean =
 private fun notOwnerFailure(): ClientResult.Failed =
     ClientResult.Failed(ClientProblem(ClientFailureKind.AUTHORIZATION, 0, ClientOutcome.REFUSED, statusName = "not_owner"))
 
+private fun notAdminFailure(): ClientResult.Failed =
+    ClientResult.Failed(
+        ClientProblem(
+            ClientFailureKind.AUTHORIZATION,
+            0,
+            ClientOutcome.REFUSED,
+            statusName = "not_admin",
+            check = "not_admin",
+        ),
+    )
+
+private fun badRequestFailure(): ClientResult.Failed =
+    ClientResult.Failed(
+        ClientProblem(
+            ClientFailureKind.FAILED,
+            3,
+            ClientOutcome.REFUSED,
+            statusName = "bad_request",
+            check = "bad_request",
+        ),
+    )
+
 /** Transfers group ownership to [toAnchor] (`group.owner.transfer`) with a persisted operation_id. */
 suspend fun MlsGroupSession.transferOwner(account: String, groupId: String, toAnchor: String): ClientResult<MlsOwnerTransferResult> {
     if (!isOwner(account, groupId)) return notOwnerFailure()
@@ -96,14 +118,119 @@ suspend fun MlsGroupSession.dissolveGroup(account: String, groupId: String): Cli
     return result
 }
 
-/** Reads the account-local sanitized PNG path and metadata for [groupId]'s avatar (`group.avatar.get`). */
-suspend fun MlsGroupSession.loadAvatar(account: String, groupId: String): ClientResult<MlsGroupAvatarFile> =
-    repository.avatarGet(account, groupId)
+/**
+ * Updates [groupId]'s E2EE group description (`group.settings.set` with `{"group_id", "description"}` — strictly one
+ * settings field per call). Allows clearing to `""`, preserves `\n`, and fails closed on non-admin or invalid/oversized input.
+ */
+suspend fun MlsGroupSession.setGroupDescription(
+    accountId: String,
+    groupId: String,
+    description: String,
+): ClientResult<MlsGroupCommit> {
+    val normalized = MlsGroupDescription.normalizeOrNull(description) ?: return badRequestFailure()
+    val knownRole = data.value.accounts[accountId]?.groups?.get(groupId)?.info?.group?.myRole
+        ?: data.value.accounts[accountId]?.list?.rows?.firstOrNull { it.groupId == groupId }?.myRole
+    if (knownRole != null && !MlsAdminRules.isAdmin(knownRole)) return notAdminFailure()
+    val epoch = epochOf(accountId)
+    val result = repository.setDescription(accountId, groupId, normalized)
+    if (result is ClientResult.Ready) {
+        update(accountId, epoch) { a ->
+            val rev = a.stateRevision + 1L
+            a.withGroup(groupId) { g ->
+                g.copy(
+                    info = g.info.copy(group = g.info.group?.copy(description = normalized)),
+                    summaryRevision = rev,
+                )
+            }.copy(
+                list = a.list.copy(
+                    rows = a.list.rows.map { row ->
+                        if (row.groupId == groupId) row.copy(description = normalized) else row
+                    },
+                ),
+                stateRevision = rev,
+            )
+        }
+        loadInfo(accountId, groupId)
+        loadGroups(accountId)
+    }
+    return result
+}
+
+/** Reads the account-local sanitized PNG path and metadata for [groupId]'s avatar (`group.avatar.get`), caching `(avatarId, path)`. */
+suspend fun MlsGroupSession.loadAvatar(account: String, groupId: String): ClientResult<MlsGroupAvatarFile> {
+    val epoch = epochOf(account)
+    val result = repository.avatarGet(account, groupId)
+    if (result is ClientResult.Ready) {
+        val file = result.value
+        val path = file.path?.takeIf { it.isNotBlank() }
+        update(account, epoch) { a ->
+            val g = a.groups[groupId] ?: MlsGroupData()
+            val resolvedId = file.avatar?.avatarId
+                ?: g.info.group?.avatar?.avatarId
+                ?: a.list.rows.firstOrNull { it.groupId == groupId }?.avatar?.avatarId
+            val rev = a.stateRevision + 1L
+            if (path == null) {
+                if (file.avatar == null) {
+                    a.withGroup(groupId) {
+                        it.copy(
+                            resolvedAvatar = null,
+                            info = it.info.copy(avatarId = null, avatarPath = null),
+                            summaryRevision = rev,
+                        )
+                    }.copy(stateRevision = rev)
+                } else {
+                    a
+                }
+            } else {
+                val effectiveId = resolvedId.orEmpty()
+                val resolved = MlsResolvedAvatar(effectiveId, path)
+                if (g.resolvedAvatar == resolved && g.info.avatarId == effectiveId && g.info.avatarPath == path) {
+                    a
+                } else {
+                    a.withGroup(groupId) {
+                        it.copy(
+                            resolvedAvatar = resolved,
+                            info = it.info.copy(avatarId = effectiveId.ifEmpty { null }, avatarPath = path),
+                            summaryRevision = rev,
+                        )
+                    }.copy(stateRevision = rev)
+                }
+            }
+        }
+    }
+    return result
+}
 
 /** Sets [groupId]'s avatar from a finished `attachment.prepare.*` id (`kind: "group"`, `image/png`, 64..512 px, <= 40,960 B). */
 suspend fun MlsGroupSession.setAvatar(account: String, groupId: String, prepareId: String): ClientResult<MlsGroupAvatarSet> {
+    val epoch = epochOf(account)
     val result = repository.avatarSet(account, groupId, prepareId)
     if (result is ClientResult.Ready) {
+        val nextAvatar = result.value.avatar
+        val nextId = nextAvatar?.avatarId
+        update(account, epoch) { a ->
+            val rev = a.stateRevision + 1L
+            a.withGroup(groupId) { g ->
+                val keepResolved = g.resolvedAvatar?.takeIf { nextId != null && it.avatarId == nextId }
+                g.copy(
+                    resolvedAvatar = keepResolved,
+                    info = g.info.copy(
+                        group = g.info.group?.copy(avatar = nextAvatar),
+                        avatarId = nextId,
+                        avatarPath = keepResolved?.path,
+                    ),
+                    summaryRevision = rev,
+                )
+            }.copy(
+                list = a.list.copy(
+                    rows = a.list.rows.map { row ->
+                        if (row.groupId == groupId) row.copy(avatar = nextAvatar) else row
+                    },
+                ),
+                stateRevision = rev,
+            )
+        }
+        loadAvatar(account, groupId)
         loadInfo(account, groupId)
         loadGroups(account)
     }
@@ -112,8 +239,30 @@ suspend fun MlsGroupSession.setAvatar(account: String, groupId: String, prepareI
 
 /** Clears [groupId]'s avatar (`group.avatar.clear`, admin/owner only). */
 suspend fun MlsGroupSession.clearAvatar(account: String, groupId: String): ClientResult<MlsGroupAvatarSet> {
+    val epoch = epochOf(account)
     val result = repository.avatarClear(account, groupId)
     if (result is ClientResult.Ready) {
+        update(account, epoch) { a ->
+            val rev = a.stateRevision + 1L
+            a.withGroup(groupId) { g ->
+                g.copy(
+                    resolvedAvatar = null,
+                    info = g.info.copy(
+                        group = g.info.group?.copy(avatar = null),
+                        avatarId = null,
+                        avatarPath = null,
+                    ),
+                    summaryRevision = rev,
+                )
+            }.copy(
+                list = a.list.copy(
+                    rows = a.list.rows.map { row ->
+                        if (row.groupId == groupId) row.copy(avatar = null) else row
+                    },
+                ),
+                stateRevision = rev,
+            )
+        }
         loadInfo(account, groupId)
         loadGroups(account)
     }
@@ -225,6 +374,70 @@ suspend fun MlsGroupSession.markVoicePlayed(account: String, groupId: String, po
         }
     }
     return repository.markVoicePlayed(account, groupId, postId)
+}
+
+/** Runs on-device TinyASR voice-note transcription (`conversation.transcribe_voice`) and updates the live MLS timeline state. */
+suspend fun MlsGroupSession.transcribeVoiceNote(
+    account: String,
+    groupId: String,
+    postId: String,
+    uiLocale: String = java.util.Locale.getDefault().toLanguageTag(),
+    languageHint: String = "auto",
+    force: Boolean = false,
+): ClientResult<VoiceTranscriptRecord> {
+    val epoch = epochOf(account)
+    update(account, epoch) { a ->
+        a.withGroup(groupId) { g ->
+            val current = g.timeline.transcriptStates[postId]
+            val loading = if (current is VoiceTranscriptUiState.Loading && current.phase != null) {
+                current
+            } else {
+                VoiceTranscriptUiState.Loading(null)
+            }
+            g.copy(timeline = g.timeline.copy(transcriptStates = g.timeline.transcriptStates + (postId to loading)))
+        }
+    }
+    val result = repository.transcribeVoiceNote(
+        account = account,
+        groupId = groupId,
+        postId = postId,
+        uiLocale = uiLocale,
+        languageHint = languageHint,
+        force = force,
+        operationId = newId(),
+    )
+    update(account, epoch) { a ->
+        a.withGroup(groupId) { g ->
+            if (postId in g.timeline.window.deleted) return@withGroup g
+            when (result) {
+                is ClientResult.Ready -> {
+                    val settled = result.value.toUiState()
+                    g.copy(
+                        timeline = g.timeline.copy(
+                            window = g.timeline.window.applyVoiceTranscript(postId, result.value),
+                            transcriptStates = g.timeline.transcriptStates + (postId to settled),
+                        ),
+                    )
+                }
+                is ClientResult.Failed -> {
+                    val code = MediaRefusals.code(result.problem) ?: result.problem.statusName ?: result.problem.check
+                    g.copy(
+                        timeline = g.timeline.copy(
+                            transcriptStates = g.timeline.transcriptStates + (postId to VoiceTranscriptUiState.Failed(code)),
+                        ),
+                    )
+                }
+                is ClientResult.Unavailable -> g.copy(
+                    timeline = g.timeline.copy(
+                        transcriptStates = g.timeline.transcriptStates + (
+                            postId to VoiceTranscriptUiState.Failed(result.reason.name.lowercase(java.util.Locale.ROOT))
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+    return result
 }
 
 /** Downloads a group attachment via `attachment.import.*` to local app-private storage and returns its absolute file path. */

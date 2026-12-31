@@ -5,6 +5,7 @@ package org.ramflux.feature.chat
 
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -16,12 +17,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.nio.file.Files
@@ -30,14 +33,20 @@ import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -51,6 +60,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.ramflux.data.ChatSignal
 import org.ramflux.data.ClientFailureKind
 import org.ramflux.data.ClientOutcome
 import org.ramflux.data.ClientProblem
@@ -61,9 +71,13 @@ import org.ramflux.data.MediaAttachment
 import org.ramflux.data.MediaKind
 import org.ramflux.data.MessageSummary
 import org.ramflux.data.MlsGroup
+import org.ramflux.data.MlsGroupAttachment
+import org.ramflux.data.MlsGroupAuthor
 import org.ramflux.data.MlsGroupCatchUp
 import org.ramflux.data.MlsGroupHistory
 import org.ramflux.data.MlsGroupPage
+import org.ramflux.data.MlsGroupPost
+import org.ramflux.data.MlsGroupPostKind
 import org.ramflux.data.MlsGroupPostState
 import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupRepository
@@ -75,6 +89,10 @@ import org.ramflux.data.SendReceipt
 import org.ramflux.data.SendStatusSummary
 import org.ramflux.data.TimelinePage
 import org.ramflux.data.UnavailableMlsGroups
+import org.ramflux.data.VoiceTranscriptRecord
+import org.ramflux.data.VoiceTranscriptSignal
+import org.ramflux.data.VoiceTranscriptStatus
+import org.ramflux.data.VoiceTranscriptUiState
 import org.ramflux.designsystem.RamfluxTheme
 import org.ramflux.designsystem.UiText
 import org.robolectric.RobolectricTestRunner
@@ -677,5 +695,619 @@ class VoiceNoteChatFlowTest {
         compose.runOnIdle { progressState.floatValue = 0.65f }
         compose.onNodeWithTag("raw-nan-scrubber", useUnmergedTree = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "65%"))
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-xhdpi")
+    fun dmAndNotepadTranscribePositiveHydrationCollapseAndNegativeRetryControls() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val notepadId = "notepad:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            val bars = List(64) { 48 }
+            val transcribeGate = CompletableDeferred<ClientResult<VoiceTranscriptRecord>>()
+            val history = FakeChatHistory().apply {
+                capability = ClientResult.Ready(Unit)
+                paging = {
+                    ClientResult.Ready(
+                        TimelinePage(
+                            rows = listOf(
+                                // Row 1: Already hydrated from encrypted AccountDb on chat open -> 0 extra RPCs.
+                                MessageSummary(
+                                    id = "m-hydrated",
+                                    sender = "own-dev",
+                                    own = true,
+                                    deleted = false,
+                                    text = "",
+                                    createdAt = stamp,
+                                    attachments = listOf(
+                                        MediaAttachment(
+                                            messageId = "m-hydrated",
+                                            index = 0,
+                                            kind = MediaKind.FILE,
+                                            declaredMime = "audio/ogg",
+                                            fileName = "cached.ogg",
+                                            size = 6_144L,
+                                            conversation = notepadId,
+                                            durationMs = 3_000L,
+                                            voiceNote = true,
+                                            voicePlayed = true,
+                                            waveform = bars,
+                                            voiceTranscript = VoiceTranscriptRecord(
+                                                status = VoiceTranscriptStatus.READY,
+                                                text = "已缓存的离线记事本语音。",
+                                                language = "zh",
+                                                modelPack = "zh",
+                                                transcribedAtMs = 1_798_700_000_111L,
+                                                cached = true
+                                            )
+                                        )
+                                    ),
+                                    voicePlayed = true,
+                                    voiceTranscript = VoiceTranscriptRecord(
+                                        status = VoiceTranscriptStatus.READY,
+                                        text = "已缓存的离线记事本语音。",
+                                        language = "zh",
+                                        modelPack = "zh",
+                                        transcribedAtMs = 1_798_700_000_111L,
+                                        cached = true
+                                    )
+                                ),
+                                // Row 2: Untranscribed voice note -> positive control + downloading_model -> Ready + collapse/expand + copy.
+                                MessageSummary(
+                                    id = "m-live",
+                                    sender = "own-dev",
+                                    own = true,
+                                    deleted = false,
+                                    text = "",
+                                    createdAt = stamp + 10,
+                                    attachments = listOf(
+                                        MediaAttachment(
+                                            messageId = "m-live",
+                                            index = 0,
+                                            kind = MediaKind.FILE,
+                                            declaredMime = "audio/mp4",
+                                            fileName = "live.m4a",
+                                            size = 8_192L,
+                                            conversation = notepadId,
+                                            durationMs = 4_200L,
+                                            voiceNote = true,
+                                            voicePlayed = true,
+                                            waveform = bars
+                                        )
+                                    ),
+                                    voicePlayed = true
+                                ),
+                                // Row 3: Negative controls ("no_speech" -> Retry(force=true) -> SDK error -> Retry(force=true) -> Ready).
+                                MessageSummary(
+                                    id = "m-neg",
+                                    sender = "own-dev",
+                                    own = true,
+                                    deleted = false,
+                                    text = "",
+                                    createdAt = stamp + 20,
+                                    attachments = listOf(
+                                        MediaAttachment(
+                                            messageId = "m-neg",
+                                            index = 0,
+                                            kind = MediaKind.FILE,
+                                            declaredMime = "audio/ogg",
+                                            fileName = "silent.ogg",
+                                            size = 4_096L,
+                                            conversation = notepadId,
+                                            durationMs = 2_000L,
+                                            voiceNote = true,
+                                            voicePlayed = true,
+                                            waveform = bars
+                                        )
+                                    ),
+                                    voicePlayed = true
+                                )
+                            ),
+                            older = null
+                        )
+                    )
+                }
+            }
+            var negAttempt = 0
+            history.transcribeHandler = { call ->
+                when (call.message) {
+                    "m-live" -> transcribeGate.await()
+                    "m-neg" -> {
+                        negAttempt += 1
+                        when (negAttempt) {
+                            1 -> ClientResult.Ready(VoiceTranscriptRecord(VoiceTranscriptStatus.NO_SPEECH, text = ""))
+                            2 -> ClientResult.Failed(
+                                ClientProblem(
+                                    ClientFailureKind.FAILED,
+                                    1,
+                                    ClientOutcome.REFUSED,
+                                    statusName = "InvalidArgument",
+                                    check = "sha256_mismatch"
+                                )
+                            )
+                            else -> ClientResult.Ready(
+                                VoiceTranscriptRecord(
+                                    status = VoiceTranscriptStatus.READY,
+                                    text = "重试后识别成功。",
+                                    language = "zh",
+                                    modelPack = "zh"
+                                )
+                            )
+                        }
+                    }
+                    else -> error("unexpected transcribe call for ${call.message}")
+                }
+            }
+
+            val vm = ChatViewModel(history, FakeChatAccounts(), FakeChatSession(), FakeChatDrafts(), FakeChatMedia(), FakeChatStager())
+            val copiedEvents = mutableListOf<String>()
+            val stateJob = launch { vm.state.collect() }
+            val eventJob = launch {
+                vm.events.collect { ev ->
+                    if (ev is ChatEvent.Copy) copiedEvents += ev.text
+                }
+            }
+            vm.onAction(ChatAction.CardAppearance("zh-CN", false))
+            vm.onAction(ChatAction.Load("a", notepadId))
+            advanceUntilIdle()
+
+            val uiState = mutableStateOf(vm.state.value)
+            val darkTheme = mutableStateOf(false)
+            val mirrorJob = launch { vm.state.collect { uiState.value = it } }
+            compose.setContent {
+                RamfluxTheme(dark = darkTheme.value) {
+                    ChatScreen(uiState.value, vm::onAction, clock = clock)
+                }
+            }
+            compose.waitForIdle()
+
+            // Hydration control: m-hydrated renders transcript immediately on open with 0 transcribe RPCs.
+            assertEquals(0, history.transcribeCalls.size)
+            compose.onNodeWithTag("voice-transcript-text-m-hydrated", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("已缓存的离线记事本语音。", useUnmergedTree = true).assertIsDisplayed()
+
+            // Positive control: tap ->A on m-live -> dispatches exact parameters -> downloading_model phase -> Ready.
+            compose.onNodeWithTag("voice-transcribe-btn-m-live", useUnmergedTree = true).performClick()
+            advanceUntilIdle()
+            compose.waitForIdle()
+            assertEquals(1, history.transcribeCalls.size)
+            val firstCall = history.transcribeCalls.single()
+            assertEquals(notepadId, firstCall.conversation)
+            assertEquals("m-live", firstCall.message)
+            assertEquals("auto", firstCall.languageHint)
+            assertEquals("zh-CN", firstCall.uiLocale)
+            assertFalse(firstCall.force)
+            compose.onNodeWithText("Transcribing…", useUnmergedTree = true).assertIsDisplayed()
+
+            // Stream event updates phase to downloading_model -> UI renders "Preparing speech model…".
+            history.signal(
+                ChatSignal(
+                    refresh = false,
+                    voiceTranscript = VoiceTranscriptSignal(
+                        conversationId = notepadId,
+                        groupId = null,
+                        messageId = "m-live",
+                        status = VoiceTranscriptStatus.DOWNLOADING_MODEL,
+                        phase = "downloading_model",
+                        progressPct = 35
+                    ),
+                    conversationId = notepadId
+                )
+            )
+            advanceUntilIdle()
+            compose.waitForIdle()
+            compose.onNodeWithText("Preparing speech model…", useUnmergedTree = true).assertIsDisplayed()
+
+            // Settle RPC to Ready(text, "zh") -> renders transcript in Light and Dark themes.
+            transcribeGate.complete(
+                ClientResult.Ready(
+                    VoiceTranscriptRecord(
+                        status = VoiceTranscriptStatus.READY,
+                        text = "今天下午四点进行离线模型联调。",
+                        language = "zh",
+                        modelPack = "zh",
+                        transcribedAtMs = 1_798_700_005_000L
+                    )
+                )
+            )
+            advanceUntilIdle()
+            compose.waitForIdle()
+            compose.onNodeWithTag("voice-transcript-text-m-live", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("今天下午四点进行离线模型联调。", useUnmergedTree = true).assertIsDisplayed()
+
+            // Adversarial post-RPC metadata-only journal notification (`status = READY, text = null`) must NEVER
+            // overwrite an already-settled `Ready(text)` transcript with `Loading("transcribing")`.
+            history.signal(
+                ChatSignal(
+                    refresh = false,
+                    voiceTranscript = VoiceTranscriptSignal(
+                        conversationId = notepadId,
+                        groupId = null,
+                        messageId = "m-live",
+                        status = VoiceTranscriptStatus.READY,
+                        text = null
+                    ),
+                    conversationId = notepadId
+                )
+            )
+            advanceUntilIdle()
+            compose.waitForIdle()
+            compose.onNodeWithTag("voice-transcript-text-m-live", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("今天下午四点进行离线模型联调。", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("Transcribing…", useUnmergedTree = true).assertDoesNotExist()
+            compose.runOnIdle { darkTheme.value = true }
+            compose.onNodeWithTag("voice-transcript-text-m-live", useUnmergedTree = true).assertIsDisplayed()
+
+            // Collapse and expand toggle makes 0 extra RPCs.
+            compose.onNodeWithTag("voice-transcribe-btn-m-live", useUnmergedTree = true).performClick()
+            advanceUntilIdle()
+            compose.waitForIdle()
+            compose.onNodeWithTag("voice-transcript-text-m-live", useUnmergedTree = true).assertDoesNotExist()
+            assertEquals("collapse must issue 0 extra RPCs", 1, history.transcribeCalls.size)
+
+            compose.onNodeWithTag("voice-transcribe-btn-m-live", useUnmergedTree = true).performClick()
+            advanceUntilIdle()
+            compose.waitForIdle()
+            compose.onNodeWithTag("voice-transcript-text-m-live", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals("expand must issue 0 extra RPCs", 1, history.transcribeCalls.size)
+
+            // Long-press context menu on Ready voice bubble offers "Hide transcript" and "Copy transcript".
+            compose.onNodeWithTag("voice-bubble-m-live/0", useUnmergedTree = true).performTouchInput { longClick() }
+            advanceUntilIdle()
+            compose.waitForIdle()
+            compose.onNodeWithText("Hide transcript", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("Copy transcript", useUnmergedTree = true).performClick()
+            advanceUntilIdle()
+            compose.waitForIdle()
+            assertEquals(listOf("今天下午四点进行离线模型联调。"), copiedEvents)
+
+            // Negative controls on m-neg:
+            // Attempt 1 -> "no_speech" renders "No clear speech detected" + Retry (force = true).
+            compose.onNodeWithTag("voice-transcribe-btn-m-neg", useUnmergedTree = true).performClick()
+            advanceUntilIdle()
+            compose.waitForIdle()
+            assertEquals(2, history.transcribeCalls.size)
+            assertFalse(history.transcribeCalls.last().force)
+            compose.onNodeWithText("No clear speech detected", useUnmergedTree = true).assertIsDisplayed()
+
+            // Tapping Retry dispatches force = true -> Attempt 2 fails with SDK error -> renders "Couldn't transcribe voice message".
+            compose.onNodeWithTag("voice-transcript-retry-m-neg", useUnmergedTree = true).performClick()
+            advanceUntilIdle()
+            compose.waitForIdle()
+            assertEquals(3, history.transcribeCalls.size)
+            assertTrue("Retry from NoSpeech must pass force = true", history.transcribeCalls.last().force)
+            compose.onNodeWithText("Couldn't transcribe voice message", useUnmergedTree = true).assertIsDisplayed()
+
+            // Tapping Retry from Failed dispatches force = true -> Attempt 3 succeeds and renders transcript.
+            compose.onNodeWithTag("voice-transcript-retry-m-neg", useUnmergedTree = true).performClick()
+            advanceUntilIdle()
+            compose.waitForIdle()
+            assertEquals(4, history.transcribeCalls.size)
+            assertTrue("Retry from Failed must pass force = true", history.transcribeCalls.last().force)
+            compose.onNodeWithText("重试后识别成功。", useUnmergedTree = true).assertIsDisplayed()
+
+            mirrorJob.cancel()
+            eventJob.cancel()
+            stateJob.cancel()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h915dp-xhdpi")
+    fun mlsGroupTranscribePositiveHydrationStreamPhaseCollapseMenuAndNegativeControls() {
+        val unconfined = UnconfinedTestDispatcher()
+        Dispatchers.setMain(unconfined)
+        val sessionScope = CoroutineScope(SupervisorJob() + unconfined)
+        try {
+            val bars = List(64) { 60 }
+            val mlsSignals = MutableSharedFlow<MlsGroupSignal>(extraBufferCapacity = 8)
+            val mlsTranscribeCalls = mutableListOf<Triple<String, String, Boolean>>()
+            val liveGate = CompletableDeferred<ClientResult<VoiceTranscriptRecord>>()
+            var errorAttempt = 0
+            val author = MlsGroupAuthor("peer-bob", "Bob", aiFlag = false, isMe = false)
+
+            val mlsRepo = object : MlsGroupRepository by UnavailableMlsGroups {
+                override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> = ClientResult.Ready(
+                    MlsGroup(
+                        groupId = groupId,
+                        name = "ASR MLS Team",
+                        members = 4L,
+                        agents = 0L,
+                        approval = false,
+                        myRole = MlsGroupRole.MEMBER,
+                        hostNode = null,
+                        hostIpVisible = false,
+                        push = MlsGroupPush.ALL,
+                        catchUp = MlsGroupCatchUp.IDLE,
+                        catchUpDone = 0L,
+                        catchUpTotal = 0L,
+                        privacyDelayArmed = false,
+                        privacySendAfter = null,
+                        quotaPost = null,
+                        quotaCommit = null,
+                        lastLogSeq = 3L,
+                        lastActivityAt = stamp,
+                        unread = 0L,
+                        unreadMentions = 0L,
+                        readLogSeq = 3L,
+                        lastPost = null
+                    )
+                )
+
+                override suspend fun history(
+                    account: String,
+                    groupId: String,
+                    afterLogSeq: Long?,
+                    beforeLogSeq: Long?,
+                    limit: Int
+                ): ClientResult<MlsGroupHistory> = ClientResult.Ready(
+                    MlsGroupHistory(
+                        posts = listOf(
+                            MlsGroupPost(
+                                logSeq = 1L,
+                                postId = "p-mls-cached",
+                                author = author,
+                                appendedAt = stamp * 1000L,
+                                kind = MlsGroupPostKind.ATTACHMENT,
+                                text = null,
+                                replyTo = null,
+                                mentions = emptyList(),
+                                state = MlsGroupPostState.Sent(1L),
+                                changes = emptyList(),
+                                settingsName = null,
+                                settingsApproval = null,
+                                by = null,
+                                attachments = listOf(
+                                    MlsGroupAttachment(
+                                        attachmentId = "att-1",
+                                        name = "v1.ogg",
+                                        mime = "audio/ogg",
+                                        size = 4_096L,
+                                        expired = false,
+                                        durationMs = 2_400L,
+                                        voiceNote = true,
+                                        voicePlayed = true,
+                                        waveform = bars,
+                                        voiceTranscript = VoiceTranscriptRecord(
+                                            status = VoiceTranscriptStatus.READY,
+                                            text = "MLS 群组历史自动加载的转写文字",
+                                            language = "zh",
+                                            modelPack = "zh"
+                                        )
+                                    )
+                                ),
+                                voiceTranscript = VoiceTranscriptRecord(
+                                    status = VoiceTranscriptStatus.READY,
+                                    text = "MLS 群组历史自动加载的转写文字",
+                                    language = "zh",
+                                    modelPack = "zh"
+                                )
+                            ),
+                            MlsGroupPost(
+                                logSeq = 2L,
+                                postId = "p-mls-live",
+                                author = author,
+                                appendedAt = (stamp + 5) * 1000L,
+                                kind = MlsGroupPostKind.ATTACHMENT,
+                                text = null,
+                                replyTo = null,
+                                mentions = emptyList(),
+                                state = MlsGroupPostState.Sent(2L),
+                                changes = emptyList(),
+                                settingsName = null,
+                                settingsApproval = null,
+                                by = null,
+                                attachments = listOf(
+                                    MlsGroupAttachment(
+                                        attachmentId = "att-2",
+                                        name = "v2.m4a",
+                                        mime = "audio/mp4",
+                                        size = 7_168L,
+                                        expired = false,
+                                        durationMs = 3_800L,
+                                        voiceNote = true,
+                                        voicePlayed = true,
+                                        waveform = bars
+                                    )
+                                )
+                            ),
+                            MlsGroupPost(
+                                logSeq = 3L,
+                                postId = "p-mls-err",
+                                author = author,
+                                appendedAt = (stamp + 10) * 1000L,
+                                kind = MlsGroupPostKind.ATTACHMENT,
+                                text = null,
+                                replyTo = null,
+                                mentions = emptyList(),
+                                state = MlsGroupPostState.Sent(3L),
+                                changes = emptyList(),
+                                settingsName = null,
+                                settingsApproval = null,
+                                by = null,
+                                attachments = listOf(
+                                    MlsGroupAttachment(
+                                        attachmentId = "att-3",
+                                        name = "v3.ogg",
+                                        mime = "audio/ogg",
+                                        size = 5_120L,
+                                        expired = false,
+                                        durationMs = 1_900L,
+                                        voiceNote = true,
+                                        voicePlayed = true,
+                                        waveform = bars
+                                    )
+                                )
+                            )
+                        ),
+                        floorLogSeq = 1L,
+                        lastLogSeq = 3L,
+                        more = false
+                    )
+                )
+
+                override suspend fun members(
+                    account: String,
+                    groupId: String,
+                    cursor: String?
+                ): ClientResult<MlsGroupPage<org.ramflux.data.MlsGroupMember>> = ClientResult.Ready(MlsGroupPage(emptyList(), null))
+
+                override suspend fun refresh(account: String, groupId: String): ClientResult<Unit> = ClientResult.Ready(Unit)
+
+                override fun events(account: String): Flow<MlsGroupSignal> = mlsSignals
+
+                override suspend fun transcribeVoiceNote(
+                    account: String,
+                    groupId: String,
+                    postId: String,
+                    uiLocale: String,
+                    languageHint: String,
+                    force: Boolean,
+                    operationId: String
+                ): ClientResult<VoiceTranscriptRecord> {
+                    mlsTranscribeCalls += Triple(groupId, postId, force)
+                    return when (postId) {
+                        "p-mls-live" -> liveGate.await()
+                        "p-mls-err" -> {
+                            errorAttempt += 1
+                            if (errorAttempt == 1) {
+                                ClientResult.Failed(
+                                    ClientProblem(
+                                        ClientFailureKind.FAILED,
+                                        1,
+                                        ClientOutcome.REFUSED,
+                                        statusName = "InvalidArgument",
+                                        check = "attachment_unavailable_offline"
+                                    )
+                                )
+                            } else {
+                                ClientResult.Ready(VoiceTranscriptRecord(VoiceTranscriptStatus.NO_SPEECH, text = ""))
+                            }
+                        }
+                        else -> error("unexpected MLS postId $postId")
+                    }
+                }
+            }
+
+            val mlsSession = MlsGroupSession(mlsRepo, sessionScope)
+            val mlsVm = MlsGroupChatViewModel(mlsSession, InMemoryMlsGroupNotices())
+            val copied = mutableListOf<String>()
+            val eventJob = sessionScope.launch {
+                mlsVm.events.collect { ev ->
+                    if (ev is ChatEvent.Copy) copied += ev.text
+                }
+            }
+            mlsVm.onAction(ChatAction.Load("a", "g-asr", "g-asr", "ASR MLS Team"))
+
+            compose.setContent {
+                val s = mlsVm.state.collectAsState().value
+                RamfluxTheme {
+                    ChatScreen(s, mlsVm::onAction, clock = clock)
+                }
+            }
+            compose.waitForIdle()
+
+            // 1. Hydration control: logSeq=1 ("l1") renders cached transcript immediately with 0 RPCs.
+            assertEquals(0, mlsTranscribeCalls.size)
+            compose.onNodeWithTag("voice-transcript-text-l1", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("MLS 群组历史自动加载的转写文字", useUnmergedTree = true).assertIsDisplayed()
+
+            // 2. Long-press menu on untried MLS voice bubble ("l2") offers "Transcribe"; tapping invokes p-mls-live (force=false).
+            compose.onNodeWithTag("voice-bubble-l2/0", useUnmergedTree = true).performTouchInput { longClick() }
+            compose.waitForIdle()
+            compose.onNodeWithText("Transcribe", useUnmergedTree = true).performClick()
+            compose.waitForIdle()
+            assertEquals(listOf(Triple("g-asr", "p-mls-live", false)), mlsTranscribeCalls)
+
+            // Stream phase "downloading_model" transitions MLS bubble status to "Preparing speech model…".
+            assertTrue(
+                mlsSignals.tryEmit(
+                    MlsGroupSignal.VoiceTranscript(
+                        groupId = "g-asr",
+                        postId = "p-mls-live",
+                        update = VoiceTranscriptSignal(
+                            conversationId = "mls:g-asr",
+                            groupId = "g-asr",
+                            messageId = "p-mls-live",
+                            status = VoiceTranscriptStatus.DOWNLOADING_MODEL,
+                            phase = "downloading_model"
+                        )
+                    )
+                )
+            )
+            compose.waitForIdle()
+            val l2Item = mlsVm.state.value.rows.filterIsInstance<MessageItem>().first { it.id == "l2" }
+            assertEquals(VoiceTranscriptUiState.Loading("downloading_model"), l2Item.voiceTranscript)
+            compose.onNodeWithText("Preparing speech model…", useUnmergedTree = true).assertIsDisplayed()
+
+            // RPC settles to Ready -> renders transcript, collapse/expand makes 0 extra RPCs, Copy transcript copies plaintext.
+            liveGate.complete(
+                ClientResult.Ready(
+                    VoiceTranscriptRecord(
+                        status = VoiceTranscriptStatus.READY,
+                        text = "On-device MLS voice transcription works offline.",
+                        language = "en",
+                        modelPack = "en-ru-uk"
+                    )
+                )
+            )
+            compose.waitForIdle()
+            compose.onNodeWithTag("voice-transcript-text-l2", useUnmergedTree = true).assertIsDisplayed()
+
+            // Adversarial post-RPC metadata-only MLS journal frame (`status = READY, text = null`) must preserve Ready(text).
+            assertTrue(
+                mlsSignals.tryEmit(
+                    MlsGroupSignal.VoiceTranscript(
+                        groupId = "g-asr",
+                        postId = "p-mls-live",
+                        update = VoiceTranscriptSignal(
+                            conversationId = "mls:g-asr",
+                            groupId = "g-asr",
+                            messageId = "p-mls-live",
+                            status = VoiceTranscriptStatus.READY,
+                            text = null
+                        )
+                    )
+                )
+            )
+            compose.waitForIdle()
+            compose.onNodeWithTag("voice-transcript-text-l2", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("Transcribing…", useUnmergedTree = true).assertDoesNotExist()
+
+            compose.onNodeWithTag("voice-transcribe-btn-l2", useUnmergedTree = true).performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("voice-transcript-text-l2", useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(1, mlsTranscribeCalls.size)
+
+            compose.onNodeWithTag("voice-transcribe-btn-l2", useUnmergedTree = true).performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("voice-transcript-text-l2", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(1, mlsTranscribeCalls.size)
+
+            compose.onNodeWithTag("voice-bubble-l2/0", useUnmergedTree = true).performTouchInput { longClick() }
+            compose.waitForIdle()
+            compose.onNodeWithText("Copy transcript", useUnmergedTree = true).performClick()
+            compose.waitForIdle()
+            assertEquals(listOf("On-device MLS voice transcription works offline."), copied)
+
+            // 3. Negative controls on l3 (p-mls-err): SDK error -> Retry (force=true) -> NoSpeech.
+            compose.onNodeWithTag("voice-transcribe-btn-l3", useUnmergedTree = true).performClick()
+            compose.waitForIdle()
+            assertEquals(Triple("g-asr", "p-mls-err", false), mlsTranscribeCalls.last())
+            compose.onNodeWithText("Couldn't transcribe voice message", useUnmergedTree = true).assertIsDisplayed()
+
+            compose.onNodeWithTag("voice-transcript-retry-l3", useUnmergedTree = true).performClick()
+            compose.waitForIdle()
+            assertEquals(Triple("g-asr", "p-mls-err", true), mlsTranscribeCalls.last())
+            compose.onNodeWithText("No clear speech detected", useUnmergedTree = true).assertIsDisplayed()
+
+            eventJob.cancel()
+        } finally {
+            sessionScope.cancel()
+            Dispatchers.resetMain()
+        }
     }
 }

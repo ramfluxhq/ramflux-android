@@ -59,7 +59,8 @@ fun KitButton(
      * A compact button's [tag] names its touch target (the node that is clicked, focused and announced) instead of its drawn
      * frame, whose tag then ends in "-frame". Regular buttons always tag their touch target.
      */
-    tagTarget: Boolean = false
+    tagTarget: Boolean = false,
+    singleLine: Boolean = false
 ) {
     val theme = LocalRFTheme.current
     // A filled action that cannot be used takes the Material disabled look (the text tone at 12 % for the container and at
@@ -128,6 +129,8 @@ fun KitButton(
                 KitText(
                     label,
                     style = kitStyle(theme.size_mobile_body, weight, labelColor, RfMetrics.lineTitle),
+                    maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                    softWrap = !singleLine,
                     textAlign = TextAlign.Center
                 )
             }

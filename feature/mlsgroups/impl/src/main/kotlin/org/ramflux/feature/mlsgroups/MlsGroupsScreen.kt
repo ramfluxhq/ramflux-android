@@ -349,7 +349,7 @@ private fun MlsGroupListRow(row: MlsGroupRowUi, onAction: (MlsGroupsAction) -> U
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ROW_GAP.dp)
     ) {
-        MlsGroupAvatarImage(row.avatarPath, row.name, AVATAR, tag = "mls-group-avatar-" + row.id)
+        MlsGroupAvatarImage(row.avatarPath, row.name, AVATAR, tag = "mls-group-avatar-" + row.id, avatarId = row.avatarId)
         Column(Modifier.weight(1f)) {
             Column(
                 Modifier

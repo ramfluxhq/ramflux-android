@@ -460,4 +460,13 @@
     <string name="chat_reactions_sheet_title">リアクション</string>
     <string name="chat_reactions_you">あなた</string>
     <string name="chat_agent_approval_preview">リクエスト内容</string>
+    <string name="voice_transcribe_action">文字起こし</string>
+    <string name="voice_transcribe_hide">テキストを隠す</string>
+    <string name="voice_transcribe_show">テキストを表示</string>
+    <string name="voice_transcribe_copy">文字起こしをコピー</string>
+    <string name="voice_transcribe_preparing_model">音声モデルを準備中…</string>
+    <string name="voice_transcribe_transcribing">文字起こし中…</string>
+    <string name="voice_transcribe_no_speech">音声を検出できませんでした</string>
+    <string name="voice_transcribe_failed">文字起こしに失敗しました</string>
+    <string name="voice_transcribe_retry">再試行</string>
 </resources>

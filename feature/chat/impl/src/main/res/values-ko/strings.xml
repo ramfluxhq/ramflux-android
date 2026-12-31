@@ -460,4 +460,13 @@
     <string name="chat_reactions_sheet_title">반응</string>
     <string name="chat_reactions_you">나</string>
     <string name="chat_agent_approval_preview">요청 내용</string>
+    <string name="voice_transcribe_action">텍스트 변환</string>
+    <string name="voice_transcribe_hide">텍스트 접기</string>
+    <string name="voice_transcribe_show">텍스트 펼치기</string>
+    <string name="voice_transcribe_copy">변환 텍스트 복사</string>
+    <string name="voice_transcribe_preparing_model">음성 모델 준비 중…</string>
+    <string name="voice_transcribe_transcribing">텍스트 변환 중…</string>
+    <string name="voice_transcribe_no_speech">명확한 음성이 감지되지 않음</string>
+    <string name="voice_transcribe_failed">음성 텍스트 변환 실패</string>
+    <string name="voice_transcribe_retry">재시도</string>
 </resources>

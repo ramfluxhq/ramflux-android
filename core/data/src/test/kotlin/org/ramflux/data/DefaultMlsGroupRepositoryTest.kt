@@ -831,4 +831,75 @@ class DefaultMlsGroupRepositoryTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun createAndSetDescriptionEnforceOneFieldPerCallMultilineUnicodeAndRejectControlOrOversizedInputs() = runTest(timeout = 5.seconds) {
+        val abi = FakeAbi().apply {
+            bodyFor = { method ->
+                when (method) {
+                    "group.create" -> json(
+                        """{"group_id":"g-desc","invite":{"invite_id":"inv-1","link":"ramflux://group/join?l=abc","max_uses":100,"uses_left":100,"expires_at":999,"revoked":false}}""",
+                    )
+                    "group.settings.set" -> json("""{"state":"applied","log_seq":44}""")
+                    else -> null
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/mls-description-repo", "a".repeat(64)) as CoreResult.Success).value
+        try {
+            val repo = DefaultMlsGroupRepository(SdkRepositoryTransport { client })
+
+            // 1. group.create with empty/whitespace description omits `"description"` key.
+            assertTrue(repo.create("acc", "No Desc", true, "   \n  ") is ClientResult.Ready)
+            val emptyCreateBody = abi.submitted.last()["body"]!!.jsonObject
+            assertEquals(setOf("name", "tier", "approval"), emptyCreateBody.keys)
+
+            // 2. group.create with multiline description trims outer whitespace and preserves internal `\n`.
+            assertTrue(repo.create("acc", "With Desc", true, "  Welcome!\nLine 2 • 群组  \n") is ClientResult.Ready)
+            val descCreateBody = abi.submitted.last()["body"]!!.jsonObject
+            assertEquals(setOf("name", "tier", "approval", "description"), descCreateBody.keys)
+            assertEquals("Welcome!\nLine 2 • 群组", descCreateBody["description"]?.jsonPrimitive?.content)
+
+            // 3. Exact 512 Unicode scalar values (using 2-char UTF-16 emoji surrogate pairs -> 1024 UTF-16 chars, 512 code points!) succeeds.
+            val emoji512 = "\uD83D\uDE80".repeat(512)
+            assertEquals(1024, emoji512.length)
+            assertEquals(512, MlsGroupDescription.codePoints(emoji512))
+            val ok512 = repo.setDescription("acc", "g-desc", emoji512)
+            assertTrue("512 Unicode scalar values must succeed: $ok512", ok512 is ClientResult.Ready)
+            val set512Body = abi.submitted.last()["body"]!!.jsonObject
+            // One-field-per-call rule: ONLY `group_id` and `description` (never `name`, `approval`, or `push`).
+            assertEquals(setOf("group_id", "description"), set512Body.keys)
+            assertEquals(emoji512, set512Body["description"]?.jsonPrimitive?.content)
+
+            // 4. Clearing description to `""` sends `{"group_id": "g-desc", "description": ""}`.
+            assertTrue(repo.setDescription("acc", "g-desc", "   ") is ClientResult.Ready)
+            val clearBody = abi.submitted.last()["body"]!!.jsonObject
+            assertEquals(setOf("group_id", "description"), clearBody.keys)
+            assertEquals("", clearBody["description"]?.jsonPrimitive?.content)
+
+            // 5. Negative controls: > 512 scalar values and NUL/control bytes fail closed with `bad_request` and zero frames sent.
+            val submittedBeforeBad = abi.submitted.size
+            val badInputs = listOf(
+                "x".repeat(513),
+                "\uD83D\uDE80".repeat(513),
+                "hello\u0000world",
+                "\u0000",
+                "bell\u0007here",
+                "esc\u001b[31m",
+                "raw\rcr",
+            )
+            for (bad in badInputs) {
+                val badCreate = repo.create("acc", "Bad", true, bad)
+                assertTrue("create must fail closed for bad input", badCreate is ClientResult.Failed)
+                assertEquals("bad_request", (badCreate as ClientResult.Failed).problem.statusName)
+
+                val badSet = repo.setDescription("acc", "g-desc", bad)
+                assertTrue("setDescription must fail closed for bad input", badSet is ClientResult.Failed)
+                assertEquals("bad_request", (badSet as ClientResult.Failed).problem.statusName)
+            }
+            assertEquals("invalid descriptions must submit zero wire frames", submittedBeforeBad, abi.submitted.size)
+        } finally {
+            client.close()
+        }
+    }
 }

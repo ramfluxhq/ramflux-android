@@ -106,11 +106,12 @@ fun KitText(
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
     textAlign: TextAlign? = null,
-    designLine: Boolean = false
+    designLine: Boolean = false,
+    softWrap: Boolean = true
 ) {
     val resolved = style.forScript(text).let { if (textAlign == null) it else it.copy(textAlign = textAlign) }
     if (!designLine || !resolved.lineHeight.isSpecified() || LocalDensity.current.fontScale > 1f) {
-        Text(text, modifier, style = resolved, maxLines = maxLines, overflow = overflow)
+        Text(text, modifier, style = resolved, maxLines = maxLines, overflow = overflow, softWrap = softWrap)
         return
     }
     var lines = 1
@@ -128,6 +129,7 @@ fun KitText(
         style = resolved,
         maxLines = maxLines,
         overflow = overflow,
+        softWrap = softWrap,
         onTextLayout = { lines = it.lineCount }
     )
 }

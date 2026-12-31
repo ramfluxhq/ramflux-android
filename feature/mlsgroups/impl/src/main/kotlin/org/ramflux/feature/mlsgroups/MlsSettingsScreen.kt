@@ -19,7 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import org.ramflux.data.MlsDescriptionError
 import org.ramflux.data.MlsFailure
+import org.ramflux.data.MlsGroupDescription
 import org.ramflux.data.MlsNameError
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitButton
@@ -111,7 +113,53 @@ fun MlsSettingsScreen(state: MlsSettingsUi, onAction: (MlsSettingsAction) -> Uni
                         )
                     }
                 }
-                if (state.busy && !state.nameSaving && !state.approvalSaving) {
+                KitSectionCard {
+                    Column(
+                        Modifier.fillMaxWidth().padding(theme.gap.dp),
+                        verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                    ) {
+                        val descCount = MlsGroupDescription.codePoints(
+                            MlsGroupDescription.trimPreservingNewlines(state.descriptionDraft)
+                        )
+                        KitTextField(
+                            value = state.descriptionDraft,
+                            onValue = { onAction(MlsSettingsAction.DescriptionDraft(it)) },
+                            label = stringResource(R.string.group_create_description),
+                            placeholder = stringResource(R.string.group_create_description_placeholder),
+                            helper = stringResource(
+                                R.string.group_description_counter,
+                                descCount,
+                                MlsGroupDescription.MAX_CHARS
+                            ),
+                            error = when (state.descriptionError) {
+                                MlsDescriptionError.TOO_LONG -> stringResource(
+                                    R.string.group_description_too_long,
+                                    descCount,
+                                    MlsGroupDescription.MAX_CHARS
+                                )
+                                MlsDescriptionError.INVALID -> stringResource(R.string.group_description_invalid)
+                                null -> null
+                            },
+                            enabled = state.canEdit && !state.descriptionSaving,
+                            singleLine = false,
+                            minLines = DESCRIPTION_MIN_LINES,
+                            tag = "mls-settings-description"
+                        )
+                        KitButton(
+                            if (state.descriptionSaving) {
+                                stringResource(R.string.group_settings_saving)
+                            } else {
+                                stringResource(R.string.group_settings_save)
+                            },
+                            { onAction(MlsSettingsAction.SaveDescription) },
+                            Modifier.fillMaxWidth(),
+                            enabled = state.canSaveDescription,
+                            loading = state.descriptionSaving,
+                            tag = "mls-settings-description-save"
+                        )
+                    }
+                }
+                if (state.busy && !state.nameSaving && !state.approvalSaving && !state.descriptionSaving) {
                     KitTipBar(stringResource(R.string.group_member_action_busy), "info", tag = "mls-settings-busy")
                 }
                 if (state.paced) {
@@ -130,3 +178,5 @@ fun MlsSettingsScreen(state: MlsSettingsUi, onAction: (MlsSettingsAction) -> Uni
         }
     }
 }
+
+private const val DESCRIPTION_MIN_LINES = 3

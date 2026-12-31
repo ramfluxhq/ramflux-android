@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 <!-- Copyright (c) 2026 Sylvode LLC -->
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="group_join_title">그룹 가입</string>
     <string name="group_join_field">초대 링크</string>
     <string name="group_join_paste">붙여넣기</string>
@@ -306,4 +306,11 @@
     <string name="group_conversation_delete_body">이 대화의 모든 메시지와 다운로드한 미디어가 이 기기에서 영구적으로 삭제됩니다.</string>
     <string name="group_conversation_pin">고정</string>
     <string name="group_conversation_unpin">고정 해제</string>
+    <string name="group_create_description">그룹 설명</string>
+    <string name="group_create_description_placeholder">선택 사항</string>
+    <string name="group_info_description_add">그룹 설명 추가</string>
+    <string name="group_info_description_edit">설명 편집</string>
+    <string name="group_description_counter">%1$d / %2$d</string>
+    <string name="group_description_too_long" tools:ignore="PluralsCandidate">최대 %2$d자까지 입력할 수 있어요 (%1$d / %2$d).</string>
+    <string name="group_description_invalid">지원되지 않는 제어 문자를 제거해 주세요.</string>
 </resources>

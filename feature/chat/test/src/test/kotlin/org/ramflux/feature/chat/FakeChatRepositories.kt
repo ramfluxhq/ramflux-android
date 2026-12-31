@@ -39,6 +39,39 @@ class FakeChatHistory : MessageHistoryRepository {
         markedVoicePlayed.add(message)
         return ClientResult.Ready(Unit)
     }
+
+    data class TranscribeCall(
+        val account: String,
+        val conversation: String,
+        val message: String,
+        val uiLocale: String,
+        val languageHint: String,
+        val force: Boolean
+    )
+
+    val transcribeCalls = mutableListOf<TranscribeCall>()
+    var transcribeHandler: (suspend (TranscribeCall) -> ClientResult<VoiceTranscriptRecord>)? = null
+    override suspend fun transcribeVoiceNote(
+        account: String,
+        conversation: String,
+        message: String,
+        uiLocale: String,
+        languageHint: String,
+        force: Boolean,
+        operationId: String
+    ): ClientResult<VoiceTranscriptRecord> {
+        val call = TranscribeCall(account, conversation, message, uiLocale, languageHint, force)
+        transcribeCalls += call
+        return transcribeHandler?.invoke(call) ?: super.transcribeVoiceNote(
+            account,
+            conversation,
+            message,
+            uiLocale,
+            languageHint,
+            force,
+            operationId
+        )
+    }
     val reactions = mutableListOf<String>()
     override suspend fun react(
         account: String,

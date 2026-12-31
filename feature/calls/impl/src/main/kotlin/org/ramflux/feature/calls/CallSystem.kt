@@ -75,6 +75,8 @@ class RamfluxConnectionService : ConnectionService() {
 
         private val activeConnection = AtomicReference<CallConnection?>(null)
 
+        internal fun hasActiveConnection(): Boolean = activeConnection.get() != null
+
         internal fun markActive() {
             runCatching { activeConnection.get()?.setActive() }
         }

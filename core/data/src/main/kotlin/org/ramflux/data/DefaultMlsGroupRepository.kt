@@ -33,6 +33,7 @@ import org.ramflux.sdk.SdkMethodPolicy
 import org.ramflux.sdk.SecretBody
 import org.ramflux.sdk.SecretReply
 import org.ramflux.sdk.SubscriptionFilter
+import org.ramflux.sdk.VoiceTranscriptUpdated
 
 /**
  * The native MLS groups repository wired to Core `a690777a446d` through [DefaultGroupsRepository] and [DefaultAgentsRepository].
@@ -76,12 +77,24 @@ internal class DefaultMlsGroupRepository(
         return runDecoded(groups.info(RepositoryContext(account), body), MlsGroupMetadataReader::info, MlsGroupMapping::group)
     }
 
-    override suspend fun create(account: String, name: String, approval: Boolean): ClientResult<MlsGroupCreated> {
+    override suspend fun create(account: String, name: String, approval: Boolean): ClientResult<MlsGroupCreated> =
+        create(account, name, approval, "")
+
+    override suspend fun create(
+        account: String,
+        name: String,
+        approval: Boolean,
+        description: String,
+    ): ClientResult<MlsGroupCreated> {
         if (!valid(account) || name.isBlank()) return invalid()
+        val normalizedDescription = MlsGroupDescription.normalizeOrNull(description) ?: return badRequest()
         val body = SecretBody.fields {
             chars("name", name.toCharArray())
             publicUnsigned("tier", DEFAULT_TIER)
             publicFlag("approval", approval)
+            if (normalizedDescription.isNotEmpty()) {
+                chars("description", normalizedDescription.toCharArray())
+            }
         }
         return runDecoded(groups.create(mutatingContext(account), body), MlsGroupMetadataReader::created) {
             MlsGroupCreated(it.groupId, MlsGroupMapping.invite(it.invite))
@@ -423,6 +436,19 @@ internal class DefaultMlsGroupRepository(
         }
     }
 
+    override suspend fun setDescription(account: String, groupId: String, description: String): ClientResult<MlsGroupCommit> {
+        if (!valid(account) || !valid(groupId)) return invalid()
+        val normalizedDescription = MlsGroupDescription.normalizeOrNull(description) ?: return badRequest()
+        val body = SecretBody.fields {
+            publicText("group_id", groupId)
+            chars("description", normalizedDescription.toCharArray())
+        }
+        return runDecoded(groups.settingsSet(mutatingContext(account), body), MlsGroupMetadataReader::applied) { res ->
+            if (!res.committed) throw IllegalArgumentException("settings state")
+            MlsGroupCommit(res.logSeq ?: 0L)
+        }
+    }
+
     override suspend fun setApproval(account: String, groupId: String, approval: Boolean): ClientResult<MlsGroupCommit> {
         if (!valid(account) || !valid(groupId)) return invalid()
         val body = SecretBody.fields {
@@ -743,6 +769,46 @@ internal class DefaultMlsGroupRepository(
                 ClientResult.Ready(Unit)
             } else {
                 failed(rpc)
+            }
+        }
+    }
+
+    override suspend fun transcribeVoiceNote(
+        account: String,
+        groupId: String,
+        postId: String,
+        uiLocale: String,
+        languageHint: String,
+        force: Boolean,
+        operationId: String,
+    ): ClientResult<VoiceTranscriptRecord> {
+        val cleanGroup = normalizeGroupId(groupId)
+        val cleanPost = postId.trim()
+        if (!valid(account) || !valid(cleanGroup) || !valid(cleanPost) || !valid(operationId)) return invalid()
+        val cleanHint = languageHint.trim().ifEmpty { "auto" }.take(32)
+        val cleanLocale = uiLocale.trim().ifEmpty { "en" }.take(64)
+        val body = buildJsonObject {
+            put("conversation_id", "mls:$cleanGroup")
+            put("group_id", cleanGroup)
+            put("message_id", cleanPost)
+            put("post_id", cleanPost)
+            put("language_hint", cleanHint)
+            put("ui_locale", cleanLocale)
+            put("force", force)
+        }
+        val rpc = conversations.executeOptionalClassifiedReply(
+            method = CONVERSATION_TRANSCRIBE_VOICE_METHOD,
+            sdkApi = "conversation",
+            context = RepositoryContext(account, operationId, deadlineUnixMs = clock() + TRANSCRIBE_DEADLINE_MS),
+            body = body,
+            hasMethod = hasMethod,
+        )
+        return when (rpc) {
+            null -> ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
+            is CoreResult.Failure -> failed(rpc)
+            is CoreResult.Success -> when (val decoded = MessageHistoryMetadataReader.voiceTranscript(rpc.value)) {
+                is CoreResult.Failure -> ClientResult.Failed(decoded.error.appProblem())
+                is CoreResult.Success -> ClientResult.Ready(decoded.value.toRecord())
             }
         }
     }
@@ -1160,7 +1226,18 @@ internal class DefaultMlsGroupRepository(
 
     override fun events(account: String): Flow<MlsGroupSignal> = flow {
         if (!valid(account)) return@flow
-        val filter = SubscriptionFilter(account, buildJsonObject { put("topics", buildJsonArray { add(TOPIC) }) })
+        val filter = SubscriptionFilter(
+            account,
+            buildJsonObject {
+                put(
+                    "topics",
+                    buildJsonArray {
+                        add(TOPIC)
+                        add(VoiceTranscriptUpdated.TOPIC)
+                    },
+                )
+            },
+        )
         var lastSeq: Long? = null
         transport.updates(filter).collect { update ->
             when (update) {
@@ -1241,9 +1318,21 @@ internal class DefaultMlsGroupRepository(
 
     private fun invalid(): ClientResult<Nothing> = ClientResult.Failed(ClientProblem(ClientFailureKind.FAILED, 1, ClientOutcome.NONE))
 
+    private fun badRequest(): ClientResult<Nothing> = ClientResult.Failed(
+        ClientProblem(
+            ClientFailureKind.FAILED,
+            3,
+            ClientOutcome.REFUSED,
+            statusName = "bad_request",
+            check = "bad_request",
+        ),
+    )
+
     companion object {
         const val TOPIC = "group.event"
         private const val GROUP_VOICE_PLAYED_METHOD = "group.voice_played"
+        private const val CONVERSATION_TRANSCRIBE_VOICE_METHOD = "conversation.transcribe_voice"
+        private const val TRANSCRIBE_DEADLINE_MS = 180_000L
         private const val GROUP_ARCHIVE_METHOD = "group.archive"
         private const val GROUP_HIDE_METHOD = "group.hide"
         private const val GROUP_PURGE_METHOD = "group.purge"

@@ -63,7 +63,7 @@ class MlsWave2UiTest {
                 )
             }
         }
-        compose.onNodeWithTag("mls-create-contact-c1").performClick()
+        compose.onNodeWithTag("mls-create-contact-c1").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf(MlsCreateAction.ToggleContact("c1")), actions) }
     }
 

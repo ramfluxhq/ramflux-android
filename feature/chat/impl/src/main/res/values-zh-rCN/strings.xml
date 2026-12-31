@@ -596,4 +596,13 @@
     <string name="chat_reactions_sheet_title">表情回应</string>
     <string name="chat_reactions_you">你</string>
     <string name="chat_agent_approval_preview">请求内容</string>
+    <string name="voice_transcribe_action">转文字</string>
+    <string name="voice_transcribe_hide">收起文字</string>
+    <string name="voice_transcribe_show">展开文字</string>
+    <string name="voice_transcribe_copy">复制转写文字</string>
+    <string name="voice_transcribe_preparing_model">正在准备语音模型…</string>
+    <string name="voice_transcribe_transcribing">转写中…</string>
+    <string name="voice_transcribe_no_speech">未识别到清晰语音</string>
+    <string name="voice_transcribe_failed">语音转文字失败</string>
+    <string name="voice_transcribe_retry">重试</string>
 </resources>

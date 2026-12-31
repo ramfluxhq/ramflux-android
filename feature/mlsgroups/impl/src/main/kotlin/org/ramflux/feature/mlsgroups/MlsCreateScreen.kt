@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import org.ramflux.data.MlsDescriptionError
+import org.ramflux.data.MlsGroupDescription
 import org.ramflux.data.MlsNameError
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.kit.KitAvatar
@@ -36,6 +38,7 @@ import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.feature.mlsgroups.impl.R
 
 private const val CONTACT_AVATAR = 36f
+private const val DESCRIPTION_MIN_LINES = 2
 
 /** The create form: the name (1 to 64 characters), approval (on by default), contact picker with checkboxes, and Create. */
 @Composable
@@ -63,6 +66,31 @@ fun MlsCreateScreen(state: MlsCreateUi, onAction: (MlsCreateAction) -> Unit, mod
                         },
                         enabled = !state.creating,
                         tag = "mls-create-name"
+                    )
+                    val descCount = MlsGroupDescription.codePoints(MlsGroupDescription.trimPreservingNewlines(state.description))
+                    KitTextField(
+                        value = state.description,
+                        onValue = { onAction(MlsCreateAction.Description(it)) },
+                        label = stringResource(R.string.group_create_description),
+                        placeholder = stringResource(R.string.group_create_description_placeholder),
+                        helper = stringResource(
+                            R.string.group_description_counter,
+                            descCount,
+                            MlsGroupDescription.MAX_CHARS
+                        ),
+                        error = when (state.descriptionError) {
+                            MlsDescriptionError.TOO_LONG -> stringResource(
+                                R.string.group_description_too_long,
+                                descCount,
+                                MlsGroupDescription.MAX_CHARS
+                            )
+                            MlsDescriptionError.INVALID -> stringResource(R.string.group_description_invalid)
+                            null -> null
+                        },
+                        enabled = !state.creating,
+                        singleLine = false,
+                        minLines = DESCRIPTION_MIN_LINES,
+                        tag = "mls-create-description"
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
                         KitMeta(stringResource(R.string.group_create_approval), Modifier.weight(1f))
@@ -116,7 +144,10 @@ fun MlsCreateScreen(state: MlsCreateUi, onAction: (MlsCreateAction) -> Unit, mod
                 if (state.creating) stringResource(R.string.group_create_creating) else stringResource(R.string.group_create_submit),
                 { onAction(MlsCreateAction.Submit) },
                 Modifier.fillMaxWidth(),
-                enabled = !state.creating && state.name.trim().isNotEmpty() && state.nameError == null,
+                enabled = !state.creating &&
+                    state.name.trim().isNotEmpty() &&
+                    state.nameError == null &&
+                    state.descriptionError == null,
                 loading = state.creating,
                 tag = "mls-create-submit"
             )

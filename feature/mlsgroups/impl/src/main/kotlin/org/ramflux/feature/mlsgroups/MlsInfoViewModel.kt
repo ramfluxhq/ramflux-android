@@ -20,7 +20,9 @@ import kotlinx.coroutines.withContext
 import org.ramflux.data.ClientResult
 import org.ramflux.data.MlsAdminRules
 import org.ramflux.data.MlsAdminState
+import org.ramflux.data.MlsDescriptionError
 import org.ramflux.data.MlsFailure
+import org.ramflux.data.MlsGroupDescription
 import org.ramflux.data.MlsGroupPush
 import org.ramflux.data.MlsGroupRole
 import org.ramflux.data.MlsGroupSession
@@ -35,6 +37,7 @@ import org.ramflux.data.clearAvatar
 import org.ramflux.data.dissolveGroup
 import org.ramflux.data.loadAvatar
 import org.ramflux.data.loadRequests
+import org.ramflux.data.setGroupDescription
 import org.ramflux.data.setPush
 import org.ramflux.data.uploadAvatar
 
@@ -53,10 +56,15 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         val dissolveDialog: Boolean = false,
         val dissolving: Boolean = false,
         val dissolveFailure: MlsFailure? = null,
+        val avatarId: String? = null,
         val avatarPath: String? = null,
         val avatarSaving: Boolean = false,
         val avatarInvalid: Boolean = false,
-        val avatarFailure: MlsFailure? = null
+        val avatarFailure: MlsFailure? = null,
+        val editingDescription: Boolean = false,
+        val descriptionDraft: String = "",
+        val descriptionSaving: Boolean = false,
+        val descriptionFailure: MlsFailure? = null
     )
 
     private val dialogs = MutableStateFlow(Dialogs())
@@ -70,16 +78,35 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
 
     private val remote = MutableStateFlow(MlsInfoUi())
     val state: StateFlow<MlsInfoUi> = combine(remote, dialogs) { info, dlg ->
+        val descTrimmed = MlsGroupDescription.trimPreservingNewlines(dlg.descriptionDraft)
+        val descError = when {
+            !dlg.editingDescription -> null
+            MlsGroupDescription.hasInvalidControlChars(dlg.descriptionDraft) -> MlsDescriptionError.INVALID
+            MlsGroupDescription.codePoints(descTrimmed) > MlsGroupDescription.MAX_CHARS -> MlsDescriptionError.TOO_LONG
+            else -> null
+        }
+        val resolvedAvatarId = dlg.avatarId ?: info.avatarId
+        val resolvedAvatarPath = if (dlg.avatarPath != null && (info.avatarId == null || dlg.avatarId == info.avatarId)) {
+            dlg.avatarPath
+        } else {
+            info.avatarPath
+        }
         info.copy(
             confirmLeave = dlg.confirmLeave,
             ownerLeaveSheet = dlg.ownerLeaveSheet || info.leaveFailure?.code == "owner_must_transfer",
             dissolveDialog = dlg.dissolveDialog,
             dissolving = dlg.dissolving,
             dissolveFailure = dlg.dissolveFailure,
-            avatarPath = dlg.avatarPath,
+            avatarId = resolvedAvatarId,
+            avatarPath = resolvedAvatarPath,
             avatarSaving = dlg.avatarSaving,
             avatarInvalid = dlg.avatarInvalid,
-            avatarFailure = dlg.avatarFailure
+            avatarFailure = dlg.avatarFailure,
+            editingDescription = dlg.editingDescription && info.admin.settingsEntry && !info.readOnly,
+            descriptionDraft = dlg.descriptionDraft,
+            descriptionError = descError,
+            descriptionSaving = dlg.descriptionSaving,
+            descriptionFailure = dlg.descriptionFailure
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_MS), MlsInfoUi())
 
@@ -167,8 +194,10 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
                     when (val res = session.uploadAvatar(target.account, target.group, png)) {
                         is ClientResult.Ready -> {
                             val file = (session.loadAvatar(target.account, target.group) as? ClientResult.Ready)?.value
-                            loadedAvatarId = res.value.avatar?.avatarId
+                            val finalId = file?.avatar?.avatarId ?: res.value.avatar?.avatarId
+                            loadedAvatarId = finalId
                             dialogs.value = dialogs.value.copy(
+                                avatarId = finalId,
                                 avatarPath = file?.path,
                                 avatarSaving = false,
                                 avatarInvalid = false,
@@ -190,13 +219,81 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
                     when (val res = session.clearAvatar(target.account, target.group)) {
                         is ClientResult.Ready -> {
                             loadedAvatarId = null
-                            dialogs.value = dialogs.value.copy(avatarPath = null, avatarSaving = false, avatarFailure = null)
+                            dialogs.value = dialogs.value.copy(
+                                avatarId = null,
+                                avatarPath = null,
+                                avatarSaving = false,
+                                avatarFailure = null
+                            )
                         }
                         is ClientResult.Failed -> {
                             dialogs.value = dialogs.value.copy(avatarSaving = false, avatarFailure = MlsFailure.of(res.problem))
                         }
                         is ClientResult.Unavailable -> {
                             dialogs.value = dialogs.value.copy(avatarSaving = false, avatarFailure = MlsFailure.UNAVAILABLE)
+                        }
+                    }
+                }
+            }
+            MlsInfoAction.EditDescription -> if (target != null && remote.value.admin.settingsEntry && !remote.value.readOnly) {
+                dialogs.value = dialogs.value.copy(
+                    editingDescription = true,
+                    descriptionDraft = remote.value.description,
+                    descriptionFailure = null
+                )
+            }
+            is MlsInfoAction.DescriptionDraft -> if (dialogs.value.editingDescription && !dialogs.value.descriptionSaving) {
+                dialogs.value = dialogs.value.copy(
+                    descriptionDraft = MlsGroupDescription.sanitizeDraft(action.text),
+                    descriptionFailure = null
+                )
+            }
+            MlsInfoAction.CancelEditDescription -> if (!dialogs.value.descriptionSaving) {
+                dialogs.value = dialogs.value.copy(
+                    editingDescription = false,
+                    descriptionDraft = "",
+                    descriptionFailure = null
+                )
+            }
+            MlsInfoAction.SaveDescription -> if (
+                target != null &&
+                remote.value.admin.settingsEntry &&
+                !remote.value.readOnly &&
+                !dialogs.value.descriptionSaving
+            ) {
+                val normalized = MlsGroupDescription.normalizeOrNull(dialogs.value.descriptionDraft)
+                if (normalized != null) {
+                    if (normalized == remote.value.description) {
+                        dialogs.value = dialogs.value.copy(
+                            editingDescription = false,
+                            descriptionDraft = "",
+                            descriptionFailure = null
+                        )
+                    } else {
+                        dialogs.value = dialogs.value.copy(descriptionSaving = true, descriptionFailure = null)
+                        viewModelScope.launch {
+                            when (val res = session.setGroupDescription(target.account, target.group, normalized)) {
+                                is ClientResult.Ready -> {
+                                    dialogs.value = dialogs.value.copy(
+                                        editingDescription = false,
+                                        descriptionDraft = "",
+                                        descriptionSaving = false,
+                                        descriptionFailure = null
+                                    )
+                                }
+                                is ClientResult.Failed -> {
+                                    dialogs.value = dialogs.value.copy(
+                                        descriptionSaving = false,
+                                        descriptionFailure = MlsFailure.of(res.problem)
+                                    )
+                                }
+                                is ClientResult.Unavailable -> {
+                                    dialogs.value = dialogs.value.copy(
+                                        descriptionSaving = false,
+                                        descriptionFailure = MlsFailure.UNAVAILABLE
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -239,16 +336,25 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
                 }
                 val avatarId = info.group?.avatar?.avatarId
                 if (avatarId == null) {
-                    if (loadedAvatarId != null || dialogs.value.avatarPath != null) {
+                    if (info.group != null && (loadedAvatarId != null || dialogs.value.avatarPath != null)) {
                         loadedAvatarId = null
-                        dialogs.value = dialogs.value.copy(avatarPath = null)
+                        dialogs.value = dialogs.value.copy(avatarId = null, avatarPath = null)
+                    }
+                } else if (info.avatarPath != null && info.avatarId == avatarId) {
+                    loadedAvatarId = avatarId
+                    if (dialogs.value.avatarId != avatarId || dialogs.value.avatarPath != info.avatarPath) {
+                        dialogs.value = dialogs.value.copy(avatarId = avatarId, avatarPath = info.avatarPath)
                     }
                 } else if (avatarId != loadedAvatarId) {
                     loadedAvatarId = avatarId
+                    dialogs.value = dialogs.value.copy(avatarId = avatarId, avatarPath = null)
                     viewModelScope.launch {
                         val file = (session.loadAvatar(account, group) as? ClientResult.Ready)?.value
-                        if (current?.account == account && current?.group == group) {
-                            dialogs.value = dialogs.value.copy(avatarPath = file?.path)
+                        if (current?.account == account && current?.group == group && loadedAvatarId == avatarId) {
+                            dialogs.value = dialogs.value.copy(
+                                avatarId = file?.avatar?.avatarId ?: avatarId,
+                                avatarPath = file?.path
+                            )
                         }
                     }
                 }
@@ -286,6 +392,7 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         return MlsInfoUi(
             known = group != null,
             name = group?.name,
+            description = group?.description.orEmpty(),
             members = group?.members ?: 0,
             agents = group?.agents ?: 0,
             approval = group?.approval ?: false,
@@ -302,6 +409,8 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
             owner = group?.myRole == MlsGroupRole.OWNER,
             removal = null,
             ownerTransfer = session.ownerTransfer,
+            avatarId = info.avatarId ?: group?.avatar?.avatarId,
+            avatarPath = info.avatarPath,
             syncing = syncing,
             admin = MlsInfoAdminUi(
                 requestCount = if (requestsEligible) requests.rows.size.takeIf { it > 0 } else null,
