@@ -542,6 +542,8 @@ class ChatScreenTest {
             node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { it.text } +
                 node.children.flatMap(::collectTexts)
 
+        // The wider bubble cap (82 % of the timeline) makes the image taller, so the oldest row may start off screen.
+        compose.onNodeWithTag("chat-timeline").performScrollToNode(hasTestTag("attachment-m-file/0"))
         val fileTexts = collectTexts(compose.onNodeWithTag("attachment-m-file/0", useUnmergedTree = true).fetchSemanticsNode())
         val fileMeta = fileTexts.firstOrNull { it.contains("Tap to download") }
         assertNotNull("Expected file meta text in $fileTexts", fileMeta)
@@ -549,11 +551,13 @@ class ChatScreenTest {
         assertEquals(1, Regex("20[\\s\\u00A0]*kB").findAll(fileMeta!!).count())
         compose.onNodeWithText("20\u00A0kB · Tap to download, 20\u00A0kB", useUnmergedTree = true).assertDoesNotExist()
 
+        compose.onNodeWithTag("chat-timeline").performScrollToNode(hasTestTag("attachment-m-zero/0"))
         val zeroTexts = collectTexts(compose.onNodeWithTag("attachment-m-zero/0", useUnmergedTree = true).fetchSemanticsNode())
         assertTrue("Zero-size file should render plain Tap to download: $zeroTexts", "Tap to download" in zeroTexts)
         assertTrue("Zero-size file should not duplicate 0 B: $zeroTexts", zeroTexts.none { it.contains("0\u00A0B") })
 
         // Image bubble keeps size in statusText ("Tap to download, 20 kB").
+        compose.onNodeWithTag("chat-timeline").performScrollToNode(hasTestTag("attachment-m-img/0"))
         compose.onNodeWithText("Tap to download, 20\u00A0kB", useUnmergedTree = true).assertExists()
     }
 

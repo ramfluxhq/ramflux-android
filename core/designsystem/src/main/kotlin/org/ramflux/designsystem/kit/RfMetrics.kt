@@ -15,7 +15,7 @@ internal object RfMetrics {
     /** Material 3 disabled look: content (labels, outlines, dots) at 38 % and containers at 12 % of the text tone. */
     val disabledContent = 0.38f
     val disabledContainer = 0.12f
-    val bubbleWidthFraction = 0.78f
+    val bubbleWidthFraction = 0.82f
     val agentRadiusRatio = 0.28f
     val fullTurn = 360f
     val gutter = 16f
@@ -27,6 +27,9 @@ internal object RfMetrics {
     val lineTallScript = 1.6f
     val buttonHeight = 52f
     val buttonCompact = 44f
+
+    /** A button inside a card (task, approval): a 36 dp frame in a 48 dp touch target. */
+    val buttonCard = 36f
     val buttonPadH = 20f
     val hit = 48f
     val header = 60f

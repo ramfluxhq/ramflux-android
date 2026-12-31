@@ -158,6 +158,8 @@ private const val PREVIEW_WAVE_HEIGHT = 28f
 private const val BUBBLE_WAVE_HEIGHT = 28f
 private const val WAVE_CORNER_DP = 1.5f
 private const val WAVE_MIN_BAR_FRACTION = 0.12f
+private const val WAVE_BAR_DP = 2.5f
+private const val WAVE_GAP_DP = 2f
 private const val VOICE_BUBBLE_MIN_WIDTH = 248f
 private const val VOICE_BUBBLE_TARGET_WIDTH = 292f
 private const val VOICE_BUBBLE_PAD_H = 12f
@@ -173,20 +175,21 @@ private const val VOICE_QUOTE_BAR_W = 3f
 private const val VOICE_QUOTE_BAR_H = 24f
 private const val VOICE_QUOTE_RADIUS = 2f
 private const val SPEED_PILL_MIN_W = 36f
-private const val SPEED_PILL_HEIGHT = 22f
+private const val SPEED_PILL_HEIGHT = 24f
 private const val SPEED_PILL_PAD_H = 7f
-private const val SPEED_PILL_RADIUS = 11f
+private const val SPEED_PILL_RADIUS = 12f
 private const val TRANSCRIBE_HIT_WIDTH = 44f
 private const val TRANSCRIBE_HIT_HEIGHT = 32f
 private const val TRANSCRIBE_PILL_WIDTH = 32f
-private const val TRANSCRIBE_PILL_HEIGHT = 22f
+private const val TRANSCRIBE_PILL_HEIGHT = 24f
 private const val TRANSCRIBE_SPINNER_SIZE = 12f
 private const val TRANSCRIBE_SPINNER_STROKE = 1.8f
 private const val TRANSCRIBE_GLYPH_WIDE_W = 18f
 private const val TRANSCRIBE_GLYPH_CHEVRON_W = 12f
 private const val TRANSCRIBE_GLYPH_H = 11f
 private const val TRANSCRIBE_GLYPH_STROKE = 1.55f
-private const val TRANSCRIPT_DIVIDER_ALPHA = 0.22f
+private const val TRANSCRIPT_DIVIDER_ALPHA = 0.30f
+private const val TRANSCRIPT_DIVIDER_DP = 0.5f
 private const val TRANSCRIPT_BODY_LINE = 1.42f
 private const val TRANSCRIPT_CAPTION_LINE = 1.3f
 private const val TRANSCRIBE_RETRY_HEIGHT = 24f
@@ -520,7 +523,9 @@ internal fun VoiceNoteBubble(
 
     val bars = remember(item.waveform) {
         if (item.waveform.isNotEmpty()) {
-            VoiceNoteSpec.normalizeAmplitudes(item.waveform, VoiceNoteSpec.DEFAULT_WAVEFORM_BARS)
+            // Wire bars are already on the shared 0..100 scale: re-normalising them to their own peak would stretch a
+            // quiet clip into a full-height block.
+            VoiceNoteSpec.sanitizeWireWaveform(item.waveform, VoiceNoteSpec.DEFAULT_WAVEFORM_BARS)
         } else {
             List(VoiceNoteSpec.DEFAULT_WAVEFORM_BARS) { DEFAULT_BAR_LEVEL }
         }
@@ -951,7 +956,7 @@ private fun VoiceTranscriptBodySection(
     ) {
         HorizontalDivider(
             modifier = Modifier.fillMaxWidth(),
-            thickness = BORDER_STROKE.dp,
+            thickness = TRANSCRIPT_DIVIDER_DP.dp,
             color = metaInk.copy(alpha = TRANSCRIPT_DIVIDER_ALPHA)
         )
         when (transcriptState) {
@@ -1154,15 +1159,22 @@ fun VoiceWaveformScrubber(
             }
     ) {
         if (bars.isEmpty() || size.width <= 0f || size.height <= 0f) return@Canvas
-        val count = bars.size
-        val step = size.width / count.toFloat()
-        val barWidth = (step * 0.62f).coerceAtLeast(1.5f)
-        val corner = CornerRadius(WAVE_CORNER_DP.dp.toPx(), WAVE_CORNER_DP.dp.toPx())
+        // Rule 2.4-5: 2.5 dp bars, 2 dp gaps, fully rounded; the 64 wire bars are resampled (peak per slot) to what fits, so
+        // the bars keep their width at any bubble size. Silence draws as a row of dots.
+        val barWidth = WAVE_BAR_DP.dp.toPx()
+        val step = barWidth + WAVE_GAP_DP.dp.toPx()
+        val count = ((size.width + WAVE_GAP_DP.dp.toPx()) / step).toInt().coerceIn(1, bars.size)
+        val used = count * step - WAVE_GAP_DP.dp.toPx()
+        val start = (size.width - used) * HALF
+        val corner = CornerRadius(barWidth * HALF, barWidth * HALF)
         for (i in 0 until count) {
-            val normalized = (bars[i].coerceIn(0, 100) / 100f)
-            val fractionHeight = WAVE_MIN_BAR_FRACTION + normalized * (1f - WAVE_MIN_BAR_FRACTION)
-            val barH = (size.height * fractionHeight).coerceIn(barWidth, size.height)
-            val x = i * step + (step - barWidth) * HALF
+            val from = (i * bars.size) / count
+            val to = (((i + 1) * bars.size) / count).coerceAtLeast(from + 1).coerceAtMost(bars.size)
+            var peak = 0
+            for (j in from until to) peak = maxOf(peak, bars[j].coerceIn(0, 100))
+            val normalized = peak / 100f
+            val barH = (size.height * normalized).coerceIn(barWidth, size.height)
+            val x = start + i * step
             val y = (size.height - barH) * HALF
             val barCenterFraction = (i + HALF) / count.toFloat()
             val color = if (shownFraction > 0f && barCenterFraction <= shownFraction) playedColor else unplayedColor

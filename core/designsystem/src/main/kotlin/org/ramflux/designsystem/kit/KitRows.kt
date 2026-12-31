@@ -432,7 +432,9 @@ fun KitConversationRow(
     /** The accessibility text of a warning glyph beside the title (a contact whose identity changed); null shows none. */
     warning: String? = null,
     onLongClick: (() -> Unit)? = null,
-    longClickLabel: String? = null
+    longClickLabel: String? = null,
+    /** A neutral count in the badge slot (how many chats a folder holds): a quiet capsule that is not an unread badge. */
+    count: String? = null
 ) {
     val theme = LocalRFTheme.current
     val interaction = remember { MutableInteractionSource() }
@@ -578,6 +580,17 @@ fun KitConversationRow(
                         contentAlignment = Alignment.Center
                     ) {
                         KitText(badge, style = kitStyle(theme.size_meta, FontWeight.SemiBold, theme.on_badge, RfMetrics.lineTitle))
+                    }
+                } else if (!count.isNullOrEmpty()) {
+                    Box(
+                        Modifier
+                            .kitTag(tag?.let { "$it-count" })
+                            .heightIn(min = dp(RfMetrics.listBadge))
+                            .background(theme.surface, shapeOf(RfMetrics.listBadgeRadius))
+                            .padding(horizontal = dp(RfMetrics.listBadgePad)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        KitText(count, style = kitStyle(theme.size_meta, FontWeight.Medium, theme.secondary, RfMetrics.lineTitle))
                     }
                 } else if (unreadDot) {
                     Box(

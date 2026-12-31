@@ -30,10 +30,15 @@ import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
 import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitConfirmDialog
+import org.ramflux.designsystem.kit.KitDisclosureRow
+import org.ramflux.designsystem.kit.KitIcon
 import org.ramflux.designsystem.kit.KitMeta
+import org.ramflux.designsystem.kit.KitStatusPill
+import org.ramflux.designsystem.kit.KitStatusTone
 import org.ramflux.designsystem.kit.KitText
 import org.ramflux.designsystem.kit.KitTipBar
 import org.ramflux.designsystem.kit.UntrustedText
+import org.ramflux.designsystem.kit.kitMonoStyle
 import org.ramflux.designsystem.kit.kitStyle
 import org.ramflux.designsystem.render
 import org.ramflux.designsystem.uiText
@@ -50,14 +55,15 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
     val gap = theme.gap
     val cardShape = RoundedCornerShape(theme.radius_card.dp)
     val task = item.task
+    // Rule 2.4-6: a compact white card with a soft hairline; a one-step tool call must not outweigh the conversation.
     Box(modifier, contentAlignment = Alignment.CenterStart) {
         Column(
             Modifier
                 .widthIn(max = cap)
                 .fillMaxWidth()
-                .border(Dp.Hairline, theme.line, cardShape)
+                .border(TASK_HAIRLINE.dp, theme.line_soft, cardShape)
                 .background(theme.surface_white, cardShape)
-                .padding(gap.dp)
+                .padding(TASK_PAD.dp)
                 .testTag("chat-task-" + task.id),
             verticalArrangement = Arrangement.spacedBy((gap * TASK_HALF).dp)
         ) {
@@ -86,7 +92,7 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
                     )
                 }
                 task.result?.takeIf { it.isNotBlank() }?.let { result ->
-                    TaskResultSection(result)
+                    TaskResultSection(result, expanded = item.expanded)
                 }
             }
             if (item.approvals.isNotEmpty()) {
@@ -116,7 +122,7 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
                                 onClick = { onAction(ChatAction.TaskAccept(task.id)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 kind = KitButtonKind.Primary,
-                                size = KitButtonSize.Compact,
+                                size = KitButtonSize.Card,
                                 enabled = !item.busy,
                                 loading = item.busy && !item.declining,
                                 tag = "chat-task-accept",
@@ -129,7 +135,7 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
                                 onClick = { onAction(ChatAction.TaskDecline(task.id)) },
                                 modifier = Modifier.fillMaxWidth(),
                                 kind = KitButtonKind.Secondary,
-                                size = KitButtonSize.Compact,
+                                size = KitButtonSize.Card,
                                 enabled = !item.busy,
                                 loading = item.busy && item.declining,
                                 tag = "chat-task-decline",
@@ -141,8 +147,8 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
                         label = stringResource(R.string.chat_task_cancel),
                         onClick = { onAction(ChatAction.TaskRequestCancel(task.id)) },
                         modifier = Modifier.fillMaxWidth(),
-                        kind = KitButtonKind.Destructive,
-                        size = KitButtonSize.Compact,
+                        kind = KitButtonKind.DestructiveTonal,
+                        size = KitButtonSize.Card,
                         enabled = !item.busy,
                         loading = item.busy,
                         tag = "chat-task-cancel",
@@ -158,37 +164,48 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
 private fun TaskHeader(title: String, state: String) {
     val theme = LocalRFTheme.current
     val gap = theme.gap
-    val chipShape = RoundedCornerShape(theme.radius_chip.dp)
+    // Header row: tool icon, the title (tool names in mono) and a status pill in the state's tone.
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy((gap * TASK_HALF).dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        KitIcon(if (state == TASK_STATE_PROPOSED) "list-checks" else "wrench", TASK_ICON, theme.secondary)
         Box(Modifier.weight(1f)) {
             if (title.isNotBlank()) {
                 UntrustedText(
                     value = title,
                     kind = UntrustedKind.Name,
-                    style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, TASK_LINE_TITLE)
+                    style = if (looksLikeToolName(title)) {
+                        kitMonoStyle(theme.size_button, theme.text, FontWeight.SemiBold, TASK_LINE_TITLE)
+                    } else {
+                        kitStyle(theme.size_button, FontWeight.SemiBold, theme.text, TASK_LINE_TITLE)
+                    }
                 )
             } else {
                 KitText(
                     text = stringResource(R.string.chat_task_untitled),
-                    style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, TASK_LINE_TITLE)
+                    style = kitStyle(theme.size_button, FontWeight.SemiBold, theme.text, TASK_LINE_TITLE)
                 )
             }
         }
-        Box(
-            Modifier
-                .background(theme.surface, chipShape)
-                .padding(horizontal = (gap * TASK_HALF).dp, vertical = (gap * TASK_QUARTER).dp)
-        ) {
-            KitText(
-                text = taskStateLabel(state),
-                style = kitStyle(theme.size_meta, FontWeight.Medium, theme.text, TASK_LINE_TITLE)
-            )
-        }
+        KitStatusPill(taskStateLabel(state), taskStateTone(state), tag = "chat-task-state")
     }
+}
+
+/** A title that is an identifier (`shell`, `web.fetch`, `fs/read`) is a tool name and is set in mono. */
+internal fun looksLikeToolName(title: String): Boolean {
+    val trimmed = title.trim()
+    return trimmed.isNotEmpty() &&
+        trimmed.length <= TOOL_NAME_MAX &&
+        trimmed.all { (it.isLetterOrDigit() && it.code < ASCII_LIMIT) || it in TOOL_NAME_PUNCTUATION }
+}
+
+internal fun taskStateTone(state: String): KitStatusTone = when (state) {
+    "done", "completed" -> KitStatusTone.Success
+    "needs_me", "proposed" -> KitStatusTone.Warning
+    "failed" -> KitStatusTone.Danger
+    else -> KitStatusTone.Neutral
 }
 
 @Composable
@@ -236,41 +253,43 @@ private fun TaskStepsSection(taskId: String, taskState: String, steps: List<Task
             }
         }
         if (taskState != TASK_STATE_PROPOSED) {
-            KitButton(
+            // A left-aligned disclosure row, not a centred button (R5).
+            KitDisclosureRow(
                 label = if (expanded) {
                     stringResource(R.string.chat_task_hide_steps)
                 } else {
                     uiText(R.string.chat_task_show_steps, UiText.Number(steps.size.toLong())).render()
                 },
+                expanded = expanded,
                 onClick = { onAction(ChatAction.TaskToggleSteps(taskId)) },
-                kind = KitButtonKind.Text,
-                size = KitButtonSize.Compact,
-                tag = "chat-task-toggle-steps",
-                tagTarget = true
+                tag = "chat-task-toggle-steps"
             )
         }
     }
 }
 
 @Composable
-private fun TaskResultSection(result: String) {
+private fun TaskResultSection(result: String, expanded: Boolean) {
     val theme = LocalRFTheme.current
     val gap = theme.gap
+    // The result is a code block: mono, at most four lines until the steps are expanded.
     Column(
         Modifier
             .fillMaxWidth()
             .background(theme.surface, RoundedCornerShape(theme.radius_md.dp))
-            .padding((gap * TASK_HALF).dp),
-        verticalArrangement = Arrangement.spacedBy((gap * TASK_QUARTER).dp)
+            .padding(horizontal = (gap * TASK_HALF).dp, vertical = (gap * TASK_THIRD).dp)
+            .testTag("chat-task-result"),
+        verticalArrangement = Arrangement.spacedBy((gap * TASK_EIGHTH).dp)
     ) {
         KitText(
             text = stringResource(R.string.chat_task_result_label),
-            style = kitStyle(theme.size_meta, FontWeight.Medium, theme.secondary, TASK_LINE_TITLE)
+            style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, theme.secondary, TASK_LINE_TITLE)
         )
         UntrustedText(
             value = result,
             kind = UntrustedKind.Excerpt,
-            style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.text, TASK_LINE_BODY)
+            style = kitMonoStyle(theme.size_meta, theme.text, line = TASK_LINE_BODY),
+            maxLines = if (expanded) Int.MAX_VALUE else RESULT_COLLAPSED_LINES
         )
     }
 }
@@ -280,11 +299,9 @@ private fun TaskApprovalBlock(taskId: String, approval: TaskPermission, busy: Bo
     val theme = LocalRFTheme.current
     val gap = theme.gap
     val blockShape = RoundedCornerShape(theme.radius_md.dp)
-    val chipShape = RoundedCornerShape(theme.radius_chip.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .border(Dp.Hairline, theme.line, blockShape)
             .background(theme.surface, blockShape)
             .padding((gap * TASK_HALF).dp)
             .testTag("chat-task-approval-" + approval.reference),
@@ -302,25 +319,16 @@ private fun TaskApprovalBlock(taskId: String, approval: TaskPermission, busy: Bo
                 modifier = Modifier.weight(1f),
                 style = kitStyle(theme.size_secondary, FontWeight.SemiBold, theme.text, TASK_LINE_TITLE)
             )
-            Box(
-                Modifier
-                    .background(theme.surface_white, chipShape)
-                    .padding(horizontal = (gap * TASK_HALF).dp, vertical = (gap * TASK_EIGHTH).dp)
-            ) {
-                KitText(
-                    text = approvalStatusLabel(approval.status),
-                    style = kitStyle(theme.size_meta, FontWeight.Normal, theme.secondary, TASK_LINE_TITLE)
-                )
-            }
+            KitStatusPill(approvalStatusLabel(approval.status), approvalStatusTone(approval.status))
         }
         displayApprovalField(approval.tool)?.let { tool ->
-            ApprovalFieldRow(stringResource(R.string.chat_task_approval_tool), tool, UntrustedKind.Name)
+            ApprovalFieldRow(stringResource(R.string.chat_task_approval_tool), tool, UntrustedKind.Name, mono = true)
         }
         displayApprovalField(approval.server)?.let { server ->
             ApprovalFieldRow(stringResource(R.string.chat_task_approval_server), server, UntrustedKind.Name)
         }
         displayApprovalField(approval.scope)?.let { scope ->
-            ApprovalFieldRow(stringResource(R.string.chat_task_approval_scope), scope, UntrustedKind.Excerpt)
+            ApprovalFieldRow(stringResource(R.string.chat_task_approval_scope), scope, UntrustedKind.Excerpt, mono = true)
         }
         approval.reason?.takeIf { it.isNotBlank() }?.let { reason ->
             ApprovalFieldRow(stringResource(R.string.chat_task_approval_reason), reason, UntrustedKind.Excerpt)
@@ -342,7 +350,7 @@ private fun TaskApprovalBlock(taskId: String, approval: TaskPermission, busy: Bo
                             },
                             modifier = Modifier.fillMaxWidth(),
                             kind = KitButtonKind.Primary,
-                            size = KitButtonSize.Compact,
+                            size = KitButtonSize.Card,
                             enabled = !busy,
                             tag = "chat-task-approval-approve",
                             tagTarget = true
@@ -356,7 +364,7 @@ private fun TaskApprovalBlock(taskId: String, approval: TaskPermission, busy: Bo
                             },
                             modifier = Modifier.fillMaxWidth(),
                             kind = KitButtonKind.Secondary,
-                            size = KitButtonSize.Compact,
+                            size = KitButtonSize.Card,
                             enabled = !busy,
                             tag = "chat-task-approval-deny",
                             tagTarget = true
@@ -376,7 +384,7 @@ private fun TaskApprovalBlock(taskId: String, approval: TaskPermission, busy: Bo
                     },
                     modifier = Modifier.fillMaxWidth(),
                     kind = KitButtonKind.Secondary,
-                    size = KitButtonSize.Compact,
+                    size = KitButtonSize.Card,
                     enabled = !busy,
                     tag = "chat-task-approval-deny",
                     tagTarget = true
@@ -387,18 +395,22 @@ private fun TaskApprovalBlock(taskId: String, approval: TaskPermission, busy: Bo
 }
 
 @Composable
-private fun ApprovalFieldRow(label: String, value: String, kind: UntrustedKind) {
+private fun ApprovalFieldRow(label: String, value: String, kind: UntrustedKind, mono: Boolean = false) {
     val theme = LocalRFTheme.current
     val gap = theme.gap
     Column(verticalArrangement = Arrangement.spacedBy((gap * TASK_EIGHTH).dp)) {
         KitText(
             text = label,
-            style = kitStyle(theme.size_meta, FontWeight.Medium, theme.secondary, TASK_LINE_TITLE)
+            style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, theme.secondary, TASK_LINE_TITLE)
         )
         UntrustedText(
             value = value,
             kind = kind,
-            style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.text, TASK_LINE_BODY)
+            style = if (mono) {
+                kitMonoStyle(theme.size_meta, theme.text, line = TASK_LINE_BODY)
+            } else {
+                kitStyle(theme.size_secondary, FontWeight.Normal, theme.text, TASK_LINE_BODY)
+            }
         )
     }
 }
@@ -530,6 +542,13 @@ private fun approvalStatusLabel(status: String?): String = stringResource(
     }
 )
 
+internal fun approvalStatusTone(status: String?): KitStatusTone = when (status) {
+    "pending", "approval_required" -> KitStatusTone.Warning
+    "approved", "granted" -> KitStatusTone.Success
+    "denied", "rejected" -> KitStatusTone.Danger
+    else -> KitStatusTone.Neutral
+}
+
 private fun displayApprovalField(value: String?): String? = value
     ?.trim()
     ?.takeIf { it.isNotEmpty() && it != PRX_BRIDGE_SERVER_ID && it != PRX_BRIDGE_TOOL_NAME }
@@ -544,3 +563,11 @@ private const val TASK_EIGHTH = 0.125f
 private const val TASK_LINE_TITLE = 1.3f
 private const val TASK_LINE_BODY = 1.4f
 private const val TASK_LINE_BREAK = '\n'
+private const val TASK_THIRD = 0.375f
+private const val TASK_PAD = 12f
+private const val TASK_HAIRLINE = 0.75f
+private const val TASK_ICON = 16f
+private const val RESULT_COLLAPSED_LINES = 4
+private const val TOOL_NAME_MAX = 48
+private const val ASCII_LIMIT = 128
+private const val TOOL_NAME_PUNCTUATION = "_.:/-"

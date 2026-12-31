@@ -36,11 +36,15 @@ import org.ramflux.designsystem.LocalRFTheme
 
 /**
  * [QuietDestructive] is a destructive action that is not the page's main action: error-coloured text with no fill, drawn like
- * [Text] (a compact frame in a full-width 48 dp touch target).
+ * [Text] (a compact frame in a full-width 48 dp touch target). [Secondary] is a white surface with a hairline in the line
+ * colour (never the text colour). [Tonal] is a quiet filled action on the surface tone with no border: the dismiss control
+ * of a sheet. [DestructiveTonal] is an inline destructive action (cancel a task): the danger tint with a danger label; the
+ * solid [Destructive] fill stays for confirmations.
  */
-enum class KitButtonKind { Primary, Secondary, Destructive, Disabled, Text, QuietDestructive }
+enum class KitButtonKind { Primary, Secondary, Destructive, Disabled, Text, QuietDestructive, Tonal, DestructiveTonal }
 
-enum class KitButtonSize { Regular, Compact }
+/** [Card] is the 36 dp frame of a button inside a card (task, approval), still with a 48 dp touch target. */
+enum class KitButtonSize { Regular, Compact, Card }
 
 @Composable
 fun KitButton(
@@ -71,24 +75,29 @@ fun KitButton(
     val quiet = kind == KitButtonKind.Text || kind == KitButtonKind.QuietDestructive
     val height = when {
         wrapping -> RfMetrics.hit
+        size == KitButtonSize.Card -> RfMetrics.buttonCard
         quiet || size == KitButtonSize.Compact -> RfMetrics.buttonCompact
         else -> RfMetrics.buttonHeight
     }
-    val weight = if (quiet) FontWeight.Medium else FontWeight.SemiBold
+    val weight = if (quiet || kind == KitButtonKind.Secondary || kind == KitButtonKind.Tonal) FontWeight.Medium else FontWeight.SemiBold
+    val labelSize = if (size == KitButtonSize.Card) theme.size_button else theme.size_mobile_body
     val fill = when {
         designedDisabled -> theme.text.copy(alpha = RfMetrics.disabledContainer)
         kind == KitButtonKind.Primary -> theme.primary
         kind == KitButtonKind.Destructive -> theme.danger
+        kind == KitButtonKind.Secondary -> theme.surface_white
+        kind == KitButtonKind.Tonal -> theme.surface
+        kind == KitButtonKind.DestructiveTonal -> theme.danger_bg
         else -> Color.Transparent
     }
     val labelColor = when {
         designedDisabled -> theme.text.copy(alpha = RfMetrics.disabledContent)
         kind == KitButtonKind.Primary -> theme.on_primary
         kind == KitButtonKind.Destructive -> theme.on_danger
-        kind == KitButtonKind.QuietDestructive -> theme.danger
+        kind == KitButtonKind.QuietDestructive || kind == KitButtonKind.DestructiveTonal -> theme.danger
         else -> theme.text
     }
-    val stroke = if (kind == KitButtonKind.Secondary && !designedDisabled) theme.text else null
+    val stroke = if (kind == KitButtonKind.Secondary && !designedDisabled) theme.line else null
     val shape = shapeOf(theme.radius_button)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -128,7 +137,7 @@ fun KitButton(
                 // A label that wraps (large text, a narrow window) stays centred in the button.
                 KitText(
                     label,
-                    style = kitStyle(theme.size_mobile_body, weight, labelColor, RfMetrics.lineTitle),
+                    style = kitStyle(labelSize, weight, labelColor, RfMetrics.lineTitle),
                     maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                     softWrap = !singleLine,
                     textAlign = TextAlign.Center

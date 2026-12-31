@@ -260,7 +260,7 @@ private fun StickerTrayBody(
                         KitIcon(
                             "clock-3",
                             PACK_GLYPH_SIZE,
-                            if (activePackId == RECENTS_TAB_ID) theme.accent else theme.secondary
+                            if (activePackId == RECENTS_TAB_ID) theme.text else theme.secondary
                         )
                     }
                 }
@@ -282,7 +282,7 @@ private fun StickerTrayBody(
                             contentScale = ContentScale.Fit
                         )
                     } else {
-                        KitIcon("smile-plus", PACK_GLYPH_SIZE, if (isSelected) theme.accent else theme.secondary)
+                        KitIcon("smile-plus", PACK_GLYPH_SIZE, if (isSelected) theme.text else theme.secondary)
                     }
                 }
             }
@@ -324,13 +324,14 @@ private fun StickerTrayBody(
 private fun PackChip(label: String, selected: Boolean, onClick: () -> Unit, tag: String, icon: @Composable () -> Unit) {
     val theme = LocalRFTheme.current
     val shape = RoundedCornerShape(theme.radius_chip.dp)
-    val borderColor = if (selected) theme.accent else theme.line
-    val bgColor = if (selected) theme.surface_white else theme.surface
+    // A selected category is the selected tint with a strong hairline, never an ink outline (A10).
+    val borderColor = if (selected) theme.line_strong else Color.Transparent
+    val bgColor = if (selected) theme.selected else theme.surface
     Row(
         Modifier
             .clip(shape)
             .background(bgColor)
-            .border(if (selected) PACK_BORDER_ACTIVE.dp else Dp.Hairline, borderColor, shape)
+            .border(PACK_BORDER.dp, borderColor, shape)
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics { this.selected = selected }
             .padding(horizontal = (theme.gap * PACK_PAD_H).dp, vertical = (theme.gap * PACK_PAD_V).dp)
@@ -361,7 +362,7 @@ private const val PACK_ICON_SIZE = 20f
 private const val PACK_ICON_DECODE = 48f
 private const val PACK_GLYPH_SIZE = 16f
 private const val STICKER_CELL_DECODE = 144f
-private const val PACK_BORDER_ACTIVE = 1.5f
+private const val PACK_BORDER = 0.75f
 private const val PACK_PAD_H = 0.625f
 private const val PACK_PAD_V = 0.375f
 private const val PACK_GAP = 0.375f

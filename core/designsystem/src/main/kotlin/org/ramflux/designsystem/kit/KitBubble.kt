@@ -22,21 +22,33 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.getTextLayoutResult
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
 
@@ -136,7 +148,7 @@ fun KitBubble(
                         Box(
                             Modifier
                                 .heightIn(min = dp(RfMetrics.agentTag))
-                                .background(theme.surface_white, shapeOf(theme.radius_chip))
+                                .background(if (own) theme.outgoing_quote else theme.incoming_quote, shapeOf(theme.radius_chip))
                                 .padding(horizontal = dp(RfMetrics.chipPadH)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -155,16 +167,24 @@ fun KitBubble(
                 }
             }
             if (!quote.isNullOrEmpty()) {
-                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))) {
+                // The reply quote is a rounded block in the quote tint with an accent bar, inside the replying bubble (rule 2.4-3).
+                Row(
+                    Modifier
+                        .height(IntrinsicSize.Min)
+                        .clip(shapeOf(theme.radius_md))
+                        .background(if (own) theme.outgoing_quote else theme.incoming_quote)
+                        .kitTag(tag?.let { "$it-quote" }),
+                    horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
+                ) {
                     Box(
                         Modifier
                             .width(dp(RfMetrics.replyAccentWidth))
                             .fillMaxHeight()
-                            .clip(shapeOf(RfMetrics.replyRadius))
                             .background(meta)
                     )
                     KitText(
                         untrustedDisplay(quote, UntrustedKind.Excerpt),
+                        modifier = Modifier.padding(top = dp(QUOTE_PAD_V), bottom = dp(QUOTE_PAD_V), end = dp(QUOTE_PAD_H)),
                         style = kitStyle(
                             theme.size_secondary,
                             FontWeight.Normal,
@@ -179,7 +199,7 @@ fun KitBubble(
             if (kind == KitBubbleKind.File) {
                 Row(horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)), verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(dp(RfMetrics.fileTile)).background(theme.surface_white, shapeOf(theme.radius_md)),
+                        Modifier.size(dp(RfMetrics.fileTile)).background(theme.incoming_quote, shapeOf(theme.radius_md)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (fileProgress != null) {
@@ -243,19 +263,22 @@ fun KitBubble(
                     }
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap)), verticalAlignment = Alignment.Bottom) {
-                    // The paragraph direction follows the message content, not the UI locale.
-                    KitText(
-                        untrustedDisplay(body, UntrustedKind.Excerpt),
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = kitStyle(theme.size_mobile_body, FontWeight.Normal, text, RfMetrics.lineBubble)
-                            .copy(
-                                textDirection = TextDirection.Content,
-                                textAlign = TextAlign.Start,
-                                fontStyle = if (tombstone) FontStyle.Italic else null
-                            ),
-                        designLine = true
+                // Telegram layout: the body takes the whole bubble width; the time and ticks sit on its last line when they
+                // fit there, otherwise on a new line at the end. The body never gives up width to them on earlier lines.
+                val bodyStyle = kitStyle(theme.size_mobile_body, FontWeight.Normal, text, RfMetrics.lineBubble)
+                    .copy(
+                        textDirection = TextDirection.Content,
+                        textAlign = TextAlign.Start,
+                        // A synthetic slant on Han, Kana or Hangul is a distortion, not italics (X5).
+                        fontStyle = if (tombstone && KitScript.of(body) == KitScript.Latin) FontStyle.Italic else null,
+                        lineBreak = BubbleLineBreak
                     )
+                KitInlineMeta(
+                    body = untrustedDisplay(body, UntrustedKind.Excerpt),
+                    bodyStyle = bodyStyle,
+                    gap = dp(RfMetrics.headerGap),
+                    tag = tag
+                ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.replyRadius)),
                         verticalAlignment = Alignment.CenterVertically
@@ -263,13 +286,15 @@ fun KitBubble(
                         if (!edited.isNullOrEmpty()) {
                             KitText(
                                 edited,
-                                style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, meta, RfMetrics.lineTitle, RfFonts.latin)
+                                style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, meta, RfMetrics.lineTitle, RfFonts.latin),
+                                maxLines = 1
                             )
                         }
                         if (!time.isNullOrEmpty()) {
                             KitText(
                                 time,
-                                style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, meta, RfMetrics.lineTitle, RfFonts.latin)
+                                style = kitStyle(theme.size_mobile_caption, FontWeight.Normal, meta, RfMetrics.lineTitle, RfFonts.latin),
+                                maxLines = 1
                             )
                         }
                         if (pending) KitIcon("clock-3", RfMetrics.metaIcon, meta)
@@ -284,6 +309,135 @@ fun KitBubble(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Message bodies keep the platform's greedy breaker and never use automatic hyphens, which would insert characters into
+ * identifiers, commands and tokens that are not in the message.
+ */
+val BubbleLineBreak: LineBreak = LineBreak.Simple
+
+/**
+ * Adds a zero-width break opportunity after a hyphen, slash or underscore that joins two letters or digits, so a long token
+ * (`R23-OPPO-LONG-HYPHEN-TOKEN-12345`, `fs/read_file`) wraps after its separators. The platform breaker does not offer these
+ * breaks on every Android version (with automatic hyphenation off it often cuts inside a word instead). Display only: the
+ * stored and copied text is unchanged.
+ */
+fun kitBreakableTokens(text: String): String {
+    if (text.length < 3 || text.none { it in TOKEN_SEPARATORS }) return text
+    val out = StringBuilder(text.length + 8)
+    for (index in text.indices) {
+        val char = text[index]
+        out.append(char)
+        if (char in TOKEN_SEPARATORS && index in 1 until text.lastIndex) {
+            val before = text[index - 1]
+            val after = text[index + 1]
+            if (before.isLetterOrDigit() && after.isLetterOrDigit()) out.append(ZERO_WIDTH_SPACE)
+        }
+    }
+    return out.toString()
+}
+
+private const val TOKEN_SEPARATORS = "-/_"
+private const val ZERO_WIDTH_SPACE = '\u200B'
+
+/** Where the meta block of a text bubble goes, from the body's last line and the room the bubble has. */
+data class InlineMetaPlacement(val sameLine: Boolean, val width: Int, val height: Int, val metaX: Int, val metaY: Int)
+
+/**
+ * Places [metaWidth] x [metaHeight] after a body of [bodyWidth] x [bodyHeight] whose last line spans [lastLeft]..[lastRight]
+ * (visual pixels) and ends at [lastBottom]. The meta block stays at the end edge ([rtl] layouts put it on the left). It shares
+ * the last line when the line leaves [gap] plus its width free on that side, otherwise it takes a new line at the end.
+ */
+fun inlineMetaPlacement(
+    maxWidth: Int,
+    bodyWidth: Int,
+    bodyHeight: Int,
+    lastLeft: Float,
+    lastRight: Float,
+    lastBottom: Float,
+    metaWidth: Int,
+    metaHeight: Int,
+    gap: Int,
+    rtl: Boolean
+): InlineMetaPlacement {
+    if (metaWidth <= 0) return InlineMetaPlacement(true, bodyWidth, bodyHeight, 0, 0)
+    val lineWidth = (lastRight - lastLeft).coerceAtLeast(0f)
+    // Width the bubble would need if the meta shared the last line, with the body's own lines kept as they are.
+    val sharedWidth = maxOf(bodyWidth, kotlin.math.ceil(lineWidth).toInt() + gap + metaWidth)
+    // A last line that is not flush with the start edge (an RTL paragraph in an LTR bubble) cannot be followed by the meta.
+    val flushStart = if (rtl) lastRight >= bodyWidth - 1f else lastLeft <= 1f
+    if (sharedWidth <= maxWidth && flushStart) {
+        val height = maxOf(bodyHeight, kotlin.math.ceil(lastBottom).toInt().coerceAtLeast(metaHeight))
+        val metaY = (height - metaHeight).coerceAtLeast(0)
+        val metaX = if (rtl) 0 else sharedWidth - metaWidth
+        return InlineMetaPlacement(true, sharedWidth, height, metaX, metaY)
+    }
+    val width = maxOf(bodyWidth, metaWidth).coerceAtMost(maxOf(maxWidth, metaWidth))
+    val metaX = if (rtl) 0 else width - metaWidth
+    return InlineMetaPlacement(false, width, bodyHeight + metaHeight, metaX, bodyHeight)
+}
+
+/**
+ * A text body with its meta block (edited mark, time, ticks) laid out in the Telegram way, see [inlineMetaPlacement]. The
+ * body is always measured against the full width it is given.
+ */
+@Composable
+fun KitInlineMeta(body: String, bodyStyle: androidx.compose.ui.text.TextStyle, gap: Dp, tag: String? = null, meta: @Composable () -> Unit) {
+    val layoutHolder = remember { arrayOfNulls<TextLayoutResult>(1) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // The drawn text carries the extra break opportunities; accessibility and tests read the message as written.
+    val shown = remember(body) { kitBreakableTokens(body) }
+    Layout(
+        content = {
+            Text(
+                shown,
+                Modifier
+                    .kitTag(tag?.let { "$it-body" })
+                    .clearAndSetSemantics {
+                        text = AnnotatedString(body)
+                        getTextLayoutResult { results ->
+                            val result = layoutHolder[0]
+                            if (result != null) results.add(result)
+                            result != null
+                        }
+                    },
+                style = bodyStyle.forScript(body),
+                onTextLayout = { layoutHolder[0] = it }
+            )
+            Box(Modifier.kitTag(tag?.let { "$it-meta" })) { meta() }
+        }
+    ) { measurables, constraints ->
+        val maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+        val bodyPlaceable = measurables[0].measure(Constraints(maxWidth = maxWidth))
+        val metaPlaceable = measurables[1].measure(Constraints(maxWidth = maxWidth))
+        val result = layoutHolder[0]
+        val last = (result?.lineCount ?: 1) - 1
+        // Visual positions inside the body: an LTR line starts at its left edge, an RTL line at its right edge.
+        val lastLeft = result?.getLineLeft(last) ?: 0f
+        val lastRight = result?.getLineRight(last) ?: bodyPlaceable.width.toFloat()
+        val lastBottom = result?.getLineBottom(last) ?: bodyPlaceable.height.toFloat()
+        val placement = inlineMetaPlacement(
+            maxWidth = maxWidth,
+            bodyWidth = bodyPlaceable.width,
+            bodyHeight = bodyPlaceable.height,
+            lastLeft = lastLeft,
+            lastRight = lastRight,
+            lastBottom = lastBottom,
+            metaWidth = metaPlaceable.width,
+            metaHeight = metaPlaceable.height,
+            gap = gap.roundToPx(),
+            rtl = rtl
+        )
+        val width = placement.width.coerceIn(constraints.minWidth, maxWidth)
+        val height = placement.height.coerceAtLeast(constraints.minHeight)
+        layout(width, height) {
+            // The body keeps the start edge of the bubble; place() is used so a right-to-left layout stays explicit.
+            bodyPlaceable.place(if (rtl) width - bodyPlaceable.width else 0, 0)
+            val metaX = if (rtl) placement.metaX else width - metaPlaceable.width
+            metaPlaceable.place(metaX, placement.metaY)
         }
     }
 }
@@ -353,3 +507,5 @@ private fun FileMetaLine(
 }
 
 private const val FILE_RING_INSET = 10f
+private const val QUOTE_PAD_V = 6f
+private const val QUOTE_PAD_H = 8f

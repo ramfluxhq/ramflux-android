@@ -78,12 +78,13 @@ fun KitTextField(
     val interaction = remember { MutableInteractionSource() }
     val editing by interaction.collectIsFocusedAsState()
     val activeFocus = focused || editing
+    // Rule 2.4-9: a focused field is a 1.5 dp control-tone ring, never a 2 dp ink rectangle.
     val border = when {
         error != null -> theme.danger
-        activeFocus -> theme.focus
+        activeFocus -> theme.control
         else -> theme.input_border
     }
-    val borderWidth = if (activeFocus) RfMetrics.focusRing else RfMetrics.stroke
+    val borderWidth = if (activeFocus) RfMetrics.controlStroke else RfMetrics.stroke
     val multiLine = !singleLine && !secure
     Column(
         modifier.fillMaxWidth().alpha(if (enabled) 1f else RfMetrics.disabledContent).kitBackdrop().kitTag(tag),
@@ -202,8 +203,8 @@ fun KitSearchField(
             .fillMaxWidth()
             .heightIn(min = dp(RfMetrics.search))
             .alpha(if (enabled) 1f else RfMetrics.disabledAlpha)
-            .background(theme.surface, shape)
-            .then(if (activeFocus) Modifier.border(dp(RfMetrics.focusRing), theme.focus, shape) else Modifier)
+            .background(if (activeFocus) theme.input else theme.surface, shape)
+            .then(if (activeFocus) Modifier.border(dp(RfMetrics.controlStroke), theme.control, shape) else Modifier)
             .kitTag(tag)
             .padding(horizontal = dp(RfMetrics.searchPad)),
         verticalAlignment = Alignment.CenterVertically,
@@ -275,8 +276,8 @@ fun KitOutlinedField(
     content: @Composable RowScope.() -> Unit
 ) {
     val theme = LocalRFTheme.current
-    val border = if (focused) theme.focus else theme.input_border
-    val borderWidth = if (focused) RfMetrics.focusRing else RfMetrics.stroke
+    val border = if (focused) theme.control else theme.input_border
+    val borderWidth = if (focused) RfMetrics.controlStroke else RfMetrics.stroke
     Column(
         modifier.fillMaxWidth().alpha(if (enabled) 1f else RfMetrics.disabledContent).kitBackdrop().kitTag(tag),
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.fieldGap))
@@ -343,10 +344,10 @@ fun KitCodeField(
     val theme = LocalRFTheme.current
     val border = when {
         error != null -> theme.danger
-        focused -> theme.focus
+        focused -> theme.control
         else -> theme.input_border
     }
-    val borderWidth = if (focused) RfMetrics.focusRing else RfMetrics.stroke
+    val borderWidth = if (focused) RfMetrics.controlStroke else RfMetrics.stroke
     Column(
         modifier.kitFormColumn()
             .alpha(if (enabled) 1f else RfMetrics.disabledContent).kitBackdrop().kitTag(tag),

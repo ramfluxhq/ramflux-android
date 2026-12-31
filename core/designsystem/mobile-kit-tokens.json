@@ -19,7 +19,7 @@
   "count": 54,
   "values": {
    "rf-bg": {
-    "light": "#F7F8FA",
+    "light": "#F4F5F8",
     "dark": "#0A0B0E"
    },
    "rf-nav": {
@@ -67,12 +67,12 @@
     "dark": "#F5F7FA"
    },
    "rf-incoming": {
-    "light": "#ECEFF4",
-    "dark": "#181B22"
+    "light": "#FFFFFF",
+    "dark": "#1A1E27"
    },
    "rf-outgoing": {
-    "light": "#161920",
-    "dark": "#252A36"
+    "light": "#2B3550",
+    "dark": "#2E3A5C"
    },
    "rf-success": {
     "light": "#16794F",
@@ -103,20 +103,20 @@
     "dark": "#F5F7FA"
    },
    "rf-outgoing-meta": {
-    "light": "#A7AEBC",
-    "dark": "#9CA4B3"
+    "light": "#B4BDD2",
+    "dark": "#B4BED6"
    },
    "rf-outgoing-quote": {
-    "light": "#242934",
-    "dark": "#343B4B"
+    "light": "#38425F",
+    "dark": "#36426A"
    },
    "rf-incoming-meta": {
-    "light": "#5C6373",
+    "light": "#646B7B",
     "dark": "#8F98A8"
    },
    "rf-incoming-quote": {
-    "light": "#DFE4ED",
-    "dark": "#232833"
+    "light": "#F0F2F6",
+    "dark": "#262B36"
    },
    "rf-accent": {
     "light": "#0F1115",
@@ -436,16 +436,16 @@
    "rf-radius-md": 8,
    "rf-radius-lg": 12,
    "rf-radius-xl": 16,
-   "rf-radius-bubble": 12,
-   "rf-radius-bubble-joined": 4,
+   "rf-radius-bubble": 18,
+   "rf-radius-bubble-joined": 6,
    "rf-radius-full": 999,
-   "rf-radius-card": 8,
-   "rf-radius-button": 4,
-   "rf-radius-input": 4,
-   "rf-radius-chip": 4,
-   "rf-radius-menu": 12,
-   "rf-radius-dialog": 12,
-   "rf-radius-sheet": 12
+   "rf-radius-card": 12,
+   "rf-radius-button": 10,
+   "rf-radius-input": 10,
+   "rf-radius-chip": 999,
+   "rf-radius-menu": 14,
+   "rf-radius-dialog": 20,
+   "rf-radius-sheet": 20
   },
   "literalsUsed": {
    "2": "home indicator, reply accent",
@@ -465,7 +465,7 @@
    "rf-column-max": 880,
    "rf-composer-min": 48,
    "rf-row-conversation": 64,
-   "rf-mobile-bubble-max": 300,
+   "rf-mobile-bubble-max": 320,
    "rf-menu-item-height": 38
   }
  },

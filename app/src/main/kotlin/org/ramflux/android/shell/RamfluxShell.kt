@@ -6,6 +6,7 @@ package org.ramflux.android.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -117,10 +118,13 @@ fun RamfluxShell(
         metrics = PaneMetrics(dimensionResource(R.dimen.shell_list_pane_width), theme.column_max.dp),
         insets = insets,
         bottomBar = { inset ->
-            KitTabBar(tabs, navigator.selected, { tab ->
-                clientDebugEvent("shell.tab:$tab")
-                navigator.select(tab)
-            }, bottomInset = inset, tag = "shell-tabs")
+            // The floating tab bar steps aside while the keyboard is up (search, compose), so it never floats over the IME (A9).
+            if (!imeVisible()) {
+                KitTabBar(tabs, navigator.selected, { tab ->
+                    clientDebugEvent("shell.tab:$tab")
+                    navigator.select(tab)
+                }, bottomInset = inset, tag = "shell-tabs")
+            }
         },
         rail = { inset ->
             KitNavigationRail(tabs, navigator.selected, navigator::select, bottomInset = inset, tag = "shell-rail-tabs")
@@ -159,3 +163,7 @@ private fun shellTabs(badges: ShellBadges = ShellBadges()): List<KitTab> {
         KitTab("ellipsis", stringResource(R.string.shell_tab_more))
     )
 }
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun imeVisible(): Boolean = WindowInsets.isImeVisible

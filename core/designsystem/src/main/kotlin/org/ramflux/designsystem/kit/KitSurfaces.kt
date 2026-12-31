@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -53,7 +52,7 @@ fun KitSectionCard(modifier: Modifier = Modifier, title: String? = null, content
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
+                .clip(shapeOf(theme.radius_card))
                 .background(theme.surface_white),
             content = content
         )
@@ -162,7 +161,7 @@ fun KitSheet(
         KitSheetHandle()
         KitSheetTitle(title)
         KitText(body, style = kitStyle(theme.size_body, FontWeight.Normal, theme.text, RfMetrics.lineBody))
-        if (showClose) KitButton(closeLabel, onClose, kind = KitButtonKind.Secondary)
+        if (showClose) KitButton(closeLabel, onClose, kind = KitButtonKind.Tonal)
     }
 }
 
@@ -266,7 +265,7 @@ fun KitApprovalCard(
         modifier
             .widthIn(max = dp(RfMetrics.approval))
             .fillMaxWidth()
-            .border(dp(RfMetrics.stroke), theme.line, shapeOf(theme.radius_card))
+            .border(dp(CARD_HAIRLINE), theme.line_soft, shapeOf(theme.radius_card))
             .background(theme.surface_white, shapeOf(theme.radius_card))
             .kitTag(tag)
             .padding(dp(RfMetrics.approvalPad)),
@@ -279,14 +278,7 @@ fun KitApprovalCard(
                 modifier = Modifier.weight(1f),
                 style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary)
             )
-            Box(
-                Modifier.background(
-                    theme.surface,
-                    shapeOf(theme.radius_chip)
-                ).padding(horizontal = dp(RfMetrics.tagPadH), vertical = dp(RfMetrics.tagPadV))
-            ) {
-                KitText(status, style = kitStyle(theme.size_meta, FontWeight.Normal, theme.text, RfMetrics.lineTitle))
-            }
+            KitStatusPill(status, KitStatusTone.Neutral)
         }
         KitText(title, style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle))
         Column(
@@ -294,7 +286,8 @@ fun KitApprovalCard(
             verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.summaryGap))
         ) {
             KitText(scopeLabel, style = kitStyle(theme.size_secondary, FontWeight.Medium, theme.text, RfMetrics.lineSecondary))
-            KitText(scopeDetail, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
+            // Scope details are often raw JSON or a command: mono, so they read as code rather than a broken sentence (A8).
+            KitText(scopeDetail, style = kitMonoStyle(theme.size_meta, theme.secondary))
         }
         if (!result.isNullOrEmpty()) {
             KitText(result, style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.secondary, RfMetrics.lineSecondary))
@@ -306,7 +299,7 @@ fun KitApprovalCard(
                         decline,
                         onDecline,
                         kind = KitButtonKind.Secondary,
-                        size = KitButtonSize.Compact,
+                        size = KitButtonSize.Card,
                         tag = tag?.let { "$it-decline" }
                     )
                 }
@@ -314,7 +307,7 @@ fun KitApprovalCard(
                     KitButton(
                         approve,
                         onApprove,
-                        size = KitButtonSize.Compact,
+                        size = KitButtonSize.Card,
                         tag = tag?.let { "$it-approve" }
                     )
                 }
@@ -381,3 +374,6 @@ fun KitQrPlaceholder(modifier: Modifier = Modifier, tag: String? = null) {
         KitIcon("qr-code", RfMetrics.qrGlyph, ink)
     }
 }
+
+/** The soft hairline around cards on the page (rule 2.4-6). */
+private const val CARD_HAIRLINE = 0.75f

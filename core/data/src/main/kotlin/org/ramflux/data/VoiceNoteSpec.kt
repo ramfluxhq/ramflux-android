@@ -57,6 +57,10 @@ object VoiceNoteSpec {
     /**
      * Downsamples or interpolates raw non-negative amplitude samples (e.g. `MediaRecorder.maxAmplitude` `0..32767`)
      * into [targetBars] (`64` by default) integers normalized strictly to `0..=100`.
+     *
+     * The scale is absolute with a floor: bars are relative to the clip's peak or [QUIET_REFERENCE_AMPLITUDE], whichever is
+     * larger, so a near-silent clip stays a row of low bars instead of being stretched to full height (desktop keeps the
+     * same rule with an RMS floor).
      */
     fun normalizeAmplitudes(samples: List<Int>, targetBars: Int = DEFAULT_WAVEFORM_BARS): List<Int> {
         val count = targetBars.coerceIn(MIN_WAVEFORM_BARS, MAX_WAVEFORM_BARS)
@@ -96,8 +100,9 @@ object VoiceNoteSpec {
 
         val bucketPeak = buckets.maxOrNull() ?: 0.0
         if (bucketPeak <= 0.0) return List(count) { 0 }
+        val reference = maxOf(bucketPeak, QUIET_REFERENCE_AMPLITUDE)
         return List(count) { idx ->
-            ((buckets[idx] / bucketPeak) * 100.0).roundToInt().coerceIn(0, 100)
+            ((buckets[idx] / reference) * 100.0).roundToInt().coerceIn(0, 100)
         }
     }
 
@@ -169,6 +174,12 @@ object VoiceNoteSpec {
     }
 
     private const val DEFAULT_IDLE_BAR = 24
+
+    /**
+     * The amplitude (of `0..32767`, about -18 dBFS) that maps to a full bar when the clip is quieter than it. Room noise
+     * (a few hundred) stays under 15 %; normal speech peaks above it and keeps the clip's own dynamic range.
+     */
+    const val QUIET_REFERENCE_AMPLITUDE = 4096.0
 }
 
 /**

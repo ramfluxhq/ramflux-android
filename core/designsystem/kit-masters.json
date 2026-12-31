@@ -12,5 +12,9 @@
   "switch--on": {"w": 51, "h": 31, "mae": 95, "strong": 0.65, "note": "ramflux.org Vermilion active track (#B43A2F) replaces legacy monochrome Pencil preview"},
   "tab-bar--default": {"w": 393, "h": 108, "mae": 125, "strong": 0.65, "note": "compact 60 dp floating glass capsule tab bar with bottom safe clearance and Vermilion active pill"},
   "tab-bar--default--dark": {"w": 393, "h": 108, "mae": 125, "strong": 0.65, "note": "compact 60 dp floating glass capsule tab bar in dark Vermilion palette"},
-  "tab-bar--messages-selected-badge": {"w": 393, "h": 108, "mae": 125, "strong": 0.65, "note": "compact 60 dp floating glass capsule tab bar with Vermilion active pill and badge"}
+  "tab-bar--messages-selected-badge": {"w": 393, "h": 108, "mae": 125, "strong": 0.65, "note": "compact 60 dp floating glass capsule tab bar with Vermilion active pill and badge"},
+  "approval-card--default": {"w": 329, "h": 198, "note": "RVT-2 rule 2.4-6: card buttons are 36 dp frames (48 dp touch targets), so the card is 8 dp shorter than the pre-RVT-2 export"},
+  "bubble--own": {"w": 245, "h": 55, "mae": 65, "strong": 1.0, "note": "RVT-2 slate-indigo outgoing fill (#2B3550) replaces the ink export (#161920), and rule 2.4-4: the body keeps the full bubble width (one line here) and the time takes its own line when it does not fit on the last one; the pre-RVT-2 export wrapped the body beside the time"},
+  "bubble--own--dark": {"w": 245, "h": 55, "note": "RVT-2 rule 2.4-4 inline time, see bubble--own"},
+  "bubble--own--en": {"w": 245, "h": 55, "mae": 65, "strong": 1.0, "note": "RVT-2 outgoing fill and rule 2.4-4 inline time, see bubble--own"}
 }

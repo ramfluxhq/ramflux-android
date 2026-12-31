@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import org.ramflux.designsystem.LocalRFTheme
 
 @Composable
@@ -32,9 +33,20 @@ fun KitEmpty(
         verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
     ) {
         KitIconTile(icon)
-        KitText(title, style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle))
+        // Title and body share the centre axis: a centred title over a start-aligned paragraph reads as misaligned (A12).
+        KitText(
+            title,
+            Modifier.kitTag(tag?.let { "$it-title" }),
+            style = kitStyle(theme.size_mobile_body, FontWeight.SemiBold, theme.text, RfMetrics.lineTitle),
+            textAlign = TextAlign.Center
+        )
         if (body.isNotEmpty()) {
-            KitText(body, style = kitStyle(theme.size_body, FontWeight.Normal, theme.secondary, RfMetrics.lineBody))
+            KitText(
+                body,
+                Modifier.kitTag(tag?.let { "$it-body" }),
+                style = kitStyle(theme.size_body, FontWeight.Normal, theme.secondary, RfMetrics.lineBody),
+                textAlign = TextAlign.Center
+            )
         }
         if (action != null && onAction != null) {
             // Boards MOB-B01X and MOB-B12 use a compact outlined button sized to its label.

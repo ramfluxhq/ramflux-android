@@ -183,15 +183,17 @@ fun ConversationsScreen(
                                         state.archivedRows.joinToString { it.shownTitle }
                                     }
                                     // MOB-B01 guard: rendered ONLY when archivedCount > 0, with zero unread badge inflation.
+                                    // The folder count is a quiet capsule in the badge slot, not a stray number in the time slot (A13).
                                     KitConversationRow(
                                         stringResource(R.string.conversations_archived_folder),
                                         archivedPreview,
-                                        state.archivedCount.toString(),
+                                        "",
                                         { KitIconAvatar("archive", AVATAR) },
                                         { onAction(ConversationsAction.OpenArchived) },
                                         badge = null,
                                         unreadDot = false,
-                                        tag = "conversations-archived-entry"
+                                        tag = "conversations-archived-entry",
+                                        count = state.archivedCount.toString()
                                     )
                                 }
                             }
@@ -392,8 +394,10 @@ fun ConversationsComposeSheet(onNotepad: () -> Unit, onNewMessage: () -> Unit, o
             stringResource(R.string.conversations_action_cancel),
             onDismiss,
             Modifier.fillMaxWidth(),
-            kind = KitButtonKind.Secondary,
-            tag = "conversations-compose-cancel"
+            kind = KitButtonKind.Tonal,
+            size = KitButtonSize.Compact,
+            tag = "conversations-compose-cancel",
+            tagTarget = true
         )
     }
 }
@@ -459,8 +463,10 @@ private fun ConversationRowActionSheet(target: ConversationItem, onAction: (Conv
             stringResource(R.string.conversations_action_cancel),
             { onAction(ConversationsAction.DismissRowMenu) },
             Modifier.fillMaxWidth(),
-            kind = KitButtonKind.Secondary,
-            tag = "conversation-action-cancel"
+            kind = KitButtonKind.Tonal,
+            size = KitButtonSize.Compact,
+            tag = "conversation-action-cancel",
+            tagTarget = true
         )
     }
 }

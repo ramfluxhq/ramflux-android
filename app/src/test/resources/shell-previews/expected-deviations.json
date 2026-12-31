@@ -7,7 +7,7 @@
   },
   "boards": {
     "MOB-A01.light--zh-CN": {
-      "percent": 9.85,
+      "percent": 9.87,
       "reason": "unlock entry (pass 6): grouped tone, page title, node card with its change row, existing-account section with info and the authorization card from the Kit; no back button (the unlock entry is the startup root), node card 3-4 dp shorter, Kit row text 1-2 dp off",
       "regions": [
         {
@@ -83,6 +83,15 @@
           "dy": 0
         },
         {
+          "kind": "different",
+          "x": 16,
+          "y": 298,
+          "w": 361,
+          "h": 9,
+          "dx": -1,
+          "dy": 0
+        },
+        {
           "kind": "shifted",
           "x": 75,
           "y": 259,
@@ -99,15 +108,6 @@
           "h": 3,
           "dx": 0,
           "dy": -1
-        },
-        {
-          "kind": "different",
-          "x": 17,
-          "y": 303,
-          "w": 359,
-          "h": 4,
-          "dx": -1,
-          "dy": 0
         },
         {
           "kind": "different",
@@ -228,6 +228,24 @@
         },
         {
           "kind": "different",
+          "x": 16,
+          "y": 367,
+          "w": 10,
+          "h": 8,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 367,
+          "y": 367,
+          "w": 10,
+          "h": 8,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
           "x": 351,
           "y": 391,
           "w": 6,
@@ -252,13 +270,58 @@
           "h": 8,
           "dx": 0,
           "dy": -12
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 179,
+          "w": 6,
+          "h": 6,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 371,
+          "y": 179,
+          "w": 6,
+          "h": 6,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 419,
+          "w": 6,
+          "h": 6,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 371,
+          "y": 419,
+          "w": 6,
+          "h": 6,
+          "dx": 0,
+          "dy": 0
         }
       ]
     },
     "MOB-A02.light--zh-CN": {
-      "percent": 3.13,
+      "percent": 8.91,
       "reason": "unlock details (pass 6): account title, key-value card, section with info and the note card on the grouped tone; residuals are 1-2 dp text rendering differences",
       "regions": [
+        {
+          "kind": "different",
+          "x": 15,
+          "y": 753,
+          "w": 363,
+          "h": 54,
+          "dx": 0,
+          "dy": 0
+        },
         {
           "kind": "shifted",
           "x": 241,
@@ -270,11 +333,11 @@
         },
         {
           "kind": "shifted",
-          "x": 16,
-          "y": 445,
-          "w": 361,
-          "h": 7,
-          "dx": -12,
+          "x": 21,
+          "y": 448,
+          "w": 351,
+          "h": 4,
+          "dx": 12,
           "dy": 12
         },
         {
@@ -294,15 +357,6 @@
           "h": 16,
           "dx": 0,
           "dy": 1
-        },
-        {
-          "kind": "different",
-          "x": 129,
-          "y": 771,
-          "w": 135,
-          "h": 18,
-          "dx": 0,
-          "dy": 0
         },
         {
           "kind": "different",
@@ -414,52 +468,52 @@
         },
         {
           "kind": "different",
-          "x": 373,
-          "y": 753,
-          "w": 5,
-          "h": 5,
+          "x": 16,
+          "y": 267,
+          "w": 8,
+          "h": 8,
           "dx": 0,
           "dy": 0
         },
         {
           "kind": "different",
-          "x": 15,
-          "y": 753,
-          "w": 5,
-          "h": 5,
+          "x": 369,
+          "y": 267,
+          "w": 8,
+          "h": 8,
           "dx": 0,
           "dy": 0
         },
         {
           "kind": "different",
-          "x": 15,
-          "y": 802,
-          "w": 5,
-          "h": 5,
+          "x": 16,
+          "y": 179,
+          "w": 6,
+          "h": 6,
           "dx": 0,
           "dy": 0
         },
         {
           "kind": "different",
-          "x": 373,
-          "y": 802,
-          "w": 5,
-          "h": 5,
+          "x": 371,
+          "y": 179,
+          "w": 6,
+          "h": 6,
           "dx": 0,
           "dy": 0
         }
       ]
     },
     "MOB-A07.light--en": {
-      "percent": 22.92,
+      "percent": 22.93,
       "reason": "English fixture of MOB-A07 (pass 6, re-reviewed): as zh; 3-row card (account code, no separate app PIN, remove local account and restore from backup) with Kit row detail line spacing.",
       "regions": [
         {
           "kind": "different",
           "x": 16,
-          "y": 440,
+          "y": 437,
           "w": 361,
-          "h": 99,
+          "h": 102,
           "dx": -12,
           "dy": 0
         },
@@ -885,11 +939,29 @@
           "h": 8,
           "dx": 8,
           "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 217,
+          "w": 6,
+          "h": 6,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 371,
+          "y": 217,
+          "w": 6,
+          "h": 6,
+          "dx": 0,
+          "dy": 0
         }
       ]
     },
     "MOB-A07.light--zh-CN": {
-      "percent": 22.42,
+      "percent": 22.43,
       "reason": "device unlock info (pass 6, re-reviewed): structure, header, introduction, card and button follow the board; copy uses six-digit account code instead of data passphrase and omits biometric unlock (3-row card: account code, no separate app PIN, remove local account and restore from backup); icons use Kit key, smartphone and life-buoy glyphs.",
       "regions": [
         {
@@ -987,8 +1059,8 @@
           "x": 16,
           "y": 195,
           "w": 361,
-          "h": 7,
-          "dx": -1,
+          "h": 10,
+          "dx": -2,
           "dy": 0
         },
         {
@@ -1138,7 +1210,7 @@
       ]
     },
     "MOB-B01.dark--zh-CN": {
-      "percent": 89.66,
+      "percent": 89.68,
       "reason": "dark proof DK03: same deviations as MOB-B01 light UX-FIX-01 (2026-11-28): dark proof of MOB-B01: same UX-FIX-01 changes.",
       "regions": [
         {
@@ -1207,17 +1279,17 @@
       ]
     },
     "MOB-B01.light--zh-CN": {
-      "percent": 10.17,
+      "percent": 11.17,
       "reason": "conversations list (re-reviewed): header shows Chats title with compose and more actions; search field enabled; message-requests row shows generic non-contact subtitle; rows show initials/group avatars, previews, muted icon and relative timestamps; bottom bar uses floating glass pill with Chats label.",
       "regions": [
         {
           "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
-          "dy": -12
+          "dy": 5
         },
         {
           "kind": "different",
@@ -1226,16 +1298,7 @@
           "w": 52,
           "h": 52,
           "dx": 12,
-          "dy": -4
-        },
-        {
-          "kind": "different",
-          "x": 16,
-          "y": 413,
-          "w": 52,
-          "h": 52,
-          "dx": -7,
-          "dy": -2
+          "dy": -5
         },
         {
           "kind": "shifted",
@@ -1245,6 +1308,15 @@
           "h": 15,
           "dx": -8,
           "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 417,
+          "w": 44,
+          "h": 44,
+          "dx": -7,
+          "dy": -2
         },
         {
           "kind": "different",
@@ -1310,15 +1382,6 @@
           "dy": -2
         },
         {
-          "kind": "different",
-          "x": 24,
-          "y": 197,
-          "w": 44,
-          "h": 52,
-          "dx": -5,
-          "dy": 0
-        },
-        {
           "kind": "shifted",
           "x": 72,
           "y": 202,
@@ -1347,37 +1410,28 @@
         },
         {
           "kind": "different",
-          "x": 20,
+          "x": 21,
           "y": 269,
-          "w": 48,
+          "w": 47,
           "h": 52,
           "dx": -5,
           "dy": -1
         },
         {
           "kind": "different",
-          "x": 20,
+          "x": 21,
           "y": 485,
-          "w": 48,
+          "w": 47,
           "h": 52,
           "dx": -5,
           "dy": -2
         },
         {
-          "kind": "different",
-          "x": 24,
-          "y": 557,
-          "w": 44,
-          "h": 52,
-          "dx": -6,
-          "dy": 1
-        },
-        {
           "kind": "shifted",
           "x": 72,
-          "y": 275,
+          "y": 274,
           "w": 42,
-          "h": 18,
+          "h": 19,
           "dx": -8,
           "dy": -2
         },
@@ -1433,43 +1487,7 @@
           "w": 393,
           "h": 16,
           "dx": 0,
-          "dy": 1
-        },
-        {
-          "kind": "shifted",
-          "x": 72,
-          "y": 258,
-          "w": 321,
-          "h": 2,
-          "dx": -12,
           "dy": 12
-        },
-        {
-          "kind": "shifted",
-          "x": 72,
-          "y": 402,
-          "w": 321,
-          "h": 2,
-          "dx": -12,
-          "dy": -12
-        },
-        {
-          "kind": "shifted",
-          "x": 72,
-          "y": 546,
-          "w": 321,
-          "h": 2,
-          "dx": -12,
-          "dy": -12
-        },
-        {
-          "kind": "shifted",
-          "x": 301,
-          "y": 78,
-          "w": 28,
-          "h": 21,
-          "dx": -8,
-          "dy": 0
         },
         {
           "kind": "shifted",
@@ -1508,6 +1526,15 @@
           "dy": 1
         },
         {
+          "kind": "shifted",
+          "x": 27,
+          "y": 213,
+          "w": 26,
+          "h": 21,
+          "dx": -4,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 30,
           "y": 503,
@@ -1515,33 +1542,6 @@
           "h": 20,
           "dx": -1,
           "dy": -2
-        },
-        {
-          "kind": "shifted",
-          "x": 72,
-          "y": 330,
-          "w": 321,
-          "h": 2,
-          "dx": -12,
-          "dy": 12
-        },
-        {
-          "kind": "shifted",
-          "x": 72,
-          "y": 474,
-          "w": 321,
-          "h": 2,
-          "dx": -12,
-          "dy": -12
-        },
-        {
-          "kind": "shifted",
-          "x": 72,
-          "y": 618,
-          "w": 321,
-          "h": 2,
-          "dx": -12,
-          "dy": 12
         },
         {
           "kind": "different",
@@ -1562,6 +1562,15 @@
           "dy": 0
         },
         {
+          "kind": "different",
+          "x": 309,
+          "y": 79,
+          "w": 20,
+          "h": 20,
+          "dx": -12,
+          "dy": -12
+        },
+        {
           "kind": "shifted",
           "x": 72,
           "y": 446,
@@ -1569,6 +1578,78 @@
           "h": 15,
           "dx": -8,
           "dy": 0
+        },
+        {
+          "kind": "shifted",
+          "x": 72,
+          "y": 258,
+          "w": 321,
+          "h": 1,
+          "dx": -12,
+          "dy": 11
+        },
+        {
+          "kind": "shifted",
+          "x": 72,
+          "y": 330,
+          "w": 321,
+          "h": 1,
+          "dx": -12,
+          "dy": 11
+        },
+        {
+          "kind": "shifted",
+          "x": 72,
+          "y": 402,
+          "w": 321,
+          "h": 1,
+          "dx": -12,
+          "dy": -12
+        },
+        {
+          "kind": "shifted",
+          "x": 72,
+          "y": 474,
+          "w": 321,
+          "h": 1,
+          "dx": -12,
+          "dy": -12
+        },
+        {
+          "kind": "shifted",
+          "x": 72,
+          "y": 546,
+          "w": 321,
+          "h": 1,
+          "dx": -12,
+          "dy": -12
+        },
+        {
+          "kind": "shifted",
+          "x": 72,
+          "y": 618,
+          "w": 321,
+          "h": 1,
+          "dx": -12,
+          "dy": 11
+        },
+        {
+          "kind": "shifted",
+          "x": 349,
+          "y": 351,
+          "w": 28,
+          "h": 10,
+          "dx": 1,
+          "dy": -1
+        },
+        {
+          "kind": "shifted",
+          "x": 350,
+          "y": 423,
+          "w": 27,
+          "h": 10,
+          "dx": 1,
+          "dy": -1
         },
         {
           "kind": "different",
@@ -1580,94 +1661,31 @@
           "dy": 1
         },
         {
-          "kind": "extra",
-          "x": 294,
-          "y": 566,
-          "w": 23,
-          "h": 12,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "extra",
-          "x": 250,
-          "y": 279,
-          "w": 27,
-          "h": 9,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "extra",
-          "x": 255,
-          "y": 351,
-          "w": 26,
-          "h": 9,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
+          "kind": "shifted",
           "x": 350,
-          "y": 280,
-          "w": 27,
-          "h": 9,
-          "dx": -12,
-          "dy": 0
-        },
-        {
-          "kind": "extra",
-          "x": 252,
-          "y": 494,
-          "w": 21,
-          "h": 12,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 349,
-          "y": 352,
-          "w": 27,
-          "h": 9,
-          "dx": -12,
-          "dy": -12
-        },
-        {
-          "kind": "extra",
-          "x": 284,
-          "y": 423,
-          "w": 26,
-          "h": 9,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 355,
-          "y": 494,
-          "w": 22,
-          "h": 11,
-          "dx": -12,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 355,
-          "y": 567,
-          "w": 22,
+          "y": 279,
+          "w": 28,
           "h": 10,
-          "dx": -12,
+          "dx": 1,
           "dy": -1
         },
         {
           "kind": "different",
-          "x": 350,
-          "y": 424,
-          "w": 26,
-          "h": 9,
-          "dx": -12,
-          "dy": -12
+          "x": 355,
+          "y": 566,
+          "w": 22,
+          "h": 12,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 355,
+          "y": 494,
+          "w": 22,
+          "h": 12,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "different",
@@ -1707,45 +1725,27 @@
         },
         {
           "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": -5,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
           "x": 47,
           "y": 108,
           "w": 3,
           "h": 3,
           "dx": 0,
-          "dy": 10
+          "dy": -12
         }
       ]
     },
     "MOB-B01L.light--zh-CN": {
-      "percent": 3.9,
+      "percent": 5.13,
       "reason": "header has the compose action but no more menu (no list-level SDK actions beyond the live reload); '· current account' subtitle suffix and subtitle spacing differ; search is disabled (local search is refused by the pinned C ABI) and its placeholder copy differs; messages tab badge count not in the shell state; skeleton rows match the board UX-FIX-01 (2026-11-28): as MOB-B01: preview line and relative time, Chats title.",
       "regions": [
         {
           "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
-          "dy": -12
+          "dy": 5
         },
         {
           "kind": "different",
@@ -1767,48 +1767,12 @@
         },
         {
           "kind": "different",
-          "x": 80,
-          "y": 372,
-          "w": 180,
-          "h": 13,
-          "dx": -3,
-          "dy": 1
-        },
-        {
-          "kind": "different",
-          "x": 80,
-          "y": 444,
-          "w": 170,
-          "h": 13,
-          "dx": -5,
-          "dy": 1
-        },
-        {
-          "kind": "different",
-          "x": 80,
-          "y": 516,
-          "w": 160,
-          "h": 13,
-          "dx": -7,
-          "dy": 1
-        },
-        {
-          "kind": "different",
           "x": 0,
           "y": 103,
           "w": 393,
           "h": 16,
           "dx": 0,
-          "dy": 1
-        },
-        {
-          "kind": "shifted",
-          "x": 301,
-          "y": 78,
-          "w": 28,
-          "h": 21,
-          "dx": -8,
-          "dy": 0
+          "dy": 12
         },
         {
           "kind": "different",
@@ -1830,48 +1794,39 @@
         },
         {
           "kind": "different",
-          "x": 80,
-          "y": 300,
-          "w": 190,
-          "h": 12,
-          "dx": -1,
-          "dy": 1
-        },
-        {
-          "kind": "different",
-          "x": 80,
-          "y": 228,
-          "w": 200,
-          "h": 3,
-          "dx": -1,
+          "x": 309,
+          "y": 79,
+          "w": 20,
+          "h": 20,
+          "dx": -12,
           "dy": -12
         },
         {
           "kind": "extra",
-          "x": 84,
+          "x": 83,
           "y": 240,
-          "w": 192,
+          "w": 194,
           "h": 1,
           "dx": 0,
           "dy": 0
         },
         {
           "kind": "extra",
-          "x": 84,
+          "x": 83,
           "y": 312,
-          "w": 180,
+          "w": 182,
           "h": 1,
           "dx": 0,
           "dy": 0
         },
         {
-          "kind": "different",
-          "x": 80,
-          "y": 505,
-          "w": 168,
-          "h": 3,
-          "dx": -1,
-          "dy": 12
+          "kind": "extra",
+          "x": 83,
+          "y": 384,
+          "w": 170,
+          "h": 1,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "extra",
@@ -1883,19 +1838,28 @@
           "dy": 0
         },
         {
-          "kind": "different",
-          "x": 80,
-          "y": 433,
-          "w": 156,
-          "h": 3,
-          "dx": -1,
-          "dy": -1
+          "kind": "extra",
+          "x": 83,
+          "y": 456,
+          "w": 158,
+          "h": 1,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "extra",
           "x": 84,
           "y": 421,
           "w": 148,
+          "h": 1,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 83,
+          "y": 528,
+          "w": 146,
           "h": 1,
           "dx": 0,
           "dy": 0
@@ -1910,15 +1874,6 @@
           "dy": 1
         },
         {
-          "kind": "different",
-          "x": 80,
-          "y": 361,
-          "w": 144,
-          "h": 3,
-          "dx": -1,
-          "dy": -1
-        },
-        {
           "kind": "extra",
           "x": 84,
           "y": 349,
@@ -1928,15 +1883,6 @@
           "dy": 0
         },
         {
-          "kind": "different",
-          "x": 80,
-          "y": 289,
-          "w": 132,
-          "h": 3,
-          "dx": -1,
-          "dy": -1
-        },
-        {
           "kind": "extra",
           "x": 84,
           "y": 277,
@@ -1944,15 +1890,6 @@
           "h": 1,
           "dx": 0,
           "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 80,
-          "y": 217,
-          "w": 120,
-          "h": 3,
-          "dx": -1,
-          "dy": -1
         },
         {
           "kind": "extra",
@@ -1983,35 +1920,17 @@
         },
         {
           "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": -5,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
           "x": 47,
           "y": 108,
           "w": 3,
           "h": 3,
           "dx": 0,
-          "dy": 10
+          "dy": -12
         }
       ]
     },
     "MOB-B01X.light--zh-CN": {
-      "percent": 9.77,
+      "percent": 11.57,
       "reason": "header has the compose action but no more menu (no list-level SDK actions beyond the live reload); '· current account' subtitle suffix and subtitle spacing differ; search is disabled (local search is refused by the pinned C ABI) and its placeholder copy differs; messages tab badge count not in the shell state; failure uses the Kit empty-state (icon tile, full-width primary retry button) and shows the SDK reason under the title UX-FIX-01 (2026-11-28): as MOB-B01: preview line and relative time, Chats title.",
       "regions": [
         {
@@ -2025,18 +1944,18 @@
         },
         {
           "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
-          "dy": -12
+          "dy": 5
         },
         {
           "kind": "different",
-          "x": 137,
+          "x": 136,
           "y": 278,
-          "w": 110,
+          "w": 111,
           "h": 19,
           "dx": -10,
           "dy": -3
@@ -2048,7 +1967,7 @@
           "w": 102,
           "h": 30,
           "dx": 12,
-          "dy": 5
+          "dy": 10
         },
         {
           "kind": "different",
@@ -2084,16 +2003,7 @@
           "w": 393,
           "h": 16,
           "dx": 0,
-          "dy": 1
-        },
-        {
-          "kind": "shifted",
-          "x": 301,
-          "y": 78,
-          "w": 28,
-          "h": 21,
-          "dx": -8,
-          "dy": 0
+          "dy": 12
         },
         {
           "kind": "different",
@@ -2112,6 +2022,15 @@
           "h": 12,
           "dx": 12,
           "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 309,
+          "y": 79,
+          "w": 20,
+          "h": 20,
+          "dx": -12,
+          "dy": -12
         },
         {
           "kind": "different",
@@ -2142,35 +2061,17 @@
         },
         {
           "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": -5,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
           "x": 47,
           "y": 108,
           "w": 3,
           "h": 3,
           "dx": 0,
-          "dy": 10
+          "dy": -12
         }
       ]
     },
     "MOB-B02.dark--zh-CN": {
-      "percent": 82.43,
+      "percent": 80.12,
       "reason": "dark proof DK01: same deviations as MOB-B02 light The composer outline (2026-11-29): the field outline token is 3:1 against the page (#858585 light, #707070 dark, WCAG 1.4.11); the board still draws the old 1.28:1 outline.",
       "regions": [
         {
@@ -2180,7 +2081,7 @@
           "w": 393,
           "h": 641,
           "dx": 12,
-          "dy": -10
+          "dy": -11
         },
         {
           "kind": "different",
@@ -2211,6 +2112,15 @@
         },
         {
           "kind": "different",
+          "x": 28,
+          "y": 707,
+          "w": 33,
+          "h": 30,
+          "dx": -6,
+          "dy": -9
+        },
+        {
+          "kind": "different",
           "x": 112,
           "y": 80,
           "w": 34,
@@ -2238,6 +2148,15 @@
         },
         {
           "kind": "different",
+          "x": 357,
+          "y": 779,
+          "w": 12,
+          "h": 19,
+          "dx": 0,
+          "dy": -2
+        },
+        {
+          "kind": "different",
           "x": 30,
           "y": 81,
           "w": 16,
@@ -2255,13 +2174,22 @@
           "dy": -4
         },
         {
-          "kind": "shifted",
-          "x": 357,
-          "y": 782,
-          "w": 12,
-          "h": 16,
+          "kind": "different",
+          "x": 104,
+          "y": 733,
+          "w": 27,
+          "h": 9,
           "dx": 0,
-          "dy": -4
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 72,
+          "y": 733,
+          "w": 22,
+          "h": 9,
+          "dx": -3,
+          "dy": 0
         },
         {
           "kind": "different",
@@ -2271,30 +2199,57 @@
           "h": 4,
           "dx": 0,
           "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 64,
+          "y": 718,
+          "w": 4,
+          "h": 6,
+          "dx": -8,
+          "dy": 0
         }
       ]
     },
     "MOB-B02.light--zh-CN": {
-      "percent": 25.11,
+      "percent": 13.2,
       "reason": "chat on the Kit screen (feature/chat), re-reviewed at the beta integration: the header shows the call and more actions as the board does; the board's file bubble is not in the fixture's message read model, so the bottom-anchored timeline sits one file bubble lower; the composer band reaches the home indicator (the shell hands the bottom inset to the chat), its field 4 dp higher because the board's band overlaps 4 dp of the 34 dp indicator area while the chat pads the full inset; placeholder ellipsis glyph differs (platform font) The composer outline (2026-11-29): the field outline token is 3:1 against the page (#858585 light, #707070 dark, WCAG 1.4.11); the board still draws the old 1.28:1 outline.",
       "regions": [
         {
           "kind": "different",
-          "x": 0,
-          "y": 491,
-          "w": 393,
-          "h": 272,
-          "dx": 0,
-          "dy": -3
+          "x": 16,
+          "y": 613,
+          "w": 361,
+          "h": 50,
+          "dx": 12,
+          "dy": -12
         },
         {
           "kind": "different",
-          "x": 24,
-          "y": 706,
-          "w": 44,
+          "x": 28,
+          "y": 560,
+          "w": 349,
           "h": 42,
-          "dx": -8,
-          "dy": 11
+          "dx": -12,
+          "dy": -2
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 694,
+          "w": 293,
+          "h": 56,
+          "dx": 11,
+          "dy": -2
+        },
+        {
+          "kind": "different",
+          "x": 23,
+          "y": 547,
+          "w": 291,
+          "h": 6,
+          "dx": 12,
+          "dy": -2
         },
         {
           "kind": "different",
@@ -2307,12 +2262,12 @@
         },
         {
           "kind": "different",
-          "x": 176,
-          "y": 456,
-          "w": 41,
-          "h": 25,
-          "dx": -12,
-          "dy": -12
+          "x": 28,
+          "y": 503,
+          "w": 152,
+          "h": 17,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "shifted",
@@ -2324,6 +2279,60 @@
           "dy": -5
         },
         {
+          "kind": "different",
+          "x": 0,
+          "y": 758,
+          "w": 393,
+          "h": 5,
+          "dx": -12,
+          "dy": -12
+        },
+        {
+          "kind": "different",
+          "x": 185,
+          "y": 503,
+          "w": 81,
+          "h": 30,
+          "dx": -11,
+          "dy": 12
+        },
+        {
+          "kind": "different",
+          "x": 155,
+          "y": 672,
+          "w": 84,
+          "h": 13,
+          "dx": 0,
+          "dy": 2
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 669,
+          "w": 127,
+          "h": 17,
+          "dx": -12,
+          "dy": 3
+        },
+        {
+          "kind": "different",
+          "x": 28,
+          "y": 646,
+          "w": 33,
+          "h": 17,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 250,
+          "y": 675,
+          "w": 127,
+          "h": 9,
+          "dx": 12,
+          "dy": 0
+        },
+        {
           "kind": "shifted",
           "x": 0,
           "y": 118,
@@ -2331,6 +2340,15 @@
           "h": 1,
           "dx": -12,
           "dy": -12
+        },
+        {
+          "kind": "different",
+          "x": 28,
+          "y": 526,
+          "w": 34,
+          "h": 17,
+          "dx": 0,
+          "dy": 2
         },
         {
           "kind": "different",
@@ -2352,12 +2370,30 @@
         },
         {
           "kind": "different",
+          "x": 357,
+          "y": 779,
+          "w": 12,
+          "h": 19,
+          "dx": 0,
+          "dy": -2
+        },
+        {
+          "kind": "different",
           "x": 78,
           "y": 82,
           "w": 16,
           "h": 16,
           "dx": 1,
           "dy": 1
+        },
+        {
+          "kind": "different",
+          "x": 184,
+          "y": 463,
+          "w": 24,
+          "h": 12,
+          "dx": -4,
+          "dy": 6
         },
         {
           "kind": "different",
@@ -2378,40 +2414,40 @@
           "dy": -4
         },
         {
-          "kind": "shifted",
-          "x": 185,
-          "y": 526,
-          "w": 23,
-          "h": 12,
+          "kind": "extra",
+          "x": 291,
+          "y": 730,
+          "w": 26,
+          "h": 9,
           "dx": 0,
-          "dy": 12
+          "dy": 0
         },
         {
-          "kind": "shifted",
-          "x": 357,
-          "y": 782,
-          "w": 12,
+          "kind": "different",
+          "x": 277,
+          "y": 532,
+          "w": 25,
+          "h": 9,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "extra",
+          "x": 29,
+          "y": 584,
+          "w": 22,
           "h": 16,
           "dx": 0,
-          "dy": -4
-        },
-        {
-          "kind": "different",
-          "x": 104,
-          "y": 733,
-          "w": 27,
-          "h": 9,
-          "dx": 0,
           "dy": 0
         },
         {
           "kind": "different",
-          "x": 72,
-          "y": 733,
+          "x": 63,
+          "y": 528,
           "w": 22,
-          "h": 9,
-          "dx": -4,
-          "dy": 0
+          "h": 15,
+          "dx": 0,
+          "dy": 2
         },
         {
           "kind": "different",
@@ -2419,6 +2455,24 @@
           "y": 78,
           "w": 22,
           "h": 22,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 183,
+          "y": 514,
+          "w": 4,
+          "h": 6,
+          "dx": 0,
+          "dy": 8
+        },
+        {
+          "kind": "different",
+          "x": 64,
+          "y": 657,
+          "w": 4,
+          "h": 6,
           "dx": 0,
           "dy": 0
         },
@@ -2434,7 +2488,7 @@
       ]
     },
     "MOB-B02E.light--zh-CN": {
-      "percent": 2.34,
+      "percent": 2.36,
       "reason": "chat empty state on the Kit screen: empty-thread title, body copy and icon style differ from the board (the board says the conversation has no messages yet and invites a first message, with a plain bubble icon); header with the call and more actions and composer 4 dp higher, as MOB-B02 The composer outline (2026-11-29): the field outline token is 3:1 against the page (#858585 light, #707070 dark, WCAG 1.4.11); the board still draws the old 1.28:1 outline.",
       "regions": [
         {
@@ -2453,7 +2507,7 @@
           "w": 170,
           "h": 21,
           "dx": -1,
-          "dy": -5
+          "dy": -6
         },
         {
           "kind": "different",
@@ -2483,7 +2537,7 @@
           "dy": -5
         },
         {
-          "kind": "shifted",
+          "kind": "different",
           "x": 0,
           "y": 758,
           "w": 393,
@@ -2520,6 +2574,15 @@
         },
         {
           "kind": "different",
+          "x": 357,
+          "y": 779,
+          "w": 12,
+          "h": 19,
+          "dx": 0,
+          "dy": -2
+        },
+        {
+          "kind": "different",
           "x": 78,
           "y": 82,
           "w": 16,
@@ -2546,15 +2609,6 @@
           "dy": -4
         },
         {
-          "kind": "shifted",
-          "x": 357,
-          "y": 782,
-          "w": 12,
-          "h": 16,
-          "dx": 0,
-          "dy": -4
-        },
-        {
           "kind": "different",
           "x": 292,
           "y": 78,
@@ -2575,7 +2629,7 @@
       ]
     },
     "MOB-B12.light--en": {
-      "percent": 12.19,
+      "percent": 12.85,
       "reason": "English fixture of MOB-B12: same deviations UX-FIX-01 (2026-11-28): as zh: the empty list reads Chats; the first tab reads Chats (glossary) instead of Messages, so its label glyphs sit 1 dp off the board.",
       "regions": [
         {
@@ -2589,30 +2643,21 @@
         },
         {
           "kind": "different",
-          "x": 132,
-          "y": 247,
-          "w": 126,
-          "h": 120,
-          "dx": -9,
-          "dy": 12
-        },
-        {
-          "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 4,
-          "dy": -12
+          "dy": -1
         },
         {
           "kind": "different",
-          "x": 16,
-          "y": 375,
-          "w": 343,
-          "h": 21,
-          "dx": -10,
-          "dy": 5
+          "x": 132,
+          "y": 316,
+          "w": 126,
+          "h": 51,
+          "dx": -8,
+          "dy": 12
         },
         {
           "kind": "different",
@@ -2624,40 +2669,103 @@
           "dy": -1
         },
         {
-          "kind": "different",
-          "x": 66,
+          "kind": "shifted",
+          "x": 34,
+          "y": 375,
+          "w": 95,
+          "h": 18,
+          "dx": 2,
+          "dy": 6
+        },
+        {
+          "kind": "shifted",
+          "x": 196,
+          "y": 375,
+          "w": 90,
+          "h": 18,
+          "dx": -1,
+          "dy": 6
+        },
+        {
+          "kind": "shifted",
+          "x": 145,
           "y": 397,
-          "w": 223,
+          "w": 86,
+          "h": 18,
+          "dx": 1,
+          "dy": 6
+        },
+        {
+          "kind": "shifted",
+          "x": 290,
+          "y": 375,
+          "w": 69,
           "h": 21,
-          "dx": -6,
+          "dx": -2,
+          "dy": 5
+        },
+        {
+          "kind": "different",
+          "x": 178,
+          "y": 264,
+          "w": 37,
+          "h": 38,
+          "dx": 0,
           "dy": 0
         },
         {
           "kind": "different",
-          "x": 253,
+          "x": 235,
+          "y": 400,
+          "w": 54,
+          "h": 18,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 66,
+          "y": 398,
+          "w": 50,
+          "h": 20,
+          "dx": 2,
+          "dy": -12
+        },
+        {
+          "kind": "different",
+          "x": 254,
           "y": 337,
-          "w": 38,
+          "w": 37,
           "h": 33,
-          "dx": -12,
+          "dx": -8,
           "dy": 12
         },
         {
           "kind": "different",
           "x": 102,
           "y": 337,
-          "w": 36,
+          "w": 37,
           "h": 30,
-          "dx": 12,
+          "dx": 10,
           "dy": 12
         },
         {
           "kind": "shifted",
-          "x": 301,
-          "y": 78,
-          "w": 28,
-          "h": 21,
-          "dx": -8,
-          "dy": 0
+          "x": 149,
+          "y": 376,
+          "w": 32,
+          "h": 17,
+          "dx": 1,
+          "dy": 6
+        },
+        {
+          "kind": "shifted",
+          "x": 293,
+          "y": 397,
+          "w": 34,
+          "h": 18,
+          "dx": -2,
+          "dy": 6
         },
         {
           "kind": "different",
@@ -2669,13 +2777,13 @@
           "dy": 0
         },
         {
-          "kind": "extra",
-          "x": 16,
-          "y": 404,
-          "w": 48,
-          "h": 14,
-          "dx": 0,
-          "dy": 0
+          "kind": "different",
+          "x": 309,
+          "y": 79,
+          "w": 20,
+          "h": 20,
+          "dx": -12,
+          "dy": -12
         },
         {
           "kind": "extra",
@@ -2685,6 +2793,15 @@
           "h": 1,
           "dx": 0,
           "dy": 0
+        },
+        {
+          "kind": "shifted",
+          "x": 119,
+          "y": 397,
+          "w": 22,
+          "h": 18,
+          "dx": 1,
+          "dy": 6
         },
         {
           "kind": "different",
@@ -2715,11 +2832,20 @@
         },
         {
           "kind": "different",
-          "x": 294,
-          "y": 397,
-          "w": 33,
-          "h": 12,
-          "dx": 12,
+          "x": 131,
+          "y": 376,
+          "w": 15,
+          "h": 17,
+          "dx": 2,
+          "dy": 6
+        },
+        {
+          "kind": "shifted",
+          "x": 184,
+          "y": 378,
+          "w": 8,
+          "h": 15,
+          "dx": -1,
           "dy": 6
         },
         {
@@ -2730,29 +2856,11 @@
           "h": 4,
           "dx": 0,
           "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": -5,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
         }
       ]
     },
     "MOB-B12.light--zh-CN": {
-      "percent": 11.94,
+      "percent": 12.69,
       "reason": "header has the compose action but no more menu (no list-level SDK actions beyond the live reload); '· current account' subtitle suffix and subtitle spacing differ; search is disabled (local search is refused by the pinned C ABI) and its placeholder copy differs; messages tab badge count not in the shell state; empty state uses the Kit empty-state: icon tile instead of the disc, start-aligned body and full-width button UX-FIX-01 (2026-11-28): the empty list reads Chats, no refresh control; the first tab reads Chats (glossary) instead of Messages, so its label glyphs sit 1 dp off the board.",
       "regions": [
         {
@@ -2766,30 +2874,30 @@
         },
         {
           "kind": "different",
-          "x": 146,
-          "y": 247,
-          "w": 100,
-          "h": 120,
-          "dx": 0,
-          "dy": 12
-        },
-        {
-          "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
-          "dy": -12
+          "dy": 3
         },
         {
           "kind": "different",
-          "x": 16,
+          "x": 17,
           "y": 375,
-          "w": 360,
-          "h": 37,
-          "dx": -1,
+          "w": 359,
+          "h": 44,
+          "dx": 0,
           "dy": 8
+        },
+        {
+          "kind": "different",
+          "x": 146,
+          "y": 313,
+          "w": 100,
+          "h": 54,
+          "dx": -2,
+          "dy": 12
         },
         {
           "kind": "different",
@@ -2802,21 +2910,21 @@
         },
         {
           "kind": "different",
+          "x": 178,
+          "y": 264,
+          "w": 37,
+          "h": 38,
+          "dx": 0,
+          "dy": -1
+        },
+        {
+          "kind": "different",
           "x": 0,
           "y": 103,
           "w": 393,
           "h": 16,
           "dx": 0,
-          "dy": 1
-        },
-        {
-          "kind": "shifted",
-          "x": 301,
-          "y": 78,
-          "w": 28,
-          "h": 21,
-          "dx": -8,
-          "dy": 0
+          "dy": 12
         },
         {
           "kind": "different",
@@ -2837,13 +2945,13 @@
           "dy": 0
         },
         {
-          "kind": "extra",
-          "x": 16,
-          "y": 404,
-          "w": 36,
-          "h": 15,
-          "dx": 0,
-          "dy": 0
+          "kind": "different",
+          "x": 309,
+          "y": 79,
+          "w": 20,
+          "h": 20,
+          "dx": -12,
+          "dy": -12
         },
         {
           "kind": "different",
@@ -2865,54 +2973,27 @@
         },
         {
           "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": -5,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
           "x": 47,
           "y": 108,
           "w": 3,
           "h": 3,
           "dx": 0,
-          "dy": 10
+          "dy": -12
         }
       ]
     },
     "MOB-C01.light--zh-CN": {
-      "percent": 9.0,
+      "percent": 7.57,
       "reason": "MLS groups list (re-reviewed): top bar shows back, new group (+) and join-link actions replacing search bar; grouped card rows with circular # avatars and member counts; legacy group permissions card removed; bottom bar uses floating glass pill with Chats label.",
       "regions": [
         {
           "kind": "different",
-          "x": 16,
-          "y": 133,
-          "w": 361,
-          "h": 43,
-          "dx": -11,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
-          "dy": -12
+          "dy": 4
         },
         {
           "kind": "different",
@@ -2922,6 +3003,15 @@
           "h": 53,
           "dx": 12,
           "dy": -2
+        },
+        {
+          "kind": "different",
+          "x": 25,
+          "y": 135,
+          "w": 143,
+          "h": 41,
+          "dx": -11,
+          "dy": -12
         },
         {
           "kind": "different",
@@ -3050,6 +3140,15 @@
           "dy": 0
         },
         {
+          "kind": "extra",
+          "x": 23,
+          "y": 133,
+          "w": 30,
+          "h": 6,
+          "dx": 0,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 345,
           "y": 379,
@@ -3057,15 +3156,6 @@
           "h": 20,
           "dx": -12,
           "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 16,
-          "y": 161,
-          "w": 11,
-          "h": 14,
-          "dx": -6,
-          "dy": 4
         },
         {
           "kind": "extra",
@@ -3105,26 +3195,35 @@
         },
         {
           "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
+          "x": 169,
+          "y": 157,
+          "w": 3,
+          "h": 3,
           "dx": 0,
-          "dy": -12
+          "dy": 0
         },
         {
           "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
+          "x": 181,
+          "y": 157,
+          "w": 3,
+          "h": 3,
           "dx": 0,
-          "dy": -12
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 175,
+          "y": 157,
+          "w": 3,
+          "h": 3,
+          "dx": 0,
+          "dy": 0
         }
       ]
     },
     "MOB-C15.light--en": {
-      "percent": 13.52,
+      "percent": 15.02,
       "reason": "English fixture of MOB-C15 (re-reviewed): top bar shows back, new group (+) and join-link actions; Kit empty-state icon tile and title above stacked New group primary and Join with a link outlined buttons; bottom bar uses floating glass pill with Chats label.",
       "regions": [
         {
@@ -3134,7 +3233,16 @@
           "w": 361,
           "h": 139,
           "dx": -12,
-          "dy": -12
+          "dy": 3
+        },
+        {
+          "kind": "different",
+          "x": 18,
+          "y": 754,
+          "w": 357,
+          "h": 73,
+          "dx": 5,
+          "dy": 1
         },
         {
           "kind": "missing",
@@ -3147,21 +3255,12 @@
         },
         {
           "kind": "different",
-          "x": 20,
-          "y": 754,
-          "w": 353,
-          "h": 65,
-          "dx": 5,
-          "dy": -12
-        },
-        {
-          "kind": "different",
           "x": 17,
           "y": 77,
           "w": 115,
           "h": 30,
           "dx": 11,
-          "dy": -4
+          "dy": -2
         },
         {
           "kind": "extra",
@@ -3218,15 +3317,6 @@
           "dy": -12
         },
         {
-          "kind": "extra",
-          "x": 140,
-          "y": 312,
-          "w": 32,
-          "h": 14,
-          "dx": 0,
-          "dy": 0
-        },
-        {
           "kind": "different",
           "x": 88,
           "y": 378,
@@ -3234,6 +3324,15 @@
           "h": 12,
           "dx": 0,
           "dy": -12
+        },
+        {
+          "kind": "extra",
+          "x": 140,
+          "y": 312,
+          "w": 32,
+          "h": 14,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "extra",
@@ -3263,21 +3362,21 @@
           "dy": 0
         },
         {
+          "kind": "extra",
+          "x": 145,
+          "y": 192,
+          "w": 21,
+          "h": 14,
+          "dx": 0,
+          "dy": 0
+        },
+        {
           "kind": "different",
           "x": 315,
           "y": 787,
           "w": 38,
           "h": 9,
           "dx": -12,
-          "dy": 0
-        },
-        {
-          "kind": "extra",
-          "x": 145,
-          "y": 192,
-          "w": 20,
-          "h": 14,
-          "dx": 0,
           "dy": 0
         },
         {
@@ -3360,29 +3459,11 @@
           "h": 9,
           "dx": 0,
           "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
         }
       ]
     },
     "MOB-C15.light--zh-CN": {
-      "percent": 13.72,
+      "percent": 15.19,
       "reason": "MLS groups empty state (re-reviewed): top bar shows back, new group (+) and join-link actions; Kit empty-state icon tile and title above stacked New group primary and Join with a link outlined buttons; bottom bar uses floating glass pill with Chats label.",
       "regions": [
         {
@@ -3395,6 +3476,15 @@
           "dy": -12
         },
         {
+          "kind": "different",
+          "x": 18,
+          "y": 754,
+          "w": 357,
+          "h": 73,
+          "dx": 5,
+          "dy": 3
+        },
+        {
           "kind": "missing",
           "x": 96,
           "y": 404,
@@ -3402,15 +3492,6 @@
           "h": 52,
           "dx": 0,
           "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 20,
-          "y": 754,
-          "w": 353,
-          "h": 65,
-          "dx": 5,
-          "dy": -12
         },
         {
           "kind": "different",
@@ -3510,29 +3591,11 @@
           "h": 16,
           "dx": 0,
           "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
         }
       ]
     },
     "MOB-D01.light--zh-CN": {
-      "percent": 12.96,
+      "percent": 14.34,
       "reason": "agents directory (re-reviewed): grouped white card with 44 dp agent avatars and active lifecycle status; desktop-creation info banner replaces footnote and multi-agent row; no create or more menu in header; bottom bar uses floating glass pill with Chats label.",
       "regions": [
         {
@@ -3546,12 +3609,12 @@
         },
         {
           "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
-          "dy": -12
+          "dy": 4
         },
         {
           "kind": "different",
@@ -3581,22 +3644,13 @@
           "dy": -4
         },
         {
-          "kind": "shifted",
-          "x": 16,
+          "kind": "extra",
+          "x": 18,
           "y": 135,
-          "w": 361,
-          "h": 6,
-          "dx": -12,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 16,
-          "y": 170,
-          "w": 361,
-          "h": 5,
-          "dx": -2,
-          "dy": 5
+          "w": 357,
+          "h": 4,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "different",
@@ -3608,13 +3662,13 @@
           "dy": -12
         },
         {
-          "kind": "different",
+          "kind": "shifted",
           "x": 49,
           "y": 145,
           "w": 101,
           "h": 21,
           "dx": 0,
-          "dy": -4
+          "dy": -5
         },
         {
           "kind": "different",
@@ -3750,29 +3804,11 @@
           "h": 4,
           "dx": 12,
           "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
         }
       ]
     },
     "MOB-D01E.light--zh-CN": {
-      "percent": 9.91,
+      "percent": 11.28,
       "reason": "agents none found (re-reviewed): fixture types Orion filter query; Kit empty-state icon tile above desktop-creation info banner; multi-agent row omitted; bottom bar uses floating glass pill with Chats label.",
       "regions": [
         {
@@ -3786,12 +3822,12 @@
         },
         {
           "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
-          "dy": -12
+          "dy": 4
         },
         {
           "kind": "different",
@@ -3803,22 +3839,13 @@
           "dy": -4
         },
         {
-          "kind": "shifted",
-          "x": 16,
+          "kind": "extra",
+          "x": 18,
           "y": 135,
-          "w": 361,
-          "h": 6,
-          "dx": -12,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 16,
-          "y": 170,
-          "w": 361,
-          "h": 5,
-          "dx": -2,
-          "dy": 5
+          "w": 357,
+          "h": 4,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "extra",
@@ -3966,24 +3993,6 @@
         },
         {
           "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
           "x": 147,
           "y": 157,
           "w": 3,
@@ -4003,7 +4012,7 @@
       ]
     },
     "MOB-D20.light--en": {
-      "percent": 13.05,
+      "percent": 9.7,
       "reason": "English fixture of MOB-D20: same deviations UX-FIX-01 (2026-11-28): as zh: empty-state body reads Agents you create on the desktop appear here; no refresh action in the header.",
       "regions": [
         {
@@ -4013,40 +4022,22 @@
           "w": 361,
           "h": 42,
           "dx": -9,
-          "dy": 11
+          "dy": 12
         },
         {
           "kind": "different",
-          "x": 16,
-          "y": 426,
-          "w": 361,
-          "h": 38,
-          "dx": -12,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
           "dy": -12
         },
         {
           "kind": "different",
-          "x": 160,
-          "y": 247,
-          "w": 73,
-          "h": 72,
-          "dx": -6,
-          "dy": -7
-        },
-        {
-          "kind": "different",
           "x": 166,
           "y": 337,
-          "w": 98,
+          "w": 99,
           "h": 26,
           "dx": 3,
           "dy": 9
@@ -4062,16 +4053,25 @@
         },
         {
           "kind": "different",
+          "x": 178,
+          "y": 268,
+          "w": 37,
+          "h": 33,
+          "dx": 0,
+          "dy": 5
+        },
+        {
+          "kind": "different",
           "x": 121,
           "y": 337,
-          "w": 41,
+          "w": 42,
           "h": 23,
-          "dx": -11,
+          "dx": -10,
           "dy": 9
         },
         {
           "kind": "extra",
-          "x": 170,
+          "x": 171,
           "y": 321,
           "w": 51,
           "h": 16,
@@ -4089,19 +4089,19 @@
         },
         {
           "kind": "extra",
-          "x": 268,
-          "y": 350,
-          "w": 46,
-          "h": 13,
+          "x": 42,
+          "y": 348,
+          "w": 48,
+          "h": 15,
           "dx": 0,
           "dy": 0
         },
         {
           "kind": "extra",
-          "x": 42,
-          "y": 348,
-          "w": 47,
-          "h": 15,
+          "x": 269,
+          "y": 350,
+          "w": 46,
+          "h": 13,
           "dx": 0,
           "dy": 0
         },
@@ -4115,11 +4115,47 @@
           "dy": 0
         },
         {
+          "kind": "different",
+          "x": 187,
+          "y": 441,
+          "w": 46,
+          "h": 12,
+          "dx": 0,
+          "dy": 1
+        },
+        {
           "kind": "extra",
-          "x": 225,
+          "x": 226,
           "y": 321,
-          "w": 24,
+          "w": 23,
           "h": 16,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 97,
+          "y": 441,
+          "w": 38,
+          "h": 12,
+          "dx": 0,
+          "dy": 1
+        },
+        {
+          "kind": "extra",
+          "x": 146,
+          "y": 320,
+          "w": 21,
+          "h": 14,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 54,
+          "y": 440,
+          "w": 39,
+          "h": 11,
           "dx": 0,
           "dy": 0
         },
@@ -4134,16 +4170,7 @@
         },
         {
           "kind": "extra",
-          "x": 145,
-          "y": 320,
-          "w": 21,
-          "h": 14,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "extra",
-          "x": 318,
+          "x": 319,
           "y": 347,
           "w": 32,
           "h": 13,
@@ -4154,8 +4181,35 @@
           "kind": "extra",
           "x": 93,
           "y": 350,
-          "w": 23,
+          "w": 24,
           "h": 13,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 28,
+          "y": 437,
+          "w": 18,
+          "h": 16,
+          "dx": 0,
+          "dy": -1
+        },
+        {
+          "kind": "different",
+          "x": 156,
+          "y": 443,
+          "w": 27,
+          "h": 10,
+          "dx": 0,
+          "dy": 1
+        },
+        {
+          "kind": "different",
+          "x": 139,
+          "y": 443,
+          "w": 14,
+          "h": 8,
           "dx": 0,
           "dy": 0
         },
@@ -4167,29 +4221,11 @@
           "h": 4,
           "dx": -12,
           "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
         }
       ]
     },
     "MOB-D20.light--zh-CN": {
-      "percent": 14.12,
+      "percent": 10.81,
       "reason": "agents 'none yet': Kit empty-state icon tile instead of the 72 dp disc, start-aligned body; vertical placement approximated (3:7 of the free space); no more menu; messages tab badge count not in the shell state UX-FIX-01 (2026-11-28): the agent directory title and empty state read the translated term (智能体) with the phone empty-state body, and the header has no refresh action, instead of the board copy.",
       "regions": [
         {
@@ -4197,27 +4233,27 @@
           "x": 16,
           "y": 375,
           "w": 361,
-          "h": 89,
-          "dx": 0,
+          "h": 50,
+          "dx": -10,
           "dy": 12
+        },
+        {
+          "kind": "different",
+          "x": 18,
+          "y": 754,
+          "w": 357,
+          "h": 73,
+          "dx": 5,
+          "dy": 3
         },
         {
           "kind": "different",
           "x": 61,
-          "y": 247,
+          "y": 318,
           "w": 261,
-          "h": 120,
+          "h": 49,
           "dx": 1,
           "dy": 12
-        },
-        {
-          "kind": "different",
-          "x": 20,
-          "y": 754,
-          "w": 353,
-          "h": 65,
-          "dx": 5,
-          "dy": -12
         },
         {
           "kind": "different",
@@ -4227,6 +4263,24 @@
           "h": 33,
           "dx": -7,
           "dy": -4
+        },
+        {
+          "kind": "different",
+          "x": 54,
+          "y": 440,
+          "w": 91,
+          "h": 12,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 178,
+          "y": 268,
+          "w": 37,
+          "h": 30,
+          "dx": 0,
+          "dy": 2
         },
         {
           "kind": "different",
@@ -4248,6 +4302,15 @@
         },
         {
           "kind": "different",
+          "x": 148,
+          "y": 441,
+          "w": 35,
+          "h": 14,
+          "dx": 0,
+          "dy": 3
+        },
+        {
+          "kind": "different",
           "x": 317,
           "y": 786,
           "w": 36,
@@ -4257,72 +4320,36 @@
         },
         {
           "kind": "different",
+          "x": 28,
+          "y": 437,
+          "w": 18,
+          "h": 16,
+          "dx": 0,
+          "dy": -1
+        },
+        {
+          "kind": "different",
           "x": 354,
           "y": 87,
           "w": 18,
           "h": 4,
           "dx": -12,
           "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
         }
       ]
     },
     "MOB-G01.light--zh-CN": {
-      "percent": 9.53,
+      "percent": 10.09,
       "reason": "more hub (re-reviewed): grouped rows with tile icons and hairlines; includes Calls, Accounts and Open-source notices rows; no header refresh action; bottom bar uses floating glass pill with Chats label.",
       "regions": [
         {
           "kind": "different",
-          "x": 20,
+          "x": 18,
           "y": 754,
-          "w": 353,
-          "h": 65,
+          "w": 357,
+          "h": 73,
           "dx": 5,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 304,
-          "w": 393,
-          "h": 56,
-          "dx": -8,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 133,
-          "w": 393,
-          "h": 88,
-          "dx": -11,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 398,
-          "w": 393,
-          "h": 59,
-          "dx": -12,
-          "dy": 12
+          "dy": 6
         },
         {
           "kind": "different",
@@ -4330,17 +4357,53 @@
           "y": 234,
           "w": 393,
           "h": 49,
-          "dx": -11,
+          "dx": -12,
           "dy": 7
         },
         {
           "kind": "different",
+          "x": 58,
+          "y": 304,
+          "w": 169,
+          "h": 37,
+          "dx": -8,
+          "dy": -12
+        },
+        {
+          "kind": "different",
           "x": 0,
-          "y": 479,
+          "y": 307,
           "w": 393,
-          "h": 46,
-          "dx": -10,
-          "dy": -5
+          "h": 53,
+          "dx": -8,
+          "dy": -12
+        },
+        {
+          "kind": "different",
+          "x": 58,
+          "y": 420,
+          "w": 164,
+          "h": 37,
+          "dx": -11,
+          "dy": -6
+        },
+        {
+          "kind": "different",
+          "x": 0,
+          "y": 402,
+          "w": 393,
+          "h": 51,
+          "dx": -12,
+          "dy": 12
+        },
+        {
+          "kind": "different",
+          "x": 0,
+          "y": 502,
+          "w": 393,
+          "h": 23,
+          "dx": -4,
+          "dy": 12
         },
         {
           "kind": "different",
@@ -4359,6 +4422,42 @@
           "h": 30,
           "dx": 0,
           "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 58,
+          "y": 478,
+          "w": 82,
+          "h": 22,
+          "dx": -12,
+          "dy": -5
+        },
+        {
+          "kind": "different",
+          "x": 58,
+          "y": 153,
+          "w": 117,
+          "h": 19,
+          "dx": -12,
+          "dy": -5
+        },
+        {
+          "kind": "extra",
+          "x": 16,
+          "y": 191,
+          "w": 30,
+          "h": 30,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "shifted",
+          "x": 16,
+          "y": 133,
+          "w": 30,
+          "h": 29,
+          "dx": -12,
+          "dy": -12
         },
         {
           "kind": "extra",
@@ -4388,6 +4487,33 @@
           "dy": 0
         },
         {
+          "kind": "different",
+          "x": 0,
+          "y": 164,
+          "w": 393,
+          "h": 21,
+          "dx": 11,
+          "dy": -7
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 245,
+          "w": 31,
+          "h": 34,
+          "dx": -8,
+          "dy": 11
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 481,
+          "w": 32,
+          "h": 31,
+          "dx": -9,
+          "dy": -5
+        },
+        {
           "kind": "extra",
           "x": 58,
           "y": 131,
@@ -4410,7 +4536,7 @@
           "x": 58,
           "y": 363,
           "w": 33,
-          "h": 16,
+          "h": 17,
           "dx": 0,
           "dy": 0
         },
@@ -4557,48 +4683,30 @@
           "h": 10,
           "dx": 0,
           "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 0,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 0,
-          "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 374,
-          "y": 768,
-          "w": 19,
-          "h": 1,
-          "dx": 5,
-          "dy": -12
         }
       ]
     },
     "MOB-G02.light--zh-CN": {
-      "percent": 27.95,
+      "percent": 37.43,
       "reason": "Settings with Own Avatar profile card (2026-12-03): added top profile card with 56 dp initials/photo avatar, display name, and Change photo button, shifting Account & Devices, Connection & Data, and App sections down; Storage row replaces MCP & A2I in the Connection & Data card.",
       "regions": [
         {
-          "kind": "extra",
+          "kind": "different",
           "x": 16,
-          "y": 730,
+          "y": 679,
           "w": 361,
-          "h": 88,
-          "dx": 0,
-          "dy": 0
+          "h": 139,
+          "dx": -11,
+          "dy": 12
         },
         {
           "kind": "different",
           "x": 16,
-          "y": 516,
+          "y": 460,
           "w": 361,
-          "h": 57,
-          "dx": -12,
-          "dy": 0
+          "h": 113,
+          "dx": 0,
+          "dy": 1
         },
         {
           "kind": "different",
@@ -4607,7 +4715,7 @@
           "w": 361,
           "h": 77,
           "dx": -12,
-          "dy": -9
+          "dy": -8
         },
         {
           "kind": "different",
@@ -4616,7 +4724,16 @@
           "w": 361,
           "h": 16,
           "dx": -12,
-          "dy": 12
+          "dy": 11
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 345,
+          "w": 361,
+          "h": 14,
+          "dx": -8,
+          "dy": -12
         },
         {
           "kind": "different",
@@ -4635,15 +4752,6 @@
           "h": 54,
           "dx": 12,
           "dy": 7
-        },
-        {
-          "kind": "different",
-          "x": 32,
-          "y": 475,
-          "w": 86,
-          "h": 34,
-          "dx": -10,
-          "dy": 12
         },
         {
           "kind": "different",
@@ -4685,28 +4793,10 @@
           "kind": "different",
           "x": 153,
           "y": 257,
-          "w": 78,
+          "w": 77,
           "h": 29,
           "dx": 12,
           "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 32,
-          "y": 692,
-          "w": 30,
-          "h": 30,
-          "dx": 7,
-          "dy": 7
-        },
-        {
-          "kind": "different",
-          "x": 75,
-          "y": 699,
-          "w": 101,
-          "h": 17,
-          "dx": 0,
-          "dy": 0
         },
         {
           "kind": "different",
@@ -4759,17 +4849,8 @@
           "y": 250,
           "w": 84,
           "h": 17,
-          "dx": -6,
-          "dy": 2
-        },
-        {
-          "kind": "different",
-          "x": 126,
-          "y": 497,
-          "w": 91,
-          "h": 12,
-          "dx": 0,
-          "dy": 2
+          "dx": 12,
+          "dy": 0
         },
         {
           "kind": "different",
@@ -4782,30 +4863,12 @@
         },
         {
           "kind": "different",
-          "x": 17,
-          "y": 460,
-          "w": 360,
-          "h": 2,
-          "dx": 12,
-          "dy": 1
-        },
-        {
-          "kind": "different",
           "x": 74,
           "y": 274,
           "w": 70,
           "h": 12,
           "dx": 0,
-          "dy": -8
-        },
-        {
-          "kind": "different",
-          "x": 19,
-          "y": 683,
-          "w": 355,
-          "h": 2,
-          "dx": -9,
-          "dy": 1
+          "dy": 2
         },
         {
           "kind": "different",
@@ -4863,30 +4926,12 @@
         },
         {
           "kind": "different",
-          "x": 134,
-          "y": 475,
-          "w": 24,
-          "h": 13,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
           "x": 30,
           "y": 81,
           "w": 16,
           "h": 16,
           "dx": -3,
           "dy": -1
-        },
-        {
-          "kind": "different",
-          "x": 114,
-          "y": 474,
-          "w": 15,
-          "h": 16,
-          "dx": 0,
-          "dy": 0
         },
         {
           "kind": "shifted",
@@ -4984,24 +5029,6 @@
           "y": 262,
           "w": 6,
           "h": 10,
-          "dx": -9,
-          "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 351,
-          "y": 485,
-          "w": 6,
-          "h": 10,
-          "dx": 0,
-          "dy": 0
-        },
-        {
-          "kind": "different",
-          "x": 351,
-          "y": 702,
-          "w": 6,
-          "h": 10,
           "dx": 0,
           "dy": 0
         },
@@ -5026,7 +5053,7 @@
       ]
     },
     "MOB-G03.light--zh-CN": {
-      "percent": 7.74,
+      "percent": 7.66,
       "reason": "edit navigation: header, note and reorder rows differ UX-FIX-01 (2026-11-28): privacy page: one Accept contact requests automatically switch row replaces the two check rows of the board.",
       "regions": [
         {
@@ -5035,7 +5062,7 @@
           "y": 750,
           "w": 177,
           "h": 57,
-          "dx": 2,
+          "dx": 3,
           "dy": -5
         },
         {
@@ -5044,8 +5071,8 @@
           "y": 346,
           "w": 361,
           "h": 56,
-          "dx": 12,
-          "dy": 12
+          "dx": -12,
+          "dy": -10
         },
         {
           "kind": "different",
@@ -5058,39 +5085,21 @@
         },
         {
           "kind": "different",
+          "x": 15,
+          "y": 750,
+          "w": 178,
+          "h": 58,
+          "dx": -2,
+          "dy": -5
+        },
+        {
+          "kind": "different",
           "x": 16,
           "y": 139,
           "w": 97,
           "h": 18,
           "dx": 3,
           "dy": -3
-        },
-        {
-          "kind": "shifted",
-          "x": 69,
-          "y": 767,
-          "w": 69,
-          "h": 23,
-          "dx": -1,
-          "dy": -5
-        },
-        {
-          "kind": "different",
-          "x": 15,
-          "y": 750,
-          "w": 178,
-          "h": 58,
-          "dx": -1,
-          "dy": -5
-        },
-        {
-          "kind": "extra",
-          "x": 146,
-          "y": 367,
-          "w": 100,
-          "h": 18,
-          "dx": 0,
-          "dy": 0
         },
         {
           "kind": "extra",
@@ -5100,6 +5109,15 @@
           "h": 15,
           "dx": 0,
           "dy": 0
+        },
+        {
+          "kind": "shifted",
+          "x": 69,
+          "y": 768,
+          "w": 69,
+          "h": 22,
+          "dx": -2,
+          "dy": -5
         },
         {
           "kind": "different",
@@ -5116,7 +5134,7 @@
           "y": 139,
           "w": 74,
           "h": 18,
-          "dx": 1,
+          "dx": -2,
           "dy": -3
         },
         {
@@ -5127,6 +5145,15 @@
           "h": 17,
           "dx": -2,
           "dy": -1
+        },
+        {
+          "kind": "extra",
+          "x": 146,
+          "y": 368,
+          "w": 100,
+          "h": 17,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "different",
@@ -5197,7 +5224,7 @@
           "y": 185,
           "w": 20,
           "h": 25,
-          "dx": 2,
+          "dx": -2,
           "dy": -7
         },
         {
@@ -5207,7 +5234,7 @@
           "w": 20,
           "h": 24,
           "dx": 2,
-          "dy": 5
+          "dy": 8
         },
         {
           "kind": "different",
@@ -5306,7 +5333,7 @@
           "w": 16,
           "h": 16,
           "dx": -3,
-          "dy": 1
+          "dy": -1
         },
         {
           "kind": "extra",
@@ -5410,7 +5437,7 @@
       ]
     },
     "MOB-N01.light--zh-CN": {
-      "percent": 10.66,
+      "percent": 10.69,
       "reason": "create account display name (2026-12-19, re-reviewed): grouped page tone, header without rule, 3:1 WCAG field outline, node card with trailing chevron, unchecked Terms/Privacy/age attestation checkbox, Terms of Use and Privacy Policy links, and disabled create button until attested.",
       "regions": [
         {
@@ -5505,21 +5532,21 @@
         },
         {
           "kind": "shifted",
-          "x": 17,
-          "y": 411,
-          "w": 359,
-          "h": 5,
-          "dx": -12,
-          "dy": 12
-        },
-        {
-          "kind": "shifted",
           "x": 75,
           "y": 318,
           "w": 77,
           "h": 14,
           "dx": 0,
           "dy": -1
+        },
+        {
+          "kind": "extra",
+          "x": 24,
+          "y": 414,
+          "w": 345,
+          "h": 2,
+          "dx": 0,
+          "dy": 0
         },
         {
           "kind": "extra",
@@ -5766,6 +5793,42 @@
         },
         {
           "kind": "different",
+          "x": 16,
+          "y": 284,
+          "w": 8,
+          "h": 8,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 369,
+          "y": 284,
+          "w": 8,
+          "h": 8,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 16,
+          "y": 334,
+          "w": 8,
+          "h": 8,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
+          "x": 369,
+          "y": 334,
+          "w": 8,
+          "h": 8,
+          "dx": 0,
+          "dy": 0
+        },
+        {
+          "kind": "different",
           "x": 38,
           "y": 304,
           "w": 6,
@@ -5858,12 +5921,12 @@
           "w": 18,
           "h": 18,
           "dx": 0,
-          "dy": 0
+          "dy": 1
         }
       ]
     },
     "MOB-S02.light--en": {
-      "percent": 10.84,
+      "percent": 10.63,
       "reason": "English fixture of MOB-S02 (pass 6): as zh; Latin tagline lines sit 3-5 dp lower because the wordmark line box is taller in the en locale, the node card is held at its Chinese height (77 dp, board 74) The wordmark reads \"Ramflux Dev\" in the debug build (own application id, 7dd1deb), the board shows \"Ramflux\".",
       "regions": [
         {
@@ -5894,7 +5957,7 @@
           "dy": 2
         },
         {
-          "kind": "shifted",
+          "kind": "different",
           "x": 165,
           "y": 320,
           "w": 197,
@@ -5921,7 +5984,7 @@
           "dy": 5
         },
         {
-          "kind": "shifted",
+          "kind": "different",
           "x": 16,
           "y": 207,
           "w": 154,
@@ -5939,22 +6002,13 @@
           "dy": 5
         },
         {
-          "kind": "different",
-          "x": 16,
+          "kind": "shifted",
+          "x": 22,
           "y": 441,
-          "w": 361,
-          "h": 6,
-          "dx": -4,
+          "w": 349,
+          "h": 3,
+          "dx": 12,
           "dy": -12
-        },
-        {
-          "kind": "different",
-          "x": 17,
-          "y": 496,
-          "w": 358,
-          "h": 5,
-          "dx": 0,
-          "dy": 10
         },
         {
           "kind": "extra",
@@ -6148,7 +6202,7 @@
       ]
     },
     "MOB-S02.light--zh-CN": {
-      "percent": 9.58,
+      "percent": 9.59,
       "reason": "get started (2026-11-16 revision, re-reviewed at the beta integration): intro, node card and node-change card at the board positions; the node card is the Kit summary card, whose design-line text boxes keep one height in every script (1 dp taller than the board), so its body line sits 1-2 dp lower; wordmark and flux line glyphs differ by 1-2 dp The wordmark reads \"Ramflux Dev\" in the debug build (own application id, 7dd1deb), the board shows \"Ramflux\".",
       "regions": [
         {
@@ -6316,7 +6370,7 @@
       ]
     },
     "MOB-S18.light--zh-CN": {
-      "percent": 15.31,
+      "percent": 15.34,
       "reason": "welcome (2026-12-19, re-reviewed): intro and button stack with Terms of Use and Privacy Policy links below recovery action; back affordance kept, recover text button uses 44 dp Kit text button, and debug wordmark reads \"Ramflux Dev\".",
       "regions": [
         {
@@ -6325,7 +6379,7 @@
           "y": 602,
           "w": 363,
           "h": 149,
-          "dx": 0,
+          "dx": 12,
           "dy": 8
         },
         {

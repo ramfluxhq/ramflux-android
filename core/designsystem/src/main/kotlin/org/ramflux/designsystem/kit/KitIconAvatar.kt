@@ -33,17 +33,17 @@ fun KitIconAvatar(icon: String, size: Float, modifier: Modifier = Modifier, tag:
 @Composable
 fun KitNotepadAvatar(size: Float, modifier: Modifier = Modifier, tag: String? = null) {
     val theme = LocalRFTheme.current
+    // X4: the same Notepad tile on every client: a squircle (radius 0.28 x size) in the surface tone with a soft inner ring.
+    val shape = shapeOf(agentRadius(size))
     Box(
         modifier
             .size(dp(size))
-            .clip(CircleShape)
-            .background(theme.selected, CircleShape)
-            .border(dp(RfMetrics.stroke), theme.primary.copy(alpha = NOTEPAD_RING_ALPHA), CircleShape)
+            .clip(shape)
+            .background(theme.surface, shape)
+            .border(dp(RfMetrics.stroke), theme.line_soft, shape)
             .kitTag(tag),
         contentAlignment = Alignment.Center
     ) {
         KitIcon("bookmark", agentGlyph(size), theme.primary)
     }
 }
-
-private const val NOTEPAD_RING_ALPHA = 0.22f

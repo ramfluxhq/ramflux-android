@@ -9,7 +9,7 @@
     "ko": "다크",
     "es": "Oscuro"
   },
-  "source_sha256": "83eaed83c18ae3191e8673b6de7b6910982fbd11ffbb555f09865b279965413b",
+  "source_sha256": "8edb624600da615a5160c8c831db41b6a41854b445c6e39aae086bbdd955ed14",
   "tokens": {
     "accent": {
       "$type": "color",
@@ -240,9 +240,9 @@
       "$value": {
         "colorSpace": "srgb",
         "components": [
-          0.09411764705882353,
-          0.10588235294117647,
-          0.13333333333333333
+          0.10196078431372549,
+          0.11764705882352941,
+          0.15294117647058825
         ],
         "alpha": 1.0
       }
@@ -264,9 +264,9 @@
       "$value": {
         "colorSpace": "srgb",
         "components": [
-          0.13725490196078433,
-          0.1568627450980392,
-          0.2
+          0.14901960784313725,
+          0.16862745098039217,
+          0.21176470588235294
         ],
         "alpha": 1.0
       }
@@ -353,7 +353,7 @@
     "mobile-bubble-max": {
       "$type": "dimension",
       "$value": {
-        "value": 300,
+        "value": 320,
         "unit": "px"
       }
     },
@@ -470,9 +470,9 @@
       "$value": {
         "colorSpace": "srgb",
         "components": [
-          0.1450980392156863,
-          0.16470588235294117,
-          0.21176470588235294
+          0.1803921568627451,
+          0.22745098039215686,
+          0.3607843137254902
         ],
         "alpha": 1.0
       }
@@ -482,9 +482,9 @@
       "$value": {
         "colorSpace": "srgb",
         "components": [
-          0.611764705882353,
-          0.6431372549019608,
-          0.7019607843137254
+          0.7058823529411765,
+          0.7450980392156863,
+          0.8392156862745098
         ],
         "alpha": 1.0
       }
@@ -494,9 +494,9 @@
       "$value": {
         "colorSpace": "srgb",
         "components": [
-          0.20392156862745098,
-          0.23137254901960785,
-          0.29411764705882354
+          0.21176470588235294,
+          0.25882352941176473,
+          0.41568627450980394
         ],
         "alpha": 1.0
       }
@@ -552,42 +552,42 @@
     "radius-bubble": {
       "$type": "dimension",
       "$value": {
-        "value": 12,
+        "value": 18,
         "unit": "px"
       }
     },
     "radius-bubble-joined": {
       "$type": "dimension",
       "$value": {
-        "value": 4,
+        "value": 6,
         "unit": "px"
       }
     },
     "radius-button": {
       "$type": "dimension",
       "$value": {
-        "value": 4,
+        "value": 10,
         "unit": "px"
       }
     },
     "radius-card": {
       "$type": "dimension",
       "$value": {
-        "value": 8,
+        "value": 12,
         "unit": "px"
       }
     },
     "radius-chip": {
       "$type": "dimension",
       "$value": {
-        "value": 4,
+        "value": 999,
         "unit": "px"
       }
     },
     "radius-dialog": {
       "$type": "dimension",
       "$value": {
-        "value": 12,
+        "value": 20,
         "unit": "px"
       }
     },
@@ -601,7 +601,7 @@
     "radius-input": {
       "$type": "dimension",
       "$value": {
-        "value": 4,
+        "value": 10,
         "unit": "px"
       }
     },
@@ -622,14 +622,14 @@
     "radius-menu": {
       "$type": "dimension",
       "$value": {
-        "value": 12,
+        "value": 14,
         "unit": "px"
       }
     },
     "radius-sheet": {
       "$type": "dimension",
       "$value": {
-        "value": 12,
+        "value": 20,
         "unit": "px"
       }
     },

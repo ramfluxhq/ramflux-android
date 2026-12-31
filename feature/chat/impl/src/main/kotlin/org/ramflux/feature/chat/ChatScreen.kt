@@ -520,7 +520,7 @@ private fun InlineAgentApprovalsSection(approvals: List<InlineAgentApprovalUi>, 
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .border(Dp.Hairline, theme.line, cardShape)
+                    .border(INLINE_APPROVAL_HAIRLINE.dp, theme.line_soft, cardShape)
                     .background(theme.surface_white, cardShape)
                     .padding((gap * INLINE_APPROVAL_PAD_SCALE).dp)
                     .testTag("chat-agent-approval-" + approval.approvalId),
@@ -531,6 +531,7 @@ private fun InlineAgentApprovalsSection(approvals: List<InlineAgentApprovalUi>, 
                     horizontalArrangement = Arrangement.spacedBy((gap * HALF).dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    KitIcon("shield-alert", INLINE_APPROVAL_ICON, theme.warning)
                     KitText(
                         stringResource(R.string.chat_task_approval_title),
                         modifier = Modifier.weight(1f),
@@ -541,7 +542,10 @@ private fun InlineAgentApprovalsSection(approvals: List<InlineAgentApprovalUi>, 
                             SELECT_TEXT_LINE
                         )
                     )
-                    KitMeta(stringResource(R.string.chat_task_approval_status_pending))
+                    org.ramflux.designsystem.kit.KitStatusPill(
+                        stringResource(R.string.chat_task_approval_status_pending),
+                        org.ramflux.designsystem.kit.KitStatusTone.Warning
+                    )
                 }
                 if (approval.tool.isNotBlank()) {
                     Row(
@@ -552,26 +556,30 @@ private fun InlineAgentApprovalsSection(approvals: List<InlineAgentApprovalUi>, 
                         UntrustedText(
                             approval.tool,
                             kind = UntrustedKind.Name,
-                            style = kitStyle(
-                                theme.size_secondary,
-                                androidx.compose.ui.text.font.FontWeight.Medium,
+                            style = org.ramflux.designsystem.kit.kitMonoStyle(
+                                theme.size_meta,
                                 theme.text,
+                                androidx.compose.ui.text.font.FontWeight.Medium,
                                 SELECT_TEXT_LINE
                             )
                         )
                     }
                 }
                 if (approval.preview.isNotBlank()) {
-                    UntrustedText(
-                        approval.preview,
-                        kind = UntrustedKind.Excerpt,
-                        style = kitStyle(
-                            theme.size_secondary,
-                            androidx.compose.ui.text.font.FontWeight.Normal,
-                            theme.secondary,
-                            SELECT_TEXT_LINE
+                    // The command or scope preview is a mono code block (A8).
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(theme.surface, RoundedCornerShape(theme.radius_md.dp))
+                            .padding(horizontal = (gap * HALF).dp, vertical = (gap * QUARTER).dp)
+                    ) {
+                        UntrustedText(
+                            approval.preview,
+                            kind = UntrustedKind.Excerpt,
+                            // Never truncated: the person approves exactly what is shown.
+                            style = org.ramflux.designsystem.kit.kitMonoStyle(theme.size_meta, theme.text, line = SELECT_TEXT_LINE)
                         )
-                    )
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().padding(top = (gap * QUARTER).dp),
@@ -583,7 +591,7 @@ private fun InlineAgentApprovalsSection(approvals: List<InlineAgentApprovalUi>, 
                             onClick = { onAction(ChatAction.AgentApprovalDecide(approval.approvalId, approve = true)) },
                             modifier = Modifier.fillMaxWidth(),
                             kind = KitButtonKind.Primary,
-                            size = KitButtonSize.Compact,
+                            size = KitButtonSize.Card,
                             tag = "chat-agent-approval-approve-" + approval.approvalId,
                             tagTarget = true
                         )
@@ -594,7 +602,7 @@ private fun InlineAgentApprovalsSection(approvals: List<InlineAgentApprovalUi>, 
                             onClick = { onAction(ChatAction.AgentApprovalDecide(approval.approvalId, approve = false)) },
                             modifier = Modifier.fillMaxWidth(),
                             kind = KitButtonKind.Secondary,
-                            size = KitButtonSize.Compact,
+                            size = KitButtonSize.Card,
                             tag = "chat-agent-approval-deny-" + approval.approvalId,
                             tagTarget = true
                         )
@@ -786,7 +794,7 @@ private fun EmptyTimeline(state: ChatState, onAction: (ChatAction) -> Unit, modi
 
 /** Timeline entries in reading order; the list draws them bottom-up so the newest message is in view. */
 @Immutable
-private sealed interface Entry {
+internal sealed interface Entry {
     val key: String
 
     data class Day(val date: LocalDate, val occurrence: Int = 0) : Entry {
@@ -812,12 +820,29 @@ private sealed interface Entry {
 
 /** An entry with the space above it, as a fraction of the layout gap: messages sit apart, chips and dividers close. */
 @Immutable
-private data class Placed(val entry: Entry, val space: Float)
+internal data class Placed(val entry: Entry, val space: Float)
 
-private fun placed(entries: List<Entry>): List<Placed> = entries.mapIndexed { index, entry ->
+internal fun placed(entries: List<Entry>): List<Placed> = entries.mapIndexed { index, entry ->
     val previous = entries.getOrNull(index - 1)
-    Placed(entry, if (entry is Entry.Row && previous is Entry.Row) MESSAGE_SPACE else CHIP_SPACE)
+    Placed(entry, entrySpace(previous, entry))
 }
+
+/**
+ * System events and call records are a quiet run: 4 dp apart inside the run and 8 dp from the messages around it, so a burst
+ * of no-op group changes never dominates the timeline (X3). Messages keep their own rhythm; chips and dividers sit close.
+ */
+internal fun entrySpace(previous: Entry?, entry: Entry): Float {
+    if (entry !is Entry.Row || previous !is Entry.Row) return CHIP_SPACE
+    val quiet = isQuietRow(entry.item)
+    val previousQuiet = isQuietRow(previous.item)
+    return when {
+        quiet && previousQuiet -> EVENT_RUN_SPACE
+        quiet || previousQuiet -> EVENT_EDGE_SPACE
+        else -> MESSAGE_SPACE
+    }
+}
+
+private fun isQuietRow(item: TimelineItem): Boolean = item is CallItem || (item is MessageItem && item.service && !item.deleted)
 
 internal fun isRedundantPrxApprovalWrapperTask(record: org.ramflux.data.TaskRecord): Boolean {
     if (!record.id.startsWith(PRX_WRAPPER_TASK_PREFIX)) return false
@@ -1015,9 +1040,8 @@ private fun TimelineList(
                 Entry.Typing -> KitMeta(stringResource(R.string.ui_peer_typing), padded)
                 Entry.Older -> KitMeta(stringResource(R.string.chat_loading_older), padded, centered = true)
                 is Entry.Row -> when (val row = entry.item) {
-                    is CallItem -> Column(padded, horizontalAlignment = Alignment.CenterHorizontally) {
-                        KitMeta(stringResource(R.string.ui_call_record_unavailable), centered = true)
-                        stamps.time(row.sentAt)?.let { KitMeta(it, centered = true) }
+                    is CallItem -> Box(padded, contentAlignment = Alignment.Center) {
+                        CallRecordChip(stringResource(R.string.ui_call_record_unavailable), stamps.time(row.sentAt), row.id)
                     }
                     // Group service rows (member added, name changed, ...) are centred lines, never a bubble.
                     is MessageItem -> if (row.service && !row.deleted) {
@@ -1038,6 +1062,44 @@ private fun TimelineList(
         }
     }
 }
+
+/** A call in the timeline: one compact capsule with a phone glyph, the record line and its time (rule 2.4-7). */
+@Composable
+private fun CallRecordChip(label: String, time: String?, id: String) {
+    val theme = LocalRFTheme.current
+    val shape = RoundedCornerShape(theme.radius_chip.dp)
+    Row(
+        Modifier
+            .background(theme.surface, shape)
+            .padding(horizontal = (theme.gap * HALF).dp, vertical = (theme.gap * CALL_CHIP_PAD_V_SCALE).dp)
+            .testTag("call-record-" + id),
+        horizontalArrangement = Arrangement.spacedBy((theme.gap * QUARTER).dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        KitIcon("phone", CALL_CHIP_ICON, theme.secondary)
+        KitText(
+            label,
+            Modifier.weight(1f, fill = false),
+            style = kitStyle(theme.size_meta, androidx.compose.ui.text.font.FontWeight.Normal, theme.secondary, CALL_CHIP_LINE),
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
+        if (!time.isNullOrEmpty()) {
+            // The separator is drawn, not text, so no locale has to translate punctuation.
+            Box(Modifier.size(CALL_CHIP_DOT.dp).clip(CircleShape).background(theme.secondary))
+            KitText(
+                time,
+                style = kitStyle(theme.size_meta, androidx.compose.ui.text.font.FontWeight.Normal, theme.secondary, CALL_CHIP_LINE),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+private const val CALL_CHIP_ICON = 14f
+private const val CALL_CHIP_PAD_V_SCALE = 0.25f
+private const val CALL_CHIP_LINE = 1.3f
+private const val CALL_CHIP_DOT = 2.5f
 
 @Composable
 private fun Message(
@@ -1331,11 +1393,12 @@ private fun Reactions(
             } else {
                 stringResource(R.string.chat_react_with, token)
             }
+            // Rule 2.4-2: a capsule; mine is the selected tint with a strong hairline, never an ink outline.
             val shape = RoundedCornerShape(theme.radius_chip.dp)
-            val fill = if (reaction.mine) theme.selected else theme.surface
-            val strokeWidth = if (reaction.mine) REACTION_PILL_STROKE_MINE.dp else Dp.Hairline
-            val strokeColor = if (reaction.mine) theme.primary else theme.line
-            val textColor = if (reaction.mine) theme.primary else theme.secondary
+            val fill = if (reaction.mine) theme.selected else theme.surface_white
+            val strokeWidth = REACTION_PILL_STROKE.dp
+            val strokeColor = if (reaction.mine) theme.line_strong else theme.line_soft
+            val textColor = if (reaction.mine) theme.text else theme.secondary
             val weight = if (reaction.mine) {
                 androidx.compose.ui.text.font.FontWeight.SemiBold
             } else {
@@ -1630,8 +1693,10 @@ private fun AttachMenu(showCamera: Boolean, onAction: (ChatAction) -> Unit, onCl
             stringResource(R.string.ui_cancel),
             onClose,
             Modifier.fillMaxWidth(),
-            kind = KitButtonKind.Secondary,
-            tag = "attach-menu-cancel"
+            kind = KitButtonKind.Tonal,
+            size = KitButtonSize.Compact,
+            tag = "attach-menu-cancel",
+            tagTarget = true
         )
     }
 }
@@ -1656,8 +1721,10 @@ private fun SelectTextSheet(text: String, onClose: () -> Unit) {
             stringResource(R.string.group_chat_mention_close),
             onClose,
             Modifier.fillMaxWidth(),
-            kind = KitButtonKind.Secondary,
-            tag = "chat-select-text-close"
+            kind = KitButtonKind.Tonal,
+            size = KitButtonSize.Compact,
+            tag = "chat-select-text-close",
+            tagTarget = true
         )
     }
 }
@@ -2214,22 +2281,26 @@ private const val HEADER_HEIGHT = 60f
 private const val HALF = 0.5f
 private const val QUARTER = 0.25f
 private const val INLINE_APPROVAL_PAD_SCALE = 0.75f
+private const val INLINE_APPROVAL_HAIRLINE = 0.75f
+private const val INLINE_APPROVAL_ICON = 16f
 private const val CARD_QUOTE_ICON = 14f
 private const val MENTION_OVERLAY_MAX_HEIGHT = 224f
 private const val MENTION_OVERLAY_ELEVATION_SCALE = 0.25f
 private const val MENTION_AVATAR = 32f
 private const val SELECT_TEXT_LINE = 1.45f
-private const val REACTION_PILL_MIN_HEIGHT = 28f
+private const val REACTION_PILL_MIN_HEIGHT = 26f
 private const val REACTION_PILL_MIN_WIDTH = 36f
-private const val REACTION_PILL_STROKE_MINE = 1.25f
-private const val REACTION_PILL_H_PAD_SCALE = 0.625f
-private const val REACTION_PILL_V_PAD_SCALE = 0.25f
-private const val REACTION_PILL_GAP_SCALE = 0.375f
+private const val REACTION_PILL_STROKE = 0.75f
+private const val REACTION_PILL_H_PAD_SCALE = 0.5f
+private const val REACTION_PILL_V_PAD_SCALE = 0.125f
+private const val REACTION_PILL_GAP_SCALE = 0.25f
 private const val REACTION_PILL_INNER_GAP_SCALE = 0.25f
 private const val TRAY_MAX_FRACTION = 0.48f
 private const val TRAY_MIN_HEIGHT = 160f
 private const val MESSAGE_SPACE = .625f
 private const val CHIP_SPACE = .125f
+private const val EVENT_RUN_SPACE = .25f
+private const val EVENT_EDGE_SPACE = .5f
 private const val OLDER_PREFETCH = 8
 
 // Skeletons for the best localized pattern: hour (0-23) or hour (1-12) with minutes.

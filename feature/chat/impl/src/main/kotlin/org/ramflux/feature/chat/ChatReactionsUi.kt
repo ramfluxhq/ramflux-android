@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -66,9 +67,9 @@ import org.ramflux.designsystem.kit.KitAvatar
 import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitButton
 import org.ramflux.designsystem.kit.KitButtonKind
+import org.ramflux.designsystem.kit.KitButtonSize
 import org.ramflux.designsystem.kit.KitEmpty
 import org.ramflux.designsystem.kit.KitIcon
-import org.ramflux.designsystem.kit.KitMeta
 import org.ramflux.designsystem.kit.KitModalSheet
 import org.ramflux.designsystem.kit.KitSearchField
 import org.ramflux.designsystem.kit.KitText
@@ -664,11 +665,7 @@ internal fun ChatEmojiPickerSheet(
                                 .heightIn(min = PICKER_TAB_HEIGHT.dp)
                                 .clip(tabShape)
                                 .background(if (active) theme.selected else theme.surface, tabShape)
-                                .border(
-                                    if (active) PICKER_TAB_ACTIVE_STROKE.dp else Dp.Hairline,
-                                    if (active) theme.primary else theme.line,
-                                    tabShape
-                                )
+                                .border(PICKER_TAB_STROKE.dp, if (active) theme.line_strong else Color.Transparent, tabShape)
                                 .semantics {
                                     role = Role.Tab
                                     selected = active
@@ -686,7 +683,7 @@ internal fun ChatEmojiPickerSheet(
                                 style = kitStyle(
                                     theme.size_meta,
                                     if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    if (active) theme.primary else theme.secondary,
+                                    if (active) theme.text else theme.secondary,
                                     PICKER_TEXT_LINE
                                 )
                             )
@@ -759,8 +756,10 @@ internal fun ChatEmojiPickerSheet(
                 stringResource(R.string.ui_cancel),
                 onClose,
                 Modifier.fillMaxWidth(),
-                kind = KitButtonKind.Secondary,
-                tag = "emoji-picker-cancel"
+                kind = KitButtonKind.Tonal,
+                size = KitButtonSize.Compact,
+                tag = "emoji-picker-cancel",
+                tagTarget = true
             )
         }
     }
@@ -926,7 +925,7 @@ internal fun ChatReactionDetailsSheet(
                                 .heightIn(min = PICKER_TAB_HEIGHT.dp)
                                 .clip(chipShape)
                                 .background(if (active) theme.selected else theme.surface, chipShape)
-                                .border(Dp.Hairline, if (active) theme.primary else theme.line, chipShape)
+                                .border(PICKER_TAB_STROKE.dp, if (active) theme.line_strong else Color.Transparent, chipShape)
                                 .clickable {
                                     selectedToken = if (active) "" else reaction.token
                                 }
@@ -942,7 +941,7 @@ internal fun ChatReactionDetailsSheet(
                                 style = kitStyle(
                                     theme.size_meta,
                                     if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                    if (active) theme.primary else theme.text,
+                                    theme.text,
                                     PICKER_TEXT_LINE
                                 )
                             )
@@ -980,13 +979,15 @@ internal fun ChatReactionDetailsSheet(
                             horizontalArrangement = Arrangement.spacedBy((theme.gap * PICKER_TAB_V_PAD_SCALE).dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            // Every reactor row shares one name style; "You" is not a smaller, lighter line (A6).
+                            val nameStyle = kitStyle(theme.size_body, FontWeight.Medium, theme.text, PICKER_TEXT_LINE)
                             if (row.isMe) {
-                                KitMeta(row.displayName, tone = theme.text)
+                                KitText(row.displayName, style = nameStyle, maxLines = 1)
                             } else {
                                 UntrustedText(
                                     row.displayName,
                                     kind = UntrustedKind.Name,
-                                    style = kitStyle(theme.size_mobile_body, FontWeight.Medium, theme.text, PICKER_TEXT_LINE)
+                                    style = nameStyle
                                 )
                             }
                             if (row.ai) {
@@ -1005,8 +1006,10 @@ internal fun ChatReactionDetailsSheet(
                 stringResource(R.string.group_chat_mention_close),
                 onDismiss,
                 Modifier.fillMaxWidth(),
-                kind = KitButtonKind.Secondary,
-                tag = "reaction-details-close"
+                kind = KitButtonKind.Tonal,
+                size = KitButtonSize.Compact,
+                tag = "reaction-details-close",
+                tagTarget = true
             )
         }
     }
@@ -1025,7 +1028,7 @@ private const val FLOATING_EMOJI_LINE = 1.15f
 private const val PICKER_SECTION_GAP_SCALE = 0.625f
 private const val PICKER_TAB_GAP_SCALE = 0.375f
 private const val PICKER_TAB_HEIGHT = 32f
-private const val PICKER_TAB_ACTIVE_STROKE = 1.25f
+private const val PICKER_TAB_STROKE = 0.75f
 private const val PICKER_TAB_H_PAD_SCALE = 0.625f
 private const val PICKER_TAB_V_PAD_SCALE = 0.25f
 private const val PICKER_TEXT_LINE = 1.3f
