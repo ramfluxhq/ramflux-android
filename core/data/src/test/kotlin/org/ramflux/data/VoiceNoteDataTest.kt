@@ -526,5 +526,447 @@ class VoiceNoteDataTest {
         }
     }
 
+    @Test
+    fun outboundDmNotepadAndMlsVoiceNotesPersistAcrossRestartAndRejectTamperedCacheFailClosed() = runTest(timeout = 5.seconds) {
+        val dmRoot = Files.createTempDirectory("vn-persist-dm").toFile()
+        val mlsRoot = Files.createTempDirectory("vn-persist-mls").toFile()
+        val validM4a = validM4aPayload(2_048)
+        val validOgg = validOggPayload(1_536)
+        val validWav = validWavPayload(1_024)
+        var offlineFence = false
+        var importBegins = 0
+
+        val abi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame["method"]?.jsonPrimitive?.content
+                if (method == "attachment.import.begin") importBegins += 1
+                if (offlineFence) {
+                    json(
+                        """{"code":9,"reason_code":"NetworkingPending",""" +
+                            """"response":{"kind":"error","error":{"code":9,"name":"NetworkingPending",""" +
+                            """"reason":"NetworkingPending","reason_code":"NetworkingPending"}}}"""
+                    )
+                } else {
+                    null
+                }
+            }
+            onSubmitted = { frame ->
+                completionCode = 0
+                completionBody = when (frame["method"]?.jsonPrimitive?.content) {
+                    "attachment.enable" -> json("""{"enabled":true,"source":"node","authority_generation":1}""")
+                    "attachment.limits" -> json("""{"max_devices":64,"encoded_ceiling":60000}""")
+                    "attachment.prepare.begin" -> json(
+                        """{"prepare_id":"p-persist-1","generation":1,"max_chunk":524288,"state":"accepting","accepted_through":0}"""
+                    )
+                    "attachment.prepare.chunk", "attachment.prepare.finish" -> json("""{"prepare_id":"p-persist-1","state":"accepted"}""")
+                    "conversation.send" -> json(
+                        """{"message_id":"m-sync-vn","conversation_id":"dm:persist","delivery_state":"submitted"}"""
+                    )
+                    "group.send" -> json("""{"post_id":"post-mls-vn","state":"sent","params":{"log_seq":7}}""")
+                    "group.message.delete" -> json("""{"post_id":"post-mls-vn","state":"deleted","params":{"log_seq":8}}""")
+                    else -> json("{}")
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/vn-persist-restart", "a".repeat(64)) as org.ramflux.sdk.CoreResult.Success).value
+        try {
+            val transport = SdkRepositoryTransport { client }
+            val bars = List(64) { 55 }
+
+            // 1. Outbound DM synchronous `submitted` voice note persists atomically before deleting staged outbox file.
+            val dmRepo1 = DefaultMediaRepository(transport, dmRoot, digest, cipher, pause = {})
+            dmRepo1.gate.open("a")
+            val stagedSyncFile = File(dmRepo1.outbox("a"), "sync.m4a").apply { writeBytes(validM4a) }
+            val stagedSync = StagedMedia(
+                file = stagedSyncFile,
+                fileName = "sync.m4a",
+                mime = "audio/mp4",
+                durationMs = 3_400L,
+                voiceNote = true,
+                waveform = bars
+            )
+            val syncSent = dmRepo1.send("a", MediaDestination("dm:persist", null), "", listOf(stagedSync), "op-sync-vn")
+            assertTrue(syncSent is ClientResult.Ready)
+            assertFalse("outbox staging file must be cleaned up on synchronous submit", stagedSyncFile.exists())
+
+            // 2. Outbound DM async `pending` settlement persists via `persistOutbound` before staged outbox cleanup.
+            val stagedAsyncFile = File(dmRepo1.outbox("a"), "async.ogg").apply { writeBytes(validOgg) }
+            val stagedAsync = StagedMedia(
+                file = stagedAsyncFile,
+                fileName = "async.ogg",
+                mime = "audio/ogg",
+                durationMs = 2_800L,
+                voiceNote = true,
+                waveform = bars
+            )
+            dmRepo1.persistOutbound("a", "dm:persist", "m-async-vn", listOf(stagedAsync))
+            assertTrue(stagedAsyncFile.delete())
+
+            // `.digest` sidecars must NOT inflate `usage` or `storage` byte accounting.
+            assertEquals((validM4a.size + validOgg.size).toLong(), dmRepo1.usage("a"))
+
+            // 3. Outbound MLS voice note persists atomically under `(account, groupId, postId, 0)` on `sendAttachment`.
+            val mlsRepo1 = DefaultMlsGroupRepository(transport, downloadRoot = mlsRoot, pause = {})
+            val mlsSession1 = MlsGroupSession(mlsRepo1, backgroundScope)
+            val mlsSent = mlsSession1.sendAttachment(
+                account = "a",
+                groupId = "g-voice",
+                fileName = "mls-own.wav",
+                mime = "audio/wav",
+                bytes = validWav,
+                durationMs = 1_900L,
+                voiceNote = true,
+                waveform = bars
+            )
+            assertTrue(mlsSent is ClientResult.Ready)
+
+            // 4. Positive Restart Control: flip transport 100% offline and instantiate brand-new repository instances!
+            offlineFence = true
+            importBegins = 0
+            val dmRepo2 = DefaultMediaRepository(transport, dmRoot, digest, cipher, pause = {}).also { it.gate.open("a") }
+            val syncAtt = MediaAttachment(
+                messageId = "m-sync-vn",
+                index = 0,
+                kind = MediaKind.FILE,
+                declaredMime = "audio/mp4",
+                fileName = "sync.m4a",
+                size = validM4a.size.toLong(),
+                conversation = "dm:persist",
+                durationMs = 3_400L,
+                voiceNote = true,
+                waveform = bars
+            )
+            val asyncAtt = MediaAttachment(
+                messageId = "m-async-vn",
+                index = 0,
+                kind = MediaKind.FILE,
+                declaredMime = "audio/ogg",
+                fileName = "async.ogg",
+                size = validOgg.size.toLong(),
+                conversation = "dm:persist",
+                durationMs = 2_800L,
+                voiceNote = true,
+                waveform = bars
+            )
+            val reloadedSync = dmRepo2.localFile("a", syncAtt)
+            val reloadedAsync = dmRepo2.localFile("a", asyncAtt)
+            assertNotNull("restarted DM repo must find persisted sync voice note offline", reloadedSync)
+            assertNotNull("restarted DM repo must find persisted async voice note offline", reloadedAsync)
+            org.junit.Assert.assertArrayEquals(validM4a, reloadedSync!!.readBytes())
+            org.junit.Assert.assertArrayEquals(validOgg, reloadedAsync!!.readBytes())
+            assertTrue(dmRepo2.download("a", syncAtt) is TransferState.Ready)
+
+            val mlsRepo2 = DefaultMlsGroupRepository(transport, downloadRoot = mlsRoot, pause = {})
+            val mlsSession2 = MlsGroupSession(mlsRepo2, backgroundScope)
+            val mlsCachedPath = mlsSession2.cachedAttachment(
+                account = "a",
+                groupId = "g-voice",
+                postId = "post-mls-vn",
+                index = 0,
+                fileName = "mls-own.wav",
+                mime = "audio/wav",
+                expectedSize = validWav.size.toLong(),
+                voiceNote = true
+            )
+            assertNotNull("restarted MLS session must find persisted sent voice note offline", mlsCachedPath)
+            org.junit.Assert.assertArrayEquals(validWav, File(mlsCachedPath!!).readBytes())
+            val mlsDlOffline = mlsSession2.downloadAttachment(
+                account = "a",
+                groupId = "g-voice",
+                postId = "post-mls-vn",
+                index = 0,
+                fileName = "mls-own.wav",
+                mime = "audio/wav",
+                expectedSize = validWav.size.toLong(),
+                voiceNote = true
+            )
+            assertTrue(mlsDlOffline is ClientResult.Ready)
+            assertEquals("cached offline lookup must issue 0 attachment.import.begin RPCs", 0, importBegins)
+
+            // 5. Negative Control A (Sensitivity Proof): 1-byte mutation in BLAKE3-sealed DM & MLS cached voice files
+            // MUST be rejected and evicted fail-closed (`localFile == null`, `cachedAttachment == null`).
+            val dmSidecar = File(reloadedSync.parentFile, reloadedSync.name + VoiceCacheIntegrity.DIGEST_SUFFIX)
+            assertTrue("sealed .digest sidecar must exist beside stored DM voice file", dmSidecar.isFile)
+            val mutatedDm = reloadedSync.readBytes().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 0x01).toByte() }
+            reloadedSync.writeBytes(mutatedDm)
+
+            val mlsFile = File(mlsCachedPath)
+            val mlsSidecar = File(mlsFile.parentFile, mlsFile.name + VoiceCacheIntegrity.DIGEST_SUFFIX)
+            assertTrue("digest sidecar must exist beside cached MLS voice file", mlsSidecar.isFile)
+            val mutatedMls = mlsFile.readBytes().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 0x01).toByte() }
+            mlsFile.writeBytes(mutatedMls)
+
+            val dmRepo3 = DefaultMediaRepository(transport, dmRoot, digest, cipher, pause = {}).also { it.gate.open("a") }
+            assertNull("1-byte tampered DM voice file must be rejected fail-closed", dmRepo3.localFile("a", syncAtt))
+            assertFalse("tampered DM voice file must be deleted", reloadedSync.exists())
+            assertFalse("tampered DM sidecar must be deleted", dmSidecar.exists())
+
+            val mlsRepo3 = DefaultMlsGroupRepository(transport, downloadRoot = mlsRoot, pause = {})
+            assertNull(
+                "1-byte tampered MLS voice file must be rejected fail-closed",
+                mlsRepo3.cachedGroupAttachment("a", "g-voice", "post-mls-vn", 0, "mls-own.wav", "audio/wav", validWav.size.toLong(), true)
+            )
+            assertFalse("tampered MLS voice file must be deleted", mlsFile.exists())
+            assertFalse("tampered MLS sidecar must be deleted", mlsSidecar.exists())
+
+            // 6. Negative Control B: 0-byte truncation & HTML garbage bytes (even without sidecar) are rejected & deleted!
+            val htmlBytes = "<!doctype html><html><body>502 Bad Gateway</body></html>".toByteArray(Charsets.UTF_8)
+            reloadedSync.parentFile?.mkdirs()
+            reloadedSync.writeBytes(ByteArray(0))
+            assertNull("0-byte truncated voice file must be rejected", dmRepo3.localFile("a", syncAtt.copy(size = 0L)))
+            assertFalse(reloadedSync.exists())
+
+            reloadedSync.writeBytes(htmlBytes)
+            assertNull(
+                "HTML garbage masquerading as voice file must fail magic check",
+                dmRepo3.localFile("a", syncAtt.copy(size = htmlBytes.size.toLong()))
+            )
+            assertFalse(reloadedSync.exists())
+
+            mlsFile.parentFile?.mkdirs()
+            mlsFile.writeBytes(htmlBytes)
+            assertNull(
+                "HTML garbage in MLS voice cache must fail magic check",
+                mlsRepo3.cachedGroupAttachment("a", "g-voice", "post-mls-vn", 0, "mls-own.wav", "audio/wav", htmlBytes.size.toLong(), true)
+            )
+            assertFalse(mlsFile.exists())
+
+            // 7. Legacy backfill + purge scrub control: valid legacy OggS without sidecar backfills `.digest`,
+            // and `purge` / `delete` removes both cached file and `.digest` sidecar.
+            val asyncSidecar = File(reloadedAsync.parentFile, reloadedAsync.name + VoiceCacheIntegrity.DIGEST_SUFFIX)
+            assertTrue(asyncSidecar.delete())
+            assertNotNull("valid legacy OggS file without sidecar must backfill sidecar", dmRepo3.localFile("a", asyncAtt))
+            assertTrue("legacy lookup must backfill .digest sidecar", asyncSidecar.isFile)
+            dmRepo3.purge("a", "m-async-vn")
+            assertFalse(reloadedAsync.exists())
+            assertFalse(asyncSidecar.exists())
+
+            offlineFence = false
+            mlsRepo3.cacheSentGroupAttachment("a", "g-voice", "post-mls-vn", 0, "mls-own.wav", "audio/wav", validWav, voiceNote = true)
+            assertTrue(mlsFile.isFile && mlsSidecar.isFile)
+            assertTrue(mlsRepo3.delete("a", "g-voice", "post-mls-vn") is ClientResult.Ready)
+            assertFalse("MLS post delete must scrub cached audio file", mlsFile.exists())
+            assertFalse("MLS post delete must scrub .digest sidecar", mlsSidecar.exists())
+        } finally {
+            client.close()
+            dmRoot.deleteRecursively()
+            mlsRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun offlineAttachmentEnableFallsThroughToImportBeginWhileLockedFailsClosed() = runTest(timeout = 5.seconds) {
+        val dmRoot = Files.createTempDirectory("vn-r3-dm").toFile()
+        val mlsRoot = Files.createTempDirectory("vn-r3-mls").toFile()
+        val oggBytes = validOggPayload(1_200)
+        var enableErrorReason = "NetworkingPending"
+        var dmImportBegins = 0
+        var mlsImportBegins = 0
+
+        val abi = FakeAbi().apply {
+            frameFor = { frame ->
+                val method = frame["method"]?.jsonPrimitive?.content
+                if (method == "attachment.enable") {
+                    json(
+                        """{"code":9,"reason_code":"$enableErrorReason",""" +
+                            """"response":{"kind":"error","error":{"code":9,"name":"$enableErrorReason",""" +
+                            """"reason":"$enableErrorReason","reason_code":"$enableErrorReason"}}}"""
+                    )
+                } else {
+                    null
+                }
+            }
+            onSubmitted = { frame ->
+                val method = frame["method"]?.jsonPrimitive?.content
+                val body = frame["body"]?.jsonObject
+                completionCode = 0
+                completionBody = when (method) {
+                    "attachment.import.begin" -> {
+                        if (body?.containsKey("group_id") == true) mlsImportBegins += 1 else dmImportBegins += 1
+                        json(
+                            """{"import_id":"imp-offline-1","generation":1,"state":"ready",""" +
+                                """"plaintext_length":${oggBytes.size},"file_name":"v.ogg","mime":"audio/ogg"}"""
+                        )
+                    }
+                    "attachment.import.export" -> {
+                        val outPath = File(body!!["path"]!!.jsonPrimitive.content)
+                        outPath.parentFile?.mkdirs()
+                        outPath.writeBytes(oggBytes)
+                        json("""{"import_id":"imp-offline-1","generation":1,"plaintext_length":${oggBytes.size}}""")
+                    }
+                    "attachment.import.read" -> {
+                        val encoded = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(oggBytes)
+                        json("""{"offset":0,"bytes":"$encoded","eof":true}""")
+                    }
+                    "attachment.import.finish" -> json("""{"import_id":"imp-offline-1","state":"finished"}""")
+                    else -> json("{}")
+                }
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/vn-r3-offline", "a".repeat(64)) as org.ramflux.sdk.CoreResult.Success).value
+        try {
+            val transport = SdkRepositoryTransport { client }
+            val dmAtt = MediaAttachment(
+                messageId = "m-sdk-cached",
+                index = 0,
+                kind = MediaKind.FILE,
+                declaredMime = "audio/ogg",
+                fileName = "v.ogg",
+                size = oggBytes.size.toLong(),
+                conversation = "dm:r3",
+                durationMs = 2_200L,
+                voiceNote = true
+            )
+
+            // 1. Positive Control (DM): fresh repo (`enabled` empty) hits `NetworkingPending` on `attachment.enable`,
+            // falls through to `attachment.import.begin`, and exports Core's locally cached audio offline!
+            val dmRepo = DefaultMediaRepository(transport, dmRoot, digest, cipher, pause = {}).also { it.gate.open("a") }
+            val dmState = dmRepo.download("a", dmAtt)
+            assertTrue("DM offline download must fall through past NetworkingPending enable: $dmState", dmState is TransferState.Ready)
+            assertEquals(1, dmImportBegins)
+            org.junit.Assert.assertArrayEquals(oggBytes, (dmState as TransferState.Ready).file.readBytes())
+
+            // 2. Positive Control (MLS): fresh repo (`attachmentsEnabled` empty) hits `authority_unavailable` on `attachment.enable`,
+            // falls through to `attachment.import.begin`, and streams Core's locally cached audio offline!
+            enableErrorReason = "authority_unavailable"
+            val mlsRepo = DefaultMlsGroupRepository(transport, downloadRoot = mlsRoot, pause = {})
+            val mlsRes = mlsRepo.importGroupAttachment(
+                account = "a",
+                groupId = "g-r3",
+                postId = "post-sdk-cached",
+                index = 0,
+                fileName = "v.ogg",
+                mime = "audio/ogg",
+                expectedSize = oggBytes.size.toLong(),
+                voiceNote = true
+            )
+            assertTrue("MLS offline import must fall through past authority_unavailable enable: $mlsRes", mlsRes is ClientResult.Ready)
+            assertEquals(1, mlsImportBegins)
+            org.junit.Assert.assertArrayEquals(oggBytes, File((mlsRes as ClientResult.Ready).value).readBytes())
+
+            // 3. Negative Control: permanent policy refusal (`large_attachments`) or `app_locked` on `attachment.enable`
+            // MUST NOT fall through to `attachment.import.begin`!
+            enableErrorReason = "large_attachments"
+            val dmPolicyRepo = DefaultMediaRepository(transport, dmRoot, digest, cipher, pause = {}).also { it.gate.open("b") }
+            val dmRefused = dmPolicyRepo.download("b", dmAtt.copy(messageId = "m-policy-refused"))
+            assertTrue(dmRefused is TransferState.Failed)
+            assertEquals("large_attachments", (dmRefused as TransferState.Failed).reason)
+            assertEquals("policy refusal must not fall through to importBegin", 1, dmImportBegins)
+
+            val mlsPolicyRes = mlsRepo.importGroupAttachment(
+                account = "b",
+                groupId = "g-r3",
+                postId = "post-policy-refused",
+                index = 0,
+                fileName = "v.ogg",
+                mime = "audio/ogg",
+                expectedSize = oggBytes.size.toLong(),
+                voiceNote = true
+            )
+            assertTrue(mlsPolicyRes is ClientResult.Failed)
+            assertEquals("policy refusal in MLS must not fall through to importBegin", 1, mlsImportBegins)
+        } finally {
+            client.close()
+            dmRoot.deleteRecursively()
+            mlsRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun transcribeVoiceNoteForwardsCanonicalRegularLocalAudioPathAndDropsInvalidPaths() = runTest(timeout = 5.seconds) {
+        val dir = Files.createTempDirectory("vn-local-audio-path").toFile()
+        val regularAudio = File(dir, "voice.m4a").apply { writeBytes(validM4aPayload(128)) }
+        val emptyAudio = File(dir, "empty.m4a").apply { writeBytes(ByteArray(0)) }
+        val missingAudio = File(dir, "missing.m4a")
+        val symlinkPath = dir.toPath().resolve("link.m4a")
+        val symlinkCreated = runCatching {
+            Files.createSymbolicLink(symlinkPath, regularAudio.toPath())
+            true
+        }.getOrDefault(false)
+        val sentPayloads = mutableListOf<JsonObject>()
+
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                if (frame["method"]?.jsonPrimitive?.content == "conversation.transcribe_voice") {
+                    sentPayloads += frame["body"]!!.jsonObject
+                }
+                completionCode = 0
+                completionBody = json("""{"status":"ready","text":"ok","language":"en","model_pack":"en-ru-uk"}""")
+            }
+        }
+        val client = (CoreClient.open(abi, "/test/vn-local-path", "a".repeat(64)) as org.ramflux.sdk.CoreResult.Success).value
+        try {
+            val transport = SdkRepositoryTransport { client }
+            val historyRepo = DefaultMessageHistoryRepository(transport)
+            val mlsRepo = DefaultMlsGroupRepository(transport, downloadRoot = dir, pause = {})
+
+            // Positive control: regular non-empty local audio file forwards canonical `local_audio_path` for both DM & MLS.
+            assertTrue(
+                historyRepo.transcribeVoiceNote("a", "dm:1", "m-1", "en", "auto", false, "op-1", regularAudio.path)
+                    is ClientResult.Ready
+            )
+            assertTrue(
+                mlsRepo.transcribeVoiceNote("a", "g-1", "p-1", "en", "auto", false, "op-2", regularAudio.path)
+                    is ClientResult.Ready
+            )
+            assertEquals(regularAudio.canonicalPath, sentPayloads[0]["local_audio_path"]?.jsonPrimitive?.content)
+            assertEquals(regularAudio.canonicalPath, sentPayloads[1]["local_audio_path"]?.jsonPrimitive?.content)
+
+            // Negative controls: missing, 0-byte, and symlink paths MUST NOT send `local_audio_path`.
+            assertTrue(
+                historyRepo.transcribeVoiceNote("a", "dm:1", "m-2", "en", "auto", false, "op-3", missingAudio.path)
+                    is ClientResult.Ready
+            )
+            assertTrue(
+                historyRepo.transcribeVoiceNote("a", "dm:1", "m-3", "en", "auto", false, "op-4", emptyAudio.path)
+                    is ClientResult.Ready
+            )
+            assertNull("missing file must not forward local_audio_path", sentPayloads[2]["local_audio_path"])
+            assertNull("0-byte file must not forward local_audio_path", sentPayloads[3]["local_audio_path"])
+            if (symlinkCreated) {
+                assertTrue(
+                    mlsRepo.transcribeVoiceNote("a", "g-1", "p-2", "en", "auto", false, "op-5", symlinkPath.toString())
+                        is ClientResult.Ready
+                )
+                assertNull("symlink must not forward local_audio_path", sentPayloads[4]["local_audio_path"])
+            }
+        } finally {
+            client.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun validM4aPayload(totalSize: Int): ByteArray {
+        val header = byteArrayOf(
+            0x00, 0x00, 0x00, 0x18,
+            0x66, 0x74, 0x79, 0x70, // "ftyp"
+            0x4D, 0x34, 0x41, 0x20, // "M4A "
+            0x00, 0x00, 0x02, 0x00,
+            0x69, 0x73, 0x6F, 0x6D,
+            0x6D, 0x70, 0x34, 0x32
+        )
+        return ByteArray(totalSize.coerceAtLeast(header.size)) { i ->
+            if (i < header.size) header[i] else ((i * 31 + 7) and 0xFF).toByte()
+        }
+    }
+
+    private fun validOggPayload(totalSize: Int): ByteArray {
+        val header = byteArrayOf(0x4F, 0x67, 0x67, 0x53, 0x00, 0x02) // "OggS"
+        return ByteArray(totalSize.coerceAtLeast(header.size)) { i ->
+            if (i < header.size) header[i] else ((i * 17 + 3) and 0xFF).toByte()
+        }
+    }
+
+    private fun validWavPayload(totalSize: Int): ByteArray {
+        val header = byteArrayOf(
+            0x52, 0x49, 0x46, 0x46, // "RIFF"
+            0x24, 0x04, 0x00, 0x00,
+            0x57, 0x41, 0x56, 0x45  // "WAVE"
+        )
+        return ByteArray(totalSize.coerceAtLeast(header.size)) { i ->
+            if (i < header.size) header[i] else ((i * 13 + 11) and 0xFF).toByte()
+        }
+    }
+
     private fun json(raw: String): JsonObject = kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject
 }

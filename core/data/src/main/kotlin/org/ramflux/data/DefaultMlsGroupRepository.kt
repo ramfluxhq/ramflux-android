@@ -248,6 +248,12 @@ internal class DefaultMlsGroupRepository(
             publicText("post_id", postId)
         }
         return runDecoded(groups.messageDelete(mutatingContext(account), body), MlsGroupMetadataReader::deleted, MlsGroupMapping::sent)
+            .also { res ->
+                if (res is ClientResult.Ready) {
+                    val cleanGroup = normalizeGroupId(groupId)
+                    withContext(Dispatchers.IO) { purgePostAttachmentCache(account, cleanGroup, postId) }
+                }
+            }
     }
 
     override suspend fun editPost(
@@ -781,12 +787,27 @@ internal class DefaultMlsGroupRepository(
         languageHint: String,
         force: Boolean,
         operationId: String,
+    ): ClientResult<VoiceTranscriptRecord> =
+        transcribeVoiceNote(account, groupId, postId, uiLocale, languageHint, force, operationId, null)
+
+    override suspend fun transcribeVoiceNote(
+        account: String,
+        groupId: String,
+        postId: String,
+        uiLocale: String,
+        languageHint: String,
+        force: Boolean,
+        operationId: String,
+        localAudioPath: String?,
     ): ClientResult<VoiceTranscriptRecord> {
         val cleanGroup = normalizeGroupId(groupId)
         val cleanPost = postId.trim()
         if (!valid(account) || !valid(cleanGroup) || !valid(cleanPost) || !valid(operationId)) return invalid()
         val cleanHint = languageHint.trim().ifEmpty { "auto" }.take(32)
         val cleanLocale = uiLocale.trim().ifEmpty { "en" }.take(64)
+        val safeAudioPath = withContext(Dispatchers.IO) {
+            VoiceCacheIntegrity.canonicalLocalAudioPath(localAudioPath)
+        }
         val body = buildJsonObject {
             put("conversation_id", "mls:$cleanGroup")
             put("group_id", cleanGroup)
@@ -795,6 +816,9 @@ internal class DefaultMlsGroupRepository(
             put("language_hint", cleanHint)
             put("ui_locale", cleanLocale)
             put("force", force)
+            if (safeAudioPath != null) {
+                put("local_audio_path", safeAudioPath)
+            }
         }
         val rpc = conversations.executeOptionalClassifiedReply(
             method = CONVERSATION_TRANSCRIBE_VOICE_METHOD,
@@ -960,10 +984,71 @@ internal class DefaultMlsGroupRepository(
         fileName: String?,
         mime: String?,
         expectedSize: Long?,
+    ): String? = cachedGroupAttachment(
+        account = account,
+        groupId = groupId,
+        postId = postId,
+        index = index,
+        fileName = fileName,
+        mime = mime,
+        expectedSize = expectedSize,
+        voiceNote = VoiceNoteSpec.isVoiceNoteMime(mime),
+    )
+
+    override fun cachedGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String?,
+        mime: String?,
+        expectedSize: Long?,
+        voiceNote: Boolean,
     ): String? {
         val cleanGroup = normalizeGroupId(groupId)
         if (!valid(account) || !valid(cleanGroup) || !valid(postId) || index < 0) return null
-        return findCachedFile(account, cleanGroup, postId, index, fileName, mime, expectedSize)?.absolutePath
+        val requireAudio = voiceNote || VoiceNoteSpec.isVoiceNoteMime(mime)
+        return findCachedFile(account, cleanGroup, postId, index, fileName, mime, expectedSize, requireAudio)?.absolutePath
+    }
+
+    override suspend fun cacheSentGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String?,
+        mime: String?,
+        bytes: ByteArray,
+        voiceNote: Boolean,
+    ): ClientResult<String> = withContext(Dispatchers.IO) {
+        val cleanGroup = normalizeGroupId(groupId)
+        if (!valid(account) || !valid(cleanGroup) || !valid(postId) || index < 0 || bytes.isEmpty()) return@withContext invalid()
+        val requireAudio = voiceNote || VoiceNoteSpec.isVoiceNoteMime(mime)
+        if (requireAudio && !VoiceCacheIntegrity.hasValidAudioHeader(bytes)) return@withContext invalid()
+        val dir = attachmentGroupDir(account, cleanGroup)
+        if (!dir.exists() && !dir.mkdirs()) return@withContext storageFailure()
+        val ext = safeExtension(fileName, mime)
+        val target = File(dir, "${sha256Hex(postId)}-$index$ext")
+        val part = File(dir, "${target.name}.part")
+        try {
+            FileOutputStream(part).use { out ->
+                out.write(bytes)
+                out.flush()
+                out.fd.sync()
+            }
+            val blake3Hex = VoiceCacheIntegrity.blake3Hex(bytes)
+            if (!part.renameTo(target)) return@withContext storageFailure()
+            writeMlsDigestSidecar(target, bytes.size.toLong(), blake3Hex)
+            ClientResult.Ready(target.absolutePath)
+        } catch (cancelled: CancellationException) {
+            part.delete()
+            throw cancelled
+        } catch (_: IOException) {
+            part.delete()
+            storageFailure()
+        } finally {
+            if (part.exists()) part.delete()
+        }
     }
 
     override suspend fun importGroupAttachment(
@@ -974,15 +1059,39 @@ internal class DefaultMlsGroupRepository(
         fileName: String?,
         mime: String?,
         expectedSize: Long?,
+    ): ClientResult<String> = importGroupAttachment(
+        account = account,
+        groupId = groupId,
+        postId = postId,
+        index = index,
+        fileName = fileName,
+        mime = mime,
+        expectedSize = expectedSize,
+        voiceNote = VoiceNoteSpec.isVoiceNoteMime(mime),
+    )
+
+    override suspend fun importGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String?,
+        mime: String?,
+        expectedSize: Long?,
+        voiceNote: Boolean,
     ): ClientResult<String> {
         val cleanGroup = normalizeGroupId(groupId)
         if (!valid(account) || !valid(cleanGroup) || !valid(postId) || index < 0) return invalid()
+        val requireAudio = voiceNote || VoiceNoteSpec.isVoiceNoteMime(mime)
         val cached = withContext(Dispatchers.IO) {
-            findCachedFile(account, cleanGroup, postId, index, fileName, mime, expectedSize)
+            findCachedFile(account, cleanGroup, postId, index, fileName, mime, expectedSize, requireAudio)
         }
         if (cached != null) return ClientResult.Ready(cached.absolutePath)
 
-        ensureAttachmentsEnabled(account)?.let { return it }
+        val enableFailure = ensureAttachmentsEnabled(account)
+        if (enableFailure != null && !isOfflineOrTransientEnableFailure(enableFailure)) {
+            return enableFailure
+        }
         val opId = newOpId()
         val beginBody = SecretBody.fields {
             publicText("operation_id", opId)
@@ -1021,7 +1130,8 @@ internal class DefaultMlsGroupRepository(
             status.plaintextLength?.let { plaintextLength = it }
         }
 
-        val ext = safeExtension(fileName ?: begun.fileName, mime ?: begun.mime)
+        val resolvedMime = mime ?: begun.mime
+        val ext = safeExtension(fileName ?: begun.fileName, resolvedMime)
         val written = streamImportToCache(
             account = account,
             groupId = cleanGroup,
@@ -1031,6 +1141,7 @@ internal class DefaultMlsGroupRepository(
             generation = generation,
             plaintextLength = plaintextLength,
             extension = ext,
+            requireAudioHeader = requireAudio || VoiceNoteSpec.isVoiceNoteMime(resolvedMime),
         )
         if (written !is ClientResult.Ready) return written
 
@@ -1051,11 +1162,13 @@ internal class DefaultMlsGroupRepository(
         generation: Long,
         plaintextLength: Long?,
         extension: String,
+        requireAudioHeader: Boolean,
     ): ClientResult<String> = withContext(Dispatchers.IO) {
         val dir = attachmentGroupDir(account, groupId)
         if (!dir.exists() && !dir.mkdirs()) return@withContext storageFailure()
         val target = File(dir, "${sha256Hex(postId)}-$index$extension")
         val part = File(dir, "${target.name}.part")
+        val digest = Blake3Digest()
         var offset = 0L
         var totalWritten = 0L
         var done = false
@@ -1081,6 +1194,7 @@ internal class DefaultMlsGroupRepository(
                             return@withContext ClientResult.Failed(CoreError.InvalidResponse().appProblem())
                         }
                         if (bytes.isNotEmpty()) {
+                            digest.update(bytes, 0, bytes.size)
                             out.write(bytes)
                             offset += bytes.size.toLong()
                             totalWritten += bytes.size.toLong()
@@ -1101,9 +1215,16 @@ internal class DefaultMlsGroupRepository(
             if (totalWritten <= 0L || (plaintextLength != null && plaintextLength > 0L && totalWritten != plaintextLength)) {
                 return@withContext ClientResult.Failed(CoreError.InvalidResponse().appProblem())
             }
+            if (requireAudioHeader && !VoiceCacheIntegrity.hasValidAudioHeader(part)) {
+                return@withContext ClientResult.Failed(CoreError.InvalidResponse().appProblem())
+            }
+            val digestBytes = ByteArray(digest.digestSize)
+            digest.doFinal(digestBytes, 0)
+            val blake3Hex = digestBytes.joinToString("") { "%02x".format(it) }
             if (!part.renameTo(target)) {
                 return@withContext storageFailure()
             }
+            writeMlsDigestSidecar(target, totalWritten, blake3Hex)
             ClientResult.Ready(target.absolutePath)
         } catch (cancelled: CancellationException) {
             part.delete()
@@ -1119,6 +1240,79 @@ internal class DefaultMlsGroupRepository(
     private fun attachmentGroupDir(account: String, groupId: String): File =
         File(File(downloadRoot, sha256Hex(account)), sha256Hex(groupId))
 
+    private fun purgePostAttachmentCache(account: String, cleanGroup: String, postId: String) {
+        val dir = attachmentGroupDir(account, cleanGroup)
+        if (!dir.isDirectory) return
+        val prefix = "${sha256Hex(postId)}-"
+        dir.listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { runCatching { it.delete() } }
+    }
+
+    private fun mlsDigestSidecar(target: File): File = File(target.parentFile, target.name + VoiceCacheIntegrity.DIGEST_SUFFIX)
+
+    private fun evictMlsCorrupt(target: File, sidecar: File) {
+        runCatching { target.delete() }
+        runCatching { sidecar.delete() }
+    }
+
+    private fun writeMlsDigestSidecar(target: File, byteLength: Long, blake3Hex: String) {
+        val sidecar = mlsDigestSidecar(target)
+        val tmp = File(target.parentFile, "${sidecar.name}.tmp")
+        val payload = VoiceCacheIntegrity.encodeSidecarPayload(byteLength, blake3Hex).toByteArray(Charsets.UTF_8)
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(payload)
+                out.flush()
+                out.fd.sync()
+            }
+            if (!tmp.renameTo(sidecar)) tmp.delete()
+        } catch (_: Exception) {
+            tmp.delete()
+        } finally {
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
+    private fun readMlsDigestSidecar(sidecar: File): Pair<Long, String>? {
+        if (!VoiceCacheIntegrity.isRegularFile(sidecar)) return null
+        return runCatching {
+            VoiceCacheIntegrity.decodeSidecarPayload(sidecar.readText(Charsets.UTF_8))
+        }.getOrNull()
+    }
+
+    private fun verifyMlsCachedCandidate(candidate: File, expected: Long?, requireAudioHeader: Boolean): Boolean {
+        if (!candidate.exists()) return false
+        val sidecar = mlsDigestSidecar(candidate)
+        if (!VoiceCacheIntegrity.isRegularFile(candidate)) {
+            evictMlsCorrupt(candidate, sidecar)
+            return false
+        }
+        val len = candidate.length()
+        if (len <= 0L || (expected != null && len != expected)) {
+            evictMlsCorrupt(candidate, sidecar)
+            return false
+        }
+        if (requireAudioHeader && !VoiceCacheIntegrity.hasValidAudioHeader(candidate)) {
+            evictMlsCorrupt(candidate, sidecar)
+            return false
+        }
+        if (sidecar.exists()) {
+            val recorded = readMlsDigestSidecar(sidecar)
+            val actual = VoiceCacheIntegrity.blake3File(candidate)
+            if (recorded == null || actual == null || recorded.first != actual.first || recorded.second != actual.second) {
+                evictMlsCorrupt(candidate, sidecar)
+                return false
+            }
+        } else {
+            val actual = VoiceCacheIntegrity.blake3File(candidate)
+            if (actual == null || actual.first != len) {
+                evictMlsCorrupt(candidate, sidecar)
+                return false
+            }
+            writeMlsDigestSidecar(candidate, actual.first, actual.second)
+        }
+        return true
+    }
+
     private fun findCachedFile(
         account: String,
         groupId: String,
@@ -1127,23 +1321,29 @@ internal class DefaultMlsGroupRepository(
         fileName: String?,
         mime: String?,
         expectedSize: Long?,
+        requireAudioHeader: Boolean,
     ): File? {
         val dir = attachmentGroupDir(account, groupId)
         if (!dir.isDirectory) return null
         val baseName = "${sha256Hex(postId)}-$index"
         val expected = expectedSize?.takeIf { it > 0L }
-        fun validCached(candidate: File): Boolean =
-            candidate.isFile && candidate.length() > 0L && (expected == null || candidate.length() == expected)
 
         if (fileName != null || mime != null) {
             val preferred = File(dir, "$baseName${safeExtension(fileName, mime)}")
-            if (validCached(preferred)) return preferred
+            if (verifyMlsCachedCandidate(preferred, expected, requireAudioHeader)) return preferred
         }
         return dir.listFiles()?.firstOrNull { candidate ->
             !candidate.name.endsWith(".part") &&
+                !candidate.name.endsWith(".tmp") &&
+                !candidate.name.endsWith(VoiceCacheIntegrity.DIGEST_SUFFIX) &&
                 (candidate.name == baseName || candidate.name.startsWith("$baseName.")) &&
-                validCached(candidate)
+                verifyMlsCachedCandidate(candidate, expected, requireAudioHeader)
         }
+    }
+
+    private fun isOfflineOrTransientEnableFailure(failure: ClientResult<Nothing>): Boolean {
+        val problem = (failure as? ClientResult.Failed)?.problem ?: return false
+        return VoiceCacheIntegrity.isOfflineOrTransientEnableProblem(problem)
     }
 
     private fun importTerminalFailure(state: String): ClientResult<Nothing> = ClientResult.Failed(

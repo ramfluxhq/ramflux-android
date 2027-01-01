@@ -39,7 +39,7 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     }
     private val mlsGroupRepository = DefaultMlsGroupRepository(
         driver.transport,
-        downloadRoot = File(context.applicationContext.cacheDir, "mls-attachments"),
+        downloadRoot = File(context.applicationContext.noBackupFilesDir, "mls-attachments"),
         voicePlayedStore = voicePlayedStore,
     ).also { repo ->
         accountStores.register(repo)

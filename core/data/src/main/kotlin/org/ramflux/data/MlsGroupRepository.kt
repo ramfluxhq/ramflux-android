@@ -774,6 +774,19 @@ interface MlsGroupRepository {
     ): ClientResult<VoiceTranscriptRecord> =
         ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
+    /** Runs or reads local on-device TinyASR speech-to-text on a group voice-note post, passing an optional verified local audio path. */
+    suspend fun transcribeVoiceNote(
+        account: String,
+        groupId: String,
+        postId: String,
+        uiLocale: String = java.util.Locale.getDefault().toLanguageTag(),
+        languageHint: String = "auto",
+        force: Boolean = false,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+        localAudioPath: String? = null,
+    ): ClientResult<VoiceTranscriptRecord> =
+        transcribeVoiceNote(account, groupId, postId, uiLocale, languageHint, force, operationId)
+
     /** Archives or unarchives [groupId] (`group.archive`). */
     suspend fun setArchived(account: String, groupId: String, archived: Boolean): ClientResult<Unit> =
         ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
@@ -821,6 +834,18 @@ interface MlsGroupRepository {
         expectedSize: Long? = null,
     ): ClientResult<String> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
+    /** Downloads a group attachment or voice note into local app-private storage with integrity & audio header verification. */
+    suspend fun importGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String?,
+        mime: String?,
+        expectedSize: Long?,
+        voiceNote: Boolean,
+    ): ClientResult<String> = importGroupAttachment(account, groupId, postId, index, fileName, mime, expectedSize)
+
     /** Returns the absolute local path of an already-downloaded group attachment if present and valid on disk. */
     fun cachedGroupAttachment(
         account: String,
@@ -831,6 +856,30 @@ interface MlsGroupRepository {
         mime: String? = null,
         expectedSize: Long? = null,
     ): String? = null
+
+    /** Returns the absolute local path of an already-cached group attachment or voice note if present and verified on disk. */
+    fun cachedGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String?,
+        mime: String?,
+        expectedSize: Long?,
+        voiceNote: Boolean,
+    ): String? = cachedGroupAttachment(account, groupId, postId, index, fileName, mime, expectedSize)
+
+    /** Atomically persists sent group attachment bytes into the local MLS group attachment cache once `postId` is settled. */
+    suspend fun cacheSentGroupAttachment(
+        account: String,
+        groupId: String,
+        postId: String,
+        index: Int,
+        fileName: String?,
+        mime: String?,
+        bytes: ByteArray,
+        voiceNote: Boolean = false,
+    ): ClientResult<String> = ClientResult.Unavailable(ClientFeature.GROUPS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
     /** The `group.event` topic of [account]. */
     fun events(account: String): Flow<MlsGroupSignal> = emptyFlow()

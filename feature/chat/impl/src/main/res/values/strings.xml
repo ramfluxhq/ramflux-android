@@ -629,4 +629,8 @@
     <string name="voice_transcribe_no_speech">No clear speech detected</string>
     <string name="voice_transcribe_failed">Couldn\'t transcribe voice message</string>
     <string name="voice_transcribe_retry">Retry</string>
+    <string name="chat_voice_offline_uncached">Offline — voice message isn\'t cached on this device</string>
+    <string name="chat_voice_expired_uncached">Voice message expired and isn\'t cached on this device</string>
+    <string name="chat_voice_transcribe_offline">Offline — download this voice message when back online to transcribe</string>
+    <string name="chat_voice_transcribe_expired">Voice message expired and can\'t be transcribed</string>
 </resources>

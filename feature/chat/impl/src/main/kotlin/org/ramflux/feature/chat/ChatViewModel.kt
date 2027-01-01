@@ -140,6 +140,9 @@ class ChatViewModel @Inject constructor(
 
     /** Attachment references of the window by key, the files this device holds, and transfers in flight. */
     private val references = HashMap<String, MediaAttachment>()
+    private val referenceOwn = HashMap<String, Boolean>()
+    private val autoVoicePrecacheAttempted = HashSet<String>()
+    private var peerUntrusted = false
     private val located = HashMap<String, String>()
     private val transfers = HashMap<String, TransferState>()
     private var transferWatch: Job? = null
@@ -197,10 +200,12 @@ class ChatViewModel @Inject constructor(
     init {
         // A card that changed (signed update, lifecycle, sync) redraws the timeline.
         viewModelScope.launch { cards.revision.drop(1).collect { if (target != null) publish() } }
-        // Network handover / return online immediately retries queued sends in the visible chat too.
+        // Network handover / return online immediately retries queued sends and re-arms offline voice pre-cache.
         viewModelScope.launch {
             network.networkChanges.collect {
-                if (target != null && outboxRestored == target && workable()) resendQueued()
+                val current = target
+                if (current != null && outboxRestored == current && workable()) resendQueued()
+                if (current != null && workable() && network.isOnline()) rearmVoiceAutoPrecache(current)
             }
         }
         // Engaging the app lock immediately clears all in-memory DM task/approval state and stops task updates.
@@ -771,6 +776,8 @@ class ChatViewModel @Inject constructor(
                     settledSendEvents.clear()
                     pendingDmReactions.clear()
                     references.clear()
+                    referenceOwn.clear()
+                    autoVoicePrecacheAttempted.clear()
                     located.clear()
                     transfers.clear()
                     transcribeJobs.values.forEach { it.cancel() }
@@ -1010,14 +1017,25 @@ class ChatViewModel @Inject constructor(
                         putReactor(hostedAgent?.anchor, peerLabel, true)
                     }
                     if (contacts !== UnavailableContactDirectory) {
-                        (contacts.contacts(currentTarget.account) as? ClientResult.Ready)?.value?.forEach { c ->
+                        val contactRows = (contacts.contacts(currentTarget.account) as? ClientResult.Ready)?.value.orEmpty()
+                        contactRows.forEach { c ->
                             val cName = c.name?.takeIf { it.isNotBlank() }
                             if (cName != null) {
                                 putReactor(c.principal, cName, c.ai)
                                 putReactor(c.root, cName, c.ai)
                             }
                         }
+                        val matchedPeer = contactRows.firstOrNull { c ->
+                            (facts?.peer != null && (c.root == facts.peer || c.principal == facts.peer)) ||
+                                (facts?.peerPrincipalId != null && c.principal == facts.peerPrincipalId)
+                        }
+                        peerUntrusted = matchedPeer?.requestState == ContactRequestStatus.BLOCKED ||
+                            matchedPeer?.requestState == ContactRequestStatus.DECLINED
+                    } else {
+                        peerUntrusted = false
                     }
+                } else {
+                    peerUntrusted = false
                 }
                 val selfSet = linkedSetOf(
                     currentTarget.account,
@@ -2023,6 +2041,7 @@ class ChatViewModel @Inject constructor(
             .toList()
         val usedRowIds = HashSet<String>(consumedOwnRowIds)
         val matchedIds = ArrayList<String>()
+        val wireIdsByLocalId = HashMap<String, String>()
         val completedEarlyOps = ArrayList<String>()
         for ((id, outgoing) in outbox) {
             val expectedMediaCount = if (outgoing.staged.isNotEmpty()) outgoing.staged.size else outgoing.media.size
@@ -2049,9 +2068,13 @@ class ChatViewModel @Inject constructor(
                 if (matchedRow != null) {
                     usedRowIds.add(matchedRow.id)
                     consumedOwnRowIds.add(matchedRow.id)
+                    wireIdsByLocalId[id] = matchedRow.id
                     matchedIds.add(id)
                 } else if (matchedByFreshPage) {
-                    outgoing.messageId?.let { consumedOwnRowIds.add(it) }
+                    outgoing.messageId?.let {
+                        consumedOwnRowIds.add(it)
+                        wireIdsByLocalId[id] = it
+                    }
                     matchedIds.add(id)
                 }
                 continue
@@ -2069,6 +2092,7 @@ class ChatViewModel @Inject constructor(
                 if (exactIdMatch != null) {
                     usedRowIds.add(exactIdMatch.id)
                     consumedOwnRowIds.add(exactIdMatch.id)
+                    wireIdsByLocalId[id] = exactIdMatch.id
                     matchedIds.add(id)
                     completedEarlyOps.add(outgoing.operation)
                     continue
@@ -2086,6 +2110,7 @@ class ChatViewModel @Inject constructor(
             if (contentMatch != null) {
                 usedRowIds.add(contentMatch.id)
                 consumedOwnRowIds.add(contentMatch.id)
+                wireIdsByLocalId[id] = contentMatch.id
                 matchedIds.add(id)
                 completedEarlyOps.add(outgoing.operation)
             }
@@ -2095,9 +2120,40 @@ class ChatViewModel @Inject constructor(
         for (id in matchedIds) {
             cancelOnlineRetry(id)
             val removed = outbox.remove(id)
+            val wireId = wireIdsByLocalId[id] ?: removed?.messageId
             if (removed != null && removed.staged.isNotEmpty()) {
-                val files = removed.staged.map { it.file }
-                viewModelScope.launch(Dispatchers.IO + NonCancellable) { files.forEach { it.delete() } }
+                val stagedItems = removed.staged.toList()
+                val files = stagedItems.map { it.file }
+                viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+                    if (currentTarget != null && !wireId.isNullOrEmpty()) {
+                        media.persistOutbound(currentTarget.account, currentTarget.conversation, wireId, stagedItems)
+                        val persistedPaths = stagedItems.indices.mapNotNull { idx ->
+                            val itemKey = wireId + "/" + idx
+                            val ref = references[itemKey] ?: MediaAttachment(
+                                messageId = wireId,
+                                index = idx,
+                                kind = MediaAttachment.kindOf(stagedItems[idx].mime, stagedItems[idx].fileName),
+                                declaredMime = stagedItems[idx].mime,
+                                fileName = stagedItems[idx].fileName,
+                                size = stagedItems[idx].size,
+                                conversation = currentTarget.conversation,
+                                durationMs = stagedItems[idx].durationMs,
+                                voiceNote = stagedItems[idx].voiceNote,
+                                waveform = stagedItems[idx].waveform
+                            )
+                            media.localFile(currentTarget.account, ref)?.path?.let { itemKey to it }
+                        }
+                        if (persistedPaths.isNotEmpty()) {
+                            withContext(Dispatchers.Main) {
+                                if (target == currentTarget) {
+                                    persistedPaths.forEach { (k, p) -> located[k] = p }
+                                    refreshAttachments(setOf(wireId))
+                                }
+                            }
+                        }
+                    }
+                    files.forEach { it.delete() }
+                }
             }
         }
         if (currentTarget != null && completedEarlyOps.isNotEmpty()) {
@@ -2545,9 +2601,21 @@ class ChatViewModel @Inject constructor(
             // A send whose delete for everyone is in the journal is owned by the queue: never restored, never sent.
             val deleting = queue.deleteOperations(next.account)
             if (reconciled.pruned.isNotEmpty()) {
-                val prunedFiles = reconciled.pruned.filter { it.operation !in deleting }.flatMap { it.media }.map { File(it.path) }
+                val nonDeletingPruned = reconciled.pruned.filter { it.operation !in deleting }
+                val prunedFiles = nonDeletingPruned.flatMap { it.media }.map { File(it.path) }
                 if (prunedFiles.isNotEmpty()) {
-                    viewModelScope.launch(Dispatchers.IO + NonCancellable) { prunedFiles.forEach { it.delete() } }
+                    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+                        for (prunedRow in nonDeletingPruned) {
+                            val settledId = reconciled.deliveredMessageIds[prunedRow.operation]
+                            if (!settledId.isNullOrEmpty() && prunedRow.media.isNotEmpty()) {
+                                val stagedItems = prunedRow.media.toPresentStagedMedia()
+                                if (stagedItems.isNotEmpty()) {
+                                    media.persistOutbound(next.account, next.conversation, settledId, stagedItems)
+                                }
+                            }
+                        }
+                        prunedFiles.forEach { it.delete() }
+                    }
                 }
             }
             if (target != next || session.status.value.phase != ClientPhase.OPEN) return@launch
@@ -2683,6 +2751,9 @@ class ChatViewModel @Inject constructor(
         forwarding = null
         closeGallery()
         references.clear()
+        referenceOwn.clear()
+        autoVoicePrecacheAttempted.clear()
+        peerUntrusted = false
         located.clear()
         transfers.clear()
         transcribeJobs.values.forEach { it.cancel() }
@@ -3095,7 +3166,19 @@ class ChatViewModel @Inject constructor(
         }
         if (id == null || outgoing == null) {
             if (update.deliveryState == SendDeliveryState.SUBMITTED || update.deliveryState == SendDeliveryState.LOCAL) {
+                val settledId = update.messageId
                 viewModelScope.launch(NonCancellable) {
+                    if (!update.partial && !settledId.isNullOrEmpty()) {
+                        val storedRow = outboxStore.load(current.account, current.conversation)
+                            .firstOrNull { it.operation == update.operationId }
+                        if (storedRow != null && storedRow.media.isNotEmpty()) {
+                            val stagedItems = withContext(Dispatchers.IO) { storedRow.media.toPresentStagedMedia() }
+                            if (stagedItems.isNotEmpty()) {
+                                media.persistOutbound(current.account, current.conversation, settledId, stagedItems)
+                            }
+                            withContext(Dispatchers.IO) { storedRow.media.forEach { File(it.path).delete() } }
+                        }
+                    }
                     outboxStore.completePending(current.account, current.conversation, update.operationId)
                 }
                 if (request?.isActive == true) needsRefresh = true else read()
@@ -3115,16 +3198,20 @@ class ChatViewModel @Inject constructor(
             SendDeliveryState.SUBMITTED, SendDeliveryState.LOCAL -> {
                 val messageId = update.messageId
                 if (!update.partial && !messageId.isNullOrEmpty()) {
+                    val stagedSnapshot = outgoing.staged.toList()
                     outgoing.asyncSettled = true
                     outgoing.delivered = true
                     outgoing.deliveredAtTicket = ticket
                     outgoing.messageId = messageId
                     cancelOnlineRetry(id)
-                    if (outgoing.staged.isNotEmpty()) {
+                    if (stagedSnapshot.isNotEmpty()) {
                         recentlySent[id] = outgoing
                     }
                     reconcileTextOutbox()
                     viewModelScope.launch(NonCancellable) {
+                        if (stagedSnapshot.isNotEmpty()) {
+                            media.persistOutbound(current.account, current.conversation, messageId, stagedSnapshot)
+                        }
                         outboxStore.completePending(current.account, current.conversation, outgoing.operation)
                     }
                     local.update { it.copy(deliveryNotice = null) }
@@ -3441,12 +3528,15 @@ class ChatViewModel @Inject constructor(
             if (message.deleted) {
                 if (references.values.any { it.messageId == message.id }) {
                     references.keys.removeAll { it.startsWith(message.id + "/") }
+                    referenceOwn.keys.removeAll { it.startsWith(message.id + "/") }
+                    autoVoicePrecacheAttempted.removeAll { it.startsWith(message.id + "/") }
                     viewModelScope.launch { media.purge(currentTarget.account, message.id) }
                 }
                 return@forEach
             }
             message.attachments.forEach { attachment ->
                 val key = keyOf(attachment)
+                referenceOwn[key] = message.own
                 if (references.put(key, attachment) == null) fresh += attachment
             }
         }
@@ -3462,7 +3552,50 @@ class ChatViewModel @Inject constructor(
                 }
             }
             if (changed) refreshAttachments(fresh.mapTo(HashSet()) { it.messageId })
+            autoPrecacheVoiceNotes(currentTarget, fresh)
         }
+    }
+
+    /**
+     * Automatically triggers background private-cache downloads for non-deleted, non-expired voice notes (`<= 16 MiB`)
+     * that do not yet have a verified local copy, deduplicated per session key without marking `voicePlayed`.
+     */
+    private fun autoPrecacheVoiceNotes(currentTarget: Target, candidates: Collection<MediaAttachment>) {
+        if (!workable()) return
+        val nowSec = clockMs() / 1000L
+        val trustedThread = local.value.isNotepad ||
+            NotepadSpec.isNotepadId(currentTarget.conversation) ||
+            local.value.titleAi ||
+            !peerUntrusted
+        for (attachment in candidates) {
+            if (!attachment.voiceNote) continue
+            if (attachment.size !in 0L..VoiceCacheIntegrity.MAX_AUTO_PRECACHE_BYTES) continue
+            val key = keyOf(attachment)
+            if (key in located) continue
+            val own = referenceOwn[key] == true
+            if (!own && !trustedThread) continue
+            if (!own && attachment.availableUntil?.let { nowSec > it } == true) continue
+            val existingTransfer = transfers[key]
+            if (existingTransfer == TransferState.Expired ||
+                existingTransfer == TransferState.Revoked ||
+                existingTransfer == TransferState.NotGrantee ||
+                existingTransfer == TransferState.BlockedByPolicy
+            ) {
+                continue
+            }
+            if (!autoVoicePrecacheAttempted.add(key)) continue
+            download(currentTarget, attachment)
+        }
+    }
+
+    private fun rearmVoiceAutoPrecache(currentTarget: Target) {
+        val retryableKeys = autoVoicePrecacheAttempted.filter { key ->
+            key !in located && (transfers[key] == null || (transfers[key] as? TransferState.Failed)?.retryable == true)
+        }
+        if (retryableKeys.isNotEmpty()) {
+            autoVoicePrecacheAttempted.removeAll(retryableKeys.toSet())
+        }
+        autoPrecacheVoiceNotes(currentTarget, references.values.toList())
     }
 
     private fun attachmentItem(attachment: MediaAttachment, own: Boolean): AttachmentItem {
@@ -3486,7 +3619,13 @@ class ChatViewModel @Inject constructor(
             TransferState.BlockedByPolicy -> AttachmentStatus.HIDDEN
             is TransferState.Failed -> AttachmentStatus.FAILED
         }
-        val note = (transfer as? TransferState.Failed)?.reason?.let(::downloadFailure)
+        val note = (transfer as? TransferState.Failed)?.let { failed ->
+            if (attachment.voiceNote && (!network.isOnline() || isOfflineVoiceErrorCode(failed.reason))) {
+                uiText(R.string.chat_voice_offline_uncached)
+            } else {
+                failed.reason?.let(::downloadFailure)
+            }
+        }
         return AttachmentItem(
             attachment.messageId,
             attachment.index,
@@ -4139,9 +4278,24 @@ class ChatViewModel @Inject constructor(
     private fun fetchVoiceNote(key: String) {
         val currentTarget = target ?: return
         val attachment = refOf(key) ?: return
-        val item = attachmentItem(attachment, false)
+        val item = attachmentItem(attachment, referenceOwn[key] == true)
         when (item.status) {
-            AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED, AttachmentStatus.HIDDEN -> download(currentTarget, attachment)
+            AttachmentStatus.READY -> {
+                val missing = item.localPath.isNullOrEmpty() || !java.io.File(item.localPath).isFile
+                if (missing) {
+                    located.remove(key)
+                    transfers[key] = TransferState.Queued
+                    refreshAttachments(setOf(attachment.messageId))
+                    download(currentTarget, attachment)
+                }
+            }
+            AttachmentStatus.AVAILABLE, AttachmentStatus.FAILED, AttachmentStatus.HIDDEN, AttachmentStatus.WAITING -> {
+                if (transfers[key] is TransferState.Failed) {
+                    transfers[key] = TransferState.Queued
+                    refreshAttachments(setOf(attachment.messageId))
+                }
+                download(currentTarget, attachment)
+            }
             AttachmentStatus.PAUSED -> resumeTransfer(key)
             else -> Unit
         }
@@ -4243,14 +4397,31 @@ class ChatViewModel @Inject constructor(
         val jobSlot = arrayOfNulls<Job>(1)
         val job = viewModelScope.launch {
             try {
-                val res = history.transcribeVoiceNote(
-                    account = currentTarget.account,
-                    conversation = currentTarget.conversation,
-                    message = messageId,
-                    uiLocale = localeTag,
-                    languageHint = "auto",
-                    force = force
-                )
+                val cachedVoicePath = existingRow?.attachments?.firstOrNull { it.voiceNote }?.let { att ->
+                    att.localPath ?: located[att.key]
+                } ?: references.values.firstOrNull { it.messageId == messageId && it.voiceNote }?.let { ref ->
+                    withContext(Dispatchers.IO) { media.localFile(currentTarget.account, ref)?.path }
+                }
+                val res = if (cachedVoicePath != null) {
+                    history.transcribeVoiceNote(
+                        account = currentTarget.account,
+                        conversation = currentTarget.conversation,
+                        message = messageId,
+                        uiLocale = localeTag,
+                        languageHint = "auto",
+                        force = force,
+                        localAudioPath = cachedVoicePath
+                    )
+                } else {
+                    history.transcribeVoiceNote(
+                        account = currentTarget.account,
+                        conversation = currentTarget.conversation,
+                        message = messageId,
+                        uiLocale = localeTag,
+                        languageHint = "auto",
+                        force = force
+                    )
+                }
                 if (target != currentTarget || session.status.value.phase != ClientPhase.OPEN) return@launch
                 voiceTranscriptStates[messageId] = when (res) {
                     is ClientResult.Ready -> res.value.toUiState()
@@ -5751,6 +5922,26 @@ private fun kindOf(mime: String, fileName: String = "") = when (MediaAttachment.
     MediaKind.VIDEO -> AttachmentKind.VIDEO
     MediaKind.FILE -> AttachmentKind.FILE
 }
+private fun List<QueuedMedia>.toPresentStagedMedia(): List<StagedMedia> = mapNotNull { item ->
+    val file = File(item.path)
+    if (!file.isFile || file.length() <= 0L) {
+        null
+    } else {
+        StagedMedia(
+            file = file,
+            fileName = item.fileName,
+            mime = item.mime,
+            width = item.width,
+            height = item.height,
+            durationMs = item.durationMs,
+            animated = item.animated,
+            thumbnail = item.thumbnail,
+            voiceNote = item.voiceNote,
+            waveform = item.waveform
+        )
+    }
+}
+
 private const val OUTBOX_LIMIT = 64
 private const val SETTLED_SEND_LIMIT = 128
 private const val CARD_PAGES = 4

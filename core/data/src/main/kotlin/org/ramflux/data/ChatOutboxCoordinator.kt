@@ -33,6 +33,7 @@ data class ReconciledOutbox(
     val states: Map<String, ReconciledSendState> = emptyMap(),
     val pruned: List<QueuedSend> = emptyList(),
     val errorCodes: Map<String, String> = emptyMap(),
+    val deliveredMessageIds: Map<String, String> = emptyMap(),
 ) {
     override fun toString() = "ReconciledOutbox(count=${sends.size}, pruned=${pruned.size})"
 }
@@ -288,6 +289,7 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         val pruneOps = HashSet<String>()
         val states = HashMap<String, ReconciledSendState>()
         val errorCodes = HashMap<String, String>()
+        val deliveredMessageIds = HashMap<String, String>()
         for (row in current) {
             val key = Key(account, conversation, row.operation)
             if (key in activeKeys) {
@@ -309,7 +311,12 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
                 is ClientResult.Ready -> {
                     val info = status.value
                     when {
-                        info.delivered == true || info.phase == "completed" || info.cancelled -> pruneOps += row.operation
+                        info.delivered == true || info.phase == "completed" || info.cancelled -> {
+                            pruneOps += row.operation
+                            if (!info.cancelled && (info.delivered == true || info.phase == "completed")) {
+                                info.messageId?.takeIf { it.isNotEmpty() }?.let { deliveredMessageIds[row.operation] = it }
+                            }
+                        }
                         info.phase == "failed" -> {
                             states[row.operation] = ReconciledSendState.FAILED
                             info.errorCode?.let { errorCodes[row.operation] = it }
@@ -326,7 +333,7 @@ class ChatOutboxCoordinator(private val store: ChatOutboxRepository, private val
         guard.withLock {
             store.update(account, conversation) { rows -> rows.filterNot { it.operation in pruneOps } }
         }
-        return ReconciledOutbox(load(account, conversation), states, pruned, errorCodes)
+        return ReconciledOutbox(load(account, conversation), states, pruned, errorCodes, deliveredMessageIds)
     }
 
     /** Removes a previously pending outbox entry once `conversation.send.changed` confirms submission. */

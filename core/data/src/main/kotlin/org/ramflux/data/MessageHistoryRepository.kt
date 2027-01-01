@@ -322,6 +322,19 @@ interface MessageHistoryRepository {
         operationId: String = java.util.UUID.randomUUID().toString(),
     ): ClientResult<VoiceTranscriptRecord> =
         ClientResult.Unavailable(ClientFeature.CHAT, UnavailableReason.UNSUPPORTED_BY_CORE)
+
+    /** Runs or reads local on-device TinyASR voice-note speech-to-text, passing an optional verified local audio path. */
+    suspend fun transcribeVoiceNote(
+        account: String,
+        conversation: String,
+        message: String,
+        uiLocale: String = java.util.Locale.getDefault().toLanguageTag(),
+        languageHint: String = "auto",
+        force: Boolean = false,
+        operationId: String = java.util.UUID.randomUUID().toString(),
+        localAudioPath: String? = null,
+    ): ClientResult<VoiceTranscriptRecord> =
+        transcribeVoiceNote(account, conversation, message, uiLocale, languageHint, force, operationId)
     suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader>
 
     /** Reads [header] bypassing any in-memory directory/header cache (used on explicit user refresh). */

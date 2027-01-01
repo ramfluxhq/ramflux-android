@@ -50,6 +50,7 @@ internal object MlsGroupChatMapping {
         isAdmin: Boolean = false,
         downloads: Map<String, String> = emptyMap(),
         downloading: Set<String> = emptySet(),
+        failedDownloads: Map<String, String> = emptyMap(),
         cardStates: Map<String, CardState> = emptyMap(),
         cardStale: Map<String, Pair<String, Long>> = emptyMap(),
         cardImages: CardImageSource = CardImageSource.None,
@@ -85,6 +86,7 @@ internal object MlsGroupChatMapping {
                         isAdmin,
                         downloads,
                         downloading,
+                        failedDownloads,
                         cardStates,
                         cardStale,
                         cardImages,
@@ -267,6 +269,7 @@ internal object MlsGroupChatMapping {
         isAdmin: Boolean,
         downloads: Map<String, String>,
         downloading: Set<String>,
+        failedDownloads: Map<String, String>,
         cardStates: Map<String, CardState>,
         cardStale: Map<String, Pair<String, Long>>,
         cardImages: CardImageSource,
@@ -346,11 +349,18 @@ internal object MlsGroupChatMapping {
                         AttachmentKind.FILE
                     }
                 }
+                val failureCode = failedDownloads[key]
                 val status = when {
-                    att.expired -> AttachmentStatus.EXPIRED
                     localPath != null -> AttachmentStatus.READY
+                    att.expired || isExpiredVoiceErrorCode(failureCode) -> AttachmentStatus.EXPIRED
                     key in downloading -> AttachmentStatus.LOADING
+                    failureCode != null -> AttachmentStatus.FAILED
                     else -> AttachmentStatus.AVAILABLE
+                }
+                val note = if (status == AttachmentStatus.FAILED && att.voiceNote && isOfflineVoiceErrorCode(failureCode)) {
+                    UiText.Resource(org.ramflux.feature.chat.impl.R.string.chat_voice_offline_uncached)
+                } else {
+                    null
                 }
                 val width = att.width
                 val height = att.height
@@ -373,6 +383,7 @@ internal object MlsGroupChatMapping {
                     localPath = localPath,
                     mime = att.mime,
                     durationMs = att.durationMs,
+                    note = note,
                     width = width,
                     height = height,
                     animatedFlag = att.animated,

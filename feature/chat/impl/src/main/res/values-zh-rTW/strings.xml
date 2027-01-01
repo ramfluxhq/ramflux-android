@@ -469,4 +469,8 @@
     <string name="voice_transcribe_no_speech">未識別到清晰語音</string>
     <string name="voice_transcribe_failed">語音轉文字失敗</string>
     <string name="voice_transcribe_retry">重試</string>
+    <string name="chat_voice_offline_uncached">目前離線，此語音未在本機快取</string>
+    <string name="chat_voice_expired_uncached">語音已過期，且未在本機快取</string>
+    <string name="chat_voice_transcribe_offline">目前離線且語音未快取，恢復連線後可轉文字</string>
+    <string name="chat_voice_transcribe_expired">語音已過期，無法轉文字</string>
 </resources>

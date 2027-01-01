@@ -605,4 +605,8 @@
     <string name="voice_transcribe_no_speech">未识别到清晰语音</string>
     <string name="voice_transcribe_failed">语音转文字失败</string>
     <string name="voice_transcribe_retry">重试</string>
+    <string name="chat_voice_offline_uncached">当前离线，此语音未在本地缓存</string>
+    <string name="chat_voice_expired_uncached">语音已过期，且未在本地缓存</string>
+    <string name="chat_voice_transcribe_offline">当前离线且语音未缓存，恢复联网后可转文字</string>
+    <string name="chat_voice_transcribe_expired">语音已过期，无法转文字</string>
 </resources>

@@ -197,16 +197,34 @@ class DefaultMessageHistoryRepository internal constructor(
         languageHint: String,
         force: Boolean,
         operationId: String,
+    ): ClientResult<VoiceTranscriptRecord> =
+        transcribeVoiceNote(account, conversation, message, uiLocale, languageHint, force, operationId, null)
+
+    override suspend fun transcribeVoiceNote(
+        account: String,
+        conversation: String,
+        message: String,
+        uiLocale: String,
+        languageHint: String,
+        force: Boolean,
+        operationId: String,
+        localAudioPath: String?,
     ): ClientResult<VoiceTranscriptRecord> {
         if (!identity(account) || !identity(conversation) || !identity(message) || !identity(operationId)) return invalid()
         val cleanHint = languageHint.trim().ifEmpty { "auto" }.take(32)
         val cleanLocale = uiLocale.trim().ifEmpty { "en" }.take(64)
+        val safeAudioPath = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            VoiceCacheIntegrity.canonicalLocalAudioPath(localAudioPath)
+        }
         val body = buildJsonObject {
             put("conversation_id", conversation)
             put("message_id", message)
             put("language_hint", cleanHint)
             put("ui_locale", cleanLocale)
             put("force", force)
+            if (safeAudioPath != null) {
+                put("local_audio_path", safeAudioPath)
+            }
         }
         val rpc = source.executeOptionalClassifiedReply(
             method = CONVERSATION_TRANSCRIBE_VOICE_METHOD,

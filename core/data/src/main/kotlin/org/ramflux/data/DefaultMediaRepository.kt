@@ -98,7 +98,15 @@ class DefaultMediaRepository(
 
     private class ImportHandle(val id: String, val generation: Long, val length: Long, @Volatile var paused: Boolean)
 
-    override fun localFile(account: String, attachment: MediaAttachment): File? = stored(account, attachment)?.takeIf { it.isFile }
+    override fun localFile(account: String, attachment: MediaAttachment): File? =
+        stored(account, attachment)?.let { target ->
+            verifyCachedFile(
+                account = account,
+                file = target,
+                expectedSize = attachment.size,
+                requireAudioHeader = attachment.voiceNote || VoiceNoteSpec.isVoiceNoteMime(attachment.declaredMime),
+            )
+        }
 
     override suspend fun locate(account: String, attachments: List<MediaAttachment>): List<File?> =
         withContext(Dispatchers.IO) { attachments.map { localFile(account, it) } }
@@ -112,7 +120,10 @@ class DefaultMediaRepository(
         localFile(account, attachment)?.let { return TransferState.Ready(it) }
         val target = stored(account, attachment) ?: return TransferState.Failed(1, retryable = false)
         val epoch = gate.epoch(account) ?: return TransferState.Failed(LOCKED.code, retryable = true, reason = "locked")
-        enable(account, epoch)?.let { return MediaRefusals.stateFor(it) }
+        val enableProblem = enable(account, epoch)
+        if (enableProblem != null && !VoiceCacheIntegrity.isOfflineOrTransientEnableProblem(enableProblem)) {
+            return MediaRefusals.stateFor(enableProblem)
+        }
         val marker = withContext(Dispatchers.IO) { readPending(account, attachment) ?: Pending(attachment, null, false, 0) }
         writePending(account, marker)
         var attempt = marker.attempt
@@ -212,7 +223,7 @@ class DefaultMediaRepository(
                 }
             }
             if (outcome != null) return outcome
-            val written = store(account, epoch, handle, target, attachment.conversation) ?: return TransferState.Failed(16, retryable = true)
+            val written = store(account, epoch, handle, target, attachment) ?: return TransferState.Failed(16, retryable = true)
             if (written is TransferState.Ready) {
                 ask(account, epoch) { attachments.importFinish(RepositoryContext(account), SecretBody.fields { publicText("import_id", importId) }) }
             }
@@ -227,8 +238,15 @@ class DefaultMediaRepository(
      * refuses a destination with a symlinked ancestor, and Android's data directory is one (`/data/user/0` links to
      * `/data/data`), so the path it gets is the canonical one.
      */
-    private suspend fun store(account: String, epoch: Long, handle: ImportHandle, target: File, conversation: String): TransferState? {
-        if (!hasMethod(EXPORT)) return readOut(account, epoch, handle.id, handle.generation, target, conversation)
+    private suspend fun store(
+        account: String,
+        epoch: Long,
+        handle: ImportHandle,
+        target: File,
+        attachment: MediaAttachment,
+    ): TransferState? {
+        val conversation = attachment.conversation
+        if (!hasMethod(EXPORT)) return readOut(account, epoch, handle.id, handle.generation, target, attachment)
         val path = withContext(Dispatchers.IO) {
             if (prepareFolder(account, target.parentFile, conversation)) runCatching { target.canonicalPath }.getOrNull() else null
         } ?: return null
@@ -239,13 +257,20 @@ class DefaultMediaRepository(
         }
         return when (val exported = ask(account, epoch) { attachments.importExport(RepositoryContext(account), body) }) {
             is Reply.Problem -> MediaRefusals.stateFor(exported.problem)
-            is Reply.Body -> if (target.isFile) TransferState.Ready(target) else null
+            is Reply.Body -> withContext(Dispatchers.IO) { sealImportedFile(account, target, attachment) }
         }
     }
 
-    private suspend fun readOut(account: String, epoch: Long, importId: String, generation: Long, target: File, conversation: String): TransferState? =
+    private suspend fun readOut(
+        account: String,
+        epoch: Long,
+        importId: String,
+        generation: Long,
+        target: File,
+        attachment: MediaAttachment,
+    ): TransferState? =
         withContext(Dispatchers.IO) {
-            if (!prepareFolder(account, target.parentFile, conversation)) return@withContext null
+            if (!prepareFolder(account, target.parentFile, attachment.conversation)) return@withContext null
             val staging = File(target.parentFile, target.name + ".part")
             try {
                 FileOutputStream(staging).use { out ->
@@ -275,7 +300,7 @@ class DefaultMediaRepository(
                     out.fd.sync()
                 }
                 if (!staging.renameTo(target)) return@withContext null
-                TransferState.Ready(target)
+                sealImportedFile(account, target, attachment)
             } finally {
                 staging.delete()
             }
@@ -362,7 +387,12 @@ class DefaultMediaRepository(
                     // The delivered id is learned whatever the delivery state: a delete for everyone needs it.
                     result.json.text("message_id")?.takeIf { usable(it) }?.let(delivered)
                     receipt(result.json, destination).also {
-                        if (it is ClientResult.Ready && !it.value.pending) items.forEach { item -> item.file.delete() }
+                        if (it is ClientResult.Ready && !it.value.pending) {
+                            it.value.messageId?.let { settledId ->
+                                persistOutbound(account, destination.conversation, settledId, items)
+                            }
+                            items.forEach { item -> item.file.delete() }
+                        }
                     }
                 }
             }
@@ -1154,6 +1184,178 @@ class DefaultMediaRepository(
             }
         }
 
+    override suspend fun persistOutbound(
+        account: String,
+        conversation: String,
+        messageId: String,
+        items: List<StagedMedia>,
+    ) {
+        if (!usable(account) || !usable(messageId) || items.isEmpty() || isPurging(account)) return
+        withContext(Dispatchers.IO) {
+            items.forEachIndexed { index, item ->
+                if (index !in 0 until MediaAttachment.MAX_PER_MESSAGE || isPurging(account)) return@forEachIndexed
+                val source = item.file
+                if (!VoiceCacheIntegrity.isRegularFile(source)) return@forEachIndexed
+                val sourceLen = source.length()
+                if (sourceLen <= 0L) return@forEachIndexed
+                val requireAudio = item.voiceNote || VoiceNoteSpec.isVoiceNoteMime(item.mime)
+                if (requireAudio && !VoiceCacheIntegrity.hasValidAudioHeader(source)) return@forEachIndexed
+                val attachment = MediaAttachment(
+                    messageId = messageId,
+                    index = index,
+                    kind = MediaAttachment.kindOf(item.mime, item.fileName),
+                    declaredMime = item.mime,
+                    fileName = item.fileName,
+                    size = sourceLen,
+                    conversation = conversation,
+                    width = item.width,
+                    height = item.height,
+                    durationMs = item.durationMs,
+                    animated = item.animated,
+                    voiceNote = item.voiceNote,
+                    voicePlayed = true,
+                    waveform = item.waveform,
+                )
+                val target = stored(account, attachment) ?: return@forEachIndexed
+                if (verifyCachedFile(account, target, sourceLen, requireAudio) != null) return@forEachIndexed
+                if (!prepareFolder(account, target.parentFile, conversation)) return@forEachIndexed
+                val staging = File(target.parentFile, target.name + ".outbound.tmp")
+                try {
+                    val digest = org.bouncycastle.crypto.digests.Blake3Digest()
+                    var total = 0L
+                    source.inputStream().use { input ->
+                        FileOutputStream(staging).use { out ->
+                            val buf = ByteArray(65_536)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                if (n > 0) {
+                                    digest.update(buf, 0, n)
+                                    out.write(buf, 0, n)
+                                    total += n
+                                }
+                            }
+                            out.flush()
+                            out.fd.sync()
+                        }
+                    }
+                    if (total != sourceLen || total <= 0L || isPurging(account)) return@forEachIndexed
+                    val hashBytes = ByteArray(digest.digestSize)
+                    digest.doFinal(hashBytes, 0)
+                    val blake3Hex = hashBytes.joinToString("") { "%02x".format(it) }
+                    if (!staging.renameTo(target)) return@forEachIndexed
+                    writeDigestSidecar(account, digestFile(target), total, blake3Hex)
+                } catch (cancelled: CancellationException) {
+                    staging.delete()
+                    throw cancelled
+                } catch (_: Exception) {
+                    staging.delete()
+                } finally {
+                    if (staging.exists()) staging.delete()
+                }
+            }
+        }
+    }
+
+    private fun digestFile(storedFile: File): File = File(storedFile.parentFile, storedFile.name + DIGEST)
+
+    private fun evictCorrupt(file: File, sidecar: File) {
+        runCatching { file.delete() }
+        runCatching { sidecar.delete() }
+    }
+
+    private fun writeDigestSidecar(account: String, sidecar: File, byteLength: Long, blake3Hex: String) {
+        if (isPurging(account)) return
+        val plain = VoiceCacheIntegrity.encodeSidecarPayload(byteLength, blake3Hex).toByteArray(Charsets.UTF_8)
+        try {
+            writeSealed(sidecar, cipher.seal(plain, associated(DIGEST_PURPOSE, account)))
+        } catch (_: Exception) {
+            // If sealing fails, leave no partial sidecar.
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    private fun readDigestSidecar(account: String, sidecar: File): Pair<Long, String>? {
+        if (!VoiceCacheIntegrity.isRegularFile(sidecar)) return null
+        val plain = try {
+            cipher.open(sidecar.readBytes(), associated(DIGEST_PURPOSE, account))
+        } catch (_: Exception) {
+            return null
+        }
+        return try {
+            VoiceCacheIntegrity.decodeSidecarPayload(String(plain, Charsets.UTF_8))
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    private fun verifyCachedFile(
+        account: String,
+        file: File,
+        expectedSize: Long,
+        requireAudioHeader: Boolean,
+    ): File? {
+        if (!file.exists()) return null
+        val sidecar = digestFile(file)
+        if (!VoiceCacheIntegrity.isRegularFile(file)) {
+            evictCorrupt(file, sidecar)
+            return null
+        }
+        val len = file.length()
+        if (len <= 0L || (expectedSize > 0L && len != expectedSize)) {
+            evictCorrupt(file, sidecar)
+            return null
+        }
+        if (requireAudioHeader && !VoiceCacheIntegrity.hasValidAudioHeader(file)) {
+            evictCorrupt(file, sidecar)
+            return null
+        }
+        if (sidecar.exists()) {
+            val recorded = readDigestSidecar(account, sidecar)
+            val actual = VoiceCacheIntegrity.blake3File(file)
+            if (recorded == null || actual == null || recorded.first != actual.first || recorded.second != actual.second) {
+                evictCorrupt(file, sidecar)
+                return null
+            }
+        } else {
+            val actual = VoiceCacheIntegrity.blake3File(file)
+            if (actual == null || actual.first != len) {
+                evictCorrupt(file, sidecar)
+                return null
+            }
+            if (!isPurging(account)) {
+                writeDigestSidecar(account, sidecar, actual.first, actual.second)
+            }
+        }
+        return file
+    }
+
+    private fun sealImportedFile(account: String, target: File, attachment: MediaAttachment): TransferState {
+        val sidecar = digestFile(target)
+        val requireAudio = attachment.voiceNote || VoiceNoteSpec.isVoiceNoteMime(attachment.declaredMime)
+        if (!VoiceCacheIntegrity.isRegularFile(target)) {
+            evictCorrupt(target, sidecar)
+            return TransferState.Failed(16, retryable = true, reason = "integrity_failed")
+        }
+        val len = target.length()
+        if (len <= 0L || (attachment.size > 0L && len != attachment.size) ||
+            (requireAudio && !VoiceCacheIntegrity.hasValidAudioHeader(target))
+        ) {
+            evictCorrupt(target, sidecar)
+            return TransferState.Failed(16, retryable = true, reason = "integrity_failed")
+        }
+        val actual = VoiceCacheIntegrity.blake3File(target)
+        if (actual == null || actual.first != len) {
+            evictCorrupt(target, sidecar)
+            return TransferState.Failed(16, retryable = true, reason = "integrity_failed")
+        }
+        if (!isPurging(account)) {
+            writeDigestSidecar(account, sidecar, actual.first, actual.second)
+        }
+        return TransferState.Ready(target)
+    }
+
     /** `attachment.enable` once per account and process; a repeat with the same pin is harmless. */
     private suspend fun enable(account: String, epoch: Long): ClientProblem? {
         if (synchronized(enabled) { account in enabled }) return null
@@ -1306,13 +1508,18 @@ class DefaultMediaRepository(
 
     private fun writeSealed(file: File, sealed: ByteArray) {
         val staging = File(file.parentFile, file.name + ".tmp")
-        staging.writeBytes(sealed)
+        FileOutputStream(staging).use { out ->
+            out.write(sealed)
+            out.flush()
+            out.fd.sync()
+        }
         if (!staging.renameTo(file)) staging.delete()
     }
 
     private fun associated(purpose: String, account: String) = (purpose + "\u0000" + account).toByteArray(Charsets.UTF_8)
 
-    private fun File.counted() = name != MARKER && !name.endsWith(PENDING)
+    private fun File.counted() =
+        name != MARKER && !name.endsWith(PENDING) && !name.endsWith(DIGEST) && !name.endsWith(".tmp") && !name.endsWith(".part")
 
     private fun handleKey(account: String, attachment: MediaAttachment) = account + "|" + attachment.messageId + "/" + attachment.index
 
@@ -1389,8 +1596,10 @@ class DefaultMediaRepository(
         const val ROOT = "media"
         const val MARKER = ".conversation"
         const val PENDING = ".pending"
+        const val DIGEST = VoiceCacheIntegrity.DIGEST_SUFFIX
         const val PENDING_PURPOSE = "media-pending"
         const val MARKER_PURPOSE = "media-conversation"
+        const val DIGEST_PURPOSE = "media-digest"
         const val UNSORTED = "unsorted"
         const val EXPORT = "attachment.import.export"
         const val LIMITS = "attachment.limits"

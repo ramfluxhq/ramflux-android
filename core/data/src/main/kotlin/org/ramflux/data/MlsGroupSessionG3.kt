@@ -353,8 +353,23 @@ suspend fun MlsGroupSession.sendAttachment(
         replyTo = replyTo,
         mentions = mentions,
     )
-    val sendState = (sent as? ClientResult.Ready)?.value?.state
+    val sentValue = (sent as? ClientResult.Ready)?.value
+    val sendState = sentValue?.state
     if (sent is ClientResult.Ready) {
+        if (sentValue != null && sentValue.postId.isNotBlank() &&
+            sendState !is MlsGroupPostState.Failed && sendState !is MlsGroupPostState.RateLimited
+        ) {
+            repository.cacheSentGroupAttachment(
+                account = account,
+                groupId = groupId,
+                postId = sentValue.postId,
+                index = 0,
+                fileName = fileName,
+                mime = mime,
+                bytes = bytes,
+                voiceNote = voiceNote,
+            )
+        }
         val epoch = epochOf(account)
         if (sendState !is MlsGroupPostState.Failed && sendState !is MlsGroupPostState.RateLimited) {
             syncAfterRefresh(account, epoch, groupId, forceRefresh = true)
@@ -384,6 +399,7 @@ suspend fun MlsGroupSession.transcribeVoiceNote(
     uiLocale: String = java.util.Locale.getDefault().toLanguageTag(),
     languageHint: String = "auto",
     force: Boolean = false,
+    localAudioPath: String? = null,
 ): ClientResult<VoiceTranscriptRecord> {
     val epoch = epochOf(account)
     update(account, epoch) { a ->
@@ -397,15 +413,38 @@ suspend fun MlsGroupSession.transcribeVoiceNote(
             g.copy(timeline = g.timeline.copy(transcriptStates = g.timeline.transcriptStates + (postId to loading)))
         }
     }
-    val result = repository.transcribeVoiceNote(
+    val resolvedAudioPath = localAudioPath ?: repository.cachedGroupAttachment(
         account = account,
         groupId = groupId,
         postId = postId,
-        uiLocale = uiLocale,
-        languageHint = languageHint,
-        force = force,
-        operationId = newId(),
+        index = 0,
+        fileName = "voice",
+        mime = "audio/mp4",
+        expectedSize = null,
+        voiceNote = true,
     )
+    val result = if (resolvedAudioPath != null) {
+        repository.transcribeVoiceNote(
+            account = account,
+            groupId = groupId,
+            postId = postId,
+            uiLocale = uiLocale,
+            languageHint = languageHint,
+            force = force,
+            operationId = newId(),
+            localAudioPath = resolvedAudioPath,
+        )
+    } else {
+        repository.transcribeVoiceNote(
+            account = account,
+            groupId = groupId,
+            postId = postId,
+            uiLocale = uiLocale,
+            languageHint = languageHint,
+            force = force,
+            operationId = newId(),
+        )
+    }
     update(account, epoch) { a ->
         a.withGroup(groupId) { g ->
             if (postId in g.timeline.window.deleted) return@withGroup g
@@ -449,15 +488,42 @@ suspend fun MlsGroupSession.downloadAttachment(
     fileName: String? = null,
     mime: String? = null,
     expectedSize: Long? = null,
-): ClientResult<String> = repository.importGroupAttachment(
-    account = account,
-    groupId = groupId,
-    postId = postId,
-    index = index,
-    fileName = fileName,
-    mime = mime,
-    expectedSize = expectedSize,
-)
+    voiceNote: Boolean = false,
+): ClientResult<String> = if (voiceNote) {
+    val typed = repository.importGroupAttachment(
+        account = account,
+        groupId = groupId,
+        postId = postId,
+        index = index,
+        fileName = fileName,
+        mime = mime,
+        expectedSize = expectedSize,
+        voiceNote = true,
+    )
+    if (typed !is ClientResult.Unavailable) {
+        typed
+    } else {
+        repository.importGroupAttachment(
+            account = account,
+            groupId = groupId,
+            postId = postId,
+            index = index,
+            fileName = fileName,
+            mime = mime,
+            expectedSize = expectedSize,
+        )
+    }
+} else {
+    repository.importGroupAttachment(
+        account = account,
+        groupId = groupId,
+        postId = postId,
+        index = index,
+        fileName = fileName,
+        mime = mime,
+        expectedSize = expectedSize,
+    )
+}
 
 /** Returns the local cached file path of a previously downloaded group attachment, or null if not cached on disk. */
 fun MlsGroupSession.cachedAttachment(
@@ -468,15 +534,37 @@ fun MlsGroupSession.cachedAttachment(
     fileName: String? = null,
     mime: String? = null,
     expectedSize: Long? = null,
-): String? = repository.cachedGroupAttachment(
-    account = account,
-    groupId = groupId,
-    postId = postId,
-    index = index,
-    fileName = fileName,
-    mime = mime,
-    expectedSize = expectedSize,
-)
+    voiceNote: Boolean = false,
+): String? = if (voiceNote) {
+    repository.cachedGroupAttachment(
+        account = account,
+        groupId = groupId,
+        postId = postId,
+        index = index,
+        fileName = fileName,
+        mime = mime,
+        expectedSize = expectedSize,
+        voiceNote = true,
+    ) ?: repository.cachedGroupAttachment(
+        account = account,
+        groupId = groupId,
+        postId = postId,
+        index = index,
+        fileName = fileName,
+        mime = mime,
+        expectedSize = expectedSize,
+    )
+} else {
+    repository.cachedGroupAttachment(
+        account = account,
+        groupId = groupId,
+        postId = postId,
+        index = index,
+        fileName = fileName,
+        mime = mime,
+        expectedSize = expectedSize,
+    )
+}
 
 /** Creates an invite link immediately and returns it (used for direct contact invites after group creation). */
 suspend fun MlsGroupSession.createInviteNow(

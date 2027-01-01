@@ -476,4 +476,8 @@
     <string name="voice_transcribe_no_speech">No se detectó voz clara</string>
     <string name="voice_transcribe_failed">No se pudo transcribir el mensaje de voz</string>
     <string name="voice_transcribe_retry">Reintentar</string>
+    <string name="chat_voice_offline_uncached">Sin conexión: este mensaje de voz no está en caché en este dispositivo</string>
+    <string name="chat_voice_expired_uncached">El mensaje de voz caducó y no está en caché en este dispositivo</string>
+    <string name="chat_voice_transcribe_offline">Sin conexión y sin copia local: conéctate para transcribir este mensaje de voz</string>
+    <string name="chat_voice_transcribe_expired">El mensaje de voz caducó y no se puede transcribir</string>
 </resources>

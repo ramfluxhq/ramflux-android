@@ -469,4 +469,8 @@
     <string name="voice_transcribe_no_speech">音声を検出できませんでした</string>
     <string name="voice_transcribe_failed">文字起こしに失敗しました</string>
     <string name="voice_transcribe_retry">再試行</string>
+    <string name="chat_voice_offline_uncached">オフラインのため再生できません（端末に未保存）</string>
+    <string name="chat_voice_expired_uncached">音声メッセージの保存期限が切れ、端末にも残っていません</string>
+    <string name="chat_voice_transcribe_offline">オフラインで音声が未保存のため、オンライン復帰後に文字起こしできます</string>
+    <string name="chat_voice_transcribe_expired">音声メッセージの期限が切れているため文字起こしできません</string>
 </resources>

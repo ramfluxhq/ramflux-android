@@ -469,4 +469,8 @@
     <string name="voice_transcribe_no_speech">명확한 음성이 감지되지 않음</string>
     <string name="voice_transcribe_failed">음성 텍스트 변환 실패</string>
     <string name="voice_transcribe_retry">재시도</string>
+    <string name="chat_voice_offline_uncached">오프라인 상태이며 이 기기에 캐시되지 않은 음성입니다</string>
+    <string name="chat_voice_expired_uncached">음성 메시지 보관 기간이 만료되었으며 기기에 캐시되어 있지 않습니다</string>
+    <string name="chat_voice_transcribe_offline">오프라인 상태에서 캐시되지 않은 음성이므로 연결 복구 후 텍스트로 변환할 수 있습니다</string>
+    <string name="chat_voice_transcribe_expired">음성 메시지가 만료되어 텍스트로 변환할 수 없습니다</string>
 </resources>

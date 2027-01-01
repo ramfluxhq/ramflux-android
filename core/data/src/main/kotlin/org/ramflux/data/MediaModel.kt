@@ -247,12 +247,14 @@ object MediaRefusals {
     fun code(problem: ClientProblem): String? = specificRefusalCode(problem)
 
     fun stateFor(problem: ClientProblem): TransferState = when (val code = code(problem)?.lowercase(java.util.Locale.ROOT)) {
-        "expired" -> TransferState.Expired
+        "expired", "attachment_expired" -> TransferState.Expired
         "attachment_deleted", "retirement_pending" -> TransferState.Revoked
         "not_grantee" -> TransferState.NotGrantee
         "cancelled" -> TransferState.Cancelled
         // Waiting for a connection or for space: a retry, by the person or on reconnect, may succeed.
-        "authority_unavailable", "stream_closed", "not_ready", "disk_full", "integrity_failed" ->
+        "authority_unavailable", "stream_closed", "not_ready", "disk_full", "integrity_failed",
+        "networking_pending", "networkingpending", "offline", "unavailable", "host_unreachable",
+        "attachment_unavailable_offline" ->
             TransferState.Failed(problem.code, retryable = true, reason = code)
         "quota_exceeded", "file_too_large", "recipient_limit", "peer_upgrade_required", "large_attachments", "manifest_too_large" ->
             TransferState.Failed(problem.code, retryable = false, reason = code)

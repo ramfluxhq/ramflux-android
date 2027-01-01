@@ -644,7 +644,7 @@ class DefaultMlsGroupRepositoryTest {
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     @Test
-    fun attachmentEnableAuthorityUnavailableAbortsBeforeBeginAndDoesNotCache() = runTest(timeout = 5.seconds) {
+    fun attachmentEnableAuthorityUnavailableAbortsPrepareFallsThroughImportAndDoesNotCacheEnabled() = runTest(timeout = 5.seconds) {
         val tempRoot = Files.createTempDirectory("mls-attach-unavail").toFile()
         var allowEnable = false
         val abi = FakeAbi().apply {
@@ -660,7 +660,9 @@ class DefaultMlsGroupRepositoryTest {
                     )
                     "attachment.prepare.chunk" -> CoreMock.ok(method, json("""{"accepted_through":3}"""))
                     "attachment.prepare.finish" -> CoreMock.ok(method, json("""{"prepare_id":"prep-ok","state":"accepted"}"""))
-                    "attachment.import.begin" -> CoreMock.ok(method, json("""{"import_id":"imp-ok","generation":1,"state":"pending"}"""))
+                    "attachment.import.begin" ->
+                        if (allowEnable) CoreMock.ok(method, json("""{"import_id":"imp-ok","generation":1,"state":"pending"}"""))
+                        else CoreMock.refused(method, "authority_unavailable")
                     else -> CoreMock.ok(method, json("""{}"""))
                 }
             }
@@ -679,16 +681,17 @@ class DefaultMlsGroupRepositoryTest {
             assertEquals("authority_unavailable", (failPrepare as ClientResult.Failed).problem.statusName)
             assertEquals(listOf("attachment.enable"), abi.submitted.map { it["method"]?.jsonPrimitive?.content })
 
-            // Negative control: failure must NOT cache acc-fail as enabled; next call retries attachment.enable.
+            // Negative + R3 fall-through control: failure must NOT cache acc-fail as enabled; import retries attachment.enable,
+            // falls through offline/authority_unavailable enable to attachment.import.begin, and surfaces importBegin refusal.
             val failImport = repo.importGroupAttachment("acc-fail", "g1", "p1", 0)
             assertTrue(failImport is ClientResult.Failed)
             assertEquals("authority_unavailable", (failImport as ClientResult.Failed).problem.statusName)
             assertEquals(
-                listOf("attachment.enable", "attachment.enable"),
+                listOf("attachment.enable", "attachment.enable", "attachment.import.begin"),
                 abi.submitted.map { it["method"]?.jsonPrimitive?.content },
             )
 
-            // Once relay authority becomes available, retry succeeds cleanly.
+            // Once relay authority becomes available, retry still calls attachment.enable (3rd time) and succeeds cleanly.
             allowEnable = true
             val okPrepare = (repo.prepareGroupFile("acc-fail", "g1", "a.txt", "text/plain", "abc".toByteArray()) as ClientResult.Ready).value
             assertEquals("prep-ok", okPrepare)

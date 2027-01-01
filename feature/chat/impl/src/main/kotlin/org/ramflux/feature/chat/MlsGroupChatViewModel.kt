@@ -129,6 +129,7 @@ class MlsGroupChatViewModel(
         val resetAgentTarget: Pair<String, String>? = null,
         val downloads: Map<String, String> = emptyMap(),
         val downloading: Set<String> = emptySet(),
+        val failedDownloads: Map<String, String> = emptyMap(),
         val viewerKey: String? = null,
         val pendingViewerKey: String? = null,
         val attachmentError: UiText? = null,
@@ -425,6 +426,7 @@ class MlsGroupChatViewModel(
             isAdmin = group?.let { MlsAdminRules.isAdmin(it.myRole) } == true,
             downloads = local.downloads,
             downloading = local.downloading,
+            failedDownloads = local.failedDownloads,
             cardStates = cardStates,
             cardStale = local.cardStale,
             cardImages = account?.let { cards.images(it) } ?: org.ramflux.data.cards.CardImageSource.None,
@@ -467,6 +469,7 @@ class MlsGroupChatViewModel(
             if (!latest.loading) session.onForeground(it.account, it.group)
             advanceReadIfAtTail(it, latest, latestInfo)
             retryUnopenedCards(it)
+            rearmOfflineVoiceAutoDownloads(it)
         }
     }
 
@@ -586,6 +589,7 @@ class MlsGroupChatViewModel(
                     session.refreshGroup(it.account, it.group)
                 }
                 retryUnopenedCards(it)
+                rearmOfflineVoiceAutoDownloads(it)
             }
             ChatAction.Resume -> target?.let {
                 if ((!latest.loaded && !latest.loading) || latest.failure != null) {
@@ -884,16 +888,82 @@ class MlsGroupChatViewModel(
         val index = key.substringAfterLast('/', "").toIntOrNull() ?: return
         val post = postOf(rowId) ?: return
         val att = post.attachments.getOrNull(index) ?: return
-        if (att.expired || post.postId.isEmpty() || key in local.value.downloading) return
+        if (post.postId.isEmpty() || key in local.value.downloading) return
+        val cachedNow = local.value.downloads[key]
+        if (att.expired && cachedNow == null) {
+            viewModelScope.launch {
+                val diskCached = withContext(Dispatchers.IO) {
+                    session.cachedAttachment(
+                        account = target.account,
+                        groupId = target.group,
+                        postId = post.postId,
+                        index = index,
+                        fileName = att.name,
+                        mime = att.mime,
+                        expectedSize = att.size.takeIf { it > 0L },
+                        voiceNote = true
+                    )
+                }
+                if (ids.value == target && diskCached != null) {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloads = cur.downloads + (key to diskCached),
+                        failedDownloads = cur.failedDownloads - key
+                    )
+                }
+            }
+            return
+        }
+        if (cachedNow == null) {
+            val cur = local.value
+            local.value = cur.copy(
+                downloading = cur.downloading + key,
+                failedDownloads = cur.failedDownloads - key,
+                attachmentError = null
+            )
+        }
         viewModelScope.launch {
             val existing = local.value.downloads[key]
             if (existing != null) {
-                val exists = withContext(Dispatchers.IO) { File(existing).isFile }
+                val verifiedExisting = withContext(Dispatchers.IO) {
+                    session.cachedAttachment(
+                        account = target.account,
+                        groupId = target.group,
+                        postId = post.postId,
+                        index = index,
+                        fileName = att.name,
+                        mime = att.mime,
+                        expectedSize = att.size.takeIf { it > 0L },
+                        voiceNote = true
+                    ) ?: existing.takeIf { File(it).isFile }
+                }
                 if (ids.value != target) return@launch
-                if (exists) return@launch
-                local.value = local.value.copy(downloads = local.value.downloads - key)
+                if (verifiedExisting != null) {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloading = cur.downloading - key,
+                        downloads = cur.downloads + (key to verifiedExisting),
+                        failedDownloads = cur.failedDownloads - key
+                    )
+                    return@launch
+                }
+                if (att.expired) {
+                    val cur = local.value
+                    local.value = cur.copy(
+                        downloading = cur.downloading - key,
+                        downloads = cur.downloads - key,
+                        failedDownloads = cur.failedDownloads + (key to "expired")
+                    )
+                    return@launch
+                }
+                val cur = local.value
+                local.value = cur.copy(
+                    downloads = cur.downloads - key,
+                    downloading = cur.downloading + key,
+                    failedDownloads = cur.failedDownloads - key,
+                    attachmentError = null
+                )
             }
-            local.value = local.value.copy(downloading = local.value.downloading + key, attachmentError = null)
             val res = try {
                 session.downloadAttachment(
                     account = target.account,
@@ -902,7 +972,8 @@ class MlsGroupChatViewModel(
                     index = index,
                     fileName = att.name,
                     mime = att.mime,
-                    expectedSize = att.size.takeIf { it > 0L }
+                    expectedSize = att.size.takeIf { it > 0L },
+                    voiceNote = true
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -911,6 +982,7 @@ class MlsGroupChatViewModel(
                     val cur = local.value
                     local.value = cur.copy(
                         downloading = cur.downloading - key,
+                        failedDownloads = cur.failedDownloads + (key to "read_failed"),
                         attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed)
                     )
                 }
@@ -926,27 +998,39 @@ class MlsGroupChatViewModel(
                         local.value = cur.copy(
                             downloading = cur.downloading - key,
                             downloads = cur.downloads + (key to verified),
+                            failedDownloads = cur.failedDownloads - key,
                             attachmentError = null
                         )
                     } else {
                         local.value = cur.copy(
                             downloading = cur.downloading - key,
+                            failedDownloads = cur.failedDownloads + (key to "read_failed"),
                             attachmentError = UiText.Resource(R.string.group_chat_attachment_read_failed)
                         )
                     }
                 }
                 is ClientResult.Failed -> {
+                    val code = org.ramflux.data.MediaRefusals.code(res.problem)
+                        ?: res.problem.statusName
+                        ?: res.problem.check
+                        ?: "failed"
                     val cur = local.value
+                    val inlineHandled = isOfflineVoiceErrorCode(code) || isExpiredVoiceErrorCode(code)
                     local.value = cur.copy(
                         downloading = cur.downloading - key,
-                        attachmentError = failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                        failedDownloads = cur.failedDownloads + (key to code),
+                        attachmentError = if (inlineHandled) {
+                            cur.attachmentError
+                        } else {
+                            failureSentence(res.problem.code, res.problem.statusName, res.problem.check)
+                        }
                     )
                 }
                 is ClientResult.Unavailable -> {
                     val cur = local.value
                     local.value = cur.copy(
                         downloading = cur.downloading - key,
-                        attachmentError = UiText.Resource(R.string.group_chat_error_unavailable)
+                        failedDownloads = cur.failedDownloads + (key to "unavailable")
                     )
                 }
             }
@@ -994,13 +1078,17 @@ class MlsGroupChatViewModel(
         val jobSlot = arrayOfNulls<Job>(1)
         val job = viewModelScope.launch {
             try {
+                val voiceIdx = post.attachments.indexOfFirst { it.voiceNote }.takeIf { it >= 0 } ?: 0
+                val voiceKey = MlsGroupChatMapping.POSTED + post.logSeq + "/" + voiceIdx
+                val cachedVoicePath = local.value.downloads[voiceKey]
                 val res = session.transcribeVoiceNote(
                     account = target.account,
                     groupId = target.group,
                     postId = postId,
                     uiLocale = localeTag,
                     languageHint = "auto",
-                    force = force
+                    force = force,
+                    localAudioPath = cachedVoicePath
                 )
                 if (ids.value != target) return@launch
                 val settled = when (res) {
@@ -1536,15 +1624,17 @@ class MlsGroupChatViewModel(
     private fun hydrateCachedAttachments(target: Ids, timeline: MlsTimelineState) {
         val candidates = ArrayList<Triple<String, Pair<String, Int>, org.ramflux.data.MlsGroupAttachment>>()
         for (post in timeline.window.posts) {
-            if (post.postId.isEmpty() || post.attachments.isEmpty()) continue
+            if (post.state == MlsGroupPostState.Deleted || post.postId.isEmpty() || post.attachments.isEmpty()) continue
             post.attachments.forEachIndexed { index, att ->
-                if (att.expired) return@forEachIndexed
                 val key = MlsGroupChatMapping.POSTED + post.logSeq + "/" + index
                 if (key in local.value.downloads || !cacheProbed.add(key)) return@forEachIndexed
                 candidates += Triple(key, post.postId to index, att)
             }
         }
-        if (candidates.isEmpty()) return
+        if (candidates.isEmpty()) {
+            autoDownloadVoiceNotes(target, timeline)
+            return
+        }
         viewModelScope.launch {
             val found = withContext(Dispatchers.IO) {
                 buildMap {
@@ -1556,16 +1646,134 @@ class MlsGroupChatViewModel(
                             index = postIndex.second,
                             fileName = att.name,
                             mime = att.mime,
-                            expectedSize = att.size.takeIf { it > 0L }
+                            expectedSize = att.size.takeIf { it > 0L },
+                            voiceNote = att.voiceNote
                         )
                         if (path != null) put(key, path)
                     }
                 }
             }
-            if (found.isNotEmpty() && ids.value == target) {
-                local.value = local.value.copy(downloads = found + local.value.downloads)
+            if (ids.value != target) return@launch
+            if (found.isNotEmpty()) {
+                val cur = local.value
+                local.value = cur.copy(
+                    downloads = found + cur.downloads,
+                    failedDownloads = cur.failedDownloads - found.keys
+                )
+            }
+            autoDownloadVoiceNotes(target, latest)
+        }
+    }
+
+    private fun autoDownloadVoiceNotes(target: Ids, timeline: MlsTimelineState) {
+        if (timeline.readOnly != null) return
+        for (post in timeline.window.posts) {
+            if (post.state == MlsGroupPostState.Deleted || post.postId.isEmpty() || post.attachments.isEmpty()) continue
+            post.attachments.forEachIndexed { index, att ->
+                if (!att.voiceNote || att.expired || att.size !in 0L..org.ramflux.data.VoiceCacheIntegrity.MAX_AUTO_PRECACHE_BYTES) {
+                    return@forEachIndexed
+                }
+                val key = MlsGroupChatMapping.POSTED + post.logSeq + "/" + index
+                val cur = local.value
+                if (key in cur.downloads || key in cur.downloading || !autoDownloadAttempted.add(key)) return@forEachIndexed
+                local.value = cur.copy(
+                    downloading = cur.downloading + key,
+                    failedDownloads = cur.failedDownloads - key
+                )
+                viewModelScope.launch {
+                    val alreadyCached = withContext(Dispatchers.IO) {
+                        session.cachedAttachment(
+                            account = target.account,
+                            groupId = target.group,
+                            postId = post.postId,
+                            index = index,
+                            fileName = att.name,
+                            mime = att.mime,
+                            expectedSize = att.size.takeIf { it > 0L },
+                            voiceNote = true
+                        )
+                    }
+                    if (alreadyCached != null) {
+                        if (ids.value == target) {
+                            val now = local.value
+                            local.value = now.copy(
+                                downloading = now.downloading - key,
+                                downloads = now.downloads + (key to alreadyCached),
+                                failedDownloads = now.failedDownloads - key
+                            )
+                        }
+                        return@launch
+                    }
+                    val res = try {
+                        session.downloadAttachment(
+                            account = target.account,
+                            groupId = target.group,
+                            postId = post.postId,
+                            index = index,
+                            fileName = att.name,
+                            mime = att.mime,
+                            expectedSize = att.size.takeIf { it > 0L },
+                            voiceNote = true
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        if (ids.value == target) {
+                            val now = local.value
+                            local.value = now.copy(
+                                downloading = now.downloading - key,
+                                failedDownloads = now.failedDownloads + (key to "read_failed")
+                            )
+                        }
+                        return@launch
+                    }
+                    if (ids.value != target) return@launch
+                    when (res) {
+                        is ClientResult.Ready -> {
+                            val path = withContext(Dispatchers.IO) { res.value.takeIf { File(it).isFile } }
+                            if (ids.value != target) return@launch
+                            val now = local.value
+                            local.value = now.copy(
+                                downloading = now.downloading - key,
+                                downloads = if (path != null) now.downloads + (key to path) else now.downloads,
+                                failedDownloads = if (path != null) {
+                                    now.failedDownloads - key
+                                } else {
+                                    now.failedDownloads + (key to "read_failed")
+                                }
+                            )
+                        }
+                        is ClientResult.Failed -> {
+                            val code = org.ramflux.data.MediaRefusals.code(res.problem)
+                                ?: res.problem.statusName
+                                ?: res.problem.check
+                                ?: "failed"
+                            val now = local.value
+                            local.value = now.copy(
+                                downloading = now.downloading - key,
+                                failedDownloads = now.failedDownloads + (key to code)
+                            )
+                        }
+                        is ClientResult.Unavailable -> {
+                            val now = local.value
+                            local.value = now.copy(
+                                downloading = now.downloading - key,
+                                failedDownloads = now.failedDownloads + (key to "unavailable")
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private fun rearmOfflineVoiceAutoDownloads(target: Ids) {
+        val retryableFailedKeys = local.value.failedDownloads.entries
+            .filter { (k, code) -> k !in local.value.downloads && isOfflineVoiceErrorCode(code) }
+            .map { it.key }
+        if (retryableFailedKeys.isEmpty()) return
+        autoDownloadAttempted.removeAll(retryableFailedKeys.toSet())
+        autoDownloadVoiceNotes(target, latest)
     }
 
     private fun autoDownloadStickers(target: Ids, timeline: MlsTimelineState) {

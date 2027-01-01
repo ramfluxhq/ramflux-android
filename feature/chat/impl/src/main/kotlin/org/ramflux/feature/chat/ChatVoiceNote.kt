@@ -234,6 +234,41 @@ private val TRANSFERRING_VOICE_STATUSES = setOf(
     AttachmentStatus.SENDING
 )
 
+private val OFFLINE_VOICE_ERROR_TOKENS = setOf(
+    "networkingpending",
+    "offline",
+    "unavailable",
+    "authorityunavailable",
+    "notready",
+    "streamclosed",
+    "hostunreachable",
+    "transport",
+    "closed",
+    "deadlineexceeded",
+    "attachmentunavailableoffline"
+)
+
+private val EXPIRED_VOICE_ERROR_TOKENS = setOf(
+    "expired",
+    "attachmentexpired"
+)
+
+internal fun isOfflineVoiceErrorCode(raw: String?): Boolean {
+    val normalized = raw?.trim()?.lowercase(java.util.Locale.ROOT)?.replace("_", "") ?: return false
+    return normalized in OFFLINE_VOICE_ERROR_TOKENS
+}
+
+internal fun isExpiredVoiceErrorCode(raw: String?): Boolean {
+    val normalized = raw?.trim()?.lowercase(java.util.Locale.ROOT)?.replace("_", "") ?: return false
+    return normalized in EXPIRED_VOICE_ERROR_TOKENS
+}
+
+internal fun voiceTranscriptFailureResId(errorCode: String?): Int = when {
+    isExpiredVoiceErrorCode(errorCode) -> R.string.chat_voice_transcribe_expired
+    isOfflineVoiceErrorCode(errorCode) -> R.string.chat_voice_transcribe_offline
+    else -> R.string.voice_transcribe_failed
+}
+
 /**
  * Returns the next chronological playable voice-note attachment key after [finishedKey] in [rows]
  * (oldest-first order), skipping deleted/service/expired rows and stopping cleanly at the end.
@@ -340,8 +375,9 @@ internal class VoiceNotePlaybackCoordinator(
     fun onTapPlayPause(item: AttachmentItem, own: Boolean) {
         onBeforePlayProvider().invoke()
         val path = item.localPath
+        val localFileReady = !path.isNullOrEmpty() && java.io.File(path).isFile
         val locallyPlayable = item.status == AttachmentStatus.READY || (own && item.status == AttachmentStatus.UNSENT)
-        if (locallyPlayable && !path.isNullOrEmpty()) {
+        if (locallyPlayable && localFileReady) {
             pendingAutoPlayKey = null
             val started = player.toggle(item.key, path, item.mime, item.durationMs)
             if (started && !own && !item.voicePlayed) {
@@ -349,7 +385,8 @@ internal class VoiceNotePlaybackCoordinator(
             }
             return
         }
-        if (item.status in DOWNLOADABLE_VOICE_STATUSES) {
+        val missingReadyFile = item.status == AttachmentStatus.READY && !localFileReady
+        if (missingReadyFile || item.status in DOWNLOADABLE_VOICE_STATUSES || item.status == AttachmentStatus.WAITING) {
             player.pause()
             pendingAutoPlayKey = item.key
             onActionProvider().invoke(ChatAction.FetchVoiceNote(item.key))
@@ -395,13 +432,17 @@ internal class VoiceNotePlaybackCoordinator(
         val match = findVoiceNote(rows, wanted) ?: return
         val (row, item) = match
         val path = item.localPath
+        val localFileReady = !path.isNullOrEmpty() && java.io.File(path).isFile
         when {
-            item.status == AttachmentStatus.READY && !path.isNullOrEmpty() -> {
+            item.status == AttachmentStatus.READY && localFileReady -> {
                 pendingAutoPlayKey = null
                 val started = player.play(item.key, path, item.mime, item.durationMs)
                 if (started && !row.own && !item.voicePlayed) {
                     onActionProvider().invoke(ChatAction.MarkVoicePlayed(item.messageId))
                 }
+            }
+            item.status == AttachmentStatus.READY && !localFileReady -> {
+                pendingAutoPlayKey = null
             }
             item.status in TERMINAL_UNPLAYABLE_STATUSES || item.status == AttachmentStatus.FAILED -> {
                 pendingAutoPlayKey = null
@@ -707,7 +748,9 @@ internal fun VoiceNoteBubble(
                         )
                     }
                     if (!row.deleted) {
-                        val transcribeInteractive = !unplayable && row.delivery == null && row.groupDelivery == null
+                        val transcribeInteractive = (!unplayable || row.voiceTranscript is VoiceTranscriptUiState.Ready) &&
+                            row.delivery == null &&
+                            row.groupDelivery == null
                         VoiceTranscribeButton(
                             rowId = row.id,
                             transcriptState = row.voiceTranscript,
@@ -741,27 +784,35 @@ internal fun VoiceNoteBubble(
                                 .testTag("voice-unheard-" + item.key)
                         )
                     }
-                    if (item.status == AttachmentStatus.EXPIRED) {
-                        KitText(
-                            stringResource(R.string.chat_media_expired),
-                            style = kitStyle(theme.size_caption, FontWeight.Normal, metaInk, line = 1.2f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else if (item.status == AttachmentStatus.FAILED) {
-                        KitText(
-                            stringResource(R.string.chat_media_failed),
-                            style = kitStyle(theme.size_caption, FontWeight.Normal, theme.danger, line = 1.2f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                     Spacer(Modifier.weight(1f))
                     if (showFooterMeta) {
                         VoiceFooterStamp(row = row, own = own, time = time, metaColor = metaInk)
                     }
                 }
             }
+        }
+        if (item.localPath.isNullOrEmpty() && item.status == AttachmentStatus.EXPIRED) {
+            KitText(
+                stringResource(R.string.chat_voice_expired_uncached),
+                style = kitStyle(theme.size_caption, FontWeight.Normal, metaInk, line = TRANSCRIPT_CAPTION_LINE),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice-status-note-" + item.key)
+            )
+        } else if (item.localPath.isNullOrEmpty() && item.status == AttachmentStatus.FAILED) {
+            val failedText = item.note?.render()?.takeIf { it.isNotBlank() } ?: stringResource(R.string.chat_media_failed)
+            KitText(
+                failedText,
+                style = kitStyle(
+                    theme.size_caption,
+                    FontWeight.Normal,
+                    if (own) metaInk else theme.danger,
+                    line = TRANSCRIPT_CAPTION_LINE
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice-status-note-" + item.key)
+            )
         }
         if (!row.deleted) {
             VoiceTranscriptBodySection(
@@ -992,17 +1043,22 @@ private fun VoiceTranscriptBodySection(
                 primaryInk = primaryInk,
                 chipBg = chipBg,
                 chipBorder = chipBorder,
+                showRetry = true,
                 onRetry = { onAction(ChatAction.TranscribeVoiceNote(rowId, force = true)) }
             )
-            is VoiceTranscriptUiState.Failed -> VoiceTranscriptRetryRow(
-                rowId = rowId,
-                caption = stringResource(R.string.voice_transcribe_failed),
-                captionColor = if (own) metaInk else theme.danger,
-                primaryInk = primaryInk,
-                chipBg = chipBg,
-                chipBorder = chipBorder,
-                onRetry = { onAction(ChatAction.TranscribeVoiceNote(rowId, force = true)) }
-            )
+            is VoiceTranscriptUiState.Failed -> {
+                val expiredFailure = isExpiredVoiceErrorCode(transcriptState.errorCode)
+                VoiceTranscriptRetryRow(
+                    rowId = rowId,
+                    caption = stringResource(voiceTranscriptFailureResId(transcriptState.errorCode)),
+                    captionColor = if (expiredFailure || own) metaInk else theme.danger,
+                    primaryInk = primaryInk,
+                    chipBg = chipBg,
+                    chipBorder = chipBorder,
+                    showRetry = !expiredFailure,
+                    onRetry = { onAction(ChatAction.TranscribeVoiceNote(rowId, force = true)) }
+                )
+            }
             VoiceTranscriptUiState.Idle -> Unit
         }
     }
@@ -1017,6 +1073,7 @@ private fun VoiceTranscriptRetryRow(
     primaryInk: Color,
     chipBg: Color,
     chipBorder: Color,
+    showRetry: Boolean = true,
     onRetry: () -> Unit
 ) {
     val theme = LocalRFTheme.current
@@ -1033,29 +1090,31 @@ private fun VoiceTranscriptRetryRow(
                 .align(Alignment.CenterVertically)
                 .testTag("voice-transcript-status-" + rowId)
         )
-        Box(
-            Modifier
-                .align(Alignment.CenterVertically)
-                .sizeIn(minWidth = TRANSCRIBE_RETRY_HIT_W.dp, minHeight = TRANSCRIBE_RETRY_HIT_H.dp)
-                .clickable(role = Role.Button, onClick = onRetry)
-                .semantics { contentDescription = retryLabel }
-                .testTag("voice-transcript-retry-" + rowId),
-            contentAlignment = Alignment.CenterStart
-        ) {
+        if (showRetry) {
             Box(
                 Modifier
-                    .height(TRANSCRIBE_RETRY_HEIGHT.dp)
-                    .clip(RoundedCornerShape(TRANSCRIBE_RETRY_RADIUS.dp))
-                    .background(chipBg)
-                    .border(BORDER_STROKE.dp, chipBorder, RoundedCornerShape(TRANSCRIBE_RETRY_RADIUS.dp))
-                    .padding(horizontal = TRANSCRIBE_RETRY_PAD_H.dp),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.CenterVertically)
+                    .sizeIn(minWidth = TRANSCRIBE_RETRY_HIT_W.dp, minHeight = TRANSCRIBE_RETRY_HIT_H.dp)
+                    .clickable(role = Role.Button, onClick = onRetry)
+                    .semantics { contentDescription = retryLabel }
+                    .testTag("voice-transcript-retry-" + rowId),
+                contentAlignment = Alignment.CenterStart
             ) {
-                KitText(
-                    retryLabel,
-                    style = kitStyle(theme.size_caption, FontWeight.SemiBold, primaryInk, line = 1.1f),
-                    maxLines = 1
-                )
+                Box(
+                    Modifier
+                        .height(TRANSCRIBE_RETRY_HEIGHT.dp)
+                        .clip(RoundedCornerShape(TRANSCRIBE_RETRY_RADIUS.dp))
+                        .background(chipBg)
+                        .border(BORDER_STROKE.dp, chipBorder, RoundedCornerShape(TRANSCRIBE_RETRY_RADIUS.dp))
+                        .padding(horizontal = TRANSCRIBE_RETRY_PAD_H.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    KitText(
+                        retryLabel,
+                        style = kitStyle(theme.size_caption, FontWeight.SemiBold, primaryInk, line = 1.1f),
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

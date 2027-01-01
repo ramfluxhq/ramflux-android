@@ -139,6 +139,12 @@ interface MediaRepository {
      */
     suspend fun copyToOutbox(account: String, source: File, fileName: String, mime: String): StagedMedia? = null
 
+    /**
+     * Atomically persists settled outbound attachments into the account's verified private media store under
+     * canonical `(messageId, index)` before their outbox staging files are deleted.
+     */
+    suspend fun persistOutbound(account: String, conversation: String, messageId: String, items: List<StagedMedia>) = Unit
+
     /** Usage by conversation for the storage screen, read off the main thread. */
     suspend fun storage(account: String): MediaStorage = MediaStorage(usage(account), 0, emptyList())
 
