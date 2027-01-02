@@ -17,12 +17,14 @@ internal object RfMetrics {
     val disabledContainer = 0.12f
     val bubbleWidthFraction = 0.82f
     val agentRadiusRatio = 0.28f
+    val agentGlyphRatio = 0.56f
     val fullTurn = 360f
     val gutter = 16f
     val lineTight = 1.25f
     val lineTitle = 1.3f
     val lineBody = 1.45f
     val lineBubble = 1.35f
+    val lineBubbleInlineCode = 1.48f
     val lineSecondary = 1.4f
     val lineTallScript = 1.6f
     val buttonHeight = 52f
@@ -108,6 +110,9 @@ internal object RfMetrics {
     val segmentedPad = 2f
     val composerPad = 8f
     val composerRow = 44f
+    val composerAttachDisc = 36f
+    val composerAttachIcon = 18f
+    val composerBorder = 0.75f
     val capsuleRadius = 20f
     val capsulePadStart = 16f
     val capsulePad = 6f
@@ -256,4 +261,13 @@ internal object RfMetrics {
     val markdownColMin = 64f
     val markdownColMax = 200f
     val markdownInlineCodeAlpha = 0.14f
+    val markdownInlineCodeDarkAlpha = 0.14f
+    val markdownInlineCodeFontScale = 0.88f
+    val markdownInlineCodePadH = 2.5f
+    val markdownInlineCodeInsetV = 2f
+    val markdownInlineCodeRadius = 5f
+    val markdownCodeBlockDarkBgAlpha = 0.11f
+    val markdownCodeBlockDarkHeaderAlpha = 0.06f
+    val markdownCodeBlockDarkBorderAlpha = 0.16f
+    val markdownCodeBlockDarkDividerAlpha = 0.14f
 }

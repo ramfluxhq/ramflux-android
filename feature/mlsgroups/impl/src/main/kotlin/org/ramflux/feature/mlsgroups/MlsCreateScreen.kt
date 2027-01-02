@@ -122,7 +122,14 @@ fun MlsCreateScreen(state: MlsCreateUi, onAction: (MlsCreateAction) -> Unit, mod
                         KitRow(
                             label = contact.name,
                             onClick = { if (!state.creating) onAction(MlsCreateAction.ToggleContact(contact.id)) },
-                            leading = { KitAvatar(contact.name.take(1), CONTACT_AVATAR, KitAvatarKind.Person) },
+                            leading = {
+                                KitAvatar(
+                                    if (contact.ai) "" else contact.name.take(1),
+                                    CONTACT_AVATAR,
+                                    if (contact.ai) KitAvatarKind.Agent else KitAvatarKind.Person
+                                )
+                            },
+                            ai = contact.ai,
                             trailing = KitRowTrailing.None,
                             trailingContent = {
                                 KitCheckbox(

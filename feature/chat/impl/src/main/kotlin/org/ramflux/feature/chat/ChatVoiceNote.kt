@@ -160,36 +160,37 @@ private const val WAVE_CORNER_DP = 1.5f
 private const val WAVE_MIN_BAR_FRACTION = 0.12f
 private const val WAVE_BAR_DP = 2.5f
 private const val WAVE_GAP_DP = 2f
-private const val VOICE_BUBBLE_MIN_WIDTH = 248f
-private const val VOICE_BUBBLE_TARGET_WIDTH = 292f
+private const val VOICE_BUBBLE_MIN_WIDTH = 256f
+private const val VOICE_BUBBLE_TARGET_WIDTH = 304f
 private const val VOICE_BUBBLE_PAD_H = 12f
 private const val VOICE_BUBBLE_PAD_V = 10f
 private const val VOICE_PLAY_DISC = 40f
 private const val VOICE_PLAY_ICON = 18f
 private const val VOICE_ROW_GAP = 10f
 private const val VOICE_INNER_GAP = 6f
+private const val VOICE_META_GAP = 5f
 private const val VOICE_FOOTER_GAP = 4f
 private const val VOICE_QUOTE_PAD_H = 8f
 private const val VOICE_QUOTE_PAD_V = 4f
 private const val VOICE_QUOTE_BAR_W = 3f
 private const val VOICE_QUOTE_BAR_H = 24f
 private const val VOICE_QUOTE_RADIUS = 2f
-private const val SPEED_PILL_MIN_W = 36f
-private const val SPEED_PILL_HEIGHT = 24f
-private const val SPEED_PILL_PAD_H = 7f
-private const val SPEED_PILL_RADIUS = 12f
-private const val TRANSCRIBE_HIT_WIDTH = 44f
-private const val TRANSCRIBE_HIT_HEIGHT = 32f
-private const val TRANSCRIBE_PILL_WIDTH = 32f
-private const val TRANSCRIBE_PILL_HEIGHT = 24f
+private const val SPEED_PILL_MIN_W = 32f
+private const val SPEED_PILL_HEIGHT = 22f
+private const val SPEED_PILL_PAD_H = 6f
+private const val SPEED_PILL_RADIUS = 11f
+private const val TRANSCRIBE_PILL_WIDTH = 30f
+private const val TRANSCRIBE_PILL_HEIGHT = 22f
 private const val TRANSCRIBE_SPINNER_SIZE = 12f
 private const val TRANSCRIBE_SPINNER_STROKE = 1.8f
-private const val TRANSCRIBE_GLYPH_WIDE_W = 18f
-private const val TRANSCRIBE_GLYPH_CHEVRON_W = 12f
-private const val TRANSCRIBE_GLYPH_H = 11f
+private const val TRANSCRIBE_GLYPH_WIDE_W = 16f
+private const val TRANSCRIBE_GLYPH_CHEVRON_W = 11f
+private const val TRANSCRIBE_GLYPH_H = 10f
 private const val TRANSCRIBE_GLYPH_STROKE = 1.55f
-private const val TRANSCRIPT_DIVIDER_ALPHA = 0.30f
-private const val TRANSCRIPT_DIVIDER_DP = 0.5f
+private const val TRANSCRIPT_DIVIDER_DARK_ALPHA = 0.20f
+private const val TRANSCRIPT_DIVIDER_DP = 0.75f
+private const val VOICE_DARK_PILL_BG_ALPHA = 0.12f
+private const val VOICE_DARK_PILL_BORDER_ALPHA = 0.22f
 private const val TRANSCRIPT_BODY_LINE = 1.42f
 private const val TRANSCRIPT_CAPTION_LINE = 1.3f
 private const val TRANSCRIBE_RETRY_HEIGHT = 24f
@@ -252,6 +253,11 @@ private val EXPIRED_VOICE_ERROR_TOKENS = setOf(
     "expired",
     "attachmentexpired"
 )
+
+/** Returns the transcript hairline divider color: crisp 20% white on dark bubbles and line token on light bubbles. */
+@VisibleForTesting
+fun voiceTranscriptDividerColor(isDarkBubble: Boolean, lineColor: Color): Color =
+    if (isDarkBubble) Color.White.copy(alpha = TRANSCRIPT_DIVIDER_DARK_ALPHA) else lineColor
 
 internal fun isOfflineVoiceErrorCode(raw: String?): Boolean {
     val normalized = raw?.trim()?.lowercase(java.util.Locale.ROOT)?.replace("_", "") ?: return false
@@ -542,14 +548,15 @@ internal fun VoiceNoteBubble(
     val unplayable = item.status in TERMINAL_UNPLAYABLE_STATUSES
 
     val containerBg = if (own) theme.outgoing else theme.incoming
+    val isDarkBubble = own || containerBg.luminance() < DARK_LUMINANCE_THRESHOLD
     val primaryInk = if (own) theme.outgoing_text else theme.text
     val metaInk = if (own) theme.outgoing_meta else theme.incoming_meta
     val discBg = if (own) theme.outgoing_text else theme.accent
     val discGlyphTint = if (own) theme.outgoing else theme.on_accent
     val unplayedBarColor = primaryInk.copy(alpha = if (own) OWN_UNPLAYED_BAR_ALPHA else UNPLAYED_BAR_ALPHA)
     val quoteBg = if (own) theme.outgoing_quote else theme.incoming_quote
-    val speedBg = if (own) theme.outgoing_quote else theme.surface_white
-    val speedBorder = if (own) theme.outgoing_meta.copy(alpha = UNPLAYED_BAR_ALPHA) else theme.line_strong
+    val speedBg = if (isDarkBubble) Color.White.copy(alpha = VOICE_DARK_PILL_BG_ALPHA) else theme.surface
+    val speedBorder = if (isDarkBubble) Color.White.copy(alpha = VOICE_DARK_PILL_BORDER_ALPHA) else theme.line
 
     val progress = player?.progressFor(item.key, item.durationMs) ?: 0f
     val totalMs = (if (isActive) player.durationMs else null)?.takeIf { it > 0L }
@@ -701,35 +708,55 @@ internal fun VoiceNoteBubble(
             }
             Column(
                 Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(VOICE_FOOTER_GAP.dp)
+                verticalArrangement = Arrangement.spacedBy(VOICE_INNER_GAP.dp)
             ) {
+                val scrubEnabled = (item.status == AttachmentStatus.READY || (own && item.status == AttachmentStatus.UNSENT)) &&
+                    !item.localPath.isNullOrEmpty()
+                VoiceWaveformScrubber(
+                    bars = bars,
+                    progress = progress,
+                    playedColor = primaryInk,
+                    unplayedColor = unplayedBarColor,
+                    enabled = scrubEnabled,
+                    label = scrubLabel,
+                    onScrub = { fraction -> playback?.onScrub(item, fraction) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(BUBBLE_WAVE_HEIGHT.dp)
+                        .testTag("voice-waveform-" + item.key)
+                )
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("voice-meta-row-" + item.key),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(VOICE_INNER_GAP.dp)
+                    horizontalArrangement = Arrangement.spacedBy(VOICE_META_GAP.dp)
                 ) {
-                    val scrubEnabled = (item.status == AttachmentStatus.READY || (own && item.status == AttachmentStatus.UNSENT)) &&
-                        !item.localPath.isNullOrEmpty()
-                    VoiceWaveformScrubber(
-                        bars = bars,
-                        progress = progress,
-                        playedColor = primaryInk,
-                        unplayedColor = unplayedBarColor,
-                        enabled = scrubEnabled,
-                        label = scrubLabel,
-                        onScrub = { fraction -> playback?.onScrub(item, fraction) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(BUBBLE_WAVE_HEIGHT.dp)
-                            .testTag("voice-waveform-" + item.key)
+                    KitText(
+                        durationLabel,
+                        modifier = Modifier.testTag("voice-duration-" + item.key),
+                        style = kitStyle(theme.size_meta, FontWeight.Medium, metaInk, line = 1.2f)
+                            .copy(fontFeatureSettings = TABULAR_FEATURE),
+                        maxLines = 1
                     )
+                    if (!own && !item.voicePlayed && !unplayable) {
+                        Box(
+                            Modifier
+                                .size(UNHEARD_DOT_SIZE.dp)
+                                .clip(CircleShape)
+                                .background(theme.chart_1)
+                                .semantics { contentDescription = unheardLabel }
+                                .testTag("voice-unheard-" + item.key)
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
                     Box(
                         Modifier
                             .height(SPEED_PILL_HEIGHT.dp)
                             .widthIn(min = SPEED_PILL_MIN_W.dp)
                             .clip(RoundedCornerShape(SPEED_PILL_RADIUS.dp))
                             .background(speedBg)
-                            .border(BORDER_STROKE.dp, speedBorder, RoundedCornerShape(SPEED_PILL_RADIUS.dp))
+                            .border(HAIRLINE_STROKE.dp, speedBorder, RoundedCornerShape(SPEED_PILL_RADIUS.dp))
                             .clickable(
                                 enabled = player != null,
                                 role = Role.Button,
@@ -762,31 +789,15 @@ internal fun VoiceNoteBubble(
                             onAction = onAction
                         )
                     }
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(VOICE_INNER_GAP.dp)
-                ) {
-                    KitText(
-                        durationLabel,
-                        style = kitStyle(theme.size_meta, FontWeight.Medium, metaInk, line = 1.2f)
-                            .copy(fontFeatureSettings = TABULAR_FEATURE),
-                        maxLines = 1
-                    )
-                    if (!own && !item.voicePlayed && !unplayable) {
-                        Box(
-                            Modifier
-                                .size(UNHEARD_DOT_SIZE.dp)
-                                .clip(CircleShape)
-                                .background(theme.chart_1)
-                                .semantics { contentDescription = unheardLabel }
-                                .testTag("voice-unheard-" + item.key)
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
                     if (showFooterMeta) {
-                        VoiceFooterStamp(row = row, own = own, time = time, metaColor = metaInk)
+                        VoiceFooterStamp(
+                            row = row,
+                            own = own,
+                            time = time,
+                            primaryInk = primaryInk,
+                            metaColor = metaInk,
+                            modifier = Modifier.testTag("voice-stamp-" + item.key)
+                        )
                     }
                 }
             }
@@ -818,6 +829,7 @@ internal fun VoiceNoteBubble(
             VoiceTranscriptBodySection(
                 rowId = row.id,
                 own = own,
+                isDarkBubble = isDarkBubble,
                 transcriptState = row.voiceTranscript,
                 collapsed = row.voiceTranscriptCollapsed,
                 primaryInk = primaryInk,
@@ -861,7 +873,10 @@ private fun VoiceTranscribeButton(
     val glyphTint = if (enabled) ink else ink.copy(alpha = HALF)
     Box(
         Modifier
-            .sizeIn(minWidth = TRANSCRIBE_HIT_WIDTH.dp, minHeight = TRANSCRIBE_HIT_HEIGHT.dp)
+            .size(TRANSCRIBE_PILL_WIDTH.dp, TRANSCRIBE_PILL_HEIGHT.dp)
+            .clip(RoundedCornerShape(SPEED_PILL_RADIUS.dp))
+            .background(pillBg)
+            .border(HAIRLINE_STROKE.dp, pillBorder, RoundedCornerShape(SPEED_PILL_RADIUS.dp))
             .clickable(
                 enabled = clickableEnabled,
                 role = Role.Button,
@@ -880,30 +895,21 @@ private fun VoiceTranscribeButton(
             .testTag("voice-transcribe-btn-" + rowId),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier
-                .size(TRANSCRIBE_PILL_WIDTH.dp, TRANSCRIBE_PILL_HEIGHT.dp)
-                .clip(RoundedCornerShape(SPEED_PILL_RADIUS.dp))
-                .background(pillBg)
-                .border(BORDER_STROKE.dp, pillBorder, RoundedCornerShape(SPEED_PILL_RADIUS.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            when (transcriptState) {
-                is VoiceTranscriptUiState.Loading -> CircularProgressIndicator(
-                    modifier = Modifier.size(TRANSCRIBE_SPINNER_SIZE.dp),
-                    color = glyphTint,
-                    strokeWidth = TRANSCRIBE_SPINNER_STROKE.dp
-                )
-                is VoiceTranscriptUiState.Ready -> VoiceTranscribeGlyph(
-                    mode = if (collapsed) TranscribeGlyphMode.EXPAND_MORE_A else TranscribeGlyphMode.EXPAND_LESS,
+        when (transcriptState) {
+            is VoiceTranscriptUiState.Loading -> CircularProgressIndicator(
+                modifier = Modifier.size(TRANSCRIBE_SPINNER_SIZE.dp),
+                color = glyphTint,
+                strokeWidth = TRANSCRIBE_SPINNER_STROKE.dp
+            )
+            is VoiceTranscriptUiState.Ready -> VoiceTranscribeGlyph(
+                mode = if (collapsed) TranscribeGlyphMode.EXPAND_MORE_A else TranscribeGlyphMode.EXPAND_LESS,
+                tint = glyphTint
+            )
+            VoiceTranscriptUiState.Idle, VoiceTranscriptUiState.NoSpeech, is VoiceTranscriptUiState.Failed ->
+                VoiceTranscribeGlyph(
+                    mode = TranscribeGlyphMode.ARROW_TO_A,
                     tint = glyphTint
                 )
-                VoiceTranscriptUiState.Idle, VoiceTranscriptUiState.NoSpeech, is VoiceTranscriptUiState.Failed ->
-                    VoiceTranscribeGlyph(
-                        mode = TranscribeGlyphMode.ARROW_TO_A,
-                        tint = glyphTint
-                    )
-            }
         }
     }
 }
@@ -986,6 +992,7 @@ private fun VoiceTranscribeGlyph(mode: TranscribeGlyphMode, tint: Color) {
 private fun VoiceTranscriptBodySection(
     rowId: String,
     own: Boolean,
+    isDarkBubble: Boolean,
     transcriptState: VoiceTranscriptUiState,
     collapsed: Boolean,
     primaryInk: Color,
@@ -1006,9 +1013,11 @@ private fun VoiceTranscriptBodySection(
         verticalArrangement = Arrangement.spacedBy(VOICE_INNER_GAP.dp)
     ) {
         HorizontalDivider(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("voice-transcript-divider-" + rowId),
             thickness = TRANSCRIPT_DIVIDER_DP.dp,
-            color = metaInk.copy(alpha = TRANSCRIPT_DIVIDER_ALPHA)
+            color = voiceTranscriptDividerColor(isDarkBubble, theme.line)
         )
         when (transcriptState) {
             is VoiceTranscriptUiState.Loading -> {
@@ -1121,7 +1130,14 @@ private fun VoiceTranscriptRetryRow(
 }
 
 @Composable
-private fun VoiceFooterStamp(row: MessageItem, own: Boolean, time: String?, metaColor: Color) {
+private fun VoiceFooterStamp(
+    row: MessageItem,
+    own: Boolean,
+    time: String?,
+    primaryInk: Color,
+    metaColor: Color,
+    modifier: Modifier = Modifier
+) {
     val theme = LocalRFTheme.current
     val pending = row.delivery == LocalDelivery.QUEUED || row.delivery == LocalDelivery.SENDING ||
         (row.groupDelivery != null && row.groupDelivery.kind != GroupDeliveryKind.NOT_SENT)
@@ -1131,6 +1147,7 @@ private fun VoiceFooterStamp(row: MessageItem, own: Boolean, time: String?, meta
         else -> time
     }
     Row(
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(VOICE_FOOTER_GAP.dp)
     ) {
@@ -1145,7 +1162,7 @@ private fun VoiceFooterStamp(row: MessageItem, own: Boolean, time: String?, meta
         if (own && !row.deleted) {
             when {
                 pending -> KitIcon("clock-3", RECEIPT_ICON_SIZE, metaColor)
-                row.receipt == Receipt.READ -> KitIcon("check-check", RECEIPT_ICON_SIZE, theme.chart_1)
+                row.receipt == Receipt.READ -> KitIcon("check-check", RECEIPT_ICON_SIZE, primaryInk)
                 row.receipt == Receipt.DELIVERED -> KitIcon("check-check", RECEIPT_ICON_SIZE, metaColor)
                 row.receipt == Receipt.SENT -> KitIcon("check", RECEIPT_ICON_SIZE, metaColor)
             }

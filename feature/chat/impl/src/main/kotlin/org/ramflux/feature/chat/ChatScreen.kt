@@ -3,6 +3,7 @@
 
 package org.ramflux.feature.chat
 import androidx.activity.compose.BackHandler
+import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -672,6 +673,19 @@ private class BubbleAnchors {
     }
 }
 
+/** Resolves the avatar kind for [ChatHeader]: groups and unnamed threads are circles, AI agents are squircles. */
+@VisibleForTesting
+fun chatHeaderAvatarKind(isGroup: Boolean, isAi: Boolean, hasInitial: Boolean): KitAvatarKind = when {
+    isGroup -> KitAvatarKind.Channel
+    isAi -> KitAvatarKind.Agent
+    !hasInitial -> KitAvatarKind.Channel
+    else -> KitAvatarKind.Person
+}
+
+/** Shows reaction counts whenever at least one reactor is present, matching Desktop and iOS. */
+@VisibleForTesting
+fun shouldShowReactionCount(count: Int): Boolean = count >= 1
+
 @Composable
 private fun ChatHeader(
     state: ChatState,
@@ -705,25 +719,21 @@ private fun ChatHeader(
     val locale = LocalConfiguration.current.locales[0]
     val initial = peerTitle?.let { String(Character.toChars(it.codePointAt(0))).uppercase(locale) }
     val group = state.groupId != null
+    val avatarKind = chatHeaderAvatarKind(isGroup = group, isAi = state.titleAi, hasInitial = initial != null)
     val audioCallable = !group && (!state.titleAi || state.agentVoiceCallCapable) && (state.loaded || !state.loading)
     val videoCallable = !group && !state.titleAi && (state.loaded || !state.loading)
     KitChatHeader(
         title,
         null,
         {
-            if (group) {
-                KitAvatar(
-                    initial.orEmpty(),
-                    AVATAR,
-                    KitAvatarKind.Channel,
-                    imagePath = state.peerAvatarPath,
-                    imageCacheKey = state.peerAvatarCacheKey
-                )
-            } else if (initial == null) {
-                KitAvatar("", AVATAR, KitAvatarKind.Channel)
-            } else {
-                KitAvatar(initial, AVATAR, KitAvatarKind.Person, imagePath = state.peerAvatarPath)
-            }
+            KitAvatar(
+                label = if (avatarKind == KitAvatarKind.Agent) "" else initial.orEmpty(),
+                size = AVATAR,
+                kind = avatarKind,
+                tag = "chat-header-avatar",
+                imagePath = state.peerAvatarPath,
+                imageCacheKey = if (group) state.peerAvatarCacheKey else null
+            )
         },
         if (rooted) {
             null
@@ -1383,7 +1393,7 @@ private fun Reactions(
             } else {
                 Bidi.sanitize(reaction.token, UntrustedKind.Excerpt)
             }
-            val label = if (reaction.count > 1) {
+            val label = if (shouldShowReactionCount(reaction.count)) {
                 stringResource(R.string.chat_reaction_count, token, reaction.count)
             } else {
                 token
@@ -1397,7 +1407,7 @@ private fun Reactions(
             val shape = RoundedCornerShape(theme.radius_chip.dp)
             val fill = if (reaction.mine) theme.selected else theme.surface_white
             val strokeWidth = REACTION_PILL_STROKE.dp
-            val strokeColor = if (reaction.mine) theme.line_strong else theme.line_soft
+            val strokeColor = if (reaction.mine) theme.line_strong else theme.line
             val textColor = if (reaction.mine) theme.text else theme.secondary
             val weight = if (reaction.mine) {
                 androidx.compose.ui.text.font.FontWeight.SemiBold
@@ -1452,7 +1462,8 @@ private fun Reactions(
             ) {
                 KitText(
                     label,
-                    style = kitStyle(theme.size_meta, weight, textColor, SELECT_TEXT_LINE)
+                    style = kitStyle(theme.size_meta, weight, textColor, REACTION_PILL_TEXT_LINE)
+                        .copy(fontFeatureSettings = "tnum")
                 )
             }
         }
@@ -2289,12 +2300,13 @@ private const val MENTION_OVERLAY_ELEVATION_SCALE = 0.25f
 private const val MENTION_AVATAR = 32f
 private const val SELECT_TEXT_LINE = 1.45f
 private const val REACTION_PILL_MIN_HEIGHT = 26f
-private const val REACTION_PILL_MIN_WIDTH = 36f
+private const val REACTION_PILL_MIN_WIDTH = 42f
 private const val REACTION_PILL_STROKE = 0.75f
-private const val REACTION_PILL_H_PAD_SCALE = 0.5f
-private const val REACTION_PILL_V_PAD_SCALE = 0.125f
-private const val REACTION_PILL_GAP_SCALE = 0.25f
+private const val REACTION_PILL_H_PAD_SCALE = 0.625f
+private const val REACTION_PILL_V_PAD_SCALE = 0.1875f
+private const val REACTION_PILL_GAP_SCALE = 0.375f
 private const val REACTION_PILL_INNER_GAP_SCALE = 0.25f
+private const val REACTION_PILL_TEXT_LINE = 1.2f
 private const val TRAY_MAX_FRACTION = 0.48f
 private const val TRAY_MIN_HEIGHT = 160f
 private const val MESSAGE_SPACE = .625f

@@ -71,8 +71,8 @@
     "dark": "#1A1E27"
    },
    "rf-outgoing": {
-    "light": "#2B3550",
-    "dark": "#2E3A5C"
+    "light": "#161920",
+    "dark": "#252A36"
    },
    "rf-success": {
     "light": "#16794F",
@@ -103,12 +103,12 @@
     "dark": "#F5F7FA"
    },
    "rf-outgoing-meta": {
-    "light": "#B4BDD2",
-    "dark": "#B4BED6"
+    "light": "#A7AEBC",
+    "dark": "#9CA4B3"
    },
    "rf-outgoing-quote": {
-    "light": "#38425F",
-    "dark": "#36426A"
+    "light": "#242934",
+    "dark": "#343B4B"
    },
    "rf-incoming-meta": {
     "light": "#646B7B",

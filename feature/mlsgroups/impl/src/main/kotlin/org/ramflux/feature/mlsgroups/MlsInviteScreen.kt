@@ -222,7 +222,14 @@ fun MlsInviteScreen(
                                 onClick = {
                                     if (!state.sendingContacts) onAction(MlsInviteAction.ToggleContact(contact.id))
                                 },
-                                leading = { KitAvatar(contact.name.take(1), CONTACT_AVATAR, KitAvatarKind.Person) },
+                                leading = {
+                                    KitAvatar(
+                                        if (contact.ai) "" else contact.name.take(1),
+                                        CONTACT_AVATAR,
+                                        if (contact.ai) KitAvatarKind.Agent else KitAvatarKind.Person
+                                    )
+                                },
+                                ai = contact.ai,
                                 trailing = KitRowTrailing.None,
                                 trailingContent = {
                                     KitCheckbox(

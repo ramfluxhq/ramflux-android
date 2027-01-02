@@ -3,6 +3,7 @@
 
 package org.ramflux.feature.chat
 
+import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -63,9 +64,9 @@ internal fun ChatTaskCard(item: TaskItem, cap: Dp, modifier: Modifier, onAction:
                 .fillMaxWidth()
                 .border(TASK_HAIRLINE.dp, theme.line_soft, cardShape)
                 .background(theme.surface_white, cardShape)
-                .padding(TASK_PAD.dp)
-                .testTag("chat-task-" + task.id),
-            verticalArrangement = Arrangement.spacedBy((gap * TASK_HALF).dp)
+                .testTag("chat-task-" + task.id)
+                .padding(horizontal = TASK_PAD_H.dp, vertical = TASK_PAD_V.dp),
+            verticalArrangement = Arrangement.spacedBy((gap * TASK_SECTION_GAP).dp)
         ) {
             if (!item.standaloneApproval) {
                 TaskHeader(task.title, task.state)
@@ -268,17 +269,50 @@ private fun TaskStepsSection(taskId: String, taskState: String, steps: List<Task
     }
 }
 
+/** True when a task result fits cleanly on one compact horizontal row instead of a tall stacked block. */
+@VisibleForTesting
+fun isCompactSingleLineResult(result: String, expanded: Boolean): Boolean {
+    if (expanded) return false
+    val trimmed = result.trim()
+    return trimmed.isNotEmpty() && trimmed.indexOf(TASK_LINE_BREAK) < 0 && trimmed.length <= RESULT_INLINE_MAX_CHARS
+}
+
 @Composable
 private fun TaskResultSection(result: String, expanded: Boolean) {
     val theme = LocalRFTheme.current
     val gap = theme.gap
-    // The result is a code block: mono, at most four lines until the steps are expanded.
+    val blockShape = RoundedCornerShape(theme.radius_md.dp)
+    if (isCompactSingleLineResult(result, expanded)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(theme.surface, blockShape)
+                .testTag("chat-task-result")
+                .padding(horizontal = (gap * TASK_HALF).dp, vertical = (gap * TASK_RESULT_INLINE_PAD_V).dp),
+            horizontalArrangement = Arrangement.spacedBy((gap * TASK_HALF).dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            KitText(
+                text = stringResource(R.string.chat_task_result_label),
+                style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, theme.secondary, TASK_LINE_TITLE),
+                maxLines = 1
+            )
+            UntrustedText(
+                value = result.trim(),
+                kind = UntrustedKind.Excerpt,
+                style = kitMonoStyle(theme.size_meta, theme.text, line = TASK_LINE_TITLE),
+                maxLines = 1
+            )
+        }
+        return
+    }
+    // Multi-line or long results stay stacked as a mono block, capped until expanded.
     Column(
         Modifier
             .fillMaxWidth()
-            .background(theme.surface, RoundedCornerShape(theme.radius_md.dp))
-            .padding(horizontal = (gap * TASK_HALF).dp, vertical = (gap * TASK_THIRD).dp)
-            .testTag("chat-task-result"),
+            .background(theme.surface, blockShape)
+            .testTag("chat-task-result")
+            .padding(horizontal = (gap * TASK_HALF).dp, vertical = (gap * TASK_THIRD).dp),
         verticalArrangement = Arrangement.spacedBy((gap * TASK_EIGHTH).dp)
     ) {
         KitText(
@@ -558,16 +592,20 @@ private const val PRX_BRIDGE_TOOL_NAME = "prx_pending_approval"
 private const val TASK_STATE_PROPOSED = "proposed"
 private val ACTIVE_STEP_STATES = setOf("running", "needs_me", "failed")
 private const val TASK_HALF = 0.5f
+private const val TASK_SECTION_GAP = 0.375f
 private const val TASK_QUARTER = 0.25f
 private const val TASK_EIGHTH = 0.125f
+private const val TASK_RESULT_INLINE_PAD_V = 0.3125f
 private const val TASK_LINE_TITLE = 1.3f
 private const val TASK_LINE_BODY = 1.4f
 private const val TASK_LINE_BREAK = '\n'
 private const val TASK_THIRD = 0.375f
-private const val TASK_PAD = 12f
+private const val TASK_PAD_H = 12f
+private const val TASK_PAD_V = 10f
 private const val TASK_HAIRLINE = 0.75f
 private const val TASK_ICON = 16f
 private const val RESULT_COLLAPSED_LINES = 4
+private const val RESULT_INLINE_MAX_CHARS = 40
 private const val TOOL_NAME_MAX = 48
 private const val ASCII_LIMIT = 128
 private const val TOOL_NAME_PUNCTUATION = "_.:/-"

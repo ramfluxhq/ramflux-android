@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,17 +25,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -59,47 +65,123 @@ internal fun SettingsGroup(title: String, content: @Composable ColumnScope.() ->
     KitSectionCard(title = title, content = content)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 internal fun LazyListScope.generalPage(state: SettingsState, onAction: (SettingsAction) -> Unit) {
-    // The board leaves a band of air under the header before the first group.
-    item("top") { Spacer(Modifier.height(LocalRFTheme.current.gap.dp)) }
     if (state.accountLabel != null) {
         item("profile-avatar") {
             val theme = LocalRFTheme.current
+            val cardShape = RoundedCornerShape(theme.radius_card.dp)
+            val displayName = state.accountLabel.ifEmpty { stringResource(R.string.settings_account_name_fallback) }
+            val handle = state.usernameName?.trim()?.takeIf { it.isNotEmpty() }?.let { USERNAME_AT_CHAR.toString() + it }
+            val shortId = state.accountShortId?.trim()?.takeIf { it.isNotEmpty() }
+            val changeAvatarLabel = stringResource(R.string.settings_avatar_change)
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.medium)
+                    .clip(cardShape)
                     .background(theme.surface_white)
-                    .padding(theme.gap.dp),
-                verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                    .border(PROFILE_HAIRLINE.dp, theme.line_soft, cardShape)
+                    .padding(horizontal = theme.gap.dp, vertical = PROFILE_CARD_PAD_V.dp)
+                    .testTag("settings-profile-header"),
+                verticalArrangement = Arrangement.spacedBy(PROFILE_SECTION_GAP.dp)
             ) {
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable(role = Role.Button) { onAction(SettingsAction.Page(SettingsPage.ACCOUNT)) }
-                        .testTag("settings-profile-card"),
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)
+                    horizontalArrangement = Arrangement.spacedBy(PROFILE_ROW_GAP.dp)
                 ) {
-                    KitAccountAvatar(
-                        name = state.accountLabel,
-                        accountId = state.accountId,
-                        size = 56f,
-                        tag = "settings-own-avatar",
-                        imagePath = state.avatar.localPath
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy((theme.gap * .25f).dp)) {
-                        Text(
-                            state.accountLabel.ifEmpty { stringResource(R.string.settings_account_name_fallback) },
-                            color = theme.text,
-                            style = MaterialTheme.typography.titleMedium
+                    Box(
+                        Modifier
+                            .size(PROFILE_AVATAR_SIZE.dp)
+                            .clickable(
+                                enabled = !state.avatar.working,
+                                role = Role.Button,
+                                onClickLabel = changeAvatarLabel
+                            ) { onAction(SettingsAction.PickAvatar) }
+                    ) {
+                        KitAccountAvatar(
+                            name = state.accountLabel,
+                            accountId = state.accountId,
+                            size = PROFILE_AVATAR_SIZE,
+                            tag = "settings-own-avatar",
+                            imagePath = state.avatar.localPath
                         )
-                        if (state.avatar.working) {
-                            KitMeta(stringResource(R.string.settings_avatar_updating), tag = "settings-avatar-working")
+                    }
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(PROFILE_ACTION_GAP.dp)
+                    ) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(theme.radius_sm.dp))
+                                .clickable(role = Role.Button) { onAction(SettingsAction.Page(SettingsPage.ACCOUNT)) }
+                                .testTag("settings-profile-card"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(PROFILE_ACTION_GAP.dp)
+                        ) {
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(PROFILE_META_GAP.dp)
+                            ) {
+                                KitText(
+                                    displayName,
+                                    style = kitStyle(theme.size_subheading, FontWeight.SemiBold, theme.text, PROFILE_LINE_TITLE),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                when {
+                                    handle != null -> KitText(
+                                        handle,
+                                        style = kitStyle(theme.size_meta, FontWeight.Normal, theme.secondary, PROFILE_LINE_TITLE),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    shortId != null -> KitText(
+                                        shortId,
+                                        style = kitMonoStyle(theme.size_meta, theme.secondary, line = PROFILE_LINE_TITLE),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (state.avatar.working) {
+                                    KitMeta(stringResource(R.string.settings_avatar_updating), tag = "settings-avatar-working")
+                                }
+                            }
+                            KitIcon("chevron-right", CHEVRON_SIZE, theme.control)
+                        }
+                        if (!state.avatar.confirmRemove) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(PROFILE_ACTION_GAP.dp),
+                                verticalArrangement = Arrangement.spacedBy(PROFILE_PILL_GAP.dp)
+                            ) {
+                                ProfileActionPill(
+                                    label = changeAvatarLabel,
+                                    icon = "camera",
+                                    fill = theme.surface,
+                                    border = theme.line_soft,
+                                    ink = theme.text,
+                                    enabled = !state.avatar.working,
+                                    loading = state.avatar.working,
+                                    tag = "settings-avatar-change",
+                                    onClick = { onAction(SettingsAction.PickAvatar) }
+                                )
+                                if (state.avatar.hasAvatar) {
+                                    ProfileActionPill(
+                                        label = stringResource(R.string.settings_avatar_remove),
+                                        icon = null,
+                                        fill = theme.danger_bg,
+                                        border = Color.Transparent,
+                                        ink = theme.danger,
+                                        enabled = !state.avatar.working,
+                                        loading = false,
+                                        tag = "settings-avatar-remove",
+                                        onClick = { onAction(SettingsAction.RequestRemoveAvatar) }
+                                    )
+                                }
+                            }
                         }
                     }
-                    KitIcon("chevron-right", CHEVRON_SIZE, theme.control)
                 }
                 state.avatar.problem?.let { problem ->
                     KitTipBar(problem.render(), "circle-alert", Modifier.testTag("settings-avatar-problem"))
@@ -110,44 +192,26 @@ internal fun LazyListScope.generalPage(state: SettingsState, onAction: (Settings
                         stringResource(R.string.settings_avatar_remove_confirm_body),
                         KitWarningTone.Warning
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(PROFILE_ACTION_GAP.dp)) {
                         KitButton(
                             stringResource(R.string.settings_cancel),
                             { onAction(SettingsAction.CancelRemoveAvatar) },
                             Modifier.weight(1f),
                             kind = KitButtonKind.Secondary,
-                            tag = "settings-avatar-remove-cancel"
+                            size = KitButtonSize.Card,
+                            tag = "settings-avatar-remove-cancel",
+                            tagTarget = true
                         )
                         KitButton(
                             stringResource(R.string.settings_avatar_remove),
                             { onAction(SettingsAction.ConfirmRemoveAvatar) },
                             Modifier.weight(1f),
                             kind = KitButtonKind.Destructive,
+                            size = KitButtonSize.Card,
                             enabled = !state.avatar.working,
-                            tag = "settings-avatar-remove-confirm"
+                            tag = "settings-avatar-remove-confirm",
+                            tagTarget = true
                         )
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(theme.gap.dp)) {
-                        KitButton(
-                            stringResource(R.string.settings_avatar_change),
-                            { onAction(SettingsAction.PickAvatar) },
-                            Modifier.weight(1f),
-                            kind = KitButtonKind.Secondary,
-                            enabled = !state.avatar.working,
-                            loading = state.avatar.working,
-                            tag = "settings-avatar-change"
-                        )
-                        if (state.avatar.hasAvatar) {
-                            KitButton(
-                                stringResource(R.string.settings_avatar_remove),
-                                { onAction(SettingsAction.RequestRemoveAvatar) },
-                                Modifier.weight(1f),
-                                kind = KitButtonKind.Destructive,
-                                enabled = !state.avatar.working,
-                                tag = "settings-avatar-remove"
-                            )
-                        }
                     }
                 }
             }
@@ -1632,6 +1696,48 @@ internal fun AccountExitDialog(state: SettingsState, onAction: (SettingsAction) 
     }
 }
 
+@Composable
+private fun ProfileActionPill(
+    label: String,
+    icon: String?,
+    fill: Color,
+    border: Color,
+    ink: Color,
+    enabled: Boolean,
+    loading: Boolean,
+    tag: String,
+    onClick: () -> Unit
+) {
+    val theme = LocalRFTheme.current
+    val shape = RoundedCornerShape(theme.radius_chip.dp)
+    Row(
+        Modifier
+            .heightIn(min = PROFILE_PILL_HEIGHT.dp)
+            .alpha(if (enabled) 1f else PROFILE_DISABLED_ALPHA)
+            .clip(shape)
+            .background(fill, shape)
+            .then(if (border != Color.Transparent) Modifier.border(PROFILE_HAIRLINE.dp, border, shape) else Modifier)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .padding(horizontal = PROFILE_PILL_PAD_H.dp, vertical = PROFILE_PILL_PAD_V.dp)
+            .testTag(tag),
+        horizontalArrangement = Arrangement.spacedBy(PROFILE_PILL_ICON_GAP.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (loading) {
+            KitSpinner(PROFILE_PILL_ICON, ink)
+        } else if (icon != null) {
+            KitIcon(icon, PROFILE_PILL_ICON, ink)
+        }
+        KitText(
+            label,
+            style = kitStyle(theme.size_secondary, FontWeight.Medium, ink, PROFILE_LINE_TITLE),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 /** The acknowledgement row's least height: a 48 dp touch target. */
 private const val MIN_TOUCH = 48
 private const val DIALOG_STROKE = 1f
@@ -1639,3 +1745,19 @@ private const val CHEVRON_SIZE = 14f
 private const val COPIED_RESET_MS = 2_000L
 private const val USERNAME_STATE_COMMITTED = "committed"
 private const val USERNAME_STATE_PENDING = "pending"
+private const val USERNAME_AT_CHAR = '@'
+private const val PROFILE_AVATAR_SIZE = 56f
+private const val PROFILE_CARD_PAD_V = 14f
+private const val PROFILE_ROW_GAP = 12f
+private const val PROFILE_SECTION_GAP = 10f
+private const val PROFILE_ACTION_GAP = 8f
+private const val PROFILE_PILL_GAP = 6f
+private const val PROFILE_META_GAP = 2f
+private const val PROFILE_HAIRLINE = 0.75f
+private const val PROFILE_PILL_HEIGHT = 32f
+private const val PROFILE_PILL_PAD_H = 12f
+private const val PROFILE_PILL_PAD_V = 6f
+private const val PROFILE_PILL_ICON = 14f
+private const val PROFILE_PILL_ICON_GAP = 6f
+private const val PROFILE_LINE_TITLE = 1.3f
+private const val PROFILE_DISABLED_ALPHA = 0.45f

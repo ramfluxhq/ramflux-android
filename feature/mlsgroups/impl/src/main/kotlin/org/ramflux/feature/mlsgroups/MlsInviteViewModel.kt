@@ -121,7 +121,7 @@ class MlsInviteViewModel(
             if (account == accountId) {
                 val items = loaded.mapNotNull { c ->
                     val root = c.root?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    MlsInviteContactUi(c.id, c.name?.takeIf { it.isNotBlank() } ?: c.principal, root)
+                    MlsInviteContactUi(c.id, c.name?.takeIf { it.isNotBlank() } ?: c.principal, root, ai = c.ai)
                 }.toImmutableList()
                 local.value = local.value.copy(contacts = items)
             }

@@ -90,7 +90,7 @@ internal fun agentGlyph(size: Float): Float = when (size) {
     RfMetrics.avatar52 -> RfMetrics.glyph28
     RfMetrics.avatar72 -> RfMetrics.glyph40
     RfMetrics.approvalAvatar -> RfMetrics.glyph14
-    else -> (size * RfMetrics.lineTight).roundToInt().toFloat()
+    else -> (size * RfMetrics.agentGlyphRatio).roundToInt().coerceAtLeast(1).toFloat()
 }
 
 @Composable

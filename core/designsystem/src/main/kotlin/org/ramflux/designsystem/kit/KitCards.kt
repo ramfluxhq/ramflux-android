@@ -84,5 +84,5 @@ fun KitDisclosureRow(label: String, expanded: Boolean, onClick: () -> Unit, modi
 fun kitMonoStyle(size: Float, color: Color, weight: FontWeight = FontWeight.Normal, line: Float = RfMetrics.lineSecondary): TextStyle =
     kitStyle(size, weight, color, line, RfFonts.mono)
 
-private const val DISCLOSURE_HEIGHT = 32f
+private const val DISCLOSURE_HEIGHT = 24f
 private const val DISCLOSURE_ICON = 14f

@@ -32,14 +32,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text as semanticsText
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -47,10 +56,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.LocalRFTheme
 import org.ramflux.designsystem.UntrustedKind
+import org.ramflux.generated.RFTheme
 
 enum class KitTableAlign { Start, Center, End }
 
@@ -68,6 +80,108 @@ sealed interface KitMarkdownBlock {
     data class CodeBlock(val language: String, val code: String) : KitMarkdownBlock
 }
 
+/** Annotation tag attached to inline code spans so [KitMarkdown] draws rounded translucent pills behind them. */
+const val INLINE_CODE_TAG = "rf-code"
+
+/** Visual styling for inline code pills based on whether the host bubble is dark or light. */
+data class InlineCodePillStyle(val pillFill: Color, val fontScale: Float)
+
+/** Visual styling for fenced/multi-line code containers based on whether the host bubble is dark or light. */
+data class CodeBlockPalette(
+    val containerBg: Color,
+    val headerBg: Color,
+    val border: Color,
+    val divider: Color,
+    val codeInk: Color,
+    val metaInk: Color
+)
+
+/** One visual line pill rect computed for an inline code span. */
+internal data class InlineCodePillRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
+
+/** Returns translucent white pill styling on dark bubbles and warm neutral tint on light bubbles. */
+fun inlineCodePillStyle(onDarkBubble: Boolean, theme: RFTheme): InlineCodePillStyle = InlineCodePillStyle(
+    pillFill = if (onDarkBubble) {
+        Color.White.copy(alpha = RfMetrics.markdownInlineCodeDarkAlpha)
+    } else {
+        theme.surface
+    },
+    fontScale = RfMetrics.markdownInlineCodeFontScale
+)
+
+/** Returns translucent white container styling on dark bubbles and warm neutral card styling on light bubbles. */
+fun codeBlockPalette(onDarkBubble: Boolean, theme: RFTheme, textColor: Color, metaColor: Color): CodeBlockPalette = if (onDarkBubble) {
+    CodeBlockPalette(
+        containerBg = Color.White.copy(alpha = RfMetrics.markdownCodeBlockDarkBgAlpha),
+        headerBg = Color.White.copy(alpha = RfMetrics.markdownCodeBlockDarkHeaderAlpha),
+        border = Color.White.copy(alpha = RfMetrics.markdownCodeBlockDarkBorderAlpha),
+        divider = Color.White.copy(alpha = RfMetrics.markdownCodeBlockDarkDividerAlpha),
+        codeInk = textColor,
+        metaInk = metaColor
+    )
+} else {
+    CodeBlockPalette(
+        containerBg = theme.surface,
+        headerBg = theme.surface_white,
+        border = theme.line,
+        divider = theme.line,
+        codeInk = theme.text,
+        metaInk = theme.secondary
+    )
+}
+
+/**
+ * Computes per-line rounded background rects for an inline code span `[start, end)` inside [layoutResult].
+ * Each line rect is inset vertically by [insetVPx] (clamped to keep vertical separation on wrapped lines)
+ * and padded horizontally by [padHPx] within `[0, maxWidth]`, preventing jagged colliding slabs.
+ */
+internal fun computeInlineCodePillRects(
+    layoutResult: TextLayoutResult,
+    start: Int,
+    end: Int,
+    padHPx: Float,
+    insetVPx: Float,
+    maxWidth: Float
+): List<InlineCodePillRect> {
+    val text = layoutResult.layoutInput.text
+    val safeStart = start.coerceAtLeast(0)
+    val safeEnd = end.coerceAtMost(text.length)
+    if (safeStart >= safeEnd) return emptyList()
+    val startLine = layoutResult.getLineForOffset(safeStart)
+    val endLine = layoutResult.getLineForOffset((safeEnd - 1).coerceAtLeast(safeStart))
+    val rects = ArrayList<InlineCodePillRect>(endLine - startLine + 1)
+    for (line in startLine..endLine) {
+        val lineStart = maxOf(safeStart, layoutResult.getLineStart(line))
+        val lineEnd = minOf(safeEnd, layoutResult.getLineEnd(line, visibleEnd = true))
+        if (lineEnd <= lineStart) continue
+        var minLeft = Float.POSITIVE_INFINITY
+        var maxRight = Float.NEGATIVE_INFINITY
+        for (offset in lineStart until lineEnd) {
+            val ch = text[offset]
+            if (ch == CHAR_LF || ch == CHAR_CR) continue
+            val box = layoutResult.getBoundingBox(offset)
+            if (box.right > box.left) {
+                if (box.left < minLeft) minLeft = box.left
+                if (box.right > maxRight) maxRight = box.right
+            }
+        }
+        if (!minLeft.isFinite() || !maxRight.isFinite() || maxRight <= minLeft) continue
+        val lineTop = layoutResult.getLineTop(line)
+        val lineBottom = layoutResult.getLineBottom(line)
+        val lineHeight = (lineBottom - lineTop).coerceAtLeast(0f)
+        val effectiveInset = minOf(insetVPx, lineHeight * INLINE_CODE_MAX_INSET_FRACTION)
+        val rectTop = lineTop + effectiveInset
+        val rectBottom = (lineBottom - effectiveInset).coerceAtLeast(rectTop)
+        val rectLeft = (minLeft - padHPx).coerceAtLeast(0f)
+        val clampedMax = maxOf(maxWidth, maxRight)
+        val rectRight = (maxRight + padHPx).coerceAtMost(clampedMax)
+        if (rectRight > rectLeft && rectBottom > rectTop) {
+            rects.add(InlineCodePillRect(rectLeft, rectTop, rectRight, rectBottom))
+        }
+    }
+    return rects
+}
+
 /**
  * Returns true when [text] contains Markdown block or inline syntax that benefits from [KitMarkdown].
  * Plain chat messages return false so they render identically through [KitText].
@@ -79,6 +193,7 @@ fun hasMarkdownSyntax(text: String): Boolean {
         val line = lines[i]
         val trimmed = line.trim()
         if (isFenceLine(trimmed)) return true
+        if (findMultilineBacktickEnd(lines, i) != null) return true
         if (isHorizontalRule(trimmed)) return true
         if (headingLevel(line) != null) return true
         if (isQuoteLine(line)) return true
@@ -100,6 +215,7 @@ fun parseKitMarkdown(text: String): List<KitMarkdownBlock> {
     while (i < lines.size) {
         val line = lines[i]
         val trimmed = line.trim()
+        val multilineCodeEnd = if (!isFenceLine(trimmed)) findMultilineBacktickEnd(lines, i) else null
         when {
             isFenceLine(trimmed) -> {
                 val language = trimmed.substring(FENCE_LEN).trim().lowercase()
@@ -110,6 +226,23 @@ fun parseKitMarkdown(text: String): List<KitMarkdownBlock> {
                     i++
                 }
                 blocks.add(KitMarkdownBlock.CodeBlock(language, codeLines.joinToString(CHAR_LF.toString())))
+            }
+            multilineCodeEnd != null -> {
+                val codeLines = ArrayList<String>(multilineCodeEnd - i + 1)
+                for (j in i..multilineCodeEnd) {
+                    var part = lines[j]
+                    if (j == i) {
+                        val openIdx = part.indexOf(CHAR_BACKTICK)
+                        part = part.substring(openIdx + 1)
+                    }
+                    if (j == multilineCodeEnd) {
+                        val closeIdx = part.lastIndexOf(CHAR_BACKTICK)
+                        if (closeIdx >= 0) part = part.substring(0, closeIdx)
+                    }
+                    codeLines.add(part)
+                }
+                blocks.add(KitMarkdownBlock.CodeBlock("", codeLines.joinToString(CHAR_LF.toString())))
+                i = multilineCodeEnd
             }
             isHorizontalRule(trimmed) -> blocks.add(KitMarkdownBlock.HorizontalRule)
             trimmed.indexOf(CHAR_PIPE) >= 0 && i + 1 < lines.size && parseTableSeparator(lines[i + 1]) != null -> {
@@ -150,7 +283,14 @@ fun parseKitMarkdown(text: String): List<KitMarkdownBlock> {
 }
 
 /** Formats safe inline Markdown (**bold**, *italic*, `code`) over bidi-sanitized untrusted text. */
-fun formatMarkdownInline(source: String, codeBackground: Color): AnnotatedString {
+fun formatMarkdownInline(source: String, codeBackground: Color): AnnotatedString =
+    formatMarkdownInline(source, codeBackground, TextUnit.Unspecified)
+
+/**
+ * Formats safe inline Markdown (**bold**, *italic*, `code`) over bidi-sanitized untrusted text,
+ * tagging inline code spans with [INLINE_CODE_TAG] so [KitMarkdown] can paint rounded translucent pills.
+ */
+fun formatMarkdownInline(source: String, codeBackground: Color, codeFontSize: TextUnit): AnnotatedString {
     val text = untrustedDisplay(source, UntrustedKind.Excerpt)
     return buildAnnotatedString {
         var i = 0
@@ -160,9 +300,17 @@ fun formatMarkdownInline(source: String, codeBackground: Color): AnnotatedString
                 ch == CHAR_BACKTICK -> {
                     val end = text.indexOf(CHAR_BACKTICK, i + 1)
                     if (end > i + 1) {
-                        withStyle(SpanStyle(fontFamily = RfFonts.mono, background = codeBackground)) {
+                        pushStringAnnotation(INLINE_CODE_TAG, INLINE_CODE_TAG)
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = RfFonts.mono,
+                                fontSize = codeFontSize,
+                                background = codeBackground
+                            )
+                        ) {
                             append(text.substring(i + 1, end))
                         }
+                        pop()
                         i = end + 1
                     } else {
                         append(ch)
@@ -214,14 +362,18 @@ fun KitMarkdown(
     metaColor: Color,
     modifier: Modifier = Modifier,
     bodySize: Float? = null,
-    lineHeight: Float = RfMetrics.lineBubble
+    lineHeight: Float = RfMetrics.lineBubble,
+    onDarkBubble: Boolean = textColor.luminance() > DARK_TEXT_LUMINANCE
 ) {
     val theme = LocalRFTheme.current
     val size = bodySize ?: theme.size_mobile_body
     val blocks = remember(text) { parseKitMarkdown(text) }
-    val codeBg = textColor.copy(alpha = RfMetrics.markdownInlineCodeAlpha)
+    val pillStyle = inlineCodePillStyle(onDarkBubble, theme)
+    val blockPalette = codeBlockPalette(onDarkBubble, theme, textColor, metaColor)
     val bodyStyle = kitStyle(size, FontWeight.Normal, textColor, lineHeight)
-        .copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start)
+        .copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start, lineBreak = BubbleLineBreak)
+    val bodyInlineCodeStyle = kitStyle(size, FontWeight.Normal, textColor, maxOf(lineHeight, RfMetrics.lineBubbleInlineCode))
+        .copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start, lineBreak = BubbleLineBreak)
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(dp(RfMetrics.markdownGap))) {
         blocks.forEach { block ->
@@ -233,11 +385,24 @@ fun KitMarkdown(
                         else -> size
                     }
                     val style = kitStyle(headingSize, FontWeight.SemiBold, textColor, RfMetrics.lineTitle)
-                        .copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start)
-                    Text(formatMarkdownInline(block.text, codeBg), style = style, color = textColor)
+                        .copy(textDirection = TextDirection.Content, textAlign = TextAlign.Start, lineBreak = BubbleLineBreak)
+                    MarkdownInlineText(
+                        source = block.text,
+                        style = style,
+                        color = textColor,
+                        pillStyle = pillStyle,
+                        baseSizePx = headingSize
+                    )
                 }
                 is KitMarkdownBlock.Paragraph -> {
-                    Text(formatMarkdownInline(block.text, codeBg), style = bodyStyle, color = textColor)
+                    MarkdownInlineText(
+                        source = block.text,
+                        style = bodyStyle,
+                        inlineCodeStyle = bodyInlineCodeStyle,
+                        color = textColor,
+                        pillStyle = pillStyle,
+                        baseSizePx = size
+                    )
                 }
                 is KitMarkdownBlock.Quote -> {
                     Row(
@@ -251,10 +416,13 @@ fun KitMarkdown(
                                 .clip(shapeOf(RfMetrics.replyRadius))
                                 .background(metaColor)
                         )
-                        Text(
-                            formatMarkdownInline(block.text, codeBg),
+                        MarkdownInlineText(
+                            source = block.text,
                             style = bodyStyle.copy(color = metaColor),
-                            color = metaColor
+                            inlineCodeStyle = bodyInlineCodeStyle.copy(color = metaColor),
+                            color = metaColor,
+                            pillStyle = pillStyle,
+                            baseSizePx = size
                         )
                     }
                 }
@@ -272,11 +440,14 @@ fun KitMarkdown(
                             bodyStyle.copy(color = metaColor)
                         }
                         Text(markerText, style = markerStyle, color = metaColor)
-                        Text(
-                            formatMarkdownInline(block.text, codeBg),
-                            modifier = Modifier.weight(1f, fill = false),
+                        MarkdownInlineText(
+                            source = block.text,
                             style = bodyStyle,
-                            color = textColor
+                            inlineCodeStyle = bodyInlineCodeStyle,
+                            color = textColor,
+                            pillStyle = pillStyle,
+                            baseSizePx = size,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     }
                 }
@@ -288,7 +459,7 @@ fun KitMarkdown(
                             .background(metaColor.copy(alpha = RfMetrics.disabledContent))
                     )
                 }
-                is KitMarkdownBlock.CodeBlock -> MarkdownCodeBlock(block)
+                is KitMarkdownBlock.CodeBlock -> MarkdownCodeBlock(block, blockPalette)
                 is KitMarkdownBlock.Table -> MarkdownTableBlock(block)
             }
         }
@@ -296,7 +467,82 @@ fun KitMarkdown(
 }
 
 @Composable
-private fun MarkdownCodeBlock(block: KitMarkdownBlock.CodeBlock) {
+private fun MarkdownInlineText(
+    source: String,
+    style: TextStyle,
+    color: Color,
+    pillStyle: InlineCodePillStyle,
+    baseSizePx: Float,
+    modifier: Modifier = Modifier,
+    inlineCodeStyle: TextStyle = style
+) {
+    val codeFontSize = (baseSizePx * pillStyle.fontScale).sp
+    val semanticFormatted = remember(source, codeFontSize) {
+        formatMarkdownInline(source, Color.Unspecified, codeFontSize)
+    }
+    val hasInlineCode = remember(semanticFormatted) {
+        semanticFormatted.getStringAnnotations(INLINE_CODE_TAG, 0, semanticFormatted.length).isNotEmpty()
+    }
+    val shownFormatted = remember(source, codeFontSize, hasInlineCode) {
+        if (hasInlineCode) {
+            formatMarkdownInline(kitBreakableTokens(source), Color.Unspecified, codeFontSize)
+        } else {
+            semanticFormatted
+        }
+    }
+    val codeRanges = remember(shownFormatted) {
+        shownFormatted.getStringAnnotations(INLINE_CODE_TAG, 0, shownFormatted.length)
+    }
+    var layoutResult by remember(shownFormatted) { mutableStateOf<TextLayoutResult?>(null) }
+    val density = LocalDensity.current
+    val padHPx = with(density) { dp(RfMetrics.markdownInlineCodePadH).toPx() }
+    val insetVPx = with(density) { dp(RfMetrics.markdownInlineCodeInsetV).toPx() }
+    val radiusPx = with(density) { dp(RfMetrics.markdownInlineCodeRadius).toPx() }
+
+    Text(
+        text = shownFormatted,
+        style = if (hasInlineCode) inlineCodeStyle else style,
+        color = color,
+        onTextLayout = { layoutResult = it },
+        modifier = modifier
+            .then(
+                if (codeRanges.isNotEmpty()) {
+                    Modifier.drawBehind {
+                        val layout = layoutResult ?: return@drawBehind
+                        val corner = CornerRadius(radiusPx, radiusPx)
+                        codeRanges.forEach { range ->
+                            val rects = computeInlineCodePillRects(
+                                layoutResult = layout,
+                                start = range.start,
+                                end = range.end,
+                                padHPx = padHPx,
+                                insetVPx = insetVPx,
+                                maxWidth = size.width
+                            )
+                            rects.forEach { rect ->
+                                drawRoundRect(
+                                    color = pillStyle.pillFill,
+                                    topLeft = Offset(rect.left, rect.top),
+                                    size = Size(rect.right - rect.left, rect.bottom - rect.top),
+                                    cornerRadius = corner
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .semantics {
+                if (hasInlineCode) {
+                    semanticsText = semanticFormatted
+                }
+            }
+    )
+}
+
+@Composable
+private fun MarkdownCodeBlock(block: KitMarkdownBlock.CodeBlock, palette: CodeBlockPalette) {
     val theme = LocalRFTheme.current
     val context = LocalContext.current
     var copied by remember(block.code) { mutableStateOf(false) }
@@ -314,19 +560,19 @@ private fun MarkdownCodeBlock(block: KitMarkdownBlock.CodeBlock) {
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(theme.surface)
-            .border(dp(RfMetrics.stroke), theme.line, shape)
+            .background(palette.containerBg)
+            .border(dp(RfMetrics.stroke), palette.border, shape)
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(theme.surface_white)
+                .background(palette.headerBg)
                 .padding(horizontal = dp(RfMetrics.markdownCodePadH), vertical = dp(RfMetrics.markdownCodePadV)),
             verticalAlignment = Alignment.CenterVertically
         ) {
             KitText(
                 untrustedDisplay(langLabel, UntrustedKind.Excerpt),
-                style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, theme.secondary, RfMetrics.lineTitle, RfFonts.mono)
+                style = kitStyle(theme.size_mobile_caption, FontWeight.Medium, palette.metaInk, RfMetrics.lineTitle, RfFonts.mono)
             )
             Spacer(Modifier.weight(1f))
             Row(
@@ -344,20 +590,20 @@ private fun MarkdownCodeBlock(block: KitMarkdownBlock.CodeBlock) {
                 KitIcon(
                     if (copied) "check" else "copy",
                     RfMetrics.markdownCopyIcon,
-                    if (copied) theme.success else theme.secondary
+                    if (copied) theme.success else palette.metaInk
                 )
                 KitText(
                     copyLabel,
                     style = kitStyle(
                         theme.size_mobile_caption,
                         FontWeight.Medium,
-                        if (copied) theme.success else theme.secondary,
+                        if (copied) theme.success else palette.metaInk,
                         RfMetrics.lineTitle
                     )
                 )
             }
         }
-        Box(Modifier.fillMaxWidth().height(dp(RfMetrics.stroke)).background(theme.line))
+        Box(Modifier.fillMaxWidth().height(dp(RfMetrics.stroke)).background(palette.divider))
         Box(
             Modifier
                 .fillMaxWidth()
@@ -366,7 +612,7 @@ private fun MarkdownCodeBlock(block: KitMarkdownBlock.CodeBlock) {
         ) {
             KitText(
                 untrustedDisplay(block.code, UntrustedKind.Excerpt),
-                style = kitStyle(theme.size_secondary, FontWeight.Normal, theme.text, RfMetrics.lineBody, RfFonts.mono)
+                style = kitStyle(theme.size_secondary, FontWeight.Normal, palette.codeInk, RfMetrics.lineBody, RfFonts.mono)
                     .copy(textDirection = TextDirection.Ltr)
             )
         }
@@ -510,6 +756,25 @@ private fun isFenceLine(trimmed: String): Boolean = trimmed.length >= FENCE_LEN 
     trimmed[1] == CHAR_BACKTICK &&
     trimmed[2] == CHAR_BACKTICK
 
+/**
+ * Matches a multi-line single-backtick code block that starts on [startIndex] with a leading backtick
+ * and closes on a later line with a trailing backtick.
+ */
+private fun findMultilineBacktickEnd(lines: List<String>, startIndex: Int): Int? {
+    val first = lines[startIndex].trim()
+    if (!first.startsWith(CHAR_BACKTICK) || isFenceLine(first)) return null
+    if (first.indexOf(CHAR_BACKTICK, 1) >= 0) return null
+    for (j in startIndex + 1 until lines.size) {
+        val candidate = lines[j].trim()
+        if (isFenceLine(candidate)) return null
+        if (candidate.endsWith(CHAR_BACKTICK) && candidate.indexOf(CHAR_BACKTICK) == candidate.lastIndex) {
+            return j
+        }
+        if (candidate.indexOf(CHAR_BACKTICK) >= 0) return null
+    }
+    return null
+}
+
 private fun isHorizontalRule(trimmed: String): Boolean {
     if (trimmed.length < FENCE_LEN) return false
     val first = trimmed[0]
@@ -638,6 +903,8 @@ private fun findClosingItalic(text: String, start: Int): Int {
 private const val FENCE_LEN = 3
 private const val MAX_HEADING_LEVEL = 6
 private const val COPIED_RESET_MS = 1600L
+private const val DARK_TEXT_LUMINANCE = 0.5f
+private const val INLINE_CODE_MAX_INSET_FRACTION = 0.22f
 private const val CHAR_LF = '\n'
 private const val CHAR_CR = '\r'
 private const val CHAR_SPACE = ' '

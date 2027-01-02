@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -233,7 +234,8 @@ fun KitBubble(
                     textColor = text,
                     metaColor = meta,
                     bodySize = theme.size_mobile_body,
-                    lineHeight = RfMetrics.lineBubble
+                    lineHeight = RfMetrics.lineBubble,
+                    onDarkBubble = own || fill.luminance() < BUBBLE_DARK_LUMINANCE
                 )
                 Row(
                     Modifier.align(Alignment.End),
@@ -509,3 +511,4 @@ private fun FileMetaLine(
 private const val FILE_RING_INSET = 10f
 private const val QUOTE_PAD_V = 6f
 private const val QUOTE_PAD_H = 8f
+private const val BUBBLE_DARK_LUMINANCE = 0.5f

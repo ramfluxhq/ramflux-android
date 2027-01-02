@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -231,24 +232,36 @@ fun KitComposer(
         Row(
             Modifier.fillMaxWidth().heightIn(min = dp(RfMetrics.composerRow)),
             verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.bubbleGap))
+            horizontalArrangement = Arrangement.spacedBy(dp(RfMetrics.headerGap))
         ) {
-            IconHit(
-                "plus",
-                RfMetrics.attachIcon,
-                theme.secondary,
+            HitOverlap(
                 onAttach,
                 modifier = Modifier.alpha(if (attachEnabled) 1f else RfMetrics.disabledAlpha),
+                slotWidth = RfMetrics.composerAttachDisc,
+                slotHeight = RfMetrics.composerRow,
+                enabled = attachEnabled,
                 label = attachLabel,
-                enabled = attachEnabled
-            )
+                tag = if (tag == null) null else tag + "-attach"
+            ) {
+                Box(
+                    Modifier
+                        .size(dp(RfMetrics.composerAttachDisc))
+                        .clip(CircleShape)
+                        .background(theme.surface, CircleShape)
+                        .border(dp(RfMetrics.hairline), theme.line, CircleShape)
+                        .kitTag(if (tag == null) null else tag + "-attach-disc"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    KitIcon("plus", RfMetrics.composerAttachIcon, theme.text)
+                }
+            }
             Row(
                 Modifier
                     .weight(1f)
                     .heightIn(min = dp(RfMetrics.composerRow))
                     .clip(shapeOf(RfMetrics.capsuleRadius))
                     .background(theme.input)
-                    .border(dp(RfMetrics.stroke), theme.input_border, shapeOf(RfMetrics.capsuleRadius))
+                    .border(dp(RfMetrics.composerBorder), theme.line, shapeOf(RfMetrics.capsuleRadius))
                     .padding(
                         start = dp(RfMetrics.capsulePadStart),
                         top = dp(RfMetrics.capsulePad),
@@ -336,7 +349,7 @@ fun KitComposer(
                                     .kitTag(if (tag == null) null else tag + "-send-icon"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                KitIcon("mic", RfMetrics.sendIcon, theme.control)
+                                KitIcon("mic", RfMetrics.sendIcon, theme.secondary)
                             }
                             Box(
                                 micModifier

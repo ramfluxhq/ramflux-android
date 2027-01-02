@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -34,6 +35,9 @@ import kotlinx.coroutines.withContext
 import org.ramflux.designsystem.LocalRFTheme
 
 enum class KitAvatarKind { Person, Agent, Channel }
+
+/** Canonical avatar container shape: rounded square (squircle) for AI agents, circle for people and groups. */
+fun avatarShapeFor(kind: KitAvatarKind, size: Float): Shape = if (kind == KitAvatarKind.Agent) shapeOf(agentRadius(size)) else CircleShape
 
 /**
  * Bounded in-memory LRU cache for decoded, downsampled avatar bitmaps. Avatar cache file paths
@@ -143,7 +147,7 @@ fun KitAvatar(
     imageCacheKey: String? = null
 ) {
     val theme = LocalRFTheme.current
-    val shape = if (kind == KitAvatarKind.Agent) shapeOf(agentRadius(size)) else CircleShape
+    val shape = avatarShapeFor(kind, size)
     val fill = when (kind) {
         KitAvatarKind.Person -> theme.avatar_person
         KitAvatarKind.Agent -> theme.agent_av

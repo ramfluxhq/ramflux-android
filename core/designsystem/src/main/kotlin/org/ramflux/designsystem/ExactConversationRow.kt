@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.ramflux.core.designsystem.R
 import org.ramflux.designsystem.kit.KitAiMarker
+import org.ramflux.designsystem.kit.KitAvatar
+import org.ramflux.designsystem.kit.KitAvatarKind
 import org.ramflux.designsystem.kit.KitNotepadAvatar
 import org.ramflux.designsystem.kit.untrustedDisplay
 
@@ -86,6 +88,8 @@ fun ExactConversationRow(
     ) {
         if (isNotepad) {
             KitNotepadAvatar(layout.avatarSize, Modifier.clearAndSetSemantics {}, tag = "notepad-avatar")
+        } else if (ai) {
+            KitAvatar("", layout.avatarSize, KitAvatarKind.Agent, Modifier.clearAndSetSemantics {})
         } else {
             Box(
                 Modifier.size(

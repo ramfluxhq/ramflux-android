@@ -606,4 +606,70 @@ class SettingsScreenTest {
             .performClick()
         compose.runOnIdle { assertTrue(actions.isEmpty()) }
     }
+
+    @Config(qualifiers = "w400dp-h900dp-mdpi")
+    @Test
+    fun settingsProfileAvatarStaysUnclippedAfterLoadingTransitionAndChangeActionIsCompact() {
+        val actions = mutableListOf<SettingsAction>()
+        var state by mutableStateOf(SettingsState(loading = false, accountLabel = null))
+        var dark by mutableStateOf(false)
+        var scale by mutableStateOf(1f)
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(scale)) {
+                RamfluxTheme(dark = dark) { SettingsScreen(state, actions::add) }
+            }
+        }
+        // Reproduce the exact startup transition that previously caused LazyColumn scroll-offset clipping:
+        // initial default -> loading=true (inserts loading item) -> loaded with accountLabel (inserts profile header).
+        compose.waitForIdle()
+        compose.runOnIdle { state = SettingsState(loading = true, accountLabel = null) }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            state = SettingsState(
+                loading = false,
+                accountLabel = "QA-iOS-H1",
+                accountShortId = "e025 80b2"
+            )
+        }
+        compose.waitForIdle()
+
+        fun assertProfileHeaderHealthy(contextLabel: String) {
+            val header = compose.onNodeWithTag("settings-header", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val avatar = compose.onNodeWithTag("settings-own-avatar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val card = compose.onNodeWithTag("settings-profile-header", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val changePill = compose.onNodeWithTag("settings-avatar-change", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+
+            assertTrue(
+                "$contextLabel: avatar top (${avatar.top}) must sit cleanly below header bottom (${header.bottom})",
+                avatar.top >= header.bottom + 12f
+            )
+            compose.onNodeWithTag("settings-own-avatar", useUnmergedTree = true).assertHeightIsEqualTo(56.dp)
+            assertTrue(
+                "$contextLabel: change-avatar pill width (${changePill.width}) must stay compact (< 75% of card ${card.width})",
+                changePill.width < card.width * 0.75f
+            )
+        }
+
+        assertProfileHeaderHealthy("light-1x")
+        compose.onNodeWithTag("settings-avatar-change", useUnmergedTree = true).performClick()
+        compose.runOnIdle {
+            assertEquals(listOf<SettingsAction>(SettingsAction.PickAvatar), actions)
+            dark = true
+        }
+        compose.waitForIdle()
+        assertProfileHeaderHealthy("dark-1x")
+
+        compose.runOnIdle {
+            dark = false
+            scale = 2f
+        }
+        compose.waitForIdle()
+        val header2x = compose.onNodeWithTag("settings-header", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val avatar2x = compose.onNodeWithTag("settings-own-avatar", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "2x font scale: avatar top (${avatar2x.top}) stays below header bottom (${header2x.bottom})",
+            avatar2x.top >= header2x.bottom + 12f
+        )
+        compose.onNodeWithTag("settings-avatar-change", useUnmergedTree = true).assertIsDisplayed()
+    }
 }

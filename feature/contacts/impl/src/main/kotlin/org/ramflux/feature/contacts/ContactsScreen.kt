@@ -260,9 +260,9 @@ fun ContactsScreen(
                                                 },
                                                 leading = {
                                                     KitAvatar(
-                                                        row.label.take(1),
+                                                        if (row.ai) "" else row.label.take(1),
                                                         AVATAR,
-                                                        KitAvatarKind.Person,
+                                                        if (row.ai) KitAvatarKind.Agent else KitAvatarKind.Person,
                                                         imagePath = state.avatarPaths[row.principal]
                                                     )
                                                 },
@@ -566,7 +566,14 @@ private fun LazyListScope.list(state: ContactsState, onAction: (ContactsAction) 
                 row.label,
                 { onAction(ContactsAction.Select(row.id)) },
                 value = row.status.render(),
-                leading = { KitAvatar(row.label.take(1), AVATAR, KitAvatarKind.Person, imagePath = state.avatarPaths[row.principal]) },
+                leading = {
+                    KitAvatar(
+                        if (row.ai) "" else row.label.take(1),
+                        AVATAR,
+                        if (row.ai) KitAvatarKind.Agent else KitAvatarKind.Person,
+                        imagePath = state.avatarPaths[row.principal]
+                    )
+                },
                 divider = index < state.rows.lastIndex,
                 peer = true,
                 testTag = row.id,
@@ -607,7 +614,12 @@ private fun LazyListScope.identity(row: PersonItem, avatarPath: String? = null) 
                 Modifier.fillMaxWidth().padding(theme.gap.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                KitAvatar(row.label.take(1), PROFILE_AVATAR, KitAvatarKind.Person, imagePath = avatarPath)
+                KitAvatar(
+                    if (row.ai) "" else row.label.take(1),
+                    PROFILE_AVATAR,
+                    if (row.ai) KitAvatarKind.Agent else KitAvatarKind.Person,
+                    imagePath = avatarPath
+                )
                 Column(Modifier.padding(start = theme.gap.dp).weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(theme.gap.dp / 2)) {
                         UntrustedText(row.label, kind = UntrustedKind.Name, modifier = Modifier.testTag(row.id))

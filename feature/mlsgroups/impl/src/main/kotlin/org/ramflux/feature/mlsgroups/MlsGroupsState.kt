@@ -138,7 +138,13 @@ sealed interface MlsGroupsEvent {
 // ---- create ----------------------------------------------------------------------------------------------------------
 
 @Immutable
-data class MlsInviteContactUi(val id: String, val name: String, val root: String, val selected: Boolean = false) {
+data class MlsInviteContactUi(
+    val id: String,
+    val name: String,
+    val root: String,
+    val selected: Boolean = false,
+    val ai: Boolean = false
+) {
     override fun toString() = "MlsInviteContactUi(<redacted>)"
 }
 

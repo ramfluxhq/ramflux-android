@@ -65,7 +65,8 @@ fun SettingsScreen(
                 KitPageHeader(
                     title,
                     subtitle = subtitle,
-                    onBack = { onAction(SettingsAction.Back) }
+                    onBack = { onAction(SettingsAction.Back) },
+                    tag = "settings-header"
                 )
                 KitPullRefresh(
                     enabled = state.page == SettingsPage.DEVICES,
@@ -75,6 +76,18 @@ fun SettingsScreen(
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         val listState = rememberLazyListState()
+                        val initialLoading = state.loading &&
+                            state.page != SettingsPage.DIAGNOSTICS &&
+                            state.page != SettingsPage.APPEARANCE &&
+                            state.page != SettingsPage.LANGUAGE &&
+                            state.accountLabel == null &&
+                            state.problem == null &&
+                            state.unavailable == null &&
+                            !state.accountRequired
+                        val hasAccount = state.accountLabel != null
+                        LaunchedEffect(state.page, initialLoading, hasAccount) {
+                            listState.scrollToItem(0)
+                        }
                         LaunchedEffect(state.page, state.pairing.step, state.pairing.problem) {
                             if (state.page == SettingsPage.PAIRING && state.pairing.problem != null) {
                                 listState.scrollToItem(0)
@@ -86,17 +99,12 @@ fun SettingsScreen(
                                 .fillMaxSize()
                                 .padding(horizontal = theme.gap.dp),
                             state = listState,
-                            contentPadding = PaddingValues(bottom = theme.gap.dp + LocalKitFloatingBarClearance.current),
+                            contentPadding = PaddingValues(
+                                top = theme.gap.dp,
+                                bottom = theme.gap.dp + LocalKitFloatingBarClearance.current
+                            ),
                             verticalArrangement = Arrangement.spacedBy(theme.gap.dp)
                         ) {
-                            val initialLoading = state.loading &&
-                                state.page != SettingsPage.DIAGNOSTICS &&
-                                state.page != SettingsPage.APPEARANCE &&
-                                state.page != SettingsPage.LANGUAGE &&
-                                state.accountLabel == null &&
-                                state.problem == null &&
-                                state.unavailable == null &&
-                                !state.accountRequired
                             if (initialLoading) {
                                 item("loading") {
                                     KitEmpty("loader-circle", stringResource(R.string.settings_loading), "")
