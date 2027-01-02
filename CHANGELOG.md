@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Accelerate full-app screen opening and navigation across direct/group details, chats, contacts, agents, storage, and avatars via Stale-While-Revalidate rendering, bounded concurrency, and scoped caching (`:core:data`, `:feature:chat`, `:feature:contacts`, `:feature:conversations`, `:feature:mlsgroups`, `:feature:agents`, `:feature:calls`, `:feature:settings`):
+  - Hydrate `DirectDetails`, `ChatViewModel` (LRU-8 page cache), `MlsInfo`/`MlsMembers`/`MlsSettings`/`MlsRequests`/`MlsBans`/`MlsTransfer`, `Contacts`, `Agents`, and `MediaStorage` synchronously on Frame 0 from account-scoped memory caches while refreshing concurrently in the background (eliminating full-screen blocking skeletons and the 6-step sequential waterfall in `DirectDetailsViewModel`).
+  - Replace full-account `walkTopDown()` disk scans in `DefaultMediaRepository` with single-conversation `conversationStorageBytes` and flat cached `storage(account)` invalidated on media mutations.
+  - Preserve `headerCache` entries in place across `markRead`/`setMuted` and seed headers directly from `conversation.directory` reads to eliminate 10-page serial directory rescans.
+  - Add 60 s memory/revision caching to `DefaultAvatarRepository.getOwn` and `getContact` (fixing the `profile.avatar.changed` subscription topic and avoiding unnecessary `include_bytes=true` when a verified local file exists), and replace serial avatar loops in `ContactsViewModel` and `ConversationsViewModel` with bounded concurrent (5) progressive updates.
+
 - Restore canonical Warm Neutral monochrome outgoing bubbles (`#161920` light / `#252A36` dark, synced across `mobile-kit-tokens.json`, `RFTokens.kt`, light/dark theme JSONs, and token digest checks) and polish Android settings, markdown, chat header, reaction, task-card, and voice-note surfaces (`:core:designsystem`, `:feature:chat`, `:feature:contacts`, `:feature:mlsgroups`, `:feature:settings`):
   - Fix Settings top profile avatar clipping on initial load transitions (`contentPadding` + top-anchor scroll reset) and replace the full-width bordered avatar button with a compact profile header card and tonal action pills.
   - Render wrapped inline code spans as separated rounded translucent pills (`drawBehind` + `TextLayoutResult` with `Color.White` 14% alpha on dark bubbles) and multi-line code blocks in rounded monospaced containers; upgrade the composer `+` action to a 36 dp circular tonal disc and soften the input pill hairline border.

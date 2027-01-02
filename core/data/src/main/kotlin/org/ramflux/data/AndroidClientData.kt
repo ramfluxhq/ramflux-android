@@ -64,7 +64,10 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
     val nodes: NodeSetupRepository = DefaultNodeSetupRepository(driver.transport, builtinNodes = BuiltinNodes.load(context.applicationContext))
     val accounts: AccountAccessRepository = accountsRepo
     val ceremony: AccountCeremonyRepository = DefaultAccountCeremonyRepository(driver.transport)
-    val agents: AgentDirectoryRepository = DefaultAgentDirectoryRepository(driver.transport)
+    val agents: AgentDirectoryRepository = DefaultAgentDirectoryRepository(driver.transport).also { store ->
+        accountStores.register(store)
+        accountStores.onActivity(store)
+    }
     val identities: IdentityDirectoryRepository = DefaultIdentityDirectoryRepository(driver.transport)
     private lateinit var peerDirectory: PeerDirectory
     val contacts: ContactDirectoryRepository = DefaultContactDirectoryRepository(
@@ -72,7 +75,10 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
         agents = agents,
         identities = identities,
         onPeerDirectoryChanged = { if (::peerDirectory.isInitialized) peerDirectory.invalidate() }
-    )
+    ).also { store ->
+        accountStores.register(store)
+        accountStores.onActivity(store)
+    }
     init {
         peerDirectory = PeerDirectory(contacts, agents = agents, identities = identities)
     }
@@ -95,7 +101,9 @@ class AndroidClientData(context: Context, expectedDescriptor: String, languages:
         hasMethod = { org.ramflux.sdk.SdkMethodPolicy.methods.containsKey(it) }
     ).also { repo ->
         conversationDirectory.onConversationMutated = repo::clearCachedHeader
-        accountStores.register { account -> repo.clearPendingReads(account) }
+        conversationDirectory.onHeadersSeeded = repo::seedHeaders
+        accountStores.register(repo)
+        accountStores.onActivity(repo)
     }
     val calls: CallDirectoryRepository = DefaultCallDirectoryRepository(driver.transport)
     val avatars: AvatarRepository = DefaultAvatarRepository(driver.transport, File(context.applicationContext.cacheDir, "avatars")).also { store ->

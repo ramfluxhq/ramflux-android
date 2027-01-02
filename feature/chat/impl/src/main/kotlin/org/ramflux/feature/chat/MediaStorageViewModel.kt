@@ -73,6 +73,7 @@ class MediaStorageViewModel @Inject constructor(
         when (action) {
             is MediaStorageAction.Load -> if (account != action.accountId) {
                 account = action.accountId
+                seedCached(action.accountId)
                 load()
             }
             MediaStorageAction.Refresh -> load()
@@ -82,25 +83,61 @@ class MediaStorageViewModel @Inject constructor(
         }
     }
 
+    private fun seedCached(id: String) {
+        if (session.status.value.phase != ClientPhase.OPEN) return
+        val cached = media.cachedStorage(id) ?: return
+        val seededRows = cached.conversations.map { row ->
+            StorageRow(
+                conversation = row.conversation,
+                title = history.cachedHeader(id, row.conversation)?.title.orEmpty(),
+                bytes = row.bytes
+            )
+        }.toPersistentList()
+        local.value = MediaStorageState(
+            loading = false,
+            total = cached.total,
+            outbox = cached.outbox,
+            rows = seededRows
+        )
+    }
+
     private fun load() {
         val id = account ?: return
         if (session.status.value.phase != ClientPhase.OPEN) return
         job?.cancel()
-        local.update { it.copy(loading = true) }
+        val hasRows = local.value.rows.isNotEmpty() || (!local.value.loading && local.value.total >= 0L)
+        if (!hasRows) {
+            local.update { it.copy(loading = true) }
+        }
         job = viewModelScope.launch {
             if (!active(id)) return@launch
             media.evict(id, System.currentTimeMillis())
             val storage = media.storage(id)
-            val titles = (history.conversationTitles(id, storage.conversations.mapTo(HashSet()) { it.conversation }) as? ClientResult.Ready)
-                ?.value.orEmpty()
+            val cachedTitles = HashMap<String, String>(storage.conversations.size)
+            val missingTitles = HashSet<String>()
+            for (row in storage.conversations) {
+                val cachedTitle = history.cachedHeader(id, row.conversation)?.title
+                if (!cachedTitle.isNullOrBlank()) {
+                    cachedTitles[row.conversation] = cachedTitle
+                } else {
+                    missingTitles += row.conversation
+                }
+            }
+            val fetchedTitles = if (missingTitles.isEmpty()) {
+                emptyMap()
+            } else {
+                (history.conversationTitles(id, missingTitles) as? ClientResult.Ready)?.value.orEmpty()
+            }
             if (account != id) return@launch
             local.update {
                 it.copy(
                     loading = false,
                     total = storage.total,
                     outbox = storage.outbox,
-                    rows = storage.conversations.map { row -> StorageRow(row.conversation, titles[row.conversation].orEmpty(), row.bytes) }
-                        .toPersistentList()
+                    rows = storage.conversations.map { row ->
+                        val title = cachedTitles[row.conversation] ?: fetchedTitles[row.conversation].orEmpty()
+                        StorageRow(row.conversation, title, row.bytes)
+                    }.toPersistentList()
                 )
             }
         }
@@ -109,11 +146,24 @@ class MediaStorageViewModel @Inject constructor(
     private fun clear() {
         val id = account ?: return
         val target = local.value.confirm ?: return
-        local.update { it.copy(confirm = null, loading = true) }
+        val previousRows = local.value.rows
+        val remainingRows = if (target.isEmpty()) {
+            persistentListOf()
+        } else {
+            previousRows.filterNot { it.conversation == target }.toPersistentList()
+        }
+        local.update {
+            it.copy(
+                confirm = null,
+                loading = remainingRows.isEmpty(),
+                rows = remainingRows,
+                total = remainingRows.sumOf { row -> row.bytes } + it.outbox
+            )
+        }
         viewModelScope.launch {
             if (!active(id)) return@launch
             if (target.isEmpty()) {
-                local.value.rows.forEach { media.purgeConversation(id, it.conversation) }
+                previousRows.forEach { media.purgeConversation(id, it.conversation) }
             } else {
                 media.purgeConversation(id, target)
             }

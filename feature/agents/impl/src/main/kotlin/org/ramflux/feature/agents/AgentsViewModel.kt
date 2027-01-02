@@ -231,7 +231,7 @@ class AgentsViewModel @Inject constructor(
         window.reset(WindowedPage(emptyList(), null, null))
     }
 
-    /** Reads the first page of agents and then loads any pending desktop creation asynchronously. */
+    /** Reads the first page of agents (hydrating cached first page on frame 0 when available) and loads pending items asynchronously. */
     private fun read() {
         if (!visible || !session.status.value.isLive() || local.value.busy) return
         request?.cancel()
@@ -239,7 +239,10 @@ class AgentsViewModel @Inject constructor(
         pageJob?.cancel()
         val expected = ++ticket
         val generation = session.status.value.generation
-        local.update { it.copy(loading = true, problem = null) }
+        val hydratedFromCache = seedCachedFirstPage()
+        if (!hydratedFromCache) {
+            local.update { it.copy(loading = !it.loaded, problem = null) }
+        }
         request = viewModelScope.launch {
             try {
                 val account = account(expected, generation) ?: return@launch
@@ -268,12 +271,43 @@ class AgentsViewModel @Inject constructor(
         }
     }
 
-    /** Loads pending desktop agent creation and pending tool run approvals without blocking an already-loaded agent list. */
+    private fun seedCachedFirstPage(): Boolean {
+        if (local.value.loaded) return false
+        val cachedAccount = accounts.cachedActiveAccount() ?: return false
+        val cached = agents.cachedFirstPage(cachedAccount.id) ?: return false
+        owner = cachedAccount.id
+        ownerLabel = cachedAccount.label?.takeIf { it.isNotBlank() }
+        journal = cached.journal
+        window.reset(cached.page)
+        val query = local.value.query
+        val shown = cached.page.rows
+            .filter { query.isBlank() || it.persona.name.contains(query, ignoreCase = true) }
+            .map { it.row() }
+            .toPersistentList()
+        local.update {
+            it.copy(
+                loaded = true,
+                loading = false,
+                account = ownerLabel,
+                rows = shown,
+                loadedCount = cached.page.rows.size,
+                hasMore = window.next != null,
+                hasBefore = window.previous != null,
+                problem = null
+            )
+        }
+        return true
+    }
+
+    /** Loads pending desktop agent creation and pending tool run approvals concurrently without blocking an already-loaded agent list. */
     private fun loadPendingCreation(accountId: String, expected: Long, generation: Long) {
         pendingJob?.cancel()
         pendingJob = viewModelScope.launch {
-            val waiting = agents.pendingCreation(accountId)
-            val approvalsRes = agents.listApprovals(accountId, includeDecided = false)
+            val (waiting, approvalsRes) = coroutineScope {
+                val waitingDeferred = async { agents.pendingCreation(accountId) }
+                val approvalsDeferred = async { agents.listApprovals(accountId, includeDecided = false) }
+                waitingDeferred.await() to approvalsDeferred.await()
+            }
             if (!visible || ticket != expected || owner != accountId ||
                 session.status.value.generation != generation ||
                 !session.status.value.isLive()

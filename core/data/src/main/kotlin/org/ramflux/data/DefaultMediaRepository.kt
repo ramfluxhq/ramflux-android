@@ -65,6 +65,9 @@ class DefaultMediaRepository(
     private val conversations = DefaultConversationsRepository(transport)
     private val enabled = HashSet<String>()
     private val limitCache = HashMap<String, MediaLimits>()
+    private data class CachedStorage(val storage: MediaStorage, val cachedAtMs: Long)
+    private val storageCache = HashMap<String, CachedStorage>()
+    internal var storageClockMs: () -> Long = System::currentTimeMillis
 
     /** Sends whose prepares exist in this process, by account and operation id. */
     private val uploads = HashMap<String, UploadHandle>()
@@ -392,6 +395,7 @@ class DefaultMediaRepository(
                                 persistOutbound(account, destination.conversation, settledId, items)
                             }
                             items.forEach { item -> item.file.delete() }
+                            invalidateStorageCache(account)
                         }
                     }
                 }
@@ -1055,6 +1059,7 @@ class DefaultMediaRepository(
                 conversation.listFiles()?.filter { it.name.startsWith(prefix) }?.forEach { it.delete() }
             }
         }
+        invalidateStorageCache(account)
     }
 
     override suspend fun purgeConversation(account: String, conversation: String) {
@@ -1062,21 +1067,67 @@ class DefaultMediaRepository(
             if (!usable(conversation)) return@withContext
             folder(account)?.let { File(it, hash(conversation)).deleteRecursively() }
         }
+        invalidateStorageCache(account)
+    }
+
+    override suspend fun conversationStorageBytes(account: String, conversation: String): Long = withContext(Dispatchers.IO) {
+        if (!usable(account) || !usable(conversation)) return@withContext 0L
+        val conversationDir = folder(account)?.let { File(it, hash(conversation)) } ?: return@withContext 0L
+        if (!conversationDir.isDirectory) return@withContext 0L
+        sumCountedFilesFlat(conversationDir)
+    }
+
+    override fun cachedStorage(account: String): MediaStorage? {
+        if (!usable(account)) return null
+        val nowMs = storageClockMs()
+        return synchronized(storageCache) {
+            storageCache[account]?.takeIf { nowMs - it.cachedAtMs < STORAGE_CACHE_TTL_MS }?.storage
+        }
     }
 
     override suspend fun storage(account: String): MediaStorage = withContext(Dispatchers.IO) {
         if (!usable(account)) return@withContext MediaStorage(0, 0, emptyList())
-        val conversations = folder(account)?.listFiles()?.filter { it.isDirectory }?.mapNotNull { folder ->
-            val id = readMarker(account, folder)?.takeIf { usable(it) } ?: return@mapNotNull null
-            ConversationUsage(id, folder.walkTopDown().filter { it.isFile && it.counted() }.sumOf { it.length() })
+        cachedStorage(account)?.let { return@withContext it }
+        val conversations = folder(account)?.listFiles()?.filter { it.isDirectory }?.mapNotNull { dir ->
+            val id = readMarker(account, dir)?.takeIf { usable(it) } ?: return@mapNotNull null
+            ConversationUsage(id, sumCountedFilesFlat(dir))
         }.orEmpty().filter { it.bytes > 0 }.sortedByDescending { it.bytes }
-        val outbox = outbox(account)?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
-        MediaStorage(conversations.sumOf { it.bytes } + outbox, outbox, conversations)
+        val outboxDir = File(root, ROOT + "/" + hash(account) + "/outbox")
+        val outbox = if (outboxDir.isDirectory) sumRegularFilesFlat(outboxDir) else 0L
+        MediaStorage(conversations.sumOf { it.bytes } + outbox, outbox, conversations).also { result ->
+            synchronized(storageCache) { storageCache[account] = CachedStorage(result, storageClockMs()) }
+        }
     }
 
     override suspend fun evict(account: String, nowMs: Long): Long = withContext(Dispatchers.IO) {
-        val stale = outbox(account)?.listFiles()?.filter { it.isFile && nowMs - it.lastModified() > MediaRetention.OUTBOX_MAX_AGE_MS }.orEmpty()
-        stale.sumOf { file -> file.length().also { if (!file.delete()) return@sumOf 0L } }
+        val outboxDir = File(root, ROOT + "/" + hash(account) + "/outbox")
+        if (!usable(account) || isPurging(account) || !outboxDir.isDirectory) return@withContext 0L
+        val stale = outboxDir.listFiles()?.filter { it.isFile && nowMs - it.lastModified() > MediaRetention.OUTBOX_MAX_AGE_MS }.orEmpty()
+        val removed = stale.sumOf { file -> file.length().also { if (!file.delete()) return@sumOf 0L } }
+        if (removed > 0L) invalidateStorageCache(account)
+        removed
+    }
+
+    private fun invalidateStorageCache(account: String) {
+        synchronized(storageCache) { storageCache.remove(account) }
+    }
+
+    private fun sumCountedFilesFlat(dir: File): Long {
+        val files = dir.listFiles() ?: return 0L
+        var sum = 0L
+        for (file in files) {
+            if (file.isFile && file.counted()) sum += file.length()
+        }
+        return sum
+    }
+
+    private fun sumRegularFilesFlat(dir: File): Long {
+        val files = dir.listFiles() ?: return 0L
+        var sum = 0L
+        for (file in files) {
+            if (file.isFile) sum += file.length()
+        }
+        return sum
     }
 
     override fun admit(account: String) {
@@ -1135,6 +1186,7 @@ class DefaultMediaRepository(
         withContext(Dispatchers.IO) { File(root, ROOT + "/" + hash(account)).deleteRecursively() }
         synchronized(limitCache) { limitCache.remove(account) }
         synchronized(enabled) { enabled -= account }
+        invalidateStorageCache(account)
     }
 
     /** Import ids of the account's downloads `attachment.transfer.list` reports, following its cursor. */
@@ -1161,7 +1213,17 @@ class DefaultMediaRepository(
 
     override suspend fun usage(account: String): Long = withContext(Dispatchers.IO) {
         if (!usable(account)) return@withContext 0L
-        File(root, ROOT + "/" + hash(account)).walkTopDown().filter { it.isFile && it.counted() }.sumOf { it.length() }
+        var total = 0L
+        folder(account)?.listFiles()?.forEach { entry ->
+            if (entry.isDirectory) {
+                total += sumCountedFilesFlat(entry)
+            } else if (entry.isFile && entry.counted()) {
+                total += entry.length()
+            }
+        }
+        val outboxDir = File(root, ROOT + "/" + hash(account) + "/outbox")
+        if (outboxDir.isDirectory) total += sumCountedFilesFlat(outboxDir)
+        total
     }
 
     override fun outbox(account: String): File? =
@@ -1174,6 +1236,7 @@ class DefaultMediaRepository(
             val copy = File.createTempFile("forward", ".bin", folder)
             try {
                 source.copyTo(copy, overwrite = true)
+                invalidateStorageCache(account)
                 StagedMedia(copy, fileName, mime)
             } catch (cancelled: CancellationException) {
                 copy.delete()
@@ -1245,6 +1308,7 @@ class DefaultMediaRepository(
                     val blake3Hex = hashBytes.joinToString("") { "%02x".format(it) }
                     if (!staging.renameTo(target)) return@forEachIndexed
                     writeDigestSidecar(account, digestFile(target), total, blake3Hex)
+                    invalidateStorageCache(account)
                 } catch (cancelled: CancellationException) {
                     staging.delete()
                     throw cancelled
@@ -1353,6 +1417,7 @@ class DefaultMediaRepository(
         if (!isPurging(account)) {
             writeDigestSidecar(account, sidecar, actual.first, actual.second)
         }
+        invalidateStorageCache(account)
         return TransferState.Ready(target)
     }
 
@@ -1607,6 +1672,7 @@ class DefaultMediaRepository(
         const val THUMBNAIL_EDGE = 320
         const val THUMBNAIL_BYTES = 16_384
         const val LIST_PAGES = 16
+        const val STORAGE_CACHE_TTL_MS = 15_000L
         const val MAX_ATTEMPTS = 64
         const val NOT_OWNER = "not_owner"
 

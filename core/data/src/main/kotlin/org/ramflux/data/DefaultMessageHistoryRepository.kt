@@ -46,7 +46,7 @@ class DefaultMessageHistoryRepository internal constructor(
     private val onReadCommitted: ((String) -> Unit)?,
     private val voicePlayedStore: LocalVoicePlayedStore,
     private val hasMethod: (String) -> Boolean
-) : MessageHistoryRepository, AttachmentHost {
+) : MessageHistoryRepository, AttachmentHost, AccountScopedStore, AccountActivityListener {
     constructor(
         transport: RepositoryTransport,
         retryScope: CoroutineScope? = null,
@@ -74,6 +74,7 @@ class DefaultMessageHistoryRepository internal constructor(
     private val readers = HashMap<String, String>()
     private data class CachedHeader(val header: ConversationHeader, val cachedAtMs: Long)
     private val headerCache = LinkedHashMap<Pair<String, String>, CachedHeader>(64, 0.75f, true)
+    private val pageCache = LinkedHashMap<Pair<String, String>, TimelinePage>(16, 0.75f, true)
     private data class PendingReadTarget(val message: String, val reader: String?)
     private val pendingReadTargets = LinkedHashMap<Pair<String, String>, PendingReadTarget>(64, 0.75f, true)
     private val pendingReadJobs = HashMap<Pair<String, String>, Job>()
@@ -118,19 +119,21 @@ class DefaultMessageHistoryRepository internal constructor(
                     // Authors of other people's messages are named from the contact list (one read per page).
                     val roots = page.rows.mapNotNullTo(HashSet()) { (it as? MessageHistoryEntry)?.takeIf { row -> !row.own }?.senderRoot }
                     val peers = directory.peers(account, roots)
-                    ClientResult.Ready(
-                        TimelinePage(
-                            page.rows.asReversed().map { summary(account, it, peers) },
-                            page.nextBefore,
-                            page.trailingPeerReadId,
-                            page.allVisibleIncomingRead,
-                            surfaceReactions = page.surfaceReactions.mapValues { (_, list) ->
-                                list.map { MessageReaction(it.token, it.count, it.mine, it.actors) }
-                            },
-                            surfaceOwn = page.surfaceOwn,
-                            tombstonedSurfaceMessageIds = page.tombstonedSurfaceMessageIds,
-                        ),
+                    val timelinePage = TimelinePage(
+                        page.rows.asReversed().map { summary(account, it, peers) },
+                        page.nextBefore,
+                        page.trailingPeerReadId,
+                        page.allVisibleIncomingRead,
+                        surfaceReactions = page.surfaceReactions.mapValues { (_, list) ->
+                            list.map { MessageReaction(it.token, it.count, it.mine, it.actors) }
+                        },
+                        surfaceOwn = page.surfaceOwn,
+                        tombstonedSurfaceMessageIds = page.tombstonedSurfaceMessageIds,
                     )
+                    if (before == null) {
+                        putCachedPage(account to conversation, timelinePage)
+                    }
+                    ClientResult.Ready(timelinePage)
                 }
             }
         }
@@ -157,7 +160,7 @@ class DefaultMessageHistoryRepository internal constructor(
             }
             is ClientResult.Ready -> {
                 cancelPendingMarkRead(account to conversation)
-                synchronized(headerCache) { headerCache.remove(account to conversation) }
+                markCachedHeaderRead(account, conversation)
                 onReadCommitted?.invoke(account)
                 result
             }
@@ -344,7 +347,7 @@ class DefaultMessageHistoryRepository internal constructor(
                                         false
                                     }
                                 }
-                                synchronized(headerCache) { headerCache.remove(key) }
+                                markCachedHeaderRead(account, conversation)
                                 onReadCommitted?.invoke(account)
                                 if (settled) return@launch
                             }
@@ -432,6 +435,106 @@ class DefaultMessageHistoryRepository internal constructor(
         waveform = item.waveform,
         voiceTranscript = if (item.voiceNote) (item.voiceTranscript?.toRecord() ?: rowTranscript) else null,
     )
+
+    override fun cachedHeader(account: String, conversation: String): ConversationHeader? {
+        if (!identity(account) || !identity(conversation)) return null
+        val now = clock()
+        return synchronized(headerCache) {
+            headerCache[account to conversation]?.takeIf { now - it.cachedAtMs < HEADER_CACHE_TTL_MS }?.header
+        }
+    }
+
+    override fun cachedPage(account: String, conversation: String): TimelinePage? {
+        if (!identity(account) || !identity(conversation)) return null
+        return synchronized(pageCache) { pageCache[account to conversation] }
+    }
+
+    override fun cacheHeaderHint(account: String, conversation: String, title: String?, ai: Boolean?) {
+        if (!identity(account) || !identity(conversation)) return
+        val key = account to conversation
+        synchronized(headerCache) {
+            val cached = headerCache[key] ?: return
+            val h = cached.header
+            if (h.isNotepad) return
+            val nextTitle = if (h.title.isNullOrBlank() && !title.isNullOrBlank()) title else h.title
+            val nextAi = if (ai == true) true else h.ai
+            if (nextTitle != h.title || nextAi != h.ai) {
+                headerCache[key] = CachedHeader(h.copy(title = nextTitle, ai = nextAi), clock())
+            }
+        }
+    }
+
+    internal fun seedHeaders(account: String, headers: Map<String, ConversationHeader>) {
+        if (!identity(account) || headers.isEmpty()) return
+        val now = clock()
+        synchronized(headerCache) {
+            for ((conversation, header) in headers) {
+                if (!identity(conversation)) continue
+                headerCache[account to conversation] = CachedHeader(header, now)
+            }
+            while (headerCache.size > HEADER_CACHE_LIMIT) {
+                headerCache.remove(headerCache.keys.first())
+            }
+        }
+    }
+
+    override suspend fun purgeAccount(account: String) {
+        clearPendingReads(account)
+        clearAccountMemory(account)
+    }
+
+    override suspend fun appLocked(account: String?) {
+        if (account == null) {
+            synchronized(headerCache) { headerCache.clear() }
+            synchronized(pageCache) { pageCache.clear() }
+        } else {
+            clearAccountMemory(account)
+        }
+    }
+
+    override suspend fun appUnlocked() = Unit
+
+    override suspend fun accountLocked(account: String) {
+        clearAccountMemory(account)
+    }
+
+    override suspend fun switched(active: String?) {
+        synchronized(headerCache) { headerCache.keys.removeAll { it.first != active } }
+        synchronized(pageCache) { pageCache.keys.removeAll { it.first != active } }
+    }
+
+    private fun clearAccountMemory(account: String) {
+        synchronized(headerCache) { headerCache.keys.removeAll { it.first == account } }
+        synchronized(pageCache) { pageCache.keys.removeAll { it.first == account } }
+        synchronized(readers) { readers.remove(account) }
+    }
+
+    private fun markCachedHeaderRead(account: String, conversation: String) {
+        val key = account to conversation
+        synchronized(headerCache) {
+            val cached = headerCache[key] ?: return
+            headerCache[key] = CachedHeader(cached.header.copy(unread = 0L), clock())
+        }
+    }
+
+    private fun putCachedPage(key: Pair<String, String>, page: TimelinePage) {
+        synchronized(pageCache) {
+            pageCache[key] = page
+            while (pageCache.size > PAGE_CACHE_LIMIT) {
+                pageCache.remove(pageCache.keys.first())
+            }
+        }
+    }
+
+    private fun invalidatePage(account: String, conversation: String?) {
+        synchronized(pageCache) {
+            if (conversation == null) {
+                pageCache.keys.removeAll { it.first == account }
+            } else {
+                pageCache.remove(account to conversation)
+            }
+        }
+    }
 
     override suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader> {
         if (!identity(account) || !identity(conversation)) return invalid()
@@ -638,6 +741,7 @@ class DefaultMessageHistoryRepository internal constructor(
                 headerCache.remove(account to conversation)
             }
         }
+        invalidatePage(account, conversation)
     }
 
     override suspend fun setMuted(account: String, conversation: String, muted: Boolean): ClientResult<Boolean> {
@@ -650,7 +754,13 @@ class DefaultMessageHistoryRepository internal constructor(
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
             is CoreResult.Success -> {
                 reply.value.close()
-                invalidateHeader(account, conversation)
+                synchronized(headerCache) {
+                    val key = account to conversation
+                    val cached = headerCache[key]
+                    if (cached != null) {
+                        headerCache[key] = CachedHeader(cached.header.copy(muted = muted), clock())
+                    }
+                }
                 ClientResult.Ready(muted)
             }
         }
@@ -1224,7 +1334,8 @@ class DefaultMessageHistoryRepository internal constructor(
     internal companion object {
         private const val PAGE = 100
         private const val HEADER_CACHE_LIMIT = 128
-        private const val HEADER_CACHE_TTL_MS = 30_000L
+        private const val HEADER_CACHE_TTL_MS = 60_000L
+        private const val PAGE_CACHE_LIMIT = 8
         private const val VOICE_PLAYED_METHOD = "message.voice_played"
         private const val CONVERSATION_TRANSCRIBE_VOICE_METHOD = "conversation.transcribe_voice"
         private const val TRANSCRIBE_DEADLINE_MS = 180_000L

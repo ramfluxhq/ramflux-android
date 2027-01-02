@@ -4,6 +4,7 @@
 package org.ramflux.data
 
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -23,11 +24,33 @@ import org.ramflux.sdk.CoreResult
  * `agent.list` pages forward only; [ForwardCursorIndex] serves the start cursor of each page read in the current
  * listing as the page's `previous` cursor, so a bounded window can reload pages it dropped at its start.
  */
-internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) : AgentDirectoryRepository {
+internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
+    AgentDirectoryRepository, AccountScopedStore, AccountActivityListener {
     private val source = DefaultAgentsRepository(transport)
     private val direct = DirectConversations(transport)
     private val presence = PresenceProofMinter(transport)
     private val starts = ForwardCursorIndex()
+    private val firstPageCache = ConcurrentHashMap<String, AgentPage>()
+
+    override fun cachedFirstPage(account: String): AgentPage? = firstPageCache[account]
+
+    override suspend fun purgeAccount(account: String) {
+        firstPageCache.remove(account)
+    }
+
+    override suspend fun appLocked(account: String?) {
+        if (account == null) firstPageCache.clear() else firstPageCache.remove(account)
+    }
+
+    override suspend fun appUnlocked() = Unit
+
+    override suspend fun accountLocked(account: String) {
+        firstPageCache.remove(account)
+    }
+
+    override suspend fun switched(active: String?) {
+        firstPageCache.keys.filter { it != active }.forEach { firstPageCache.remove(it) }
+    }
 
     override suspend fun agentPage(account: String, cursor: String?): ClientResult<AgentPage> {
         if (!valid(account) || (cursor?.length ?: 0) > MAX_CURSOR) return invalid()
@@ -43,7 +66,9 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
                 require(rows.map { it.anchor }.distinct().size == rows.size)
                 val next = text(page, "next")?.takeIf { it.isNotEmpty() && it.length <= MAX_CURSOR && rows.isNotEmpty() }
                 val windowed = starts.page(account, index, rows, next) ?: return invalid()
-                ClientResult.Ready(AgentPage(windowed, requireNotNull(text(page, "journalCursor"))))
+                val resultPage = AgentPage(windowed, requireNotNull(text(page, "journalCursor")))
+                if (cursor == null) firstPageCache[account] = resultPage
+                ClientResult.Ready(resultPage)
             } catch (_: Exception) {
                 malformed()
             }
@@ -140,7 +165,9 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
             )
             put("confirmed", true)
         }
-        return recordOf(source.agentPersonaEdit(RepositoryContext(account), body), anchor)
+        return recordOf(source.agentPersonaEdit(RepositoryContext(account), body), anchor).also {
+            if (it is ClientResult.Ready) firstPageCache.remove(account)
+        }
     }
 
     override suspend fun delete(account: String, anchor: String, confirmed: Boolean): ClientResult<AgentSummary> {
@@ -150,7 +177,9 @@ internal class DefaultAgentDirectoryRepository(transport: RepositoryTransport) :
             put("agent_anchor", anchor)
             put("confirmed", true)
         }
-        return recordOf(source.agentDelete(RepositoryContext(account), body), anchor)
+        return recordOf(source.agentDelete(RepositoryContext(account), body), anchor).also {
+            if (it is ClientResult.Ready) firstPageCache.remove(account)
+        }
     }
 
     /** The ordinary direct conversation with the agent, addressed by its anchor through [DirectConversations]. */

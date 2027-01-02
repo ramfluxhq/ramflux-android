@@ -109,6 +109,42 @@ class MlsRequestsViewModel(
         current = Ids(account, group)
         channel.reopened()
         requestedFirst = false
+        val cachedInfo = session.infoSnapshot(account, group)
+        val cachedAdmin = session.adminSnapshot(account, group)
+        val cachedTimeline = session.timelineSnapshot(account, group)
+        val cachedRequests = cachedAdmin.requests
+        val cachedGroup = cachedInfo.group
+        if (cachedGroup != null || cachedRequests.loaded) {
+            val cachedEligible = MlsAdminRules.requestsEligible(cachedGroup, cachedTimeline.readOnly)
+            eligible = cachedEligible
+            val now = clock()
+            val paced = cachedAdmin.pacedUntil?.let { it > now } == true
+            shown.value = MlsRequestsUi(
+                groupName = cachedGroup?.name,
+                rows = cachedRequests.rows.map {
+                    MlsRequestRowUi(
+                        it.request.requestId,
+                        it.request.display,
+                        it.request.aiFlag,
+                        it.request.requestedAt,
+                        it.request.expiresAt,
+                        it.phase,
+                        it.failure?.takeUnless { f -> f.code == "paced" && !paced },
+                        it.request.expiresAt?.let { at -> at <= now } == true
+                    )
+                }.toImmutableList(),
+                loading = cachedRequests.loading,
+                loaded = cachedRequests.loaded,
+                loadFailure = cachedRequests.loadFailure,
+                pageFailure = cachedRequests.pageFailure,
+                loadingMore = cachedRequests.loadingMore,
+                hasMore = cachedRequests.cursor != null,
+                approvalOff = cachedGroup != null && !cachedEligible,
+                busy = cachedAdmin.busy,
+                paced = paced,
+                pacedUntil = cachedAdmin.pacedUntil
+            )
+        }
         session.watch(account)
         session.loadInfo(account, group)
         lockWatch?.cancel()

@@ -75,6 +75,28 @@ class MlsSettingsViewModel @Inject constructor(private val session: MlsGroupSess
         if (current?.account == account && current?.group == group) return
         current = Ids(account, group)
         channel.reopened()
+        val cachedInfo = session.infoSnapshot(account, group)
+        val cachedTimeline = session.timelineSnapshot(account, group)
+        val cachedAdmin = session.adminSnapshot(account, group)
+        cachedInfo.group?.let { g ->
+            val canEdit = cachedTimeline.readOnly == null && MlsAdminRules.isAdmin(g.myRole) &&
+                cachedInfo.failure?.unavailable != true
+            val now = clock()
+            val paced = cachedAdmin.pacedUntil?.let { it > now } == true
+            shown.value = MlsSettingsUi(
+                name = g.name,
+                draft = g.name,
+                description = g.description,
+                descriptionDraft = g.description,
+                approval = g.approval,
+                approvalKnown = true,
+                canEdit = canEdit,
+                busy = cachedAdmin.busy,
+                paced = paced,
+                pacedUntil = cachedAdmin.pacedUntil,
+                loading = false
+            )
+        }
         session.watch(account)
         session.loadInfo(account, group)
         lockWatch?.cancel()

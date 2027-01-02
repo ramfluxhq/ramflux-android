@@ -893,6 +893,8 @@ class AdversarialMlsAndAgentsMatrixTest {
             }
             val detailsMedia = object : MediaRepository by FakeChatMedia() {
                 override suspend fun storage(account: String) = MediaStorage(632L, 0L, listOf(ConversationUsage("dm:agent", 632L)))
+                override suspend fun conversationStorageBytes(account: String, conversation: String): Long =
+                    if (conversation == "dm:agent") 632L else 0L
             }
             val detailsVm = DirectDetailsViewModel(history, detailsContacts, FakeChatSession(), detailsMedia, detailsIdentity)
             backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { detailsVm.state.collect() }

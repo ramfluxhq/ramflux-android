@@ -69,10 +69,40 @@ class MlsGroupSession(
     fun groups(account: String): Flow<MlsGroupListState> = view(account) { it.list }
     fun join(account: String): Flow<MlsJoinState> = view(account) { it.join }
     fun create(account: String): Flow<MlsCreateState> = view(account) { it.create }
-    fun info(account: String, group: String): Flow<MlsInfoState> = view(account) { it.groups[group]?.info ?: MlsInfoState() }
+    fun info(account: String, group: String): Flow<MlsInfoState> = view(account) { resolvedInfo(it, group) }
     fun invites(account: String, group: String): Flow<MlsInvitesState> = view(account) { it.groups[group]?.invites ?: MlsInvitesState() }
     fun members(account: String, group: String): Flow<MlsMembersState> = view(account) { it.groups[group]?.members ?: MlsMembersState() }
     fun timeline(account: String, group: String): Flow<MlsTimelineState> = view(account) { it.groups[group]?.timeline ?: MlsTimelineState() }
+
+    /** Current in-memory [MlsInfoState] snapshot (seeded from cached group list summary when available) for instant first-frame display. */
+    fun infoSnapshot(account: String, group: String): MlsInfoState =
+        resolvedInfo(data.value.accounts[account] ?: MlsAccountData(), group)
+
+    /** Current in-memory [MlsMembersState] snapshot for instant first-frame display. */
+    fun membersSnapshot(account: String, group: String): MlsMembersState =
+        data.value.accounts[account]?.groups?.get(group)?.members ?: MlsMembersState()
+
+    /** Current in-memory [MlsAdminState] snapshot for instant first-frame display. */
+    fun adminSnapshot(account: String, group: String): MlsAdminState =
+        data.value.accounts[account]?.groups?.get(group)?.admin ?: MlsAdminState()
+
+    /** Current in-memory [MlsTimelineState] snapshot for instant first-frame display. */
+    fun timelineSnapshot(account: String, group: String): MlsTimelineState =
+        data.value.accounts[account]?.groups?.get(group)?.timeline ?: MlsTimelineState()
+
+    private fun resolvedInfo(accountData: MlsAccountData, group: String): MlsInfoState {
+        val groupData = accountData.groups[group]
+        val info = groupData?.info ?: MlsInfoState()
+        if (info.group != null || info.notMember || groupData?.timeline?.readOnly != null) return info
+        val listed = accountData.list.rows.firstOrNull { it.groupId == group } ?: return info
+        val avatarId = listed.avatar?.avatarId
+        val avatarPath = groupData?.resolvedAvatar?.takeIf { av -> av.avatarId == avatarId }?.path
+        return info.copy(
+            group = listed,
+            avatarId = info.avatarId ?: avatarId,
+            avatarPath = info.avatarPath ?: avatarPath,
+        )
+    }
 
     /** Live resolved `(avatarId, path)` map per group for [account]; invalidated immediately whenever `avatarId` changes or clears. */
     fun resolvedAvatars(account: String): Flow<Map<String, MlsResolvedAvatar>> = view(account) { a ->
@@ -803,7 +833,9 @@ class MlsGroupSession(
         val issued = txn(account, epoch) { a ->
             val g = a.groups[group] ?: MlsGroupData()
             when (a.gate(group, MlsGroupCall.MEMBERS)) {
-                MlsGate.ALLOW -> if (g.members.loading) a to null else a.withGroup(group) { it.copy(members = MlsMembersState(loading = true)) } to g.membershipVersion
+                MlsGate.ALLOW -> if (g.members.loading) a to null else a.withGroup(group) {
+                    it.copy(members = it.members.copy(loading = true, failure = null))
+                } to g.membershipVersion
                 MlsGate.DEFER -> a.defer(group, MlsDeferredRead.MEMBERS).let { (next, start) -> probe = start; next to null }
                 MlsGate.DENY -> a to null
             }

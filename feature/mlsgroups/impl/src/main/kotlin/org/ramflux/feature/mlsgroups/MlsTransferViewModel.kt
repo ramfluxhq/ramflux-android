@@ -86,7 +86,17 @@ class MlsTransferViewModel @Inject constructor(private val session: MlsGroupSess
         if (account == acc && groupId == group) return
         account = acc
         groupId = group
-        isOwner = false
+        val cachedInfo = session.infoSnapshot(acc, group)
+        val cachedMembers = session.membersSnapshot(acc, group)
+        isOwner = cachedInfo.group?.myRole == MlsGroupRole.OWNER
+        if (cachedMembers.loaded) {
+            mutable.value = MlsTransferUi(
+                candidates = cachedMembers.rows.filterNot { m -> m.isMe }
+                    .map { m -> MlsTransferCandidateUi(m.anchor, m.display, m.aiFlag) }
+                    .toImmutableList(),
+                loading = false
+            )
+        }
         channel.reopened()
         session.loadInfo(acc, group)
         session.loadMembers(acc, group)

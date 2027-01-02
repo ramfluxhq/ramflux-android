@@ -918,6 +918,11 @@ class CallSessionViewModel private constructor(
         val key = accountId to peer
         if (loadedAvatarPeer == key) return
         loadedAvatarPeer = key
+        avatars.cachedContactPath(accountId, peer)?.let { cachedPath ->
+            if (cachedPath.isNotBlank() && account == accountId && record?.peer == peer) {
+                local.update { it.copy(avatarPath = cachedPath) }
+            }
+        }
         avatarJob?.cancel()
         avatarJob = viewModelScope.launch {
             val result = avatars.getContact(accountId, peer, includeBytes = true)

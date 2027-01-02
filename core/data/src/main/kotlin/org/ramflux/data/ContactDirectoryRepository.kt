@@ -70,6 +70,12 @@ interface ContactDirectoryRepository {
     suspend fun requestPage(account: String, scope: ContactRequestScope, query: String = "", cursor: String? = null): ClientResult<WindowedPage<ContactRequestSummary>> =
         ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)
 
+    /** Cached contact list for [account] and [scope] in memory for instant first-frame display, if available. */
+    fun cachedContacts(account: String, scope: ContactListScope): List<ContactSummary>? = null
+
+    /** Cached contact requests for [account] and [scope] in memory for instant first-frame display, if available. */
+    fun cachedRequests(account: String, scope: ContactRequestScope): List<ContactRequestSummary>? = null
+
     /** The direct conversation with the contact whose identity root is [root] (see [DirectConversations]). */
     suspend fun conversation(account: String, root: String): ClientResult<String?> =
         ClientResult.Unavailable(ClientFeature.CONTACTS, UnavailableReason.UNSUPPORTED_BY_CORE)

@@ -748,64 +748,84 @@ class ConversationsViewModel private constructor(
             emptyList()
         }
         if (peers.isEmpty() && groupIds.isEmpty()) return
+        val immediatePeers = LinkedHashMap<String, String>(local.value.avatarPaths)
+        var peersChanged = false
+        for (peer in peers) {
+            val cached = avatars.cachedContactPath(account, peer)
+            if (cached != null && immediatePeers[peer] != cached) {
+                immediatePeers[peer] = cached
+                peersChanged = true
+            }
+        }
+        if (peersChanged && local.value.accountId == account) {
+            local.update { it.copy(avatarPaths = immediatePeers.toPersistentMap()) }
+        }
         avatarJob?.cancel()
         avatarJob = viewModelScope.launch {
-            val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
-            val loadedGroups = LinkedHashMap<String, String>(local.value.groupAvatarPaths)
-            val loadedGroupIds = LinkedHashMap<String, String>(local.value.groupAvatarIds)
             val limiter = Semaphore(AVATAR_CONCURRENCY)
-            val peerResults = coroutineScope {
-                peers.map { peer ->
-                    async {
-                        limiter.withPermit { peer to avatars.getContact(account, peer, includeBytes = true) }
-                    }
-                }.awaitAll()
-            }
-            for ((peer, res) in peerResults) {
-                if (res is ClientResult.Ready) {
-                    val path = res.value.localPath
-                    if (path != null) loaded[peer] = path else loaded.remove(peer)
-                }
-            }
             val mls = mlsGroups
-            if (mls != null && groupIds.isNotEmpty()) {
-                val groupResults = coroutineScope {
-                    groupIds.map { groupId ->
-                        async {
-                            limiter.withPermit { groupId to mls.loadAvatar(account, groupId) }
-                        }
-                    }.awaitAll()
-                }
-                for ((groupId, res) in groupResults) {
-                    if (res is ClientResult.Ready) {
-                        val path = res.value.path
-                        val avatarId = res.value.avatar?.avatarId
-                        if (path != null) {
-                            loadedGroups[groupId] = path
-                            if (!avatarId.isNullOrBlank()) {
-                                loadedGroupIds[groupId] = avatarId
+            coroutineScope {
+                for (peer in peers) {
+                    launch {
+                        val res = limiter.withPermit { avatars.getContact(account, peer, includeBytes = true) }
+                        if (res is ClientResult.Ready && local.value.accountId == account) {
+                            val path = res.value.localPath
+                            local.update { state ->
+                                val current = state.avatarPaths[peer]
+                                when {
+                                    path != null && current != path ->
+                                        state.copy(avatarPaths = (state.avatarPaths + (peer to path)).toPersistentMap())
+                                    path == null && current != null ->
+                                        state.copy(avatarPaths = (state.avatarPaths - peer).toPersistentMap())
+                                    else -> state
+                                }
                             }
-                        } else {
-                            loadedGroups.remove(groupId)
-                            loadedGroupIds.remove(groupId)
                         }
                     }
                 }
-            }
-            if (local.value.accountId == account) {
-                local.update {
-                    it.copy(
-                        avatarPaths = loaded.toPersistentMap(),
-                        groupAvatarPaths = loadedGroups.toPersistentMap(),
-                        groupAvatarIds = loadedGroupIds.toPersistentMap()
-                    )
+                if (mls != null) {
+                    for (groupId in groupIds) {
+                        launch {
+                            val res = limiter.withPermit { mls.loadAvatar(account, groupId) }
+                            if (res is ClientResult.Ready && local.value.accountId == account) {
+                                val path = res.value.path
+                                val avatarId = res.value.avatar?.avatarId
+                                local.update { state ->
+                                    if (path != null) {
+                                        val nextPaths = if (state.groupAvatarPaths[groupId] == path) {
+                                            state.groupAvatarPaths
+                                        } else {
+                                            (state.groupAvatarPaths + (groupId to path)).toPersistentMap()
+                                        }
+                                        val nextIds = if (!avatarId.isNullOrBlank() && state.groupAvatarIds[groupId] != avatarId) {
+                                            (state.groupAvatarIds + (groupId to avatarId)).toPersistentMap()
+                                        } else {
+                                            state.groupAvatarIds
+                                        }
+                                        if (nextPaths === state.groupAvatarPaths && nextIds === state.groupAvatarIds) {
+                                            state
+                                        } else {
+                                            state.copy(groupAvatarPaths = nextPaths, groupAvatarIds = nextIds)
+                                        }
+                                    } else if (groupId in state.groupAvatarPaths || groupId in state.groupAvatarIds) {
+                                        state.copy(
+                                            groupAvatarPaths = (state.groupAvatarPaths - groupId).toPersistentMap(),
+                                            groupAvatarIds = (state.groupAvatarIds - groupId).toPersistentMap()
+                                        )
+                                    } else {
+                                        state
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
     private companion object {
-        const val AVATAR_CONCURRENCY = 4
+        const val AVATAR_CONCURRENCY = 5
         const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
         const val MILLIS_PER_SECOND = 1_000L
 

@@ -3,7 +3,9 @@
 
 package org.ramflux.feature.chat
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -34,6 +36,7 @@ import org.ramflux.data.ConversationUsage
 import org.ramflux.data.IdentityChange
 import org.ramflux.data.IdentityState
 import org.ramflux.data.MediaStorage
+import org.ramflux.data.SecurityState
 import org.ramflux.data.UnavailableReason
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -74,6 +77,8 @@ class DirectDetailsViewModelTest {
         var bytes = 2048L
         val purged = mutableListOf<String>()
         override suspend fun storage(account: String) = MediaStorage(bytes, 0, listOf(ConversationUsage("dm:a", bytes)))
+        override suspend fun conversationStorageBytes(account: String, conversation: String): Long =
+            if (conversation == "dm:a") bytes else 0L
         override suspend fun purgeConversation(account: String, conversation: String) {
             purged += conversation
             bytes = 0
@@ -193,6 +198,131 @@ class DirectDetailsViewModelTest {
         assertEquals("dm:helper", vm.state.value.conversationId)
         assertEquals("/tmp/helper.png", vm.state.value.peerAvatarPath)
         assertTrue(vm.state.value.ai)
+    }
+
+    @Test fun firstFrameRendersImmediatelyFromCacheAndFetchesConcurrentlyWithoutFullStorageScan() = runTest(timeout = 5.seconds) {
+        val gateContacts = CompletableDeferred<Unit>()
+        val gateAvatar = CompletableDeferred<Unit>()
+        val gateIdentity = CompletableDeferred<Unit>()
+        val gateSecurity = CompletableDeferred<Unit>()
+        val gateStorage = CompletableDeferred<Unit>()
+        val active = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        val fullStorageCalls = AtomicInteger(0)
+        val singleConvStorageCalls = AtomicInteger(0)
+
+        suspend fun track(gate: CompletableDeferred<Unit>) {
+            val now = active.incrementAndGet()
+            maxConcurrent.accumulateAndGet(now, ::maxOf)
+            try {
+                gate.await()
+            } finally {
+                active.decrementAndGet()
+            }
+        }
+
+        val cachedHeader = ConversationHeader(
+            title = "QA-Bot-R4",
+            peer = ROOT,
+            muted = true,
+            ai = true
+        )
+        val history = object : org.ramflux.data.MessageHistoryRepository by FakeChatHistory() {
+            override fun cachedHeader(account: String, conversation: String): ConversationHeader = cachedHeader
+            override suspend fun header(account: String, conversation: String) = ClientResult.Ready(cachedHeader)
+        }
+        val contacts = object : ContactDirectoryRepository {
+            override suspend fun contacts(account: String): ClientResult<List<ContactSummary>> {
+                track(gateContacts)
+                return ClientResult.Ready(listOf(ContactSummary("link", "principal-bot", "QA-Bot-R4", false, ROOT, ai = true)))
+            }
+            override suspend fun requests(account: String) = ClientResult.Ready(emptyList<ContactRequestSummary>())
+            override suspend fun submit(command: ContactCommand, confirmed: Boolean): ClientResult<Unit> = error("unused")
+            override fun attempts(account: String): List<ContactAttempt> = emptyList()
+            override suspend fun availability(operation: ContactOperation): ClientResult<Unit> = error("unused")
+        }
+        val avatars = object : org.ramflux.data.AvatarRepository by org.ramflux.data.NoOpAvatarRepository {
+            override fun cachedContactPath(account: String, contact: String): String = "/cache/qa-bot.png"
+            override suspend fun getContact(
+                account: String,
+                contact: String,
+                includeBytes: Boolean
+            ): ClientResult<org.ramflux.data.ContactAvatarState> {
+                track(gateAvatar)
+                return ClientResult.Ready(
+                    org.ramflux.data.ContactAvatarState(
+                        contact = contact,
+                        revision = org.ramflux.data.AvatarRevision("e1", 2uL),
+                        hasAvatar = true,
+                        availability = org.ramflux.data.AvatarAvailability.READY,
+                        localPath = "/cache/qa-bot-v2.png"
+                    )
+                )
+            }
+        }
+        val identity = object : ContactIdentityRepository {
+            override suspend fun identity(account: String, contact: String): ClientResult<Pair<IdentityState, IdentityChange?>> {
+                track(gateIdentity)
+                return ClientResult.Ready(IdentityState.VERIFIED to null)
+            }
+            override suspend fun security(account: String, conversation: String): ClientResult<ConversationSecurity> {
+                track(gateSecurity)
+                return ClientResult.Ready(ConversationSecurity(SecurityState.OK, 3L, 2, anyAi = true))
+            }
+            override suspend fun accept(account: String, contact: String, newAnchor: String): AcceptOutcome = AcceptOutcome.Failed(null)
+        }
+        val media = object : org.ramflux.data.MediaRepository by FakeChatMedia() {
+            override suspend fun storage(account: String): MediaStorage {
+                fullStorageCalls.incrementAndGet()
+                error("DirectDetails must use single-conversation storage scan, not full-account storage()")
+            }
+            override suspend fun conversationStorageBytes(account: String, conversation: String): Long {
+                singleConvStorageCalls.incrementAndGet()
+                track(gateStorage)
+                return 4096L
+            }
+        }
+
+        val vm = DirectDetailsViewModel(history, contacts, FakeChatSession(), media, identity, avatars)
+        vm.open("a", "dm:qa-bot", "QA-Bot-R4")
+
+        // Frame 0 BEFORE any coroutine even runs: loading is false, AI badge + cached avatar + title + muted are visible!
+        val frame0 = vm.state.value
+        assertFalse("Frame 0 must not block behind full-screen skeleton", frame0.loading)
+        assertTrue(frame0.refreshing)
+        assertEquals("QA-Bot-R4", frame0.name)
+        assertTrue("Frame 0 must preserve AI squircle/badge immediately", frame0.ai)
+        assertEquals("/cache/qa-bot.png", frame0.peerAvatarPath)
+        assertEquals(true, frame0.muted)
+        assertTrue(frame0.peerKnown)
+
+        // Advance coroutine launch up to the suspended gates — ALL 5 fetches must be in flight concurrently!
+        runCurrent()
+        assertEquals("all 5 detail fetches must run concurrently, not serially", 5, maxConcurrent.get())
+        assertEquals(0, fullStorageCalls.get())
+        assertEquals(1, singleConvStorageCalls.get())
+        assertFalse(vm.state.value.loading)
+
+        // Progressive settlement: completing storage updates storageBytes while identity/security are still pending.
+        gateStorage.complete(Unit)
+        runCurrent()
+        assertEquals(4096L, vm.state.value.storageBytes)
+        assertNull(vm.state.value.security)
+        assertTrue(vm.state.value.refreshing)
+
+        gateContacts.complete(Unit)
+        gateAvatar.complete(Unit)
+        gateIdentity.complete(Unit)
+        gateSecurity.complete(Unit)
+        runCurrent()
+        val settled = vm.state.value
+        assertFalse(settled.loading)
+        assertFalse(settled.refreshing)
+        assertEquals("/cache/qa-bot-v2.png", settled.peerAvatarPath)
+        assertEquals(IdentityState.VERIFIED, settled.identity)
+        assertEquals(2, settled.security?.peerDevices)
+        assertEquals(4096L, settled.storageBytes)
+        assertEquals(0, fullStorageCalls.get())
     }
 
     private companion object {

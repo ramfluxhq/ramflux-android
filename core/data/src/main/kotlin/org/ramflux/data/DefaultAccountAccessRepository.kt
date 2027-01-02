@@ -43,6 +43,29 @@ internal class DefaultAccountAccessRepository(
     /** Display names [list] has read in this process, by account id (see [knownLabel]). Memory only, never logged. */
     private val labels = ConcurrentHashMap<String, String>()
 
+    /** Last confirmed unlocked active account summary in memory; cleared on lock, switch, sign-out or removal. */
+    @Volatile private var activeAccountCache: AccountSummary? = null
+
+    init {
+        stores.onActivity(
+            object : AccountActivityListener {
+                override suspend fun appLocked(account: String?) {
+                    if (account == null || activeAccountCache?.id == account) activeAccountCache = null
+                }
+
+                override suspend fun appUnlocked() = Unit
+
+                override suspend fun accountLocked(account: String) {
+                    if (activeAccountCache?.id == account) activeAccountCache = null
+                }
+
+                override suspend fun switched(active: String?) {
+                    if (activeAccountCache?.id != active) activeAccountCache = null
+                }
+            }
+        )
+    }
+
     /**
      * Every account on this device, locked ones included, with its display name (`account.list`). Core strips an app-locked
      * account's row to its id and lock state unless the request names that account, so a locked row without a name this
@@ -56,7 +79,7 @@ internal class DefaultAccountAccessRepository(
                 if (row.label != null || labels.containsKey(row.id)) row else row.copy(label = lockedName(row.id))
             }
             remember(rows)
-            ClientResult.Ready(AccountCatalog(rows.map {
+            val summaries = rows.map {
                 AccountSummary(
                     id = it.id,
                     label = it.label,
@@ -67,7 +90,9 @@ internal class DefaultAccountAccessRepository(
                     accountDeleteMode = AccountDeleteMode.fromWire(it.accountDeleteMode),
                     accountDeleteUnavailableReason = it.accountDeleteUnavailableReason,
                 )
-            }, listed.value.activeAccountId))
+            }
+            activeAccountCache = summaries.firstOrNull { it.id == listed.value.activeAccountId && it.unlocked }
+            ClientResult.Ready(AccountCatalog(summaries, listed.value.activeAccountId))
         }
     }
 
@@ -83,6 +108,8 @@ internal class DefaultAccountAccessRepository(
 
     override fun knownLabel(id: String): String? = labels[id]
 
+    override fun cachedActiveAccount(): AccountSummary? = activeAccountCache
+
     /** Removal notices waiting for the app window; a burst keeps the newest few. Memory only, never logged. */
     private val removals = Channel<String?>(REMOVAL_NOTICES, BufferOverflow.DROP_OLDEST)
     override val removedNotices: Flow<String?> = removals.receiveAsFlow()
@@ -94,6 +121,7 @@ internal class DefaultAccountAccessRepository(
     /** Called after `account.session.changed` reports `deleted`, `remote_deleted`, or `unlinked`. */
     internal suspend fun onSessionTerminated(id: String) {
         labels.remove(id)
+        if (activeAccountCache?.id == id) activeAccountCache = null
         publishedRevisions.emit(revisionCount.incrementAndGet())
     }
 
@@ -200,6 +228,7 @@ internal class DefaultAccountAccessRepository(
                     is CoreResult.Success -> {
                         reply.value.close()
                         labels.remove(id)
+                        if (activeAccountCache?.id == id) activeAccountCache = null
                         stores.purgeBeforeClose(id)
                         publishedRevisions.emit(revisionCount.incrementAndGet())
                         ClientResult.Ready(Unit)
@@ -268,6 +297,7 @@ internal class DefaultAccountAccessRepository(
                     is CoreResult.Success -> {
                         reply.value.close()
                         labels.remove(id)
+                        if (activeAccountCache?.id == id) activeAccountCache = null
                         stores.purgeBeforeClose(id)
                         publishedRevisions.emit(revisionCount.incrementAndGet())
                         ClientResult.Ready(Unit)
@@ -323,6 +353,7 @@ internal class DefaultAccountAccessRepository(
         }
         is CoreResult.Success -> {
             result.value.close()
+            if (activeAccountCache?.id == id) activeAccountCache = null
             publishedRevisions.emit(revisionCount.incrementAndGet())
             ClientResult.Ready(Unit)
         }
@@ -351,6 +382,7 @@ internal class DefaultAccountAccessRepository(
                 }
                 is CoreResult.Success -> {
                     locked.value.close()
+                    if (activeAccountCache?.id == id) activeAccountCache = null
                     stores.accountLocked(id)
                     publishedRevisions.emit(revisionCount.incrementAndGet())
                     ClientResult.Ready(Unit)

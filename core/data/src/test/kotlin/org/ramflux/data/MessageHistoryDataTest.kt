@@ -444,6 +444,64 @@ class MessageHistoryDataTest {
         }
     }
 
+    @Test fun markReadUpdatesCachedHeaderInPlaceAndDirectorySeedingAvoidsDirectoryRescans() = runTest(timeout = 5.seconds) {
+        var directoryCalls = 0
+        val abi = FakeAbi().apply {
+            onSubmitted = { frame ->
+                val method = frame["method"]?.jsonPrimitive?.content
+                completionCode = 0
+                completionBody = when (method) {
+                    "conversation.directory" -> {
+                        directoryCalls++
+                        Json.parseToJsonElement(
+                            """{"conversations":[{"id":"dm:bot","kind":"direct","title":"QA-Bot-R4","peer":"root-bot","unread_count":4,"is_unread":true,"archived":false,"hidden":false,"muted":false}],"next_cursor":null}"""
+                        ).jsonObject
+                    }
+                    "device.list" -> Json.parseToJsonElement(
+                        """{"devices":[{"device_id":"dev-local","is_local":true,"device_epoch":1}]}"""
+                    ).jsonObject
+                    "message.receipt.read" -> buildJsonObject {}
+                    "contact.list" -> Json.parseToJsonElement("""{"contacts":[]}""").jsonObject
+                    "group.list" -> Json.parseToJsonElement("""{"groups":[]}""").jsonObject
+                    else -> buildJsonObject {}
+                }
+            }
+        }
+        val client = open(abi, "/test/header-cache-seed")
+        try {
+            val transport = SdkRepositoryTransport { client }
+            val history = DefaultMessageHistoryRepository(transport)
+            val directory = DefaultConversationDirectoryRepository(transport).also {
+                it.onHeadersSeeded = history::seedHeaders
+            }
+
+            // 1. Conversation directory page seeds history's headerCache -> header() makes 0 extra directory calls!
+            assertTrue(directory.page("a", null) is ClientResult.Ready)
+            assertEquals(1, directoryCalls)
+            val seeded = (history.header("a", "dm:bot") as ClientResult.Ready).value
+            assertEquals("QA-Bot-R4", seeded.title)
+            assertEquals(4L, seeded.unread)
+            assertEquals(1, directoryCalls)
+
+            // 2. markRead updates cached unread = 0L in place WITHOUT evicting headerCache or rescanning directory!
+            assertTrue(history.markRead("a", "dm:bot", "msg-1") is ClientResult.Ready)
+            val afterRead = (history.header("a", "dm:bot") as ClientResult.Ready).value
+            assertEquals(0L, afterRead.unread)
+            assertEquals("QA-Bot-R4", afterRead.title)
+            assertEquals("markRead must not cause a fresh conversation.directory scan", 1, directoryCalls)
+
+            // 3. Negative control 1: explicit refreshHeader() bypasses cache and DOES call conversation.directory.
+            assertTrue(history.refreshHeader("a", "dm:bot") is ClientResult.Ready)
+            assertEquals(2, directoryCalls)
+
+            // 4. Negative control 2: appLocked clears cached headers so locked data never leaks.
+            history.appLocked("a")
+            assertNull(history.cachedHeader("a", "dm:bot"))
+        } finally {
+            client.close()
+        }
+    }
+
     private suspend fun open(abi: NativeCore, root: String) =
         (CoreClient.open(abi, root, "a".repeat(64)) as CoreResult.Success).value
 

@@ -47,13 +47,39 @@ suspend fun MlsGroupSession.cancelPendingJoin(account: String, requestId: String
     return result
 }
 
-/** Reads a page of banned members directly from `group.bans.list` (admin/owner only). */
-suspend fun MlsGroupSession.loadBans(account: String, groupId: String, cursor: String? = null): ClientResult<MlsGroupPage<MlsBanEntry>> =
-    repository.bans(account, groupId, cursor)
+/** Current in-memory [MlsBansState] snapshot for instant first-frame display before background refresh. */
+fun MlsGroupSession.bansSnapshot(account: String, groupId: String): MlsBansState =
+    data.value.accounts[account]?.groups?.get(groupId)?.bans ?: MlsBansState()
 
-/** Unbans [anchor] from [groupId] (`group.member.unban`). */
-suspend fun MlsGroupSession.unbanMember(account: String, groupId: String, anchor: String): ClientResult<MlsUnbanResult> =
-    repository.unbanMember(account, groupId, anchor)
+/** Reads a page of banned members directly from `group.bans.list` (admin/owner only) and caches page 1 in memory. */
+suspend fun MlsGroupSession.loadBans(account: String, groupId: String, cursor: String? = null): ClientResult<MlsGroupPage<MlsBanEntry>> {
+    val epoch = epochOf(account)
+    val result = repository.bans(account, groupId, cursor)
+    if (result is ClientResult.Ready && cursor == null) {
+        update(account, epoch) { a ->
+            a.withGroup(groupId) { it.copy(bans = MlsBansState(items = result.value.items, loaded = true)) }
+        }
+    }
+    return result
+}
+
+/** Unbans [anchor] from [groupId] (`group.member.unban`) and updates the cached bans snapshot. */
+suspend fun MlsGroupSession.unbanMember(account: String, groupId: String, anchor: String): ClientResult<MlsUnbanResult> {
+    val epoch = epochOf(account)
+    val result = repository.unbanMember(account, groupId, anchor)
+    if (result is ClientResult.Ready) {
+        update(account, epoch) { a ->
+            a.withGroup(groupId) { g ->
+                if (!g.bans.loaded) {
+                    g
+                } else {
+                    g.copy(bans = g.bans.copy(items = g.bans.items.filterNot { it.anchor == anchor }))
+                }
+            }
+        }
+    }
+    return result
+}
 
 private fun MlsGroupSession.isOwner(account: String, groupId: String): Boolean =
     data.value.accounts[account]?.groups?.get(groupId)?.info?.group?.myRole == MlsGroupRole.OWNER

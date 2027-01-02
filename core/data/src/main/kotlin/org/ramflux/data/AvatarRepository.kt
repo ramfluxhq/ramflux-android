@@ -52,6 +52,12 @@ interface AvatarRepository {
     ): ClientResult<ContactAvatarState>
     fun ownUpdates(account: String): Flow<OwnAvatarState> = emptyFlow()
     fun evictContact(account: String, contact: String) = Unit
+
+    /** Cached own avatar state in memory for instant first-frame display, if still valid. */
+    fun cachedOwn(account: String): OwnAvatarState? = null
+
+    /** Cached local decoded file path for [contact], if present in memory and on disk. */
+    fun cachedContactPath(account: String, contact: String): String? = null
 }
 
 /** Fallback for unit tests that do not exercise avatars. */

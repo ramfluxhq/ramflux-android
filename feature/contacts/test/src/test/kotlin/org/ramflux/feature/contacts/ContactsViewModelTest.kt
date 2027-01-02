@@ -568,4 +568,92 @@ class ContactsViewModelTest {
         assertEquals(readsBeforeHide + 1, repo.reads)
         assertEquals(listOf("link", "link2"), vm.state.value.rows.map { it.id })
     }
+
+    @Test fun loadAvatarsUsesBoundedConcurrencyAndUpdatesProgressivelyBeforeAllComplete() = runTest(timeout = 5.seconds) {
+        val count = 12
+        val contacts = List(count) { i -> ContactSummary("link-$i", "peer-$i", "User $i", false, "root-$i") }
+        val gates = List(count) { CompletableDeferred<Unit>() }
+        val active = java.util.concurrent.atomic.AtomicInteger(0)
+        val maxConcurrent = java.util.concurrent.atomic.AtomicInteger(0)
+        val avatars = object : AvatarRepository by NoOpAvatarRepository {
+            override suspend fun getContact(account: String, contact: String, includeBytes: Boolean): ClientResult<ContactAvatarState> {
+                val idx = contact.removePrefix("peer-").toInt()
+                val cur = active.incrementAndGet()
+                maxConcurrent.accumulateAndGet(cur, ::maxOf)
+                try {
+                    gates[idx].await()
+                } finally {
+                    active.decrementAndGet()
+                }
+                return ClientResult.Ready(
+                    ContactAvatarState(
+                        contact = contact,
+                        revision = AvatarRevision("1", 1uL),
+                        hasAvatar = true,
+                        availability = AvatarAvailability.READY,
+                        localPath = "/cache/$contact.png"
+                    )
+                )
+            }
+        }
+        val repo = FakeContactDirectory().apply { reading = { ClientResult.Ready(contacts) } }
+        val vm = ContactsViewModel(repo, FakeContactsAccounts(), FakeContactsSession(), avatars = avatars)
+        observe(vm)
+        runCurrent()
+
+        // Bounded concurrency proof: more than 1 in flight (not serial), at most 6 in flight (not unbounded 12).
+        assertTrue("must run concurrently (>1), got ${maxConcurrent.get()}", maxConcurrent.get() > 1)
+        assertTrue("must cap concurrency (<=6), got ${maxConcurrent.get()}", maxConcurrent.get() <= 6)
+        assertTrue("no avatar settled yet while all gates held", vm.state.value.avatarPaths.isEmpty())
+
+        // Progressive UI update proof: releasing ONLY peer-0 makes peer-0 appear immediately while peer-1..11 remain blocked!
+        gates[0].complete(Unit)
+        runCurrent()
+        assertEquals("/cache/peer-0.png", vm.state.value.avatarPaths["peer-0"])
+        assertNull(vm.state.value.avatarPaths["peer-1"])
+
+        gates.drop(1).forEach { it.complete(Unit) }
+        runCurrent()
+        assertEquals(count, vm.state.value.avatarPaths.size)
+        assertTrue("concurrency never exceeded 6 across full run, got ${maxConcurrent.get()}", maxConcurrent.get() <= 6)
+    }
+
+    @Test fun cachedContactsRenderOnFirstFrameBeforeDirectoryReadCompletes() = runTest(timeout = 5.seconds) {
+        val gate = CompletableDeferred<Unit>()
+        val cachedSummary = ContactSummary("link-c", "peer-c", "Cached Alice", false, "root-c")
+        val accounts = object : AccountAccessRepository by FakeContactsAccounts() {
+            override fun cachedActiveAccount(): AccountSummary = AccountSummary("a", "Work", true, "unlocked")
+        }
+        val repo = object : ContactDirectoryRepository by FakeContactDirectory() {
+            override fun cachedContacts(account: String, scope: ContactListScope): List<ContactSummary>? =
+                if (account == "a" && scope == ContactListScope.ACCEPTED) listOf(cachedSummary) else null
+
+            override suspend fun contactPage(
+                account: String,
+                scope: ContactListScope,
+                query: String,
+                cursor: String?
+            ): ClientResult<WindowedPage<ContactSummary>> {
+                gate.await()
+                return ClientResult.Ready(
+                    WindowedPage(
+                        listOf(cachedSummary, ContactSummary("link-new", "peer-new", "Fresh Bob", false, "root-new")),
+                        null,
+                        null
+                    )
+                )
+            }
+        }
+        val vm = ContactsViewModel(repo, accounts, FakeContactsSession())
+        observe(vm)
+        runCurrent()
+        // Before gate completes: cached row is already visible with loading == false (zero skeleton flash)!
+        assertTrue(vm.state.value.loaded)
+        assertFalse(vm.state.value.loading)
+        assertEquals(listOf("Cached Alice"), vm.state.value.rows.map { it.label })
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Cached Alice", "Fresh Bob"), vm.state.value.rows.map { it.label })
+    }
 }

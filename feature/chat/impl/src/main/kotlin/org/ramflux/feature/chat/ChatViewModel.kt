@@ -266,6 +266,9 @@ class ChatViewModel @Inject constructor(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), ChatState())
     private var request: Job? = null
+    private var enrichmentJob: Job? = null
+    private var avatarJob: Job? = null
+    private var loadedAvatarKey: Pair<String, String>? = null
     private var watch: Job? = null
     private var watchTarget: Target? = null
     private var typingJob: Job? = null
@@ -307,6 +310,9 @@ class ChatViewModel @Inject constructor(
             review.close()
             stager.dropMemory()
             request?.cancel()
+            enrichmentJob?.cancel()
+            avatarJob?.cancel()
+            loadedAvatarKey = null
             watch?.cancel()
             watchTarget = null
             identityWatch?.cancel()
@@ -427,6 +433,9 @@ class ChatViewModel @Inject constructor(
                     sealDraft()
                     review.close()
                     request?.cancel()
+                    enrichmentJob?.cancel()
+                    avatarJob?.cancel()
+                    loadedAvatarKey = null
                     watch?.cancel()
                     watchTarget = null
                     identityWatch?.cancel()
@@ -438,11 +447,43 @@ class ChatViewModel @Inject constructor(
                     ticket++
                     resetTimeline()
                     target = next
+                    val isNotepad = NotepadSpec.isNotepadId(next.conversation)
+                    val cachedHeader = if (next.group == null) history.cachedHeader(next.account, next.conversation) else null
+                    val resolvedNotepad = isNotepad || cachedHeader?.isNotepad == true
+                    val cachedTitle = if (resolvedNotepad) {
+                        UiText.Data(NotepadSpec.DEFAULT_TITLE)
+                    } else {
+                        (cachedHeader?.title?.takeIf { it.isNotBlank() } ?: action.title?.takeIf { it.isNotBlank() })
+                            ?.let { UiText.Data(it) }
+                    }
+                    val cachedAvatar = if (resolvedNotepad || next.group != null) {
+                        null
+                    } else {
+                        cachedHeader?.peer?.let { avatars.cachedContactPath(next.account, it) }
+                            ?: cachedHeader?.peerPrincipalId?.let { avatars.cachedContactPath(next.account, it) }
+                    }
+                    val cachedPeerName = if (resolvedNotepad) {
+                        null
+                    } else {
+                        cachedHeader?.title?.takeIf { it.isNotBlank() } ?: action.title?.takeIf { it.isNotBlank() }
+                    }
+                    val cachedPage = if (next.group == null) history.cachedPage(next.account, next.conversation) else null
                     local.value = ChatState(
                         conversationId = next.conversation,
-                        title = action.title?.takeIf { it.isNotBlank() }?.let { UiText.Data(it) },
-                        isNotepad = NotepadSpec.isNotepadId(next.conversation)
+                        title = cachedTitle,
+                        peerName = cachedPeerName,
+                        titleAi = !resolvedNotepad && cachedHeader?.ai == true,
+                        agentVoiceCallCapable = !resolvedNotepad && cachedHeader?.ai == true && cachedHeader.voiceCallCapable,
+                        peerAvatarPath = cachedAvatar,
+                        isNotepad = resolvedNotepad,
+                        loaded = cachedPage != null
                     )
+                    if (cachedPage != null) {
+                        unreadAtOpen = if (resolvedNotepad) 0L else (cachedHeader?.unread ?: 0L)
+                        merge(cachedPage, ticket)
+                        publish()
+                        dividerPlaced = false
+                    }
                     ensureWatch(next)
                     ensureTaskWatch(next)
                     restoreDraft(next)
@@ -930,6 +971,7 @@ class ChatViewModel @Inject constructor(
         if (!session.status.value.isLive()) return
         val expected = ++ticket
         val generation = session.status.value.generation
+        enrichmentJob?.cancel()
         // A refresh keeps the rows on screen and merges the newest page into them.
         local.update { it.copy(conversationId = currentTarget.conversation, loading = true, problem = null) }
         request = viewModelScope.launch {
@@ -946,38 +988,32 @@ class ChatViewModel @Inject constructor(
                     local.value = ChatState(problem = uiText(R.string.ui_conversation_details_unavailable), draft = local.value.draft)
                     return@launch
                 }
-                val result = history.page(currentTarget.account, currentTarget.conversation, null)
-                current(expected, generation, currentTarget)
-                val header = groupHeader ?: if (forceHeaderRefresh) {
-                    history.refreshHeader(currentTarget.account, currentTarget.conversation)
-                } else {
-                    history.header(currentTarget.account, currentTarget.conversation)
+                val (result, header, capability) = coroutineScope {
+                    val pageDeferred = async { history.page(currentTarget.account, currentTarget.conversation, null) }
+                    val headerDeferred = async {
+                        groupHeader ?: if (forceHeaderRefresh) {
+                            history.refreshHeader(currentTarget.account, currentTarget.conversation)
+                        } else {
+                            history.header(currentTarget.account, currentTarget.conversation)
+                        }
+                    }
+                    val capabilityDeferred = async { history.sendAvailability() }
+                    Triple(pageDeferred.await(), headerDeferred.await(), capabilityDeferred.await())
                 }
                 current(expected, generation, currentTarget)
+                if (!validate(expected, generation, currentTarget)) return@launch
                 val facts = (header as? ClientResult.Ready)?.value
                 val notepad = NotepadSpec.isNotepadId(currentTarget.conversation) || facts?.isNotepad == true
                 if (currentTarget.group == null && facts?.hidden == true) {
-                    history.ensureUnhidden(currentTarget.account, currentTarget.conversation)
+                    viewModelScope.launch { history.ensureUnhidden(currentTarget.account, currentTarget.conversation) }
                 }
-                val peerAgentFacts = if (currentTarget.group == null && !notepad) {
-                    resolvePeerAgentFacts(currentTarget.account, facts)
-                } else {
-                    ResolvedPeerAgentFacts()
-                }
-                val hostedAgent = peerAgentFacts.agent
-                current(expected, generation, currentTarget)
-                if (!validate(expected, generation, currentTarget)) return@launch
                 if (!dividerPlaced) unreadAtOpen = if (notepad) 0L else (facts?.unread ?: 0L)
-                val named = if (notepad) {
+                val initialNamed = if (notepad) {
                     UiText.Data(NotepadSpec.DEFAULT_TITLE)
                 } else {
-                    (
-                        facts?.title?.takeIf { title -> title.isNotBlank() }
-                            ?: hostedAgent?.persona?.name?.takeIf { title -> title.isNotBlank() }
-                            ?: peerAgentFacts.fallbackName?.takeIf { title -> title.isNotBlank() }
-                        )?.let { title -> UiText.Data(title) }
+                    facts?.title?.takeIf { title -> title.isNotBlank() }?.let { title -> UiText.Data(title) }
                 }
-                named?.let { namedHeader = currentTarget to it }
+                initialNamed?.let { namedHeader = currentTarget to it }
                 if (currentTarget.group == null && !notepad) {
                     peerRoot = facts?.peer
                     pendingRetry?.let { waiting ->
@@ -986,71 +1022,49 @@ class ChatViewModel @Inject constructor(
                     }
                     facts?.peer?.let { peer ->
                         watchIdentity(currentTarget, peer)
-                        viewModelScope.launch {
-                            val res = avatars.getContact(currentTarget.account, peer, includeBytes = true)
-                            if (res is ClientResult.Ready && target == currentTarget) {
-                                local.update { it.copy(peerAvatarPath = res.value.localPath) }
-                            }
-                        }
+                        loadPeerAvatar(currentTarget, peer)
                     }
                 } else if (notepad) {
                     peerRoot = null
                 }
-                val resolvedAi = !notepad && (facts?.ai == true || peerAgentFacts.ai)
-                val resolvedVoiceCapable = !notepad && (facts?.voiceCallCapable == true || peerAgentFacts.voiceCallCapable)
-                val reactorMap = LinkedHashMap<String, ReactorProfile>()
-                if (!notepad) {
-                    val peerLabel = named?.value?.takeIf { it.isNotBlank() }.orEmpty()
-                    fun putReactor(key: String?, name: String, ai: Boolean) {
-                        val trimmed = key?.trim()?.takeIf { it.isNotEmpty() } ?: return
-                        val profile = ReactorProfile(name, ai)
-                        reactorMap[trimmed] = profile
-                        val bare = trimmed.removePrefix("principal-")
-                        if (bare.isNotEmpty()) {
-                            reactorMap[bare] = profile
-                            reactorMap["principal-" + bare] = profile
-                        }
-                    }
-                    if (peerLabel.isNotEmpty()) {
-                        putReactor(facts?.peer, peerLabel, resolvedAi)
-                        putReactor(facts?.peerPrincipalId, peerLabel, resolvedAi)
-                        putReactor(hostedAgent?.anchor, peerLabel, true)
-                    }
-                    if (contacts !== UnavailableContactDirectory) {
-                        val contactRows = (contacts.contacts(currentTarget.account) as? ClientResult.Ready)?.value.orEmpty()
-                        contactRows.forEach { c ->
-                            val cName = c.name?.takeIf { it.isNotBlank() }
-                            if (cName != null) {
-                                putReactor(c.principal, cName, c.ai)
-                                putReactor(c.root, cName, c.ai)
-                            }
-                        }
-                        val matchedPeer = contactRows.firstOrNull { c ->
-                            (facts?.peer != null && (c.root == facts.peer || c.principal == facts.peer)) ||
-                                (facts?.peerPrincipalId != null && c.principal == facts.peerPrincipalId)
-                        }
-                        peerUntrusted = matchedPeer?.requestState == ContactRequestStatus.BLOCKED ||
-                            matchedPeer?.requestState == ContactRequestStatus.DECLINED
-                    } else {
-                        peerUntrusted = false
-                    }
-                } else {
-                    peerUntrusted = false
-                }
+                val initialAi = !notepad && facts?.ai == true
+                val initialVoiceCapable = !notepad && facts?.voiceCallCapable == true
                 val selfSet = linkedSetOf(
                     currentTarget.account,
                     currentTarget.account.removePrefix("principal-"),
                     "principal-" + currentTarget.account.removePrefix("principal-")
                 )
+                // Fail-closed trust gate for voice auto-precache until contact trust resolves (or cached accepted match).
+                peerUntrusted = if (notepad || currentTarget.group != null || contacts === UnavailableContactDirectory) {
+                    false
+                } else {
+                    val cachedAccepted = contacts.cachedContacts(currentTarget.account, ContactListScope.ACCEPTED)
+                    val matchedCached = cachedAccepted?.firstOrNull { c ->
+                        (facts?.peer != null && (c.root == facts.peer || c.principal == facts.peer)) ||
+                            (facts?.peerPrincipalId != null && c.principal == facts.peerPrincipalId)
+                    }
+                    when {
+                        matchedCached != null ->
+                            matchedCached.requestState == ContactRequestStatus.BLOCKED ||
+                                matchedCached.requestState == ContactRequestStatus.DECLINED
+                        else -> true
+                    }
+                }
+                val initialReactorMap = buildBaseReactorMap(
+                    notepad = notepad,
+                    peerLabel = initialNamed?.value.orEmpty(),
+                    facts = facts,
+                    resolvedAi = initialAi
+                )
                 local.update {
                     it.copy(
                         isNotepad = notepad,
-                        peerName = if (notepad) null else (named?.value ?: it.peerName),
+                        peerName = if (notepad) null else (initialNamed?.value ?: it.peerName),
                         groupId = if (notepad) null else (groupHeader as? ClientResult.Ready)?.value?.groupId,
-                        title = named ?: it.title,
-                        titleAi = resolvedAi,
-                        agentVoiceCallCapable = resolvedAi && resolvedVoiceCapable,
-                        reactorDirectory = reactorMap.toPersistentMap(),
+                        title = initialNamed ?: it.title,
+                        titleAi = initialAi || it.titleAi,
+                        agentVoiceCallCapable = (initialAi && initialVoiceCapable) || (it.titleAi && it.agentVoiceCallCapable),
+                        reactorDirectory = if (it.reactorDirectory.isEmpty()) initialReactorMap.toPersistentMap() else it.reactorDirectory,
                         selfPrincipals = selfSet.toPersistentSet(),
                         headerProblem = when {
                             notepad -> null
@@ -1059,16 +1073,13 @@ class ChatViewModel @Inject constructor(
                         }
                     )
                 }
-                // MLS group chats send text (`group.send`); media, edit, reply, reactions and delete in groups arrive
-                // with batch GROUP-MLS-UI.
-                val capability = history.sendAvailability()
-                current(expected, generation, currentTarget)
                 when (result) {
                     is ClientResult.Ready -> {
                         merge(result.value, expected)
                         local.update {
                             it.copy(
                                 loaded = true,
+                                loading = false,
                                 canSend = capability is ClientResult.Ready,
                                 unavailable = when (capability) {
                                     is ClientResult.Unavailable -> uiText(
@@ -1106,8 +1117,134 @@ class ChatViewModel @Inject constructor(
                         it.copy(unavailable = uiText(R.string.ui_message_history_is_unavailable))
                     }
                 }
+                if (!notepad && currentTarget.group == null) {
+                    launchDirectEnrichment(currentTarget, expected, generation, facts)
+                }
             } finally {
                 finish(expected)
+            }
+        }
+    }
+
+    private fun loadPeerAvatar(currentTarget: Target, peer: String) {
+        val key = currentTarget.account to peer
+        avatars.cachedContactPath(currentTarget.account, peer)?.let { cachedPath ->
+            if (target == currentTarget && local.value.peerAvatarPath != cachedPath) {
+                local.update { it.copy(peerAvatarPath = cachedPath) }
+            }
+        }
+        if (loadedAvatarKey == key && avatarJob?.isActive == true) return
+        loadedAvatarKey = key
+        avatarJob?.cancel()
+        avatarJob = viewModelScope.launch {
+            val res = avatars.getContact(currentTarget.account, peer, includeBytes = true)
+            if (res is ClientResult.Ready && target == currentTarget) {
+                local.update { it.copy(peerAvatarPath = res.value.localPath) }
+            }
+        }
+    }
+
+    private fun buildBaseReactorMap(
+        notepad: Boolean,
+        peerLabel: String,
+        facts: ConversationHeader?,
+        resolvedAi: Boolean,
+        hostedAgentAnchor: String? = null
+    ): LinkedHashMap<String, ReactorProfile> {
+        val reactorMap = LinkedHashMap<String, ReactorProfile>()
+        if (notepad || peerLabel.isEmpty()) return reactorMap
+        fun putReactor(key: String?, name: String, ai: Boolean) {
+            val trimmed = key?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            val profile = ReactorProfile(name, ai)
+            reactorMap[trimmed] = profile
+            val bare = trimmed.removePrefix("principal-")
+            if (bare.isNotEmpty()) {
+                reactorMap[bare] = profile
+                reactorMap["principal-" + bare] = profile
+            }
+        }
+        putReactor(facts?.peer, peerLabel, resolvedAi)
+        putReactor(facts?.peerPrincipalId, peerLabel, resolvedAi)
+        putReactor(hostedAgentAnchor, peerLabel, true)
+        return reactorMap
+    }
+
+    /**
+     * Resolves peer contact/agent/identity enrichment asynchronously after messages are already displayed,
+     * deduplicating `contacts.contacts()` to a single read instead of blocking first-frame message rendering.
+     */
+    private fun launchDirectEnrichment(currentTarget: Target, expected: Long, generation: Long, facts: ConversationHeader?) {
+        enrichmentJob?.cancel()
+        enrichmentJob = viewModelScope.launch {
+            val contactRows = if (contacts !== UnavailableContactDirectory) {
+                (contacts.contacts(currentTarget.account) as? ClientResult.Ready)?.value.orEmpty()
+            } else {
+                emptyList()
+            }
+            if (expected != ticket || target != currentTarget || session.status.value.generation != generation) return@launch
+            val peerAgentFacts = resolvePeerAgentFacts(currentTarget.account, facts, contactRows)
+            if (expected != ticket || target != currentTarget || session.status.value.generation != generation) return@launch
+            val hostedAgent = peerAgentFacts.agent
+            val named = (
+                facts?.title?.takeIf { title -> title.isNotBlank() }
+                    ?: hostedAgent?.persona?.name?.takeIf { title -> title.isNotBlank() }
+                    ?: peerAgentFacts.fallbackName?.takeIf { title -> title.isNotBlank() }
+                )?.let { title -> UiText.Data(title) }
+            named?.let { namedHeader = currentTarget to it }
+            val resolvedAi = facts?.ai == true || peerAgentFacts.ai
+            val resolvedVoiceCapable = facts?.voiceCallCapable == true || peerAgentFacts.voiceCallCapable
+            history.cacheHeaderHint(
+                account = currentTarget.account,
+                conversation = currentTarget.conversation,
+                title = named?.value,
+                ai = resolvedAi
+            )
+            val reactorMap = buildBaseReactorMap(
+                notepad = false,
+                peerLabel = named?.value.orEmpty(),
+                facts = facts,
+                resolvedAi = resolvedAi,
+                hostedAgentAnchor = hostedAgent?.anchor
+            )
+            fun putReactor(key: String?, name: String, ai: Boolean) {
+                val trimmed = key?.trim()?.takeIf { it.isNotEmpty() } ?: return
+                val profile = ReactorProfile(name, ai)
+                reactorMap[trimmed] = profile
+                val bare = trimmed.removePrefix("principal-")
+                if (bare.isNotEmpty()) {
+                    reactorMap[bare] = profile
+                    reactorMap["principal-" + bare] = profile
+                }
+            }
+            if (contacts !== UnavailableContactDirectory) {
+                contactRows.forEach { c ->
+                    val cName = c.name?.takeIf { it.isNotBlank() }
+                    if (cName != null) {
+                        putReactor(c.principal, cName, c.ai)
+                        putReactor(c.root, cName, c.ai)
+                    }
+                }
+                val matchedPeer = contactRows.firstOrNull { c ->
+                    (facts?.peer != null && (c.root == facts.peer || c.principal == facts.peer)) ||
+                        (facts?.peerPrincipalId != null && c.principal == facts.peerPrincipalId)
+                }
+                val wasUntrusted = peerUntrusted
+                peerUntrusted = matchedPeer?.requestState == ContactRequestStatus.BLOCKED ||
+                    matchedPeer?.requestState == ContactRequestStatus.DECLINED
+                if (wasUntrusted && !peerUntrusted && references.isNotEmpty()) {
+                    autoPrecacheVoiceNotes(currentTarget, references.values)
+                }
+            } else {
+                peerUntrusted = false
+            }
+            local.update {
+                it.copy(
+                    peerName = named?.value ?: it.peerName,
+                    title = named ?: it.title,
+                    titleAi = resolvedAi,
+                    agentVoiceCallCapable = resolvedAi && resolvedVoiceCapable,
+                    reactorDirectory = reactorMap.toPersistentMap()
+                )
             }
         }
     }
@@ -5569,7 +5706,11 @@ class ChatViewModel @Inject constructor(
      * (`AgentSummary.anchor` == `root_commitment`), unioning `ai` and `voiceCallCapable` regardless of
      * which directory holds the bridge on a paired secondary device.
      */
-    private suspend fun resolvePeerAgentFacts(account: String, facts: ConversationHeader?): ResolvedPeerAgentFacts {
+    private suspend fun resolvePeerAgentFacts(
+        account: String,
+        facts: ConversationHeader?,
+        preloadedContacts: List<ContactSummary>? = null
+    ): ResolvedPeerAgentFacts {
         val candidateKeys = LinkedHashSet<String>()
         fun addKeyAliases(raw: String?) {
             val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
@@ -5584,15 +5725,22 @@ class ChatViewModel @Inject constructor(
         addKeyAliases(facts?.peerPrincipalId)
         if (candidateKeys.isEmpty()) return ResolvedPeerAgentFacts()
 
-        val contactRows = if (contacts !== UnavailableContactDirectory) {
-            (contacts.contacts(account) as? ClientResult.Ready)?.value.orEmpty()
-        } else {
-            emptyList()
-        }
-        val identityRows = if (identities !== UnavailableIdentityDirectory) {
-            readIdentityPages(account)
-        } else {
-            emptyList()
+        val (contactRows, identityRows) = coroutineScope {
+            val contactsDeferred = async {
+                preloadedContacts ?: if (contacts !== UnavailableContactDirectory) {
+                    (contacts.contacts(account) as? ClientResult.Ready)?.value.orEmpty()
+                } else {
+                    emptyList()
+                }
+            }
+            val identitiesDeferred = async {
+                if (identities !== UnavailableIdentityDirectory) {
+                    readIdentityPages(account)
+                } else {
+                    emptyList()
+                }
+            }
+            contactsDeferred.await() to identitiesDeferred.await()
         }
 
         var contactAi = false

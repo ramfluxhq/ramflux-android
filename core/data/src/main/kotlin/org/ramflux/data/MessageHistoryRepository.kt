@@ -337,6 +337,15 @@ interface MessageHistoryRepository {
         transcribeVoiceNote(account, conversation, message, uiLocale, languageHint, force, operationId)
     suspend fun header(account: String, conversation: String): ClientResult<ConversationHeader>
 
+    /** Cached [ConversationHeader] in memory for instant first-frame display, if still fresh. */
+    fun cachedHeader(account: String, conversation: String): ConversationHeader? = null
+
+    /** Cached newest [TimelinePage] in memory for instant first-frame display, if available. */
+    fun cachedPage(account: String, conversation: String): TimelinePage? = null
+
+    /** Enriches an already-cached [ConversationHeader] in memory with resolved peer display name or AI flag. */
+    fun cacheHeaderHint(account: String, conversation: String, title: String? = null, ai: Boolean? = null) = Unit
+
     /** Reads [header] bypassing any in-memory directory/header cache (used on explicit user refresh). */
     suspend fun refreshHeader(account: String, conversation: String): ClientResult<ConversationHeader> = header(account, conversation)
 

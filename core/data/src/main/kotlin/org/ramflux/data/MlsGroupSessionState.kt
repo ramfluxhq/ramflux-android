@@ -174,6 +174,13 @@ data class MlsMembersState(
     override fun toString() = "MlsMembersState(<redacted>)"
 }
 
+data class MlsBansState(
+    val items: List<MlsBanEntry> = emptyList(),
+    val loaded: Boolean = false,
+) {
+    override fun toString() = "MlsBansState(<redacted>)"
+}
+
 data class MlsTimelineState(
     val window: MlsTimelineWindow = MlsTimelineWindow(),
     val locals: List<MlsLocalSend> = emptyList(),
@@ -202,6 +209,7 @@ internal data class MlsGroupData(
     val info: MlsInfoState = MlsInfoState(),
     val invites: MlsInvitesState = MlsInvitesState(),
     val members: MlsMembersState = MlsMembersState(),
+    val bans: MlsBansState = MlsBansState(),
     val timeline: MlsTimelineState = MlsTimelineState(),
     val aiAnchors: Set<String> = emptySet(),
     val gapRunning: Boolean = false,

@@ -100,6 +100,10 @@ data class AgentRunApproval(
 interface AgentDirectoryRepository {
     /** A window page of `agent.list`; a null cursor starts a new read. */
     suspend fun agentPage(account: String, cursor: String? = null): ClientResult<AgentPage>
+
+    /** Cached first page of `agent.list` in memory for instant first-frame display, if available. */
+    fun cachedFirstPage(account: String): AgentPage? = null
+
     suspend fun agent(account: String, anchor: String): ClientResult<AgentSummary>
     suspend fun changes(account: String, journal: String): ClientResult<AgentChanges>
 

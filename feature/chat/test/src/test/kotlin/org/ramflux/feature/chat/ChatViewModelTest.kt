@@ -3884,4 +3884,50 @@ class ChatViewModelTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test fun directChatDisplaysMessagesImmediatelyBeforeSlowContactEnrichmentSettles() = runTest(timeout = 5.seconds) {
+        val contactsGate = CompletableDeferred<Unit>()
+        val history = FakeChatHistory().apply {
+            reading = {
+                ClientResult.Ready(
+                    listOf(
+                        MessageSummary("m1", "peer-bot", own = false, deleted = false, text = "Hello from bot", createdAt = 1_700_000_000L)
+                    )
+                )
+            }
+            heading = ClientResult.Ready(ConversationHeader("QA-Bot-R4", peer = "root-bot", ai = true))
+            capability = ClientResult.Ready(Unit)
+        }
+        val slowContacts = object : ContactDirectoryRepository by UnavailableContactDirectory {
+            override suspend fun contacts(account: String): ClientResult<List<ContactSummary>> {
+                contactsGate.await()
+                return ClientResult.Ready(listOf(ContactSummary("c1", "principal-bot", "QA-Bot-R4", false, "root-bot", ai = true)))
+            }
+        }
+        val vm = ChatViewModel(
+            history = history,
+            accounts = FakeChatAccounts(),
+            session = FakeChatSession(),
+            drafts = FakeChatDrafts(),
+            media = UnavailableMediaRepository(),
+            stager = NoMediaStager,
+            queue = MediaTransfers(UnavailableMediaRepository(), FakeChatSession(), backgroundScope),
+            cards = org.ramflux.data.cards.UnavailableCardSessionRepository(),
+            store = FakeChatOutbox(),
+            contacts = slowContacts
+        )
+        observe(vm)
+        vm.onAction(ChatAction.Load("a", "dm:bot", null, "QA-Bot-R4"))
+        runCurrent()
+
+        // Messages MUST already be rendered even while slow contacts/agent enrichment is still blocked!
+        assertTrue(vm.state.value.loaded)
+        assertFalse(vm.state.value.loading)
+        assertEquals(1, vm.state.value.rows.size)
+        assertTrue(vm.state.value.titleAi)
+
+        contactsGate.complete(Unit)
+        runCurrent()
+        assertTrue(vm.state.value.reactorDirectory.containsKey("root-bot"))
+    }
 }

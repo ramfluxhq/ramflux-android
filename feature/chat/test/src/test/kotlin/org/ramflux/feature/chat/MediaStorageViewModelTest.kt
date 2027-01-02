@@ -4,6 +4,7 @@
 package org.ramflux.feature.chat
 
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collect
@@ -73,5 +74,39 @@ class MediaStorageViewModelTest {
         session.status.value = ClientSnapshot(ClientPhase.CLOSED, 2)
         runCurrent()
         assertTrue(vm.state.value.closed)
+    }
+
+    @Test fun cachedFirstLoadShowsKnownRowsImmediatelyBeforeEvictAndStorageFinish() = runTest(timeout = 5.seconds) {
+        val gate = CompletableDeferred<Unit>()
+        val cachedSnapshot = MediaStorage(512, 64, listOf(ConversationUsage("c1", 448)))
+        val media = object : org.ramflux.data.MediaRepository by FakeChatMedia() {
+            override fun cachedStorage(account: String): MediaStorage = cachedSnapshot
+            override suspend fun evict(account: String, nowMs: Long): Long {
+                gate.await()
+                return 0L
+            }
+            override suspend fun storage(account: String): MediaStorage = MediaStorage(
+                1024,
+                64,
+                listOf(ConversationUsage("c1", 960))
+            )
+        }
+        val history = object : org.ramflux.data.MessageHistoryRepository by FakeChatHistory() {
+            override fun cachedHeader(account: String, conversation: String) = org.ramflux.data.ConversationHeader(title = "Cached Dana")
+        }
+        val vm = MediaStorageViewModel(media, history, FakeChatAccounts(), FakeChatSession())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        vm.onAction(MediaStorageAction.Load("a"))
+        runCurrent()
+
+        // Frame 0 BEFORE suspended evict()/storage() return: cached rows and total are immediately visible!
+        assertEquals(false, vm.state.value.loading)
+        assertEquals(512L, vm.state.value.total)
+        assertEquals(listOf("Cached Dana"), vm.state.value.rows.map { it.title })
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(1024L, vm.state.value.total)
+        assertEquals(960L, vm.state.value.rows.single().bytes)
     }
 }

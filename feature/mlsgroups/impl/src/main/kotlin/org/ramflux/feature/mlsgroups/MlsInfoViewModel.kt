@@ -307,8 +307,16 @@ class MlsInfoViewModel @Inject constructor(private val session: MlsGroupSession)
         current = Ids(account, group)
         channel.reopened()
         requestedFirst = false
-        loadedAvatarId = null
-        dialogs.value = Dialogs()
+        val cachedInfo = session.infoSnapshot(account, group)
+        val cachedTimeline = session.timelineSnapshot(account, group)
+        val cachedAdmin = session.adminSnapshot(account, group)
+        val cachedAvatarId = cachedInfo.avatarId ?: cachedInfo.group?.avatar?.avatarId
+        val cachedAvatarPath = cachedInfo.avatarPath
+        loadedAvatarId = if (cachedAvatarId != null && cachedAvatarPath != null) cachedAvatarId else null
+        dialogs.value = Dialogs(avatarId = cachedAvatarId, avatarPath = cachedAvatarPath)
+        if (cachedInfo.group != null || cachedTimeline.readOnly != null) {
+            remote.value = map(cachedInfo, cachedTimeline, cachedAdmin)
+        }
         session.watch(account)
         session.loadInfo(account, group)
         lockWatch?.cancel()

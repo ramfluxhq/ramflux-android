@@ -22,6 +22,7 @@ internal class DefaultConversationDirectoryRepository(
     private val groups = DefaultGroupsRepository(transport)
     private val localReloads = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
     internal var onConversationMutated: ((account: String, conversation: String) -> Unit)? = null
+    internal var onHeadersSeeded: ((account: String, headers: Map<String, ConversationHeader>) -> Unit)? = null
 
     fun notifyLocalReadCommitted(account: String) {
         if (account.isNotBlank()) {
@@ -44,6 +45,7 @@ internal class DefaultConversationDirectoryRepository(
                     // Names come from the SDK; the AI marker of direct peers from one contact lookup per page.
                     val wanted = visible.filter { it.isDirect() }.flatMapTo(HashSet()) { it.directPeerKeys(account) }
                     val peers = directory.peers(account, wanted)
+                    seedDirectoryHeaders(account, visible, peers)
                     val dmRows = visible.map { it.summary(peers, account) }
                     val merged = if (cursor == null) {
                         val withNotepad = if (
@@ -99,6 +101,7 @@ internal class DefaultConversationDirectoryRepository(
         }
         val wanted = archivedEntries.filter { it.isDirect() }.flatMapTo(HashSet()) { it.directPeerKeys(account) }
         val peers = directory.peers(account, wanted)
+        seedDirectoryHeaders(account, archivedEntries, peers)
         val dmRows = archivedEntries.map { it.summary(peers, account) }
         val merged = if (cursor == null) {
             mergeMlsGroups(account, dmRows, archivedWanted = true)
@@ -194,8 +197,23 @@ internal class DefaultConversationDirectoryRepository(
                 is CoreResult.Success -> {
                     val row = decoded.value.row
                     if (row != null) {
+                        seedDirectoryHeaders(account, listOf(row), emptyMap())
                         ClientResult.Ready(row.summary(emptyMap(), account).copy(isNotepad = true, unread = 0uL, isUnread = false))
                     } else {
+                        onHeadersSeeded?.invoke(
+                            account,
+                            mapOf(
+                                decoded.value.conversationId to ConversationHeader(
+                                    title = null,
+                                    unread = 0L,
+                                    peer = null,
+                                    muted = false,
+                                    ai = false,
+                                    voiceCallCapable = false,
+                                    isNotepad = true
+                                )
+                            )
+                        )
                         ClientResult.Ready(
                             ConversationSummary(
                                 id = decoded.value.conversationId,
@@ -229,6 +247,7 @@ internal class DefaultConversationDirectoryRepository(
                 }
             }
             page.rows.firstOrNull { it.isNotepad || NotepadSpec.isNotepadId(it.id) }?.let { found ->
+                seedDirectoryHeaders(account, listOf(found), emptyMap())
                 return ClientResult.Ready(found.summary(emptyMap(), account).copy(isNotepad = true, unread = 0uL, isUnread = false))
             }
             val candidate = page.nextCursor
@@ -455,15 +474,63 @@ internal class DefaultConversationDirectoryRepository(
         val peers = directory.peers(account, keys.toSet())
         val peer = keys.firstNotNullOfOrNull { peers[it] } ?: return change
         val name = peer.name?.takeIf { pending.row.titleIsIdentifier }
+        val resolved = pending.row.copy(
+            title = name ?: pending.row.title,
+            titleIsIdentifier = pending.row.titleIsIdentifier && name == null,
+            ai = peer.ai,
+            voiceCallCapable = pending.row.voiceCallCapable || peer.voiceCallCapable
+        )
+        if (!resolved.group) {
+            onHeadersSeeded?.invoke(
+                account,
+                mapOf(
+                    resolved.id to ConversationHeader(
+                        title = if (resolved.isNotepad || resolved.titleIsIdentifier) null else resolved.title,
+                        unread = if (resolved.isNotepad) 0L else resolved.unread.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
+                        peer = if (resolved.isNotepad) null else resolved.peer,
+                        muted = resolved.muted,
+                        ai = !resolved.isNotepad && resolved.ai,
+                        voiceCallCapable = !resolved.isNotepad && resolved.voiceCallCapable,
+                        archived = !resolved.isNotepad && resolved.archived,
+                        hidden = resolved.hidden,
+                        isNotepad = resolved.isNotepad,
+                        pinned = resolved.pinned,
+                        pinOrder = resolved.pinOrder
+                    )
+                )
+            )
+        }
         return ConversationChange.Upsert(
-            pending.row.copy(
-                title = name ?: pending.row.title,
-                titleIsIdentifier = pending.row.titleIsIdentifier && name == null,
-                ai = peer.ai,
-                voiceCallCapable = pending.row.voiceCallCapable || peer.voiceCallCapable
-            ),
+            resolved,
             titled = pending.titled || name != null
         )
+    }
+
+    private fun seedDirectoryHeaders(account: String, rows: List<ConversationDirectoryEntry>, peers: Map<String, Peer>) {
+        val sink = onHeadersSeeded ?: return
+        if (rows.isEmpty()) return
+        val seeded = LinkedHashMap<String, ConversationHeader>(rows.size)
+        for (row in rows) {
+            val notepad = row.isNotepad || NotepadSpec.isNotepadId(row.id) || row.kind == "notepad"
+            if (!notepad && !row.isDirect()) continue
+            val keys = if (notepad) emptyList() else row.directPeerKeys(account)
+            val known = keys.firstNotNullOfOrNull { key -> peers[key] }
+            seeded[row.id] = ConversationHeader(
+                title = if (notepad) null else (row.title ?: row.peerName ?: known?.name),
+                unread = if (notepad) 0L else row.unread.coerceAtMost(Long.MAX_VALUE.toULong()).toLong(),
+                peer = if (notepad) null else (row.peer ?: row.peerPrincipalId),
+                muted = row.muted,
+                ai = !notepad && known?.ai == true,
+                voiceCallCapable = !notepad && (row.peerVoiceCallCapable || known?.voiceCallCapable == true),
+                peerPrincipalId = if (notepad) null else row.peerPrincipalId,
+                archived = !notepad && row.archived,
+                hidden = row.hidden,
+                isNotepad = notepad,
+                pinned = row.pinned,
+                pinOrder = row.pinOrder
+            )
+        }
+        if (seeded.isNotEmpty()) sink(account, seeded)
     }
 
     override suspend fun searchAvailability(): ClientResult<Unit> =

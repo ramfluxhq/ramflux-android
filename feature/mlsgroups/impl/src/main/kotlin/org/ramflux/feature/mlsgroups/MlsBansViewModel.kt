@@ -22,6 +22,7 @@ import org.ramflux.data.MlsBanEntry
 import org.ramflux.data.MlsFailure
 import org.ramflux.data.MlsGroupSession
 import org.ramflux.data.MlsScreenEvents
+import org.ramflux.data.bansSnapshot
 import org.ramflux.data.loadBans
 import org.ramflux.data.unbanMember
 
@@ -93,6 +94,14 @@ class MlsBansViewModel @Inject constructor(private val session: MlsGroupSession)
         account = acc
         groupId = group
         channel.reopened()
+        val cached = session.bansSnapshot(acc, group)
+        if (cached.loaded) {
+            mutable.value = MlsBansUi(
+                rows = cached.items.map { it.toRow() }.toImmutableList(),
+                loading = true,
+                loaded = true
+            )
+        }
         lockWatch?.cancel()
         lockWatch = dropOnLock(session, acc) {
             loadJob?.cancel()

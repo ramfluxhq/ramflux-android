@@ -611,6 +611,66 @@ class MediaDataTest {
         }
     }
 
+    @Test fun conversationStorageBytesMeasuresOnlyTargetConversationAndInvalidatesOnPurge() = runTest(timeout = 5.seconds) {
+        val root = Files.createTempDirectory("media-conv-bytes").toFile()
+        val abi = FakeAbi()
+        val client = open(abi, "/test/media-conv-bytes")
+        try {
+            var nowMs = 1_000_000L
+            val repo = DefaultMediaRepository(SdkRepositoryTransport { client }, root, digest, cipher, pause = {}).apply {
+                storageClockMs = { nowMs }
+            }
+            repo.gate.open("a")
+            val stagedA1 = File(repo.outbox("a"), "a1.bin").apply { writeBytes(ByteArray(300) { 1 }) }
+            val stagedA2 = File(repo.outbox("a"), "a2.bin").apply { writeBytes(ByteArray(200) { 2 }) }
+            val stagedB1 = File(repo.outbox("a"), "b1.bin").apply { writeBytes(ByteArray(9_000) { 3 }) }
+            repo.persistOutbound(
+                "a",
+                "conv-target",
+                "msg-a1",
+                listOf(
+                    StagedMedia(stagedA1, "a1.bin", "application/octet-stream"),
+                    StagedMedia(stagedA2, "a2.bin", "application/octet-stream"),
+                ),
+            )
+            repo.persistOutbound(
+                "a",
+                "conv-other",
+                "msg-b1",
+                listOf(StagedMedia(stagedB1, "b1.bin", "application/octet-stream")),
+            )
+
+            // Positive control: target conversation sums ONLY its own stored files (300 + 200 = 500),
+            // excluding conv-other (9000), outbox files, and sealed .conversation/.digest sidecars!
+            assertEquals(500L, repo.conversationStorageBytes("a", "conv-target"))
+            assertEquals(9_000L, repo.conversationStorageBytes("a", "conv-other"))
+            // Negative control: unknown conversation returns 0 without creating directories.
+            assertEquals(0L, repo.conversationStorageBytes("a", "conv-missing"))
+
+            // storage(account) caches flat directory counts and invalidates on purgeConversation.
+            val beforePurge = repo.storage("a")
+            assertEquals(500L, beforePurge.conversations.first { it.conversation == "conv-target" }.bytes)
+            assertEquals(9_000L, beforePurge.conversations.first { it.conversation == "conv-other" }.bytes)
+            assertNotNull(repo.cachedStorage("a"))
+
+            repo.purgeConversation("a", "conv-target")
+            assertNull("purgeConversation must invalidate cached MediaStorage", repo.cachedStorage("a"))
+            assertEquals(0L, repo.conversationStorageBytes("a", "conv-target"))
+            assertEquals("other conversation files must remain intact", 9_000L, repo.conversationStorageBytes("a", "conv-other"))
+
+            val afterPurge = repo.storage("a")
+            assertTrue(afterPurge.conversations.none { it.conversation == "conv-target" })
+            assertEquals(9_000L, afterPurge.conversations.single().bytes)
+
+            // TTL expiry expires cachedStorage.
+            nowMs += 20_000L
+            assertNull(repo.cachedStorage("a"))
+        } finally {
+            client.close()
+            root.deleteRecursively()
+        }
+    }
+
     /** Holds every call of [method] until [gate] opens, after telling [entered]; the rest go through. */
     private class Gated(
         private val inner: RepositoryTransport,

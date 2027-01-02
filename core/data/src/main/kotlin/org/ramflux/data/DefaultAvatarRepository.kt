@@ -37,14 +37,79 @@ internal class DefaultAvatarRepository(
 ) : AvatarRepository, AccountScopedStore, AccountActivityListener {
 
     private data class CacheKey(val account: String, val subject: String, val writerEpoch: String, val seq: ULong)
+    private data class CachedOwn(val state: OwnAvatarState, val fetchedAtMs: Long)
     private data class CachedContact(val state: ContactAvatarState, val fetchedAtMs: Long)
 
     private val memoryPaths = ConcurrentHashMap<CacheKey, String>()
     private val subjectKeys = ConcurrentHashMap<Pair<String, String>, CacheKey>()
+    private val ownCache = ConcurrentHashMap<String, CachedOwn>()
     private val contactCache = ConcurrentHashMap<Pair<String, String>, CachedContact>()
+
+    override fun cachedOwn(account: String): OwnAvatarState? {
+        if (account.isBlank() || account.length > MAX_ACCOUNT) return null
+        val cached = ownCache[account] ?: return null
+        if (clock() - cached.fetchedAtMs >= OWN_CACHE_TTL_MS) return null
+        val path = cached.state.localPath
+        if (cached.state.hasAvatar && path != null && !File(path).isFile) {
+            ownCache.remove(account, cached)
+            return null
+        }
+        return cached.state
+    }
+
+    override fun cachedContactPath(account: String, contact: String): String? {
+        if (account.isBlank() || account.length > MAX_ACCOUNT || contact.isBlank() || contact.length > MAX_CONTACT) {
+            return null
+        }
+        val subjectKey = account to contact
+        contactCache[subjectKey]?.let { cached ->
+            val path = cached.state.localPath
+            if (path != null && File(path).isFile) return path
+            if (!cached.state.hasAvatar) return null
+        }
+        val key = subjectKeys[subjectKey] ?: return null
+        val existing = memoryPaths[key] ?: return null
+        return existing.takeIf { File(it).isFile } ?: run {
+            memoryPaths.remove(key, existing)
+            null
+        }
+    }
 
     override suspend fun getOwn(account: String, includeBytes: Boolean): ClientResult<OwnAvatarState> {
         if (account.isBlank() || account.length > MAX_ACCOUNT) return invalid()
+        val now = clock()
+        ownCache[account]?.let { cached ->
+            if (now - cached.fetchedAtMs < OWN_CACHE_TTL_MS) {
+                val path = cached.state.localPath
+                val valid = !cached.state.hasAvatar ||
+                    !includeBytes ||
+                    (path != null && File(path).isFile)
+                if (valid) {
+                    return ClientResult.Ready(cached.state)
+                }
+                ownCache.remove(account, cached)
+            }
+        }
+        val hasLocalDiskFile = includeBytes && hasValidDiskCache(account, OWN_SUBJECT)
+        val firstIncludeBytes = includeBytes && !hasLocalDiskFile
+        val first = fetchOwn(account, firstIncludeBytes)
+        if (first !is ClientResult.Ready) return first
+        val resolved = if (includeBytes && !firstIncludeBytes &&
+            first.value.hasAvatar &&
+            first.value.availability == AvatarAvailability.READY &&
+            first.value.localPath == null
+        ) {
+            val withBytes = fetchOwn(account, includeBytes = true)
+            if (withBytes !is ClientResult.Ready) return withBytes
+            withBytes.value
+        } else {
+            first.value
+        }
+        ownCache[account] = CachedOwn(resolved, clock())
+        return ClientResult.Ready(resolved)
+    }
+
+    private suspend fun fetchOwn(account: String, includeBytes: Boolean): ClientResult<OwnAvatarState> {
         val body = SecretBody.publicJson(
             "profile.avatar.get",
             buildJsonObject { put("include_bytes", includeBytes) }
@@ -65,6 +130,7 @@ internal class DefaultAvatarRepository(
         ) {
             return invalid()
         }
+        ownCache.remove(account)
         val rev = expectedRevision ?: AvatarRevision("0", 0uL)
         val encoded = AvatarImageCodec.encodeCanonicalBase64(pngBytes)
         val body = SecretBody.fields {
@@ -75,7 +141,9 @@ internal class DefaultAvatarRepository(
             }
         }
         val reply = transport.executeSecret(SecretRequest("profile.avatar.set", "profile", account, operationId, body))
-        return decodeOwn(account, reply, fallbackBytes = pngBytes)
+        return decodeOwn(account, reply, fallbackBytes = pngBytes).also {
+            ownCache.remove(account)
+        }
     }
 
     override suspend fun removeOwn(
@@ -84,6 +152,7 @@ internal class DefaultAvatarRepository(
         operationId: String,
     ): ClientResult<OwnAvatarState> {
         if (account.isBlank() || account.length > MAX_ACCOUNT || !OPERATION_ID.matches(operationId)) return invalid()
+        ownCache.remove(account)
         val body = SecretBody.publicJson(
             "profile.avatar.remove",
             buildJsonObject {
@@ -94,7 +163,9 @@ internal class DefaultAvatarRepository(
             }
         )
         val reply = transport.executeSecret(SecretRequest("profile.avatar.remove", "profile", account, operationId, body))
-        return decodeOwn(account, reply)
+        return decodeOwn(account, reply).also {
+            ownCache.remove(account)
+        }
     }
 
     override suspend fun getContact(account: String, contact: String, includeBytes: Boolean): ClientResult<ContactAvatarState> {
@@ -115,6 +186,30 @@ internal class DefaultAvatarRepository(
                 contactCache.remove(subjectKey, cached)
             }
         }
+        val hasLocalDiskFile = includeBytes && hasValidDiskCache(account, contact)
+        val firstIncludeBytes = includeBytes && !hasLocalDiskFile
+        val first = fetchContact(account, contact, firstIncludeBytes)
+        if (first !is ClientResult.Ready) return first
+        val resolved = if (includeBytes && !firstIncludeBytes &&
+            first.value.hasAvatar &&
+            first.value.availability == AvatarAvailability.READY &&
+            first.value.localPath == null
+        ) {
+            val withBytes = fetchContact(account, contact, includeBytes = true)
+            if (withBytes !is ClientResult.Ready) return withBytes
+            withBytes.value
+        } else {
+            first.value
+        }
+        contactCache[subjectKey] = CachedContact(resolved, clock())
+        return ClientResult.Ready(resolved)
+    }
+
+    private suspend fun fetchContact(
+        account: String,
+        contact: String,
+        includeBytes: Boolean,
+    ): ClientResult<ContactAvatarState> {
         val body = SecretBody.publicJson(
             "contact.avatar.get",
             buildJsonObject {
@@ -127,13 +222,17 @@ internal class DefaultAvatarRepository(
             is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
             is CoreResult.Success -> when (val parsed = AvatarMetadataReader.contact(reply.value)) {
                 is CoreResult.Failure -> ClientResult.Failed(parsed.error.appProblem())
-                is CoreResult.Success -> {
-                    val state = toContactState(account, contact, parsed.value)
-                    contactCache[subjectKey] = CachedContact(state, clock())
-                    ClientResult.Ready(state)
-                }
+                is CoreResult.Success -> ClientResult.Ready(toContactState(account, contact, parsed.value))
             }
         }
+    }
+
+    private fun hasValidDiskCache(account: String, subject: String): Boolean {
+        val key = subjectKeys[account to subject] ?: return false
+        val path = memoryPaths[key] ?: return false
+        if (File(path).isFile) return true
+        memoryPaths.remove(key, path)
+        return false
     }
 
     override fun ownUpdates(account: String): Flow<OwnAvatarState> {
@@ -142,12 +241,13 @@ internal class DefaultAvatarRepository(
             SubscriptionFilter(
                 account,
                 buildJsonObject {
-                    putJsonArray("topics") { add(JsonPrimitive("profile")) }
+                    putJsonArray("topics") { add(JsonPrimitive(OWN_AVATAR_CHANGED_TOPIC)) }
                 }
             )
         ).mapNotNull { update ->
             if (update is CoreUpdate.Events) {
                 AvatarMetadataReader.ownEvent(update.body)?.let { meta ->
+                    ownCache.remove(account)
                     if (!meta.avatar.hasAvatar) evictSubject(account, OWN_SUBJECT)
                     toOwnState(account, meta, null)
                 }
@@ -170,6 +270,7 @@ internal class DefaultAvatarRepository(
         if (account == null) {
             memoryPaths.clear()
             subjectKeys.clear()
+            ownCache.clear()
             contactCache.clear()
         } else {
             clearMemory(account)
@@ -187,6 +288,8 @@ internal class DefaultAvatarRepository(
         keys.forEach { memoryPaths.remove(it) }
         val subjects = subjectKeys.keys.filter { it.first != active }
         subjects.forEach { subjectKeys.remove(it) }
+        val ownAccounts = ownCache.keys.filter { it != active }
+        ownAccounts.forEach { ownCache.remove(it) }
         val contacts = contactCache.keys.filter { it.first != active }
         contacts.forEach { contactCache.remove(it) }
     }
@@ -255,7 +358,11 @@ internal class DefaultAvatarRepository(
     }
 
     private fun evictSubject(account: String, subject: String) {
-        contactCache.remove(account to subject)
+        if (subject == OWN_SUBJECT) {
+            ownCache.remove(account)
+        } else {
+            contactCache.remove(account to subject)
+        }
         subjectKeys.remove(account to subject)?.let { key ->
             memoryPaths.remove(key)?.let { File(it).delete() }
         }
@@ -266,6 +373,7 @@ internal class DefaultAvatarRepository(
     private fun clearMemory(account: String) {
         memoryPaths.keys.filter { it.account == account }.forEach { memoryPaths.remove(it) }
         subjectKeys.keys.filter { it.first == account }.forEach { subjectKeys.remove(it) }
+        ownCache.remove(account)
         contactCache.keys.filter { it.first == account }.forEach { contactCache.remove(it) }
     }
 
@@ -284,8 +392,10 @@ internal class DefaultAvatarRepository(
 
     private companion object {
         const val OWN_SUBJECT = "__own__"
+        const val OWN_AVATAR_CHANGED_TOPIC = "profile.avatar.changed"
         const val MAX_ACCOUNT = 4096
         const val MAX_CONTACT = 4096
+        const val OWN_CACHE_TTL_MS = 60_000L
         const val CONTACT_CACHE_TTL_MS = 60_000L
         val OPERATION_ID = Regex("[a-z0-9-]{1,128}")
 

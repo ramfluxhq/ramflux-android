@@ -148,6 +148,13 @@ interface MediaRepository {
     /** Usage by conversation for the storage screen, read off the main thread. */
     suspend fun storage(account: String): MediaStorage = MediaStorage(usage(account), 0, emptyList())
 
+    /** Decrypted bytes this device holds for [conversation] alone, read off the main thread. */
+    suspend fun conversationStorageBytes(account: String, conversation: String): Long =
+        storage(account).conversations.firstOrNull { it.conversation == conversation }?.bytes ?: 0L
+
+    /** Most recently cached [MediaStorage] snapshot for [account] in this process, if available. */
+    fun cachedStorage(account: String): MediaStorage? = null
+
     /** Removes every decrypted original of [conversation] (storage screen, after confirmation). */
     suspend fun purgeConversation(account: String, conversation: String) = Unit
 

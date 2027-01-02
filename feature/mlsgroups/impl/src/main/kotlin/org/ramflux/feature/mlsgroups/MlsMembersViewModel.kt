@@ -263,6 +263,39 @@ class MlsMembersViewModel(
         this.group = group
         channel.reopened()
         wasOut = false
+        val cachedMembers = session.membersSnapshot(account, group)
+        val cachedInfo = session.infoSnapshot(account, group)
+        val cachedTimeline = session.timelineSnapshot(account, group)
+        val cachedAdmin = session.adminSnapshot(account, group)
+        if (cachedMembers.loaded || cachedInfo.group != null) {
+            val readOnly = cachedTimeline.readOnly != null
+            val myRole = cachedInfo.group?.myRole
+            val canAdminReset = myRole != null && MlsAdminRules.isAdmin(myRole) && !readOnly
+            val listed = if (cachedTimeline.readOnly != null) emptyList() else cachedMembers.rows
+            shown.value = MlsMembersUi(
+                rows = listed.map {
+                    MlsMemberUi(
+                        it.anchor,
+                        it.display,
+                        it.role,
+                        it.aiFlag,
+                        it.devices,
+                        it.isMe,
+                        actionsFor(myRole, readOnly, it, blockedAnchors.value),
+                        updating = false,
+                        canResetAgent = !readOnly && it.aiFlag && canAdminReset
+                    )
+                }.toImmutableList(),
+                loading = !cachedMembers.loaded,
+                loaded = cachedMembers.loaded,
+                hasMore = cachedMembers.cursor != null,
+                failure = cachedMembers.failure,
+                groupName = cachedInfo.group?.name,
+                busy = cachedAdmin.busy,
+                details = cachedInfo.group?.let { MlsDetailsUi(it.hostNode, it.tier, it.lastLogSeq) },
+                removal = cachedTimeline.readOnly
+            )
+        }
         session.watch(account)
         // Info first: while the membership is unknown it is the one read that goes out, and the member read waits for it.
         session.loadInfo(account, group)

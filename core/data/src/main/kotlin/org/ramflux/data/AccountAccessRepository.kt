@@ -58,6 +58,13 @@ interface AccountAccessRepository {
      * never persisted or logged, keyed by the account id, dropped when the account leaves the list or is removed.
      */
     fun knownLabel(id: String): String? = null
+
+    /**
+     * Most recently confirmed unlocked active account in this process, or null when locked, signed out, or unknown.
+     * Used strictly for cached-first first-frame display; authoritative reads still verify through [list].
+     */
+    fun cachedActiveAccount(): AccountSummary? = null
+
     suspend fun select(id: String): ClientResult<Unit>
     suspend fun setup(action: AccountSetupAction): ClientResult<Unit>
 

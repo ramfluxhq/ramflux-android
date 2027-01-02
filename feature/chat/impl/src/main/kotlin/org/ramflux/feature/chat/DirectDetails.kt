@@ -37,6 +37,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,6 +84,7 @@ import org.ramflux.feature.chat.impl.R
 /** The details of a direct conversation: the contact, mute, the encryption section, media and storage. */
 @Immutable data class DirectDetailsState(
     val loading: Boolean = true,
+    val refreshing: Boolean = false,
     val conversationId: String = "",
     /** Peer-controlled: the contact's name, or the chat's title when no contact matches. */
     val name: String = "",
@@ -137,7 +139,7 @@ class DirectDetailsViewModel @Inject constructor(
     private val local = MutableStateFlow(DirectDetailsState())
     val state: StateFlow<DirectDetailsState> = local.asStateFlow()
 
-    /** Reads the details of [conversation]; [title] is shown until a contact name is found. */
+    /** Reads the details of [conversation]; [title] and cached metadata render immediately on frame 0 while refreshing concurrently. */
     fun open(account: String, conversation: String, title: String?) {
         val status = session.status.value
         if (status.phase != ClientPhase.OPEN) return
@@ -146,49 +148,126 @@ class DirectDetailsViewModel @Inject constructor(
         job?.cancel()
         watching?.cancel()
         val initialNotepad = NotepadSpec.isNotepadId(conversation)
+        val cachedHeader = if (initialNotepad) null else history.cachedHeader(account, conversation)
+        val cachedNotepad = initialNotepad || cachedHeader?.isNotepad == true
+        val cachedPeer = if (cachedNotepad) null else cachedHeader?.peer
+        val cachedAvatar = if (cachedNotepad) {
+            null
+        } else {
+            cachedPeer?.let { avatars.cachedContactPath(account, it) }
+                ?: cachedHeader?.peerPrincipalId?.let { avatars.cachedContactPath(account, it) }
+        }
+        val cachedStorage = media.cachedStorage(account)?.conversations
+            ?.firstOrNull { it.conversation == conversation }?.bytes
+        val initialName = if (cachedNotepad) {
+            NotepadSpec.DEFAULT_TITLE
+        } else {
+            cachedHeader?.title?.takeIf { it.isNotBlank() } ?: title.orEmpty()
+        }
         local.value = DirectDetailsState(
+            loading = false,
+            refreshing = true,
             conversationId = conversation,
-            name = if (initialNotepad) NotepadSpec.DEFAULT_TITLE else title.orEmpty(),
-            isNotepad = initialNotepad
+            name = initialName,
+            peerAvatarPath = cachedAvatar,
+            ai = !cachedNotepad && cachedHeader?.ai == true,
+            muted = if (cachedNotepad) null else cachedHeader?.muted,
+            peerKnown = !cachedNotepad && cachedPeer != null,
+            security = if (cachedNotepad) ConversationSecurity(SecurityState.OK, 0L, 0, false, null) else null,
+            storageBytes = cachedStorage,
+            isNotepad = cachedNotepad
         )
         job = viewModelScope.launch {
-            val header = history.header(account, conversation)
-            if (!current(opened)) return@launch
-            val facts = (header as? ClientResult.Ready)?.value
-            val notepad = initialNotepad || facts?.isNotepad == true
-            if (facts == null && !notepad) {
-                local.update { it.copy(loading = false, problem = uiText(R.string.direct_details_unavailable)) }
-                return@launch
+            var resolvedContactName = false
+            coroutineScope {
+                fun launchPeerLoads(peer: String) {
+                    watch(opened, peer)
+                    launch {
+                        val contact = (contacts.contacts(account) as? ClientResult.Ready)
+                            ?.value
+                            ?.firstOrNull { it.root == peer || it.principal == peer }
+                        val contactName = contact?.name?.takeIf { it.isNotBlank() }
+                        if (current(opened) && !local.value.isNotepad && contactName != null) {
+                            resolvedContactName = true
+                            local.update { it.copy(name = contactName) }
+                        }
+                    }
+                    launch {
+                        val avatarPath = (avatars.getContact(account, peer, includeBytes = true) as? ClientResult.Ready)
+                            ?.value?.localPath
+                        if (current(opened) && !local.value.isNotepad) {
+                            local.update { it.copy(peerAvatarPath = avatarPath) }
+                        }
+                    }
+                    launch {
+                        val state = (identity.identity(account, peer) as? ClientResult.Ready)?.value?.first
+                        if (current(opened) && !local.value.isNotepad && state != null) {
+                            local.update { it.copy(identity = state) }
+                        }
+                    }
+                }
+
+                launch {
+                    val bytes = media.conversationStorageBytes(account, conversation)
+                    if (current(opened)) local.update { it.copy(storageBytes = bytes) }
+                }
+
+                if (!cachedNotepad) {
+                    launch {
+                        val security = (identity.security(account, conversation) as? ClientResult.Ready)?.value
+                        if (current(opened) && !local.value.isNotepad && security != null) {
+                            local.update { it.copy(security = security) }
+                        }
+                    }
+                }
+
+                if (cachedPeer != null) {
+                    launchPeerLoads(cachedPeer)
+                }
+
+                launch {
+                    val header = history.header(account, conversation)
+                    if (!current(opened)) return@launch
+                    val facts = (header as? ClientResult.Ready)?.value
+                    val notepad = initialNotepad || facts?.isNotepad == true
+                    if (facts == null && !notepad) {
+                        local.update {
+                            it.copy(
+                                loading = false,
+                                muted = null,
+                                problem = uiText(R.string.direct_details_unavailable)
+                            )
+                        }
+                        return@launch
+                    }
+                    val peer = if (notepad) null else facts?.peer
+                    local.update { current ->
+                        val headerName = facts?.title?.takeIf { it.isNotBlank() }
+                        val nextName = when {
+                            notepad -> NotepadSpec.DEFAULT_TITLE
+                            resolvedContactName -> current.name
+                            headerName != null && current.name.isBlank() -> headerName
+                            else -> current.name
+                        }
+                        current.copy(
+                            loading = false,
+                            isNotepad = notepad,
+                            name = nextName,
+                            peerAvatarPath = if (notepad) null else current.peerAvatarPath,
+                            ai = !notepad && facts?.ai == true,
+                            muted = if (notepad) null else facts?.muted,
+                            peerKnown = !notepad && peer != null,
+                            identity = if (notepad) IdentityState.UNKNOWN else current.identity,
+                            security = if (notepad) ConversationSecurity(SecurityState.OK, 0L, 0, false, null) else current.security
+                        )
+                    }
+                    if (peer != null && peer != cachedPeer) {
+                        launchPeerLoads(peer)
+                    }
+                }
             }
-            val peer = if (notepad) null else facts?.peer
-            val contact = peer?.let { root ->
-                (contacts.contacts(account) as? ClientResult.Ready)?.value?.firstOrNull { it.root == root || it.principal == root }
-            }
-            val avatarPath = peer?.let {
-                (avatars.getContact(account, it, includeBytes = true) as? ClientResult.Ready)?.value?.localPath
-            }
-            val state = peer?.let { (identity.identity(account, it) as? ClientResult.Ready)?.value?.first }
-            val security = if (notepad) {
-                ConversationSecurity(SecurityState.OK, 0L, 0, false, null)
-            } else {
-                (identity.security(account, conversation) as? ClientResult.Ready)?.value
-            }
-            val bytes = usage(account, conversation)
-            if (!current(opened)) return@launch
-            if (peer != null) watch(opened, peer)
-            local.update {
-                it.copy(
-                    loading = false,
-                    isNotepad = notepad,
-                    name = if (notepad) NotepadSpec.DEFAULT_TITLE else (contact?.name?.takeIf { name -> name.isNotBlank() } ?: it.name),
-                    peerAvatarPath = if (notepad) null else avatarPath,
-                    ai = !notepad && facts?.ai == true,
-                    muted = if (notepad) null else facts?.muted,
-                    peerKnown = !notepad && peer != null,
-                    identity = if (notepad) IdentityState.UNKNOWN else (state ?: IdentityState.UNKNOWN),
-                    security = security,
-                    storageBytes = bytes
-                )
+            if (current(opened)) {
+                local.update { it.copy(loading = false, refreshing = false) }
             }
         }
     }
@@ -257,8 +336,7 @@ class DirectDetailsViewModel @Inject constructor(
         }
     }
 
-    private suspend fun usage(account: String, conversation: String): Long =
-        media.storage(account).conversations.firstOrNull { it.conversation == conversation }?.bytes ?: 0L
+    private suspend fun usage(account: String, conversation: String): Long = media.conversationStorageBytes(account, conversation)
 
     private fun current(opened: Target): Boolean =
         target == opened && session.status.value.phase == ClientPhase.OPEN && session.status.value.generation == opened.generation

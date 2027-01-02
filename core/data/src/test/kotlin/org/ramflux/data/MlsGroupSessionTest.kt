@@ -2776,6 +2776,82 @@ class MlsGroupSessionTest {
         assertEquals("must replace synthetic local stub with real ATTACHMENT voice post", MlsGroupPostKind.ATTACHMENT, hydrated297.kind)
         assertEquals("0:02", hydrated297.attachments.single().durationText)
     }
+
+    @Test fun cachedInfoSummaryMembersAndBansSurviveRefreshAndClearOnAccountPurge() = runTest {
+        val fake = object : MlsGroupRepository by UnavailableMlsGroups {
+            var infoGate: CompletableDeferred<ClientResult<MlsGroup>>? = null
+            var membersGate: CompletableDeferred<ClientResult<MlsGroupPage<MlsGroupMember>>>? = null
+            var banRows = listOf(MlsBanEntry("anchor-banned", "Mallory", aiFlag = false, bannedAt = 1_700_000_000L, by = null))
+            override suspend fun list(account: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroup>> =
+                ClientResult.Ready(MlsGroupPage(listOf(testGroup(group).copy(name = "Cached Design", members = 9)), null))
+
+            override suspend fun info(account: String, groupId: String): ClientResult<MlsGroup> =
+                infoGate?.await() ?: ClientResult.Ready(testGroup(groupId).copy(name = "Fresh Design", members = 10))
+
+            override suspend fun members(account: String, groupId: String, cursor: String?): ClientResult<MlsGroupPage<MlsGroupMember>> =
+                membersGate?.await() ?: ClientResult.Ready(
+                    MlsGroupPage(listOf(MlsGroupMember("a-owner", "Owner", MlsGroupRole.OWNER, false, 1, isMe = true)), null)
+                )
+
+            override suspend fun bans(account: String, groupId: String, cursor: String?, limit: Int): ClientResult<MlsGroupPage<MlsBanEntry>> =
+                ClientResult.Ready(MlsGroupPage(banRows, null))
+
+            override suspend fun unbanMember(account: String, groupId: String, anchor: String): ClientResult<MlsUnbanResult> =
+                ClientResult.Ready(MlsUnbanResult(applied = true, logSeq = 42L))
+        }
+        val s = MlsGroupSession(fake, scope(this))
+
+        // 1. loadGroups seeds infoSnapshot & info() immediately BEFORE slow loadInfo returns.
+        s.loadGroups(account)
+        runCurrent()
+        assertEquals("Cached Design", s.infoSnapshot(account, group).group?.name)
+        assertEquals("Cached Design", s.info(account, group).first().group?.name)
+        val infoGate = CompletableDeferred<ClientResult<MlsGroup>>()
+        fake.infoGate = infoGate
+        s.loadInfo(account, group)
+        runCurrent()
+        assertEquals("cached summary must stay visible while loadInfo is in flight", "Cached Design", s.info(account, group).first().group?.name)
+        infoGate.complete(ClientResult.Ready(testGroup(group).copy(name = "Fresh Design", members = 10)))
+        runCurrent()
+        assertEquals("Fresh Design", s.info(account, group).first().group?.name)
+
+        // 2. loadMembers preserves cached member rows during subsequent refresh instead of wiping to empty/skeleton.
+        s.loadMembers(account, group)
+        runCurrent()
+        assertEquals(listOf("a-owner"), s.membersSnapshot(account, group).rows.map { it.anchor })
+        val membersGate = CompletableDeferred<ClientResult<MlsGroupPage<MlsGroupMember>>>()
+        fake.membersGate = membersGate
+        s.loadMembers(account, group)
+        runCurrent()
+        assertTrue(s.membersSnapshot(account, group).loaded)
+        assertEquals(listOf("a-owner"), s.membersSnapshot(account, group).rows.map { it.anchor })
+        membersGate.complete(
+            ClientResult.Ready(
+                MlsGroupPage(
+                    listOf(
+                        MlsGroupMember("a-owner", "Owner", MlsGroupRole.OWNER, false, 1, isMe = true),
+                        MlsGroupMember("a-member", "Bob", MlsGroupRole.MEMBER, false, 1, isMe = false)
+                    ),
+                    null
+                )
+            )
+        )
+        runCurrent()
+        assertEquals(listOf("a-owner", "a-member"), s.membersSnapshot(account, group).rows.map { it.anchor })
+
+        // 3. loadBans caches page 1 in bansSnapshot and unbanMember updates cached snapshot.
+        assertTrue(s.loadBans(account, group) is ClientResult.Ready)
+        assertTrue(s.bansSnapshot(account, group).loaded)
+        assertEquals(listOf("anchor-banned"), s.bansSnapshot(account, group).items.map { it.anchor })
+        assertTrue(s.unbanMember(account, group, "anchor-banned") is ClientResult.Ready)
+        assertTrue(s.bansSnapshot(account, group).items.isEmpty())
+
+        // 4. Negative control: clearAccount wipes all cached info, members, and bans.
+        s.clearAccount(account)
+        assertNull(s.infoSnapshot(account, group).group)
+        assertFalse(s.membersSnapshot(account, group).loaded)
+        assertFalse(s.bansSnapshot(account, group).loaded)
+    }
 }
 
 /** A group row of [id]: an owner of an approval group unless told otherwise. */

@@ -1844,6 +1844,26 @@ class SettingsViewModel @Inject constructor(
         val serial = ++reads
         clientDebugEvent("settings.read.ticket:" + expected + ".serial:" + serial)
         val generation = session.status.value.generation
+        if (activeAccount == null) {
+            accounts.cachedActiveAccount()?.let { cached ->
+                val avatarBusy = avatarJob?.isActive == true || local.value.avatar.working
+                val cachedOwn = if (avatarBusy) null else avatars.cachedOwn(cached.id)
+                if (cachedOwn != null) avatarRevision = cachedOwn.revision
+                local.update {
+                    it.copy(
+                        accountId = cached.id,
+                        accountLabel = cached.label.orEmpty(),
+                        accountShortId = shortAccountId(cached.id),
+                        accountRequired = false,
+                        avatar = if (cachedOwn != null) {
+                            SettingsAvatar(localPath = cachedOwn.localPath, hasAvatar = cachedOwn.hasAvatar)
+                        } else {
+                            it.avatar
+                        }
+                    )
+                }
+            }
+        }
         local.update { it.copy(loading = true, problem = null, unavailable = null) }
         request = viewModelScope.launch {
             try {
@@ -1852,17 +1872,29 @@ class SettingsViewModel @Inject constructor(
                     clear()
                 }
                 activeAccount = selected.id
+                val avatarGenBefore = avatarGeneration
+                val avatarBusyBefore = avatarJob?.isActive == true || local.value.avatar.working
+                val cachedOwnAvatar = if (avatarBusyBefore) null else avatars.cachedOwn(selected.id)
+                if (cachedOwnAvatar != null) {
+                    avatarRevision = cachedOwnAvatar.revision
+                }
                 local.update {
                     it.copy(
                         accountId = selected.id,
                         accountLabel = selected.label.orEmpty(),
                         accountShortId = shortAccountId(selected.id),
-                        accountRequired = false
+                        accountRequired = false,
+                        avatar = if (cachedOwnAvatar != null) {
+                            SettingsAvatar(
+                                localPath = cachedOwnAvatar.localPath,
+                                hasAvatar = cachedOwnAvatar.hasAvatar
+                            )
+                        } else {
+                            it.avatar
+                        }
                     )
                 }
                 readUsername()
-                val avatarGenBefore = avatarGeneration
-                val avatarBusyBefore = avatarJob?.isActive == true || local.value.avatar.working
                 val (status, rows, recovery, deleteCap, ownAvatar) = coroutineScope {
                     val statusDeferred = async { accountStatus.read(selected.id) }
                     val rowsDeferred = async { devices.list(selected.id) }

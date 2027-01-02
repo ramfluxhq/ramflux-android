@@ -558,6 +558,36 @@ class AgentsViewModelTest {
         assertEquals(listOf("Nova resumed"), vm.state.value.rows.map { it.name })
     }
 
+    @Test fun cachedFirstPageRendersImmediatelyBeforeAgentPageCompletes() = runTest(timeout = 5.seconds) {
+        val gate = CompletableDeferred<Unit>()
+        val cachedRecord = agentRecord("nova", "Cached Nova")
+        val accounts = object : AccountAccessRepository by FakeAgentAccounts() {
+            override fun cachedActiveAccount(): AccountSummary = AccountSummary("a", "Work", true, "unlocked")
+        }
+        val repo = object : AgentDirectoryRepository by FakeAgentDirectory() {
+            override fun cachedFirstPage(account: String): AgentPage? =
+                if (account == "a") AgentPage(WindowedPage(listOf(cachedRecord), null, null), "j0") else null
+
+            override suspend fun agentPage(account: String, cursor: String?): ClientResult<AgentPage> {
+                gate.await()
+                return ClientResult.Ready(AgentPage(WindowedPage(listOf(agentRecord("nova", "Fresh Nova")), null, null), "j1"))
+            }
+        }
+        val vm = AgentsViewModel(repo, accounts, FakeAgentSession())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect() }
+        vm.onAction(AgentsAction.Visible(true))
+        runCurrent()
+
+        // Frame 0 BEFORE suspended agentPage returns: cached agent row is rendered with zero skeleton flash!
+        assertTrue(vm.state.value.loaded)
+        assertFalse(vm.state.value.loading)
+        assertEquals(listOf("Cached Nova"), vm.state.value.rows.map { it.name })
+
+        gate.complete(Unit)
+        settle()
+        assertEquals(listOf("Fresh Nova"), vm.state.value.rows.map { it.name })
+    }
+
     private companion object {
         const val SETTLE_MS = 30L
     }

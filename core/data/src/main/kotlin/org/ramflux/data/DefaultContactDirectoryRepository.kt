@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Sylvode LLC
 
 package org.ramflux.data
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
@@ -20,7 +23,7 @@ internal class DefaultContactDirectoryRepository(
     private val agents: AgentDirectoryRepository? = null,
     private val identities: IdentityDirectoryRepository? = null,
     private val onPeerDirectoryChanged: (() -> Unit)? = null
-) : ContactDirectoryRepository {
+) : ContactDirectoryRepository, AccountScopedStore, AccountActivityListener {
     private val source = DefaultContactsRepository(transport)
     private val usernames = DefaultUsernamesRepository(transport)
     private val conversations = DefaultConversationsRepository(transport)
@@ -30,7 +33,49 @@ internal class DefaultContactDirectoryRepository(
     private val direct = DirectConversations(transport)
     private val contactPages = SnapshotPager<ContactSummary>(PAGE)
     private val requestPages = SnapshotPager<ContactRequestSummary>(PAGE)
-    override suspend fun submit(command: ContactCommand, confirmed: Boolean) = actions.submit(command, confirmed)
+    private val contactsCache = ConcurrentHashMap<Pair<String, ContactListScope>, List<ContactSummary>>()
+    private val requestsCache = ConcurrentHashMap<String, List<ContactRequestSummary>>()
+
+    override fun cachedContacts(account: String, scope: ContactListScope): List<ContactSummary>? =
+        contactsCache[account to scope]
+
+    override fun cachedRequests(account: String, scope: ContactRequestScope): List<ContactRequestSummary>? =
+        requestsCache[account]?.filter {
+            when (scope) {
+                ContactRequestScope.STRANGERS -> it.direction == RequestDirection.INBOUND && it.status == ContactRequestStatus.PENDING
+                ContactRequestScope.SENT -> it.direction == RequestDirection.OUTBOUND
+            }
+        }
+
+    override suspend fun purgeAccount(account: String) = clearAccountCache(account)
+
+    override suspend fun appLocked(account: String?) {
+        if (account == null) {
+            contactsCache.clear()
+            requestsCache.clear()
+        } else {
+            clearAccountCache(account)
+        }
+    }
+
+    override suspend fun appUnlocked() = Unit
+
+    override suspend fun accountLocked(account: String) = clearAccountCache(account)
+
+    override suspend fun switched(active: String?) {
+        contactsCache.keys.filter { it.first != active }.forEach { contactsCache.remove(it) }
+        requestsCache.keys.filter { it != active }.forEach { requestsCache.remove(it) }
+    }
+
+    private fun clearAccountCache(account: String) {
+        contactsCache.keys.filter { it.first == account }.forEach { contactsCache.remove(it) }
+        requestsCache.remove(account)
+    }
+
+    override suspend fun submit(command: ContactCommand, confirmed: Boolean) =
+        actions.submit(command, confirmed).also {
+            if (it is ClientResult.Ready) clearAccountCache(command.account)
+        }
 
     override suspend fun ownCard(account: String): ClientResult<OwnContactCard> {
         if (account.isBlank() || account.length > 4096) return invalid()
@@ -95,11 +140,13 @@ internal class DefaultContactDirectoryRepository(
             when (update) {
                 // Only the topic is read: every change invalidates shared peer facts and reloads the visible window.
                 is CoreUpdate.Events -> {
+                    clearAccountCache(account)
                     onPeerDirectoryChanged?.invoke()
                     emit(ClientResult.Ready(change(update.body)))
                 }
                 is CoreUpdate.Failure -> emit(ClientResult.Failed(update.error.appProblem()))
                 is CoreUpdate.Terminal -> {
+                    clearAccountCache(account)
                     onPeerDirectoryChanged?.invoke()
                     emit(
                         if (update.kind == "resync_required") ClientResult.Ready(ContactChange.RELOAD)
@@ -118,14 +165,18 @@ internal class DefaultContactDirectoryRepository(
 
     private suspend fun links(account: String, scope: ContactListScope): ClientResult<List<ContactSummary>> {
         if (account.isBlank() || account.length > 4096) return invalid()
-        return when (val reply = source.list(RepositoryContext(account), buildJsonObject {})) {
+        val (reply, listedAgents, listedIdentities) = coroutineScope {
+            val contactsDeferred = async { source.list(RepositoryContext(account), buildJsonObject {}) }
+            val agentsDeferred = async { readAllAgents(account) }
+            val identitiesDeferred = async { readAllIdentities(account) }
+            Triple(contactsDeferred.await(), agentsDeferred.await(), identitiesDeferred.await())
+        }
+        return when (reply) {
             is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
             is CoreResult.Success -> when (val result = ContactDirectoryMetadataReader.contacts(reply.value, decoding)) {
                 is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
                 is CoreResult.Success -> {
-                    val listedAgents = readAllAgents(account)
-                    val listedIdentities = readAllIdentities(account)
-                    ClientResult.Ready(withContext(decoding) {
+                    val (accepted, blocked) = withContext(decoding) {
                         val latestByPrincipal = LinkedHashMap<String, ContactDisplayEntry>(result.value.size)
                         for (entry in result.value) {
                             latestByPrincipal[entry.principal] = entry
@@ -144,28 +195,33 @@ internal class DefaultContactDirectoryRepository(
                             agents = listedAgents,
                             identities = listedIdentities
                         )
-                        latestByPrincipal.values.filter {
-                            when (scope) {
-                                ContactListScope.ACCEPTED -> it.relation == "accepted" && !it.blocked
-                                ContactListScope.BLOCKED -> it.blocked && it.relation != "removed"
-                            }
-                        }.map {
-                            val merged = mergedPeers[it.principal]
-                                ?: mergedPeers[it.principal.removePrefix("principal-")]
-                                ?: it.root?.takeIf { key -> key.isNotBlank() }?.let { key -> mergedPeers[key] }
-                            ContactSummary(
-                                id = it.id,
-                                principal = it.principal,
-                                name = it.name ?: merged?.name,
-                                verified = it.verified,
-                                root = it.root,
-                                ai = it.ai || merged?.ai == true,
-                                requestState = it.requestState?.let(::parseContactRequestStatus),
-                                requestId = it.requestId,
-                                voiceCallCapable = it.voiceCallCapable || merged?.voiceCallCapable == true
+                        fun ContactDisplayEntry.toSummary(): ContactSummary {
+                            val merged = mergedPeers[principal]
+                                ?: mergedPeers[principal.removePrefix("principal-")]
+                                ?: root?.takeIf { key -> key.isNotBlank() }?.let { key -> mergedPeers[key] }
+                            return ContactSummary(
+                                id = id,
+                                principal = principal,
+                                name = name ?: merged?.name,
+                                verified = verified,
+                                root = root,
+                                ai = ai || merged?.ai == true,
+                                requestState = requestState?.let(::parseContactRequestStatus),
+                                requestId = requestId,
+                                voiceCallCapable = voiceCallCapable || merged?.voiceCallCapable == true
                             )
                         }
-                    })
+                        val acceptedRows = latestByPrincipal.values
+                            .filter { it.relation == "accepted" && !it.blocked }
+                            .map { it.toSummary() }
+                        val blockedRows = latestByPrincipal.values
+                            .filter { it.blocked && it.relation != "removed" }
+                            .map { it.toSummary() }
+                        acceptedRows to blockedRows
+                    }
+                    contactsCache[account to ContactListScope.ACCEPTED] = accepted
+                    contactsCache[account to ContactListScope.BLOCKED] = blocked
+                    ClientResult.Ready(if (scope == ContactListScope.ACCEPTED) accepted else blocked)
                 }
             }
         }
@@ -204,21 +260,27 @@ internal class DefaultContactDirectoryRepository(
             is CoreResult.Failure -> ClientResult.Failed(reply.error.appProblem())
             is CoreResult.Success -> when (val result = ContactDirectoryMetadataReader.requests(reply.value, decoding)) {
                 is CoreResult.Failure -> ClientResult.Failed(result.error.appProblem())
-                is CoreResult.Success -> ClientResult.Ready(withContext(decoding) { result.value.map {
-                    ContactRequestSummary(
-                        it.id,
-                        it.principal,
-                        it.name,
-                        if (it.direction == "inbound") RequestDirection.INBOUND else RequestDirection.OUTBOUND,
-                        parseContactRequestStatus(it.state),
-                        it.note,
-                        it.count,
-                        it.expiresAt,
-                        it.root,
-                        it.ai,
-                        it.voiceCallCapable
-                    )
-                } })
+                is CoreResult.Success -> {
+                    val mapped = withContext(decoding) {
+                        result.value.map {
+                            ContactRequestSummary(
+                                it.id,
+                                it.principal,
+                                it.name,
+                                if (it.direction == "inbound") RequestDirection.INBOUND else RequestDirection.OUTBOUND,
+                                parseContactRequestStatus(it.state),
+                                it.note,
+                                it.count,
+                                it.expiresAt,
+                                it.root,
+                                it.ai,
+                                it.voiceCallCapable
+                            )
+                        }
+                    }
+                    requestsCache[account] = mapped
+                    ClientResult.Ready(mapped)
+                }
             }
         }
     }
@@ -271,6 +333,7 @@ internal class DefaultContactDirectoryRepository(
             is CoreResult.Failure -> ClientResult.Failed(reply.appProblem())
             is CoreResult.Success -> {
                 reply.value.close()
+                clearAccountCache(account)
                 ClientResult.Ready(Unit)
             }
         }

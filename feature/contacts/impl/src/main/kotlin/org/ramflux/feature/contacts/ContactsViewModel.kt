@@ -5,11 +5,14 @@ package org.ramflux.feature.contacts
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import kotlinx.collections.immutable.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.ramflux.data.*
 import org.ramflux.designsystem.*
 import org.ramflux.designsystem.kit.InvitationQr
@@ -477,14 +480,17 @@ class ContactsViewModel @Inject constructor(
         )
     }
 
-    /** Reads the first page of the selected tab into a fresh window. */
+    /** Reads the first page of the selected tab into a fresh window, hydrating cached rows on frame 0 when available. */
     private fun read() {
         if (!session.status.value.isLive()) return
         val expected = ++ticket
         val generation = session.status.value.generation
         val tab = local.value.tab
         val query = local.value.query
-        local.update { it.copy(loading = true, problem = null, unavailable = null) }
+        val hydratedFromCache = seedCachedTab(tab, query)
+        if (!hydratedFromCache) {
+            local.update { it.copy(loading = !it.loaded, problem = null, unavailable = null) }
+        }
         request = viewModelScope.launch {
             try {
                 val selected = account(expected, generation) ?: return@launch
@@ -918,21 +924,89 @@ class ContactsViewModel @Inject constructor(
         }
     }
 
+    private fun seedCachedTab(tab: ContactsTab, query: String): Boolean {
+        if (local.value.loaded || query.isNotBlank()) return false
+        val cachedAccount = accounts.cachedActiveAccount() ?: return false
+        val cachedRows: List<PersonItem> = when (tab) {
+            ContactsTab.CONTACTS -> directory.cachedContacts(cachedAccount.id, ContactListScope.ACCEPTED)
+                ?.map { it.person(blocked = false) }
+            ContactsTab.BLOCKED -> directory.cachedContacts(cachedAccount.id, ContactListScope.BLOCKED)
+                ?.map { it.person(blocked = true) }
+            ContactsTab.STRANGERS -> directory.cachedRequests(cachedAccount.id, ContactRequestScope.STRANGERS)
+                ?.map { it.person() }
+            ContactsTab.SENT -> directory.cachedRequests(cachedAccount.id, ContactRequestScope.SENT)
+                ?.map { it.person() }
+        } ?: return false
+        val cachedAvatars = if (tab == ContactsTab.CONTACTS) {
+            buildMap<String, String> {
+                putAll(local.value.avatarPaths)
+                for (row in cachedRows) {
+                    avatars.cachedContactPath(cachedAccount.id, row.principal)?.let { put(row.principal, it) }
+                }
+            }.toPersistentMap()
+        } else {
+            local.value.avatarPaths
+        }
+        local.update {
+            it.copy(
+                loaded = true,
+                loading = false,
+                accountLabel = cachedAccount.label,
+                rows = cachedRows.toPersistentList(),
+                avatarPaths = cachedAvatars,
+                problem = null,
+                unavailable = null
+            )
+        }
+        return true
+    }
+
     private fun loadAvatars(account: String, rows: List<PersonItem>) {
         val contacts = rows.asSequence().filter { !it.request && !it.blocked }.map { it.principal }.distinct().toList()
         if (contacts.isEmpty()) return
+        val immediate = LinkedHashMap<String, String>(local.value.avatarPaths)
+        var immediateChanged = false
+        for (principal in contacts) {
+            val cached = avatars.cachedContactPath(account, principal)
+            if (cached != null && immediate[principal] != cached) {
+                immediate[principal] = cached
+                immediateChanged = true
+            }
+        }
+        if (immediateChanged && activeAccount == account) {
+            local.update { it.copy(avatarPaths = immediate.toPersistentMap()) }
+        }
         avatarJob?.cancel()
         avatarJob = viewModelScope.launch {
-            val loaded = LinkedHashMap<String, String>(local.value.avatarPaths)
-            for (principal in contacts) {
-                val res = avatars.getContact(account, principal, includeBytes = true)
-                if (res is ClientResult.Ready) {
-                    val path = res.value.localPath
-                    if (path != null) loaded[principal] = path else loaded.remove(principal)
+            val limiter = Semaphore(AVATAR_CONCURRENCY)
+            val nextIndex = AtomicInteger(0)
+            val workers = minOf(AVATAR_CONCURRENCY, contacts.size)
+            coroutineScope {
+                repeat(workers) {
+                    launch {
+                        while (true) {
+                            val idx = nextIndex.getAndIncrement()
+                            if (idx >= contacts.size) break
+                            val principal = contacts[idx]
+                            val res = limiter.withPermit {
+                                avatars.getContact(account, principal, includeBytes = true)
+                            }
+                            if (res is ClientResult.Ready && activeAccount == account) {
+                                val path = res.value.localPath
+                                local.update { state ->
+                                    val current = state.avatarPaths[principal]
+                                    when {
+                                        path != null && current != path ->
+                                            state.copy(avatarPaths = (state.avatarPaths + (principal to path)).toPersistentMap())
+                                        path == null && current != null ->
+                                            state.copy(avatarPaths = (state.avatarPaths - principal).toPersistentMap())
+                                        else -> state
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-            if (activeAccount == account) {
-                local.update { it.copy(avatarPaths = loaded.toPersistentMap()) }
             }
         }
     }
@@ -947,6 +1021,7 @@ class ContactsViewModel @Inject constructor(
     private companion object {
         /** Six pages of the repository's page size: at most 600 rows held. */
         const val WINDOW_PAGES = 6
+        const val AVATAR_CONCURRENCY = 5
         const val MAX_QUERY = 256
         const val MAX_ADDRESS = 64 * 1024
         const val QUERY_DEBOUNCE_MS = 250L
